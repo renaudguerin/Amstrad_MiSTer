@@ -5795,12 +5795,13 @@ void test_type1_later_terminal_r5_clear_preserves_b1_origin(TestBench& test) {
     test.expect_high("CE first-raster clear keeps the previous origin", first == 340);
 }
 
+constexpr RegisterProgram kType1Q20Registers = {{
+    {0, 63}, {1, 40}, {2, 46}, {3, 0x11}, {4, 10},
+    {5, 16}, {6, 25}, {7, 30}, {8, 0},    {9, 3},
+}};
+
 void run_type1_r5_zero_to_q20_reset(TestBench& test, std::uint8_t r7) {
-    constexpr RegisterProgram kRegisters = {{
-        {0, 63}, {1, 40}, {2, 46}, {3, 0x11}, {4, 10},
-        {5, 16}, {6, 25}, {7, 30}, {8, 0},    {9, 3},
-    }};
-    program_registers(test, kRegisters);
+    program_registers(test, kType1Q20Registers);
     test.write_register(7, r7);
     test.reset();
 
@@ -5817,6 +5818,63 @@ void run_type1_r5_zero_to_q20_reset(TestBench& test, std::uint8_t r7) {
     test.expect_c4("Q20 VSYNC fixture takes the row-only C4 reset", 0);
     test.expect_c5("Q20 VSYNC fixture preserves C5 continuity", 8);
     test.expect_adjustment_active("Q20 VSYNC fixture remains in adjustment");
+}
+
+void check_type1_r5_zero_first_row_during_vsync(TestBench& test, unsigned deferred_rasters) {
+    // Stock Q20 R7=10, C5=1 readout: 011111 on lines 2–7
+    // after the later R5 reapplication. The R9 write after wrap
+    // leaves the retained and retired paths at distinct C5 phases.
+    test.set_crtc_type(1);
+    program_registers(test, kType1Q20Registers);
+    test.write_register(3, 0x81); // Stock Q20 value. Type 1 ignores the VS width.
+    test.write_register(7, 10);
+    test.reset();
+
+    test.run_characters(44 * 64 - 2);
+    test.select_register(9);
+    test.run_to_c0(63);
+    if (deferred_rasters != 0) {
+        // Admit adjustment on the old terminal equality. The live R9
+        // holds the row for extra rasters before the first visible row.
+        test.write_selected_register_at_nclken(3 + deferred_rasters);
+    }
+    test.run_characters(1 + (1 + deferred_rasters) * 64);
+    test.run_to_c0(20);
+    test.expect_c4("Q20 clear is in the row after R4", 11);
+    test.expect_ra("Q20 clear occurs at C9=1", 1);
+    test.expect_c5("Q20 clear includes the pre-row adjustment counts", 1 + deferred_rasters);
+    test.expect_vsync_high("Q20 clear occurs during VSYNC");
+    test.write_register(5, 0);
+    test.run_characters(64);
+    test.write_register(7, 30);
+    if (deferred_rasters != 0) {
+        test.write_register(9, 3);
+    }
+    test.run_characters(30 * 64);
+    test.write_register(9, 2);
+
+    test.run_characters(360 * 64);
+    test.expect_c4("Q20 rematch returns to row zero before reapplication", 0);
+    // In the retained path, target the same third-line end even
+    // when the earlier deferred rasters advance the saved C5 phase.
+    test.write_register(5, 11 + deferred_rasters);
+    test.run_to_c0(34);
+    test.write_register(7, 1);
+    test.run_characters(2 * 64 - 7);
+    test.expect_vsync_low("Q20 stock readout is low on reapplication line 2");
+    for (unsigned line = 3; line <= 7; ++line) {
+        test.run_characters(64);
+        test.expect_vsync_high("Q20 stock readout is high on reapplication line " +
+                               std::to_string(line));
+    }
+}
+
+void test_type1_r5_zero_first_count_during_vsync(TestBench& test) {
+    check_type1_r5_zero_first_row_during_vsync(test, 0);
+}
+
+void test_type1_r5_zero_after_deferred_adjustment_row(TestBench& test) {
+    check_type1_r5_zero_first_row_during_vsync(test, 3);
 }
 
 void test_type1_r5_zero_r4_reset_fires_vsync_at_r7_zero(TestBench& test) {
@@ -11519,6 +11577,12 @@ int main(int argc, char** argv) {
         {"t08q_type1_r5_zero_r4_reset_does_not_fire_r4_plus_one_vsync",
          "ACCC v1.11 section 11.3.2 p.86 and 2026-08-31 author response Q20; no hypothetical row+1 VSYNC", false,
          test_type1_r5_zero_r4_reset_does_not_fire_r4_plus_one_vsync},
+        {"t08v_type1_r5_zero_first_count_during_vsync",
+         "French §11.3.2 p87. Stock Q20 C5=1/R7=10 reads 011111 after R5 reapplication", false,
+         test_type1_r5_zero_first_count_during_vsync},
+        {"t08w_type1_r5_zero_after_deferred_adjustment_row",
+         "French §11.2.4 p85. SHAKER 03FC delayed row advance before a VSYNC-active R5 clear", false,
+         test_type1_r5_zero_after_deferred_adjustment_row},
         {"t13a_type1_rfd_write_away_from_r0_stays_unarmed",
          "ACCC v1.11 section 11.6 p.88; F7 never-triggered control", false,
          test_type1_rfd_write_away_from_r0_stays_unarmed},
