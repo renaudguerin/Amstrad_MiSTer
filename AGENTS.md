@@ -6,6 +6,12 @@ Real hardware is the final authority for behaviour. For classic CRTC rules, cons
 
 For behaviour changes, create a deterministic test that fails before the fix and passes after it. Index new benches in `sim/TESTS.md`. Run `python3 sim/select_tests.py --check` and `python3 sim/select_tests.py --run` before integrating code or test changes; pure documentation edits do not need simulation. Use `make -C sim crtc-test` for focused classic CRTC work. Review synthesis timing and test important changes on hardware.
 
+## Preserve hardware evidence
+
+For a timing rule established on original hardware, mark the observed behaviour at the owning RTL or regression with `HARDWARE VERIFIED`. Name the machine or chip, test case, measured result, and evidence location. Mark an inferred implementation separately as `MODEL LIMIT` when the observation leaves the internal mechanism open. Keep the observable check when replacing the implementation.
+
+Use the decap-derived 40010 circuit as the topology and phase reference for the classic Gate Array. See [CREDITS.md](CREDITS.md) and upstream commit `489f340`. Before changing its mode latch, shifter or sync, locate the first divergence with the same accepted inputs. Check motherboard timing and presentation at their own boundaries. The current video serializer includes a behavioural adaptation introduced in `d2fceca`.
+
 ## Consolidate shared decisions
 
 When successive fixes touch the same decision or expose a regression where their cases overlap, examine the affected rules together. Identify the invariant and which state owns it. If the evidence supports one decision, proactively make the smallest consolidation that expresses it in one place. Keep distinct hardware mechanisms and timing boundaries separate.

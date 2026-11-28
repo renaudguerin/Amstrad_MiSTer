@@ -56,7 +56,7 @@ author's work, obtainable from the link above.
 
 | Component | Attribution |
 |---|---|
-| `rtl/GA40010/` Gate Array | Gyorgy Szombathelyi, based on `40010-simplified_V03.pdf` by Gerald. Netlist-derived from a decapped chip; see <https://github.com/codedchip/AMSGateArray> for that lineage. |
+| `rtl/GA40010/` Gate Array | Gyorgy Szombathelyi, based on `40010-simplified_V03.pdf` by Gerald. The decap-derived circuit in upstream `489f340` is the phase reference. The current `video.sv` serializer includes the behavioural adaptation introduced in `d2fceca`. See <https://github.com/codedchip/AMSGateArray> for the decap lineage. |
 | `rtl/u765/` FDC | Gyorgy Szombathelyi |
 | `rtl/tzxplayer.vhd` | Gyorgy Szombathelyi, structure based on the c1530 tap player by darfpga |
 | `rtl/T80/` Z80 | The T80 core, with undocumented-feature work by TobiFlex and Sean Riddle among others, and later changes by Sorgelig |

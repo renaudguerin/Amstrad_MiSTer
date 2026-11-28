@@ -25,7 +25,11 @@
 //============================================================================
 
 
-// Abstract GA40010 output/serializer model; no literal silicon-stage claim.
+// MODEL LIMIT: Behavioural serializer introduced in d2fceca.
+// The decap-derived phase and shifter reference is upstream 489f340,
+// including the single mode latch on the fall of shaped C-HSYNC.
+// Compare the accepted byte, LOAD and shaped sync against that reference
+// before changing mode publication, shift ownership or colour selection.
 // French ACCC v1.11 §§9.1, 9.3.4 pp47,56–67 defines the pixel rules.
 // The outgoing byte can supply pixels across a mode change. Its saved cursor
 // and the validity of the last colour lookup govern that handoff.
