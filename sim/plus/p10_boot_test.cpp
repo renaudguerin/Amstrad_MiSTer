@@ -33,10 +33,12 @@ constexpr unsigned kIoctlWaitLimit = 20000000;
 constexpr uint16_t kCartridgeLoopPc = 0x0200;
 constexpr uint64_t kLoopMeasureTicks = 4096;
 constexpr unsigned kCartridgeLinkCount = 60;
+constexpr uint64_t kCaptureClockHz = 64'000'000;
 constexpr uint64_t kCaptureWaitLimit = 16000000;
 constexpr uint64_t kCaptureFrameTickLimit = 16000000;
 constexpr uint64_t kCaptureWarmupFrames = 2;
 constexpr uint64_t kCaptureMaxFrames = 16;
+constexpr uint64_t kCaptureMaxSettleMs = 16'000;
 constexpr uint64_t kCaptureMaxCprBytes = 0x02000000;
 constexpr uint64_t kCaptureMaxOutputBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
 
@@ -183,6 +185,7 @@ struct CaptureProvenance {
     bool production_clocking = false;
     std::string simulator_binary_identity;
     CaptureCpu cpu = CaptureCpu::reduced_tv80;
+    uint64_t settle_ms = 0;
 };
 
 uint64_t hash_bytes(const std::vector<uint8_t> &bytes);
@@ -649,7 +652,7 @@ void write_capture_header(CaptureWriter &writer, uint8_t filter_selector,
                           const CaptureProvenance &provenance) {
     std::ostringstream header;
     header << "# p10_frame_capture version=1\n"
-           << "# clock_hz=64000000\n"
+           << "# clock_hz=" << kCaptureClockHz << "\n"
            << "# delimiter=selected_vsync rising edge (0-to-1)\n"
            << (provenance.cpu == CaptureCpu::production_t80
                    ? "# cpu=production_t80pa (GHDL-translated VHDL)\n"
@@ -672,8 +675,10 @@ void write_capture_header(CaptureWriter &writer, uint8_t filter_selector,
            << "# filter_selector=" << static_cast<unsigned>(filter_selector)
            << " (0=Full,1=Live_blank,2=Off)\n"
            << "# requested_frames=" << requested_frames << "\n"
-           << "# warmup_frames_discarded=" << warmup_frames << "\n"
-           << "frame sample raw_hsync raw_vsync raw_de selected_hsync selected_vsync selected_hblank selected_vblank rgb ma ra vram_addr vram_word vram_byte filter_selector\n";
+           << "# warmup_frames_discarded=" << warmup_frames << "\n";
+    if (provenance.settle_ms)
+        header << "# settle_ms=" << provenance.settle_ms << "\n";
+    header << "frame sample raw_hsync raw_vsync raw_de selected_hsync selected_vsync selected_hblank selected_vblank rgb ma ra vram_addr vram_word vram_byte filter_selector\n";
     writer.write(header.str());
 }
 
@@ -1681,11 +1686,12 @@ struct CaptureOptions {
     std::string output_path;
     std::string build_id;
     uint64_t frame_count = 0;
+    uint64_t settle_ms = 0;
 };
 
 void print_capture_usage(std::ostream &output) {
     output << "Usage: p10_boot_tests [--capture-cpr <path> --frames <n> "
-              "--output <path> [--build-id <text>]]\n"
+              "--output <path> [--settle-ms <n>] [--build-id <text>]]\n"
            << "       p10_boot_tests --help\n"
            << "Default mode runs the P10 regression suite. Capture mode uploads "
               "a CPR and writes 64-MHz frame samples.\n";
@@ -1745,6 +1751,20 @@ CaptureOptions parse_capture_options(int argc, char **argv) {
             options.have_output_path = true;
             options.capture_requested = true;
             options.output_path = argv[i];
+        }
+        else if (argument == "--settle-ms") {
+            if (options.settle_ms)
+                throw TestFailure("--settle-ms specified more than once");
+            if (++i >= argc || !argv[i])
+                throw TestFailure("--settle-ms requires a delay in milliseconds");
+            const std::string_view delay = argv[i];
+            const auto parsed = std::from_chars(delay.data(), delay.data() + delay.size(),
+                                                options.settle_ms);
+            if (parsed.ec != std::errc() || parsed.ptr != delay.data() + delay.size() ||
+                options.settle_ms == 0 || options.settle_ms > kCaptureMaxSettleMs)
+                throw TestFailure("--settle-ms requires an integer from 1 to " +
+                                  std::to_string(kCaptureMaxSettleMs));
+            options.capture_requested = true;
         }
         else if (argument == "--build-id") {
             if (options.have_build_id)
@@ -1878,6 +1898,8 @@ void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
     h.initialize();
     h.download(image);
     wait_for_cpr_apply(h);
+    for (uint64_t ticks = options.settle_ms * (kCaptureClockHz / 1000); ticks; --ticks)
+        h.tick();
 
     ExclusiveFileBuf output_buffer;
     if (!output_buffer.open(options.output_path)) {
@@ -1903,6 +1925,7 @@ void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
     provenance.production_clocking = h.dut.production_clocking != 0;
     provenance.simulator_binary_identity = binary_identity;
     provenance.cpu = cpu;
+    provenance.settle_ms = options.settle_ms;
     const CaptureResult capture = capture_video_frames(
         h, options.frame_count, output, provenance, kCaptureWarmupFrames);
     require(capture.frames.size() == options.frame_count,

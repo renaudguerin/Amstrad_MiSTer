@@ -34,3 +34,9 @@ T80pa and production clock divider. The fixture supplies simulated memory,
 leaves keyboard input idle, and samples the motherboard's video output.
 Require a `frame_summary` for each requested field. A timeout can leave a
 partial capture that needs a fresh output path for the next run.
+
+Append `--settle-ms 2000` to the command above for a cartridge whose
+setup takes longer than the default sync wait. The delay is emulated time after
+cartridge apply and before sync acquisition and the two warm-up fields.
+The stream records the requested delay. The option accepts 1–16,000 ms
+and defaults to no extra delay.
