@@ -326,7 +326,6 @@ B7_OBJ_DIR  := obj_dir/b7_dark_silicon
 B7_TEST_SRC := $(abspath b7_dark_silicon_audit.cpp)
 B7_TEST_BIN := $(B7_OBJ_DIR)/b7_dark_silicon_audit_tests
 B7_PLUS_MODULES := asic_video asic_sprites asic_dma asic_regs asic_ga_timing asic_unlock plus_mmu plus_sprite_ram plus_cartridge_memory
-B7_CLASSIC_MODULES := CRTC crtc_type0_engine crtc_type1_engine ga40010
 B7_REAL_RTL := $(abspath ../../rtl/GA40010/ga40010.sv) \
 	$(abspath ../../rtl/GA40010/video.sv) \
 	$(abspath ../../rtl/GA40010/rslatch.v) \
@@ -478,7 +477,7 @@ b7-dark-silicon-audit: $(B7_TEST_BIN)
 	./$(B7_TEST_BIN) --mode classic --crtc-type 1 --group classic-active-control --expected changed --baseline $$classic1_sig +mutate_module=crtc_type1_engine; \
 	./$(B7_TEST_BIN) --mode classic --crtc-type 0 --group classic-active-control --expected changed --baseline $$classic0_sig +mutate_module=ga40010; \
 	./$(B7_TEST_BIN) --mode plus --crtc-type 0 --group negative-control --expected unchanged --baseline $$plus0_sig +mutate_module=negative_control; \
-	echo "All B7 dark-silicon audit assertions PASSED (expected findings remain visible as XFAIL)"
+	echo "All B7 dark-silicon audit assertions PASSED"
 
 p10-dma-mobo-lint:
 	$(VERILATOR) --lint-only +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --public-flat-rw \
