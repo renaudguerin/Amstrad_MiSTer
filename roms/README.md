@@ -2,6 +2,11 @@
 
 This directory contains the firmware and system ROM files required to run the Amstrad CPC core on MiSTer FPGA.
 
+The supplied `boot.rom` and `cpc464nd.eZ0` are byte-identical to the
+files in upstream MiSTer's release directory.
+[Upstream boot bundle](https://github.com/MiSTer-devel/Amstrad_MiSTer/blob/6c2c39b6607f/releases/boot.rom) ·
+[Upstream 464 override](https://github.com/MiSTer-devel/Amstrad_MiSTer/blob/6c2c39b6607f/releases/cpc464nd.eZ0)
+
 ## Required Files
 
 ### 1. `boot.rom` (Required)
