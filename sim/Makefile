@@ -151,7 +151,25 @@ $(B18_ADMIT_BIN): $(B18_ADMIT_GEN) $(B18_ADMIT_RTL) Makefile
 		--Mdir $(B18_ADMIT_OBJ_DIR) -Wno-fatal \
 		$(B18_ADMIT_GEN) $(B18_ADMIT_RTL)
 
-lint:
+EMU_LINT_RTL := $(addprefix ../,$(shell awk '$$3 ~ /^(SYSTEM)?VERILOG_FILE$$/ {print $$4}' ../files.qip))
+EMU_LINT_RTL += $(addprefix ../rtl/GA40010/,$(shell awk '$$3 ~ /^(SYSTEM)?VERILOG_FILE$$/ {print $$7}' ../rtl/GA40010/ga40010.qip))
+EMU_LINT_RTL += $(addprefix ../sys/,math.sv hps_io.sv hq2x.sv scandoubler.v gamma_corr.sv \
+	video_mixer.sv video_freak.sv video_freezer.sv ltc2308.sv)
+EMU_LINT_RTL += plus/t80pa_lint_stub.v emu_lint_stubs.v
+EMU_LINT_DIR := $(OBJ_DIR)/emu_lint
+
+.PHONY: emu-lint
+emu-lint:
+	@mkdir -p "$(EMU_LINT_DIR)"
+	@printf '\140define BUILD_ID "lint"\n' > "$(EMU_LINT_DIR)/build_id.v"
+	$(VERILATOR) --lint-only --language 1364-2001 +1800-2017ext+.sv -UVERILATOR \
+		--top-module emu --Mdir "$(EMU_LINT_DIR)" -I"$(EMU_LINT_DIR)" -I.. \
+		-Wall -Wno-fatal -Werror-IMPLICIT -Werror-UNDRIVEN \
+		emu-lint-waivers.vlt $(EMU_LINT_RTL) > "$(EMU_LINT_DIR)/lint.log" 2>&1 \
+		|| { cat "$(EMU_LINT_DIR)/lint.log"; exit 1; }
+	@echo "PASS emu elaboration and net checks"
+
+lint: emu-lint
 	$(VERILATOR) --lint-only --top-module ssm_marker -Wall -Wno-fatal -Wno-PROCASSINIT $(SSM_RTL)
 	$(VERILATOR) --lint-only --top-module amstrad_video_output \
 		-Wall -Wno-fatal -Wno-PROCASSWIRE $(VIDEO_OUTPUT_SRC)

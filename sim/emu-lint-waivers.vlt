@@ -1,0 +1,22 @@
+`verilator_config
+// The imported HPS module references physical PS/2 signals outside its
+// generate block. Amstrad leaves PS2DIV at zero.
+lint_off -rule IMPLICIT -file "*sys/hps_io.sv" -match "*'kbd_rd'"
+lint_off -rule IMPLICIT -file "*sys/hps_io.sv" -match "*'kbd_we'"
+lint_off -rule IMPLICIT -file "*sys/hps_io.sv" -match "*'mouse_rd'"
+lint_off -rule IMPLICIT -file "*sys/hps_io.sv" -match "*'mouse_we'"
+lint_off -rule IMPLICIT -file "*sys/hps_io.sv" -match "*'mouse_data'"
+lint_off -rule IMPLICIT -file "*sys/hps_io.sv" -match "*'kbd_data'"
+lint_off -rule IMPLICIT -file "*sys/hps_io.sv" -match "*'kbd_data_host'"
+lint_off -rule IMPLICIT -file "*sys/hps_io.sv" -match "*'mouse_data_host'"
+lint_off -rule UNDRIVEN -file "*sys/hps_io.sv" -match "*'kbd_data_host'"
+lint_off -rule UNDRIVEN -file "*sys/hps_io.sv" -match "*'mouse_data_host'"
+lint_off -rule PROCASSWIRE -file "*sys/hps_io.sv" -match "*'kbd_rd'"
+lint_off -rule PROCASSWIRE -file "*sys/hps_io.sv" -match "*'kbd_we'"
+lint_off -rule PROCASSWIRE -file "*sys/hps_io.sv" -match "*'mouse_rd'"
+lint_off -rule PROCASSWIRE -file "*sys/hps_io.sv" -match "*'mouse_we'"
+lint_off -rule PROCASSWIRE -file "*sys/hps_io.sv" -match "*'mouse_data'"
+lint_off -rule PROCASSWIRE -file "*sys/hps_io.sv" -match "*'kbd_data'"
+// Existing procedural wire assignments in the keyboard and HQ2x leaves.
+lint_off -rule PROCASSWIRE -file "*rtl/hid.sv" -match "*'dir'"
+lint_off -rule PROCASSWIRE -file "*sys/hq2x.sv" -match "*'Result'"
