@@ -623,25 +623,23 @@ always @(posedge clk_sys) begin
 				3'd5: sna_chunk_len[15:8]   <= ioctl_dout;
 				3'd6: sna_chunk_len[23:16]  <= ioctl_dout;
 				3'd7: begin
-					reg [31:0] next_name;
 					reg [31:0] next_len;
-					next_name = sna_chunk_name;
+					reg mem_prefix, cpc_plus_chunk;
 					next_len = {ioctl_dout, sna_chunk_len[23:0]};
+					mem_prefix = (sna_chunk_name[31:24] == "M") && (sna_chunk_name[23:16] == "E") &&
+					             (sna_chunk_name[15:8] == "M");
+					cpc_plus_chunk = (sna_chunk_name[31:24] == "C") && (sna_chunk_name[23:16] == "P") &&
+					                 (sna_chunk_name[15:8] == "C") && (sna_chunk_name[7:0] == "+");
 					sna_chunk_len[31:24] <= ioctl_dout;
-					sna_chunk_rem <= {ioctl_dout, sna_chunk_len[23:0]};
+					sna_chunk_rem <= next_len;
 					sna_chunk_data <= |next_len;
-					sna_chunk_mem <= (next_name[31:24] == "M") && (next_name[23:16] == "E") &&
-					                 (next_name[15:8] == "M") && (next_name[7:0] >= "0") &&
-					                 (next_name[7:0] <= "1");
-					sna_chunk_cpc_plus <= (next_name[31:24] == "C") && (next_name[23:16] == "P") &&
-					                      (next_name[15:8] == "C") && (next_name[7:0] == "+");
+					sna_chunk_mem <= mem_prefix && (sna_chunk_name[7:0] >= "0") && (sna_chunk_name[7:0] <= "1");
+					sna_chunk_cpc_plus <= cpc_plus_chunk;
 					sna_chunk_rle <= (next_len != 32'd65536);
 					sna_chunk_finish <= 1'b0;
-					sna_chunk_bank <= next_name[3:0];
-					if((next_name[31:24] == "M") && (next_name[23:16] == "E") &&
-					   (next_name[15:8] == "M") && (next_name[7:0] == "1")) sna_chunk_force_128k <= 1'b1;
-					if((next_name[31:24] == "C") && (next_name[23:16] == "P") &&
-					   (next_name[15:8] == "C") && (next_name[7:0] == "+")) begin
+					sna_chunk_bank <= sna_chunk_name[3:0];
+					if(mem_prefix && (sna_chunk_name[7:0] == "1")) sna_chunk_force_128k <= 1'b1;
+					if(cpc_plus_chunk) begin
 						sna_cpc_plus_start <= 1'b1;
 						sna_chunk_force_128k <= 1'b1;
 					end
