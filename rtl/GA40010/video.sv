@@ -28,6 +28,8 @@
 // MODEL LIMIT: Behavioural serializer introduced in d2fceca.
 // The decap-derived phase and shifter reference is upstream 489f340,
 // including the single mode latch on the fall of shaped C-HSYNC.
+// The LOAD-time colour selection below departs from that reference.
+// The shaped fall still starts the blank validity transaction.
 // Compare the accepted byte, LOAD and shaped sync against that reference
 // before changing mode publication, shift ownership or colour selection.
 // French ACCC v1.11 §§9.1, 9.3.4 pp47,56–67 defines the pixel rules.
@@ -35,7 +37,7 @@
 // and the validity of the last colour lookup govern that handoff.
 module video (
  input clk, cen_16, input [7:0] S, input DISPEN_BUF, PHI_N,
- input [1:0] MODE, input MODE_SYNC, MODE_SYNC_EN,
+ input [1:0] MODE, input SHAPED_HSYNC, MODE_SYNC_EN,
  input [7:0] VIDEO, input [4:0] BORDER, input [4:0] INKR[16],
  input FORCE_BLANK, input MODEL_RESET, PHASE_P, PHASE_N,
  input [1:0] MODEL_MODE, input VIDEO_VALID,
@@ -46,7 +48,14 @@ wire u1008=load?DISPEN_BUF:u1005;
 reg [7:0] byte_reg=0;
 reg byte_valid=0;
 reg [3:0] cursor=0, age=0;
-reg [1:0] active_mode=0, pending_mode=0;
+// HARDWARE VERIFIED: the stock CPC 664 R3=6 one-hot probe shows
+// D6 red, D4 blue, D2 green and D0 yellow for both PRE and IN.
+// See private local/captures/shaker-40010-onehot-disk-20261129 and
+// the original SHAKER BI 01E1/01E5 replay.
+// MODEL LIMIT (B26): take the requested colour mode at a byte load
+// inside shaped HSYNC. The photos leave the physical latch open.
+// The falling-edge mode transaction still owns blank validity.
+reg [1:0] colour_mode=0, blank_mode=0, pending_mode=0;
 reg mode_pending=0;
 reg anchor_valid=0, anchor_owns_byte=0;
 reg [3:0] anchor_cursor=0, anchor_age=0;
@@ -59,7 +68,7 @@ reg [4:0] colour=0;
 reg [4:0] mode2_ink0=0, mode2_ink1=0, mode2_border=0;
 reg colour_in_phase=0, permit=0;
 reg blank_stage1=1, blank_stage2=1;
-wire mode_is_0=active_mode==0, mode_is_1=active_mode==1, mode_is_2=active_mode==2;
+wire mode_is_0=colour_mode==0, mode_is_1=colour_mode==1, mode_is_2=colour_mode==2;
 wire [7:0] shift_reg=cursor>=8?8'd0:(byte_reg<<cursor);
 wire [3:0] cidx={shift_reg[1],shift_reg[5],shift_reg[3],shift_reg[7]};
 wire [3:0] pen=mode_is_0?cidx:mode_is_2?{3'd0,cidx[0]}:{2'd0,cidx[1:0]};
@@ -67,6 +76,7 @@ wire [4:0] display_ink=mode_is_2?(pen[0]?mode2_ink1:mode2_ink0):INKR[pen];
 wire [4:0] display_border=mode_is_2?mode2_border:BORDER;
 wire [3:0] event_age=load?4'd8:age+4'd1;
 wire refresh=(mode_is_2 || !event_age[0]);
+wire blank_refresh=blank_mode==2 || !event_age[0];
 wire colour_keep=!refresh;
 wire ink_sel=refresh&&u1008;
 wire border_sel=refresh&&!u1008;
@@ -85,14 +95,15 @@ endfunction
 function automatic [3:0] replay_steps(input [1:0] m,input [3:0] lo,hi);
  integer i;reg [3:0] n;begin n=0;for(i=1;i<=8;i=i+1)if(i>lo&&i<=hi&&advance(m,i[3:0]))n=n+1;replay_steps=n;end
 endfunction
-wire shift=advance(active_mode,event_age)&&!load;
+wire shift=advance(colour_mode,event_age)&&!load;
 wire keep=!shift&&!load;
 wire [3:0] normal_cursor=sat_add(cursor,{3'd0,shift});
 wire accept=cen_16&&mode_pending&&(PHASE_P||PHASE_N);
 // A positive phase starts a new interval after this dot's colour lookup.
-wire invalidate=accept&&!PHASE_P&&anchor_valid&&(refresh?byte_valid:colour_in_phase);
-wire arrival=cen_16&&!permit&&refresh&&byte_valid&&!accept;
+wire invalidate=accept&&!PHASE_P&&anchor_valid&&(blank_refresh?byte_valid:colour_in_phase);
+wire arrival=cen_16&&!permit&&blank_refresh&&byte_valid&&!accept;
 wire [3:0] replay_cursor=sat_add(anchor_cursor,replay_steps(pending_mode,anchor_age,event_age));
+wire loaded_pending_mode=colour_mode!=blank_mode&&colour_mode==pending_mode;
 
 always @(posedge clk) begin
  if(MODEL_RESET) begin
@@ -100,7 +111,7 @@ always @(posedge clk) begin
   // Snapshot mode is an explicit settled-header normalization, as in Plus.
   // The caller supplies zero for hardware reset and SNA_CONFIG for apply.
   // A later HSYNC is not guaranteed (e.g. R3=0).
-  active_mode<=MODEL_MODE;pending_mode<=MODEL_MODE;mode_pending<=0;
+  colour_mode<=MODEL_MODE;blank_mode<=MODEL_MODE;pending_mode<=MODEL_MODE;mode_pending<=0;
   anchor_valid<=0;anchor_cursor<=0;anchor_age<=0;anchor_owns_byte<=0;
   colour<=0;
   mode2_ink0<=0;mode2_ink1<=0;mode2_border<=0;
@@ -127,7 +138,7 @@ always @(posedge clk) begin
     colour<=u1005?display_ink:display_border;
    end
    if(PHASE_P) colour_in_phase<=0;
-   else if(refresh) colour_in_phase<=byte_valid;
+   else if(blank_refresh) colour_in_phase<=byte_valid;
    if(load) begin byte_reg<=VIDEO;cursor<=0;age<=0;byte_valid<=VIDEO_VALID;end
    else begin cursor<=normal_cursor;age<=event_age;end
    // The anchor describes the outgoing byte, even when LOAD and PHASE_P coincide.
@@ -138,10 +149,13 @@ always @(posedge clk) begin
     anchor_valid<=byte_valid;
    end
    if(accept) begin
-    active_mode<=pending_mode;mode_pending<=0;
-    if(!PHASE_P&&anchor_owns_byte)cursor<=replay_cursor;
+    blank_mode<=pending_mode;mode_pending<=0;
+    // A byte already shifting in this mode keeps its cursor.
+    if(!PHASE_P&&anchor_owns_byte&&!loaded_pending_mode)cursor<=replay_cursor;
     if(invalidate) begin blank_stage1<=1;blank_stage2<=1;permit<=0;end
    end
+   if(load&&SHAPED_HSYNC) colour_mode<=MODE;
+   else if(accept) colour_mode<=pending_mode;
   end
   // Last assignment queues a coincident new request for a subsequent Q.
   if(MODE_SYNC_EN) begin pending_mode<=MODE;mode_pending<=1;end
