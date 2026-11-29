@@ -1129,7 +1129,7 @@ wire        mf2_ram_en = mf2_en & cpu_addr[15:13] == 3'b001;
 wire        mf2_rom_en = mf2_en & cpu_addr[15:13] == 3'b000;
 reg   [4:0] mf2_pen_index;
 reg   [3:0] mf2_crtc_register;
-wire [12:0] mf2_store_addr;
+logic [12:0] mf2_store_addr;
 reg  [12:0] mf2_ram_a;
 reg         mf2_ram_we;
 reg   [7:0] mf2_ram_in, mf2_ram_out;
@@ -1764,7 +1764,7 @@ CPC_Dandanator dandanator(
     .Ep_A18_14(dan_bank),
     
     .CHG_Txd(1'b1),
-    .CHG_Rxd(1'b1)
+    .CHG_Rxd()
 );
 //////////////////////////////////////////////////////////////////////
 
