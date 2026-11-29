@@ -456,6 +456,23 @@ wire  [7:0] plus_crtc_dout;
 wire  [7:0] crtc_dout_sel = plus_mode ? plus_crtc_dout :
                             classic_crtc4 ? type4_crtc_dout : crtc_dout;
 
+// HARDWARE VERIFIED: the 2026-11-29 CPC 664 CRTC0 SHAKER 03FB
+// base and R4-only-later photos change counts one character before
+// the early-store model (shaker-c0-more-664-20261129).
+// MODEL LIMIT (B26): store the CRTC0 R4 CPU write at its strobe end.
+// The photos establish the count boundary. The physical write edge
+// remains unmeasured. The CRTC input retains its inclusive R4 window
+// (French ACCC v1.11 §11.2.2 pp.82–83).
+wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset && !sna_load;
+wire classic_r4_write = classic_r4_write_context && io_wr && !A[14] && !A[9] &&
+                       A[8] && (snap_crtc_addr == 5'd4);
+reg classic_r4_write_q;
+reg [7:0] classic_r4_data_q;
+always @(posedge clk) begin
+    classic_r4_write_q <= classic_r4_write;
+    if (classic_r4_write) classic_r4_data_q <= D;
+end
+wire classic_r4_store = classic_r4_write_context && classic_r4_write_q && !classic_r4_write;
 wire classic_crtc_enable = (io_rd | io_wr) & ~crtc_wr_deferred;
 wire [7:0] classic_crtc_di = ~RD_n ? 8'hFF : D;
 CRTC crtc
@@ -466,11 +483,12 @@ CRTC crtc
 	.nRESET(~reset),
 	.CRTC_TYPE(crtc_type[0]),
 
-	.ENABLE(classic_crtc_enable && !classic_crtc2 && !classic_crtc4),
-	.nCS(A[14]),
-	.R_nW(A[9]),
-	.RS(A[8]),
-	.DI(classic_crtc_di),
+	.ENABLE(classic_r4_store || (classic_crtc_enable && !classic_crtc2 &&
+	                          !classic_crtc4 && !classic_r4_write)),
+	.nCS(!classic_r4_store && A[14]),
+	.R_nW(!classic_r4_store && A[9]),
+	.RS(classic_r4_store || A[8]),
+	.DI(classic_r4_store ? classic_r4_data_q : classic_crtc_di),
 	.DO(legacy_crtc_dout),
 
 	.SNA_LOAD(sna_load),

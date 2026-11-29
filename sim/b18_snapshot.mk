@@ -27,6 +27,20 @@ $(B18_SNAPSHOT_BIN): $(B18_SNAPSHOT_RTL) b18_snapshot_test.cpp b18_snapshot.mk M
 		--Mdir $(OBJ_DIR)/b18_snapshot -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
 		-o b18_snapshot_tests $(B18_SNAPSHOT_RTL) b18_snapshot_test.cpp
 
+# Classic CPU/R4 write aperture measured at the next PPI VSYNC read.
+CLASSIC_R4_APERTURE_BIN := $(OBJ_DIR)/classic_r4_aperture/classic_r4_aperture_tests
+.PHONY: classic-r4-aperture-test
+classic-r4-aperture-test: $(CLASSIC_R4_APERTURE_BIN)
+	$<
+
+$(CLASSIC_R4_APERTURE_BIN): $(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_r4_aperture_test.cpp b18_snapshot.mk Makefile
+	mkdir -p $(@D)
+	$(VERILATOR) --cc --exe --build --top-module classic_mode_boundary_top -UVERILATOR \
+		+1364-2001ext+.v +1800-2017ext+.sv \
+		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
+		-CFLAGS "$(CXXFLAGS)" -o classic_r4_aperture_tests \
+		$(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_r4_aperture_test.cpp
+
 # Experimental CRTC2 through the production T80, motherboard and GA40010.
 CRTC2_BOARD_BIN := $(OBJ_DIR)/crtc2_board/crtc2_board_tests
 .PHONY: crtc2-board-test
