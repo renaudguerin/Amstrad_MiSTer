@@ -268,6 +268,56 @@ public:
         return {captured_,accepted_phase_,accepted_seq_};
     }
 
+    void check_in_pulse_mode_load(unsigned bit, unsigned expected_rgb) {
+        // HARDWARE VERIFIED: on the stock CPC 664, the R3=6 IN
+        // one-hot probe shows red D6, blue D4, green D2 and yellow
+        // D0. The pin test uses the same Mode 0 bitplanes (French
+        // ACCC v1.11 §9.1 p47) with zero-filled adjacent bytes.
+        source_memory_ = true;
+        for (unsigned y = 0; y < 200; ++y)
+            ram_[0xc000 + (y & 7) * 0x800 + (y >> 3) * 80 + 54] = 1u << bit;
+        configure(22, 0x86);
+        write_crtc(1, 40);
+        write_crtc(4, 38);
+        write_crtc(6, 25);
+        write_crtc(7, 30);
+        constexpr unsigned pens[] = {0, 1, 2, 4, 8};
+        constexpr unsigned inks[] = {0x54, 0x4c, 0x52, 0x55, 0x4a};
+        for (unsigned i = 0; i < std::size(pens); ++i) {
+            write_io(0x7fff, pens[i]);
+            write_io(0x7fff, inks[i]);
+        }
+        wait_for("one-hot fresh frame", [&] {
+            return dut_->CRTC_ROW == 0 && dut_->CRTC_RASTER == 0 && dut_->CRTC_C0 == 0;
+        }, 2000000);
+        wait_for("one-hot post-rise RMR slot", [&] {
+            return dut_->CRTC_C0 == 27 && dut_->GA_SEQ == 0xff && dut_->HSYNC;
+        });
+        if (dut_->GA_VIDEO_MODE != 2 || dut_->CRTC_R3 != 0x86)
+            throw TestFailure("one-hot witness did not start in Mode 2 with R3=6");
+        // One accepted RMR write in the last reachable in-pulse slot.
+        dut_->A = 0x7fff;
+        dut_->CPU_DIN = 0x80;
+        dut_->IORQ_N = 0;
+        dut_->WR_N = 0;
+        clock();
+        dut_->IORQ_N = 1;
+        dut_->WR_N = 1;
+        if (dut_->GA_MODE_REQUEST != 0 || !dut_->CRTC_HSYNC_RAW || !dut_->HSYNC)
+            throw TestFailure("one-hot RMR did not latch inside the six-character pulse");
+        wait_for("one-hot raw fall", [&] { return !dut_->CRTC_HSYNC_RAW; });
+        const unsigned raw_fall = master_ticks_;
+        for (unsigned dot = 0; dot < 4; ++dot) {
+            wait_for("one-hot released dot", [&] { return master_ticks_ == raw_fall + 18 + 4 * dot; });
+            if (!dut_->CRTC_DE_RAW || dut_->GA_VBLANK_RAW)
+                throw TestFailure("one-hot witness did not land in displayed paper");
+            if (rgb() != expected_rgb)
+                throw TestFailure("R3=6 in-pulse one-hot D" + std::to_string(bit) +
+                                  " dot " + std::to_string(dot) + " expected RGB " +
+                                  std::to_string(expected_rgb) + " got " + std::to_string(rgb()));
+        }
+    }
+
     std::vector<NjitSample> ordinary_vsync_capture(bool unblanked) {
         // French ACCC §16.2.1 p162 ordinary NJIT. Setup writes are early;
         // onset comes from the natural row comparator, not host CPU release.
@@ -962,6 +1012,15 @@ int main(int argc, char** argv) {
     try {
         if(argc==2 && std::string(argv[1])=="--publication-only") { publication_width_and_context(); return 0; }
         if(argc==2 && std::string(argv[1])=="--njit-only") { ordinary_njit_words(); return 0; }
+        if (argc != 2 || std::string(argv[1]) == "--onehot-only") {
+            constexpr unsigned expected[] = {40, 0, 8, 0, 2, 0, 32, 0};
+            for (unsigned bit = 0; bit < std::size(expected); ++bit) {
+                Bench onehot(false);
+                onehot.check_in_pulse_mode_load(bit, expected[bit]);
+            }
+            std::cout << "PASS  R3=6 in-pulse mode load, eight one-hot bytes\n";
+        }
+        if (argc == 2 && std::string(argv[1]) == "--onehot-only") return 0;
         for (bool type : {false,true}) for (bool border : {false,true}) for (unsigned mode : {0u,1u,2u,3u}) {
             Bench palette(type); palette.check_palette_alignment(mode,border);
             if (!border) { Bench high(type); high.check_palette_alignment(mode,false,true); }

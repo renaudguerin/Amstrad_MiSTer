@@ -176,7 +176,6 @@ casgen_sync casgen_sync(.*);
 `ifdef VERILATOR
 wire HSYNC_O_a, VSYNC_O_a, INT_N_a, HCNTLT28_a;
 syncgen syncgen(.*, .VSYNC_O(VSYNC_O_a), .HSYNC_O(HSYNC_O_a), .INT_N(INT_N_a), .HCNTLT28(HCNTLT28_a));
-wire MODE_SYNC = ~HSYNC_O;
 `endif
 wire HCNTLT28, mode_sync_en;
 syncgen_sync syncgen_sync(.*);
@@ -291,10 +290,8 @@ video video_sync(
 	.DISPEN_BUF(DISPEN_BUF),
 	.PHI_N(PHI_N),
 	.MODE({mode1, mode0}),
-	.MODE_SYNC(clk),
+	.SHAPED_HSYNC(HSYNC_O),
 	.MODE_SYNC_EN(mode_sync_en),
-//	.MODE_SYNC(~HSYNC_O),
-//	.MODE_SYNC_EN(1'b1),
 	.VIDEO(VIDEO_BUF), .VIDEO_VALID(VIDEO_BUF_VALID),
 	.BORDER(border),
 	.INKR(inkr),
