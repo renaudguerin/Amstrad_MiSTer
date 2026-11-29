@@ -14,6 +14,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1687,11 +1688,13 @@ struct CaptureOptions {
     std::string build_id;
     uint64_t frame_count = 0;
     uint64_t settle_ms = 0;
+    std::optional<uint8_t> plus_model;
 };
 
 void print_capture_usage(std::ostream &output) {
     output << "Usage: p10_boot_tests [--capture-cpr <path> --frames <n> "
-              "--output <path> [--settle-ms <n>] [--build-id <text>]]\n"
+              "--output <path> [--model <6128+|464+|GX4000>] "
+              "[--settle-ms <n>] [--build-id <text>]]\n"
            << "       p10_boot_tests --help\n"
            << "Default mode runs the P10 regression suite. Capture mode uploads "
               "a CPR and writes 64-MHz frame samples.\n";
@@ -1764,6 +1767,22 @@ CaptureOptions parse_capture_options(int argc, char **argv) {
                 options.settle_ms == 0 || options.settle_ms > kCaptureMaxSettleMs)
                 throw TestFailure("--settle-ms requires an integer from 1 to " +
                                   std::to_string(kCaptureMaxSettleMs));
+            options.capture_requested = true;
+        }
+        else if (argument == "--model") {
+            if (options.plus_model)
+                throw TestFailure("--model specified more than once");
+            if (++i >= argc || !argv[i])
+                throw TestFailure("--model requires 6128+, 464+ or GX4000");
+            const std::string_view name = argv[i];
+            for (uint8_t model = 1; model <= 3; ++model) {
+                if (name == plus_model_name(model)) {
+                    options.plus_model = model;
+                    break;
+                }
+            }
+            if (!options.plus_model)
+                throw TestFailure("--model requires 6128+, 464+ or GX4000");
             options.capture_requested = true;
         }
         else if (argument == "--build-id") {
@@ -1895,6 +1914,8 @@ void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
     const std::vector<uint8_t> image = read_cpr_file(options.cpr_path);
     reject_existing_capture_output(options.cpr_path, options.output_path);
 
+    if (options.plus_model)
+        h.dut.plus_model_i = *options.plus_model;
     h.initialize();
     h.download(image);
     wait_for_cpr_apply(h);
