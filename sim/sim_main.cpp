@@ -5461,19 +5461,14 @@ void test_type1_adjustment_c4_c9_c5_worked_example(TestBench& test) {
     test.expect_c5("CRTC 1 worked example frame 1 start C5=0", 0);
 }
 
-void test_type1_r5_zero_mid_adjustment_keeps_counting(TestBench& test) {
-    check_type1_ivm_adjustment_r4_boundary(test, true);
-    test.set_crtc_type(1);
+constexpr RegisterProgram kType1Q20Registers = {{
+    {0, 63}, {1, 40}, {2, 46}, {3, 0x11}, {4, 10},
+    {5, 16}, {6, 25}, {7, 30}, {8, 0},    {9, 3},
+}};
 
-    // ACCC v1.11 section 11.3.2 p.86 plus the author's 2026-08-31
-    // response to round-2 question 20: R5=0 keeps vertical adjustment
-    // active and C5 looping, while the ordinary C4==R4 reset remains live.
-    // Only setting R5 to a reachable positive value ends adjustment.
-    constexpr RegisterProgram kRegisters = {{
-        {0, 63}, {1, 40}, {2, 46}, {3, 0x11}, {4, 10},
-        {5, 16}, {6, 25}, {7, 30}, {8, 0},    {9, 3},
-    }};
-    program_registers(test, kRegisters);
+void start_type1_q20_adjustment(TestBench& test) {
+    test.set_crtc_type(1);
+    program_registers(test, kType1Q20Registers);
     test.write_register(12, 0x20);
     test.write_register(13, 0x50);
     test.reset();
@@ -5484,12 +5479,22 @@ void test_type1_r5_zero_mid_adjustment_keeps_counting(TestBench& test) {
     // On line 0 of adjustment: c5=0, C4=11, C9=0.
     test.expect_c4("adjustment line 0: C4=11", 11);
     test.expect_c5("adjustment line 0: c5=0", 0);
+}
 
+void test_type1_r5_zero_counts_until_q20_rematch(TestBench& test) {
+    check_type1_ivm_adjustment_r4_boundary(test, true);
+    start_type1_q20_adjustment(test);
+
+    // French ACCC v1.11 section 11.3.2 p.87 describes the live C5 count.
+    // Stock Q20-C0 and Q20-WAIT on the 6128 then give 011111 after
+    // reapplying R5 at the first R4/R9 rematch.
     // Run 2 lines to reach line 2 (c5=2, C4=11, C9=2).
     test.run_characters(2 * 64);
     test.expect_c5("adjustment line 2: c5=2", 2);
 
-    // Mid-adjustment write: set R5 = 0.
+    test.run_to_c0(0);
+    test.expect_ra("Q20-C0 clears on raster 2", 2);
+    test.expect_vsync_low("Q20-C0 clears with VSYNC low");
     test.write_register(5, 0);
 
     // Advance through the remaining lines up to line 15 (13 lines = 13 * 64 chars).
@@ -5521,34 +5526,52 @@ void test_type1_r5_zero_mid_adjustment_keeps_counting(TestBench& test) {
     // This makes continuity distinguishable from an accidental C5 reset.
     test.write_register(9, 2);
 
-    // Advance through the seven-bit overflow until the next C4==R4 row end.
-    // The ordinary R4 reset must take C4 to 0 without ending adjustment or
-    // resetting C5.  120 character rows * 3 lines = 360 lines, so C5 moves
-    // from 0 to 8 while C9 returns to 0.
+    // The stock wait window shows a row climb and wrap before the R4/R9
+    // rematch. The first origin reloads the programmed video address.
     test.run_characters(360 * 64);
-    test.expect_c5("c5 continues through the Q20 C4 reset to nonzero phase 8", 8);
-    test.expect_adjustment_active("R5=0 keeps adjustment active across the R4 reset");
     test.expect_ra("C9 at the R4 row boundary", 0);
-    test.expect_c4("C4 resets to 0 when it reaches R4=10 while adjustment remains active", 0);
-    // The sampling phase is one scanned character after the boundary, so
-    // the R12/R13 base 0x2050 has advanced to 0x2051.  The rejected VMA'
-    // restore reaches a different address and fails this assertion.
+    test.expect_c4("C4 resets to 0 when it reaches R4=10", 0);
     test.expect_ma("Q20 C4=0 line scans from the reloaded R12/R13 base", 0x2051);
 
-    // Now write a reachable non-zero value: R5 = 11.
+    // Sample the published VSYNC consequence rather than a post-rematch
+    // internal C5 value. Retaining adjustment here delays the pulse.
+    test.run_to_c0(20);
     test.write_register(5, 11);
+    test.run_to_c0(34);
+    test.write_register(7, 1);
+    test.run_characters(2 * 64 - 7);
+    test.expect_vsync_low("Q20-C0 stock readout is low on reapplication line 2");
+    for (unsigned line = 3; line <= 7; ++line) {
+        test.run_characters(64);
+        test.expect_vsync_high("Q20-C0 stock readout is high on reapplication line " +
+                               std::to_string(line));
+    }
+}
 
-    // Run 2 lines: line with c5=9, line with c5=10.
+void test_type1_q20_positive_r5_completes_before_rematch(TestBench& test) {
+    start_type1_q20_adjustment(test);
     test.run_characters(2 * 64);
-    test.expect_c5("c5 reaches 10", 10);
-
-    // At the end of line with c5=10, c5+1 == 11 == R5 matches!
-    // Next line should be frame 1 start (C4=0, C9=0, c5=0).
+    test.run_to_c0(20);
+    test.expect_c5("Q20-R5-10 clears on adjustment line 2", 2);
+    test.expect_vsync_low("Q20-R5-10 clears with VSYNC low");
+    test.write_register(5, 0);
     test.run_characters(64);
-    test.expect_c4("frame 1 start: C4 resets to 0", 0);
-    test.expect_ra("frame 1 start: C9 resets to 0", 0);
-    test.expect_c5("frame 1 start: c5 resets to 0", 0);
-    test.expect_adjustment_inactive("adjustment exited cleanly");
+    test.write_register(7, 1);
+    test.run_characters(29 * 64);
+    test.run_to_c0(20);
+    test.write_register(9, 2);
+    test.run_to_c0(34);
+    test.write_register(5, 10);
+    test.run_to_c0(47);
+
+    // The stock disk samples one scanline at a time from line 30.
+    // The first two of its 16-line pulses start at 43 and 86.
+    for (unsigned line = 30; line <= 102; ++line) {
+        const bool high = (line >= 43 && line < 59) || (line >= 86 && line < 102);
+        test.expect_high("Q20-R5-10 sampled VSYNC on line " + std::to_string(line),
+                         test.published_vsync() == high);
+        test.run_characters(64);
+    }
 }
 
 // French ACCC v1.11 section 11.3.2 p.87: positive live C5+1=R5
@@ -5795,20 +5818,18 @@ void test_type1_later_terminal_r5_clear_preserves_b1_origin(TestBench& test) {
     test.expect_high("CE first-raster clear keeps the previous origin", first == 340);
 }
 
-constexpr RegisterProgram kType1Q20Registers = {{
-    {0, 63}, {1, 40}, {2, 46}, {3, 0x11}, {4, 10},
-    {5, 16}, {6, 25}, {7, 30}, {8, 0},    {9, 3},
-}};
-
 void run_type1_r5_zero_to_q20_reset(TestBench& test, std::uint8_t r7) {
     program_registers(test, kType1Q20Registers);
     test.write_register(7, r7);
     test.reset();
 
     test.run_characters(44 * 64);
-    test.run_characters(2 * 64);
+    // MODEL LIMIT (B26): use C5=4 on the second adjustment row to
+    // exercise the retained path outside the measured Q20 aperture.
+    // Keep the original R9 write phase for the row-only origin controls.
+    test.run_characters(4 * 64);
     test.write_register(5, 0);
-    test.run_characters(30 * 64);
+    test.run_characters(28 * 64);
     test.expect_c4("Q20 VSYNC fixture reaches C4=19", 19);
     test.expect_c5("Q20 VSYNC fixture reaches C5=0", 0);
     test.expect_ra("Q20 VSYNC fixture reaches C9=0", 0);
@@ -5892,8 +5913,8 @@ void test_type1_r5_zero_r4_reset_does_not_fire_r4_plus_one_vsync(TestBench& test
 // French ACCC v1.11 sections 18.1/18.2.1 p.189 restore DISPLAY ENABLE at
 // C4=C9=C0=0. Section 11.3.2 p.87 and author answer Q20 (2026-08-31)
 // permit that origin while R5=0 adjustment remains active. SHAKER C E/P
-// real-CPC photographs (CE 02C9, CP 02CB) show text in this state; the
-// counter-only t08j/p/q checks cannot detect a permanently blank display.
+// real-CPC photographs (CE 02C9, CP 02CB) show text in this state.
+// The retained-path VSYNC checks t08p/q do not observe display enable.
 void test_type1_r5_zero_row_origin_reopens_display(TestBench& test) {
     test.set_crtc_type(1);
     run_type1_r5_zero_to_q20_reset(test, 30);
@@ -11541,9 +11562,12 @@ int main(int argc, char** argv) {
         {"t08i_type1_adjustment_c4_c9_c5_worked_example",
          "French §11.2.1 p82 / §11.8 p93 / §19.8.2 p226; ordinary and IVM adjustment counter/output sequences", false,
          test_type1_adjustment_c4_c9_c5_worked_example},
-        {"t08j_type1_r5_zero_mid_adjustment_keeps_counting",
-         "French §11.3.2 p87 / §11.8 p93; retained Q20 zero-R5 counter/reset contract and IVM row eligibility", false,
-         test_type1_r5_zero_mid_adjustment_keeps_counting},
+        {"t08j_type1_r5_zero_counts_until_q20_rematch",
+         "French §11.3.2 p87 / §11.8 p93; stock Q20-C0 and WAIT read 011111 after reapplication", false,
+         test_type1_r5_zero_counts_until_q20_rematch},
+        {"t08x_type1_q20_positive_r5_completes_before_rematch",
+         "French §11.3.2 p87; stock Q20-R5-10 pulses start at lines 43 and 86", false,
+         test_type1_q20_positive_r5_completes_before_rematch},
         {"t08s_type1_positive_r5_reentry_origin_delay",
          "French §11.3.2 p87 / §11.8 p93; SHAKER CE02C9 photograph0080 restart policy with IVM row eligibility", false,
          test_type1_positive_r5_reentry_origin_delay},
@@ -11572,10 +11596,10 @@ int main(int argc, char** argv) {
          "ACCC v1.11 section 11.2.4 p.85; F8/A2/B5", false,
          test_type1_r9_write_at_adjustment_entry_keeps_r12_reload},
         {"t08p_type1_r5_zero_r4_reset_fires_vsync_at_r7_zero",
-         "ACCC v1.11 section 11.3.2 p.86 and 2026-08-31 author response Q20; actual row-next VSYNC", false,
+         "French §11.3.2 p87; MODEL LIMIT (B26) retained C5=4 clear, actual row-next VSYNC", false,
          test_type1_r5_zero_r4_reset_fires_vsync_at_r7_zero},
         {"t08q_type1_r5_zero_r4_reset_does_not_fire_r4_plus_one_vsync",
-         "ACCC v1.11 section 11.3.2 p.86 and 2026-08-31 author response Q20; no hypothetical row+1 VSYNC", false,
+         "French §11.3.2 p87; MODEL LIMIT (B26) retained C5=4 clear, no hypothetical row+1 VSYNC", false,
          test_type1_r5_zero_r4_reset_does_not_fire_r4_plus_one_vsync},
         {"t08v_type1_r5_zero_first_count_during_vsync",
          "French §11.3.2 p87. Stock Q20 C5=1/R7=10 reads 011111 after R5 reapplication", false,
