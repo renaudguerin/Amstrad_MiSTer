@@ -13,8 +13,6 @@
 //      b1-b4  selected video register file and v3 counters, the Gate Array
 //             VSYNC-delay phase (B2), interrupt counter and pending flag
 //             (B3/B4), and palette provenance.
-//    All of these are required passes; the temporary XFAIL omission vector
-//    they replaced is gone.
 
 #include <cstdint>
 #include <cstddef>
@@ -1832,12 +1830,10 @@ void test_b8_restore_isolation(Vplus_p8_test_top& dut) {
 }
 
 // -----------------------------------------------------------------------------
-// B8-5 slice B: selected video / Gate Array / palette apply (required-pass).
+// B8-5 slice B: selected video, Gate Array and palette apply.
 //
-// These replace the temporary XFAIL omission vector: every gap it printed is
-// now an assertion here, made on owner-visible state (register readback,
-// counter outputs, sync levels, INT_n, consumed palette RGB) rather than on
-// the new restore ports themselves.
+// Check register readback, counter outputs, sync, INT_n and consumed palette
+// RGB after the corresponding owner applies restored state.
 // -----------------------------------------------------------------------------
 
 // Advance until the CRTC HSYNC output falls `n` times, or fail.
