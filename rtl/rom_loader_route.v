@@ -40,24 +40,21 @@ module rom_loader_route
 			valid = 1'b1;
 			bank  = (ioctl_index == 8'd7) ? 2'd2 : {1'b0, &ioctl_index[7:6]};
 			a_hi  = {page[8], page[7:0] + ioctl_addr[21:14]};
-		end
-		else begin
-			case (ioctl_addr[24:14])
-				11'd0, 11'd4: begin a_hi = 9'h000; valid = 1'b1; end // OS (6128, 664)
-				11'd1, 11'd5: begin a_hi = 9'h100; valid = 1'b1; end // BASIC (6128, 664)
-				11'd2, 11'd6: begin a_hi = 9'h107; valid = 1'b1; end // AMSDOS (6128, 664)
-				11'd3, 11'd7: begin a_hi = 9'h0ff; valid = 1'b1; end // MF2 (6128, 664)
-				11'd8:        begin a_hi = 9'h000; valid = 1'b1; end // CPC464 OS
-				11'd9:        begin a_hi = 9'h100; valid = 1'b1; end // CPC464 BASIC
-				default:      begin a_hi = 9'h000; valid = 1'b0; end
+		end else if (ioctl_addr < 11'd10) begin
+			// The boot bundle has four chunks each for the 6128 and 664,
+			// followed by the OS and BASIC chunks for the 464.
+			valid = 1'b1;
+			bank = ioctl_addr[17:16];
+			case (ioctl_addr[15:14])
+				2'd1:    a_hi = 9'h100; // BASIC
+				2'd2:    a_hi = 9'h107; // AMSDOS
+				2'd3:    a_hi = 9'h0ff; // MF2
+				default: a_hi = 9'h000; // OS
 			endcase
-
-			case (ioctl_addr[24:14])
-				11'd0, 11'd1, 11'd2, 11'd3: bank = 2'd0; // CPC6128
-				11'd4, 11'd5, 11'd6, 11'd7: bank = 2'd1; // CPC664
-				11'd8, 11'd9:               bank = 2'd2; // CPC464
-				default:                    bank = 2'd0;
-			endcase
+		end else begin
+			valid = 1'b0;
+			bank = 2'd0;
+			a_hi = 9'h000;
 		end
 	end
 
