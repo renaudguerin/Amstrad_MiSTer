@@ -34,11 +34,16 @@ make -C sim/plus d5-boot-build
 sim/plus/obj_dir/d5_boot/d5_boot --capture-cpr game.cpr --frames 1 --output frame.txt
 ```
 
-The fixture boots as a 6128+ and records complete video fields after the two
-warm-up fields, up to 16 requested fields. It writes 64 MHz samples with raw
-and selected timing, RGB, and VRAM data. The header identifies the translated
-T80pa and production clock divider. The fixture supplies simulated memory,
-leaves keyboard input idle, and samples the motherboard's video output.
+The fixture defaults to a 6128+. Append `--model 464+` or
+`--model GX4000` to boot the same cartridge on another Plus model.
+`--model 6128+` selects the default explicitly. The stream identifies
+the model used for the capture.
+
+The fixture records up to 16 complete video fields after discarding two
+warm-up fields. It writes 64 MHz samples with raw and selected timing, RGB,
+and VRAM data. The header identifies the translated T80pa and production clock
+divider. The fixture supplies simulated memory, leaves keyboard input idle,
+and samples the motherboard's video output.
 Require a `frame_summary` for each requested field. A timeout can leave a
 partial capture that needs a fresh output path for the next run.
 
