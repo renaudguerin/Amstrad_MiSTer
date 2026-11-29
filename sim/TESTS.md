@@ -18,8 +18,8 @@ closed backlog tasks and run on demand or in an occasional full check (`make -C 
 it: a row covers a file when the file is part of the behaviour the bench asserts. Most Plus
 motherboard benches compile the classic CRTC and GA40010, but classic CRTC or GA work selects
 only the classic benches (plus the GA lockstep diff, which compares against GA40010).
-`make -C sim lint` elaborates the whole motherboard in about a second and catches broken wiring
-that no selected bench builds.
+`make -C sim lint` elaborates the motherboard and core top, catching
+wiring faults outside the selected benches.
 
 Keep the table in step with the Makefiles: `python3 sim/select_tests.py --check` fails when a
 test target has no row, a row names a missing target, or a glob matches no tracked file.

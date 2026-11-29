@@ -17,6 +17,13 @@ Behaviour changes require a deterministic test that fails before the fix and pas
 
 The fixed seed randomized CRTC soak reports a rolling hash. The current expected hash is at the top of [soak-golden-history.md](soak-golden-history.md). A behaviour preserving refactor should reproduce it; an intentional behaviour change can update it with an explanation.
 
+`make -C sim emu-lint` elaborates the core top with the production Verilog
+hierarchy. The VHDL and clock primitives use interface stubs. This target
+uses the simulation sprite RAM. Its vendor path has separate lint coverage.
+Implicit and undriven nets are fatal, with named waivers in the imported
+HPS source. The keyboard and HQ2x leaves have scoped procedural-wire
+waivers. The full log is in `sim/obj_dir/emu_lint/lint.log`.
+
 ## Capture a Plus cartridge with the production Z80
 
 Build the D5 fixture with GHDL and Verilator, then give it a CPR and a fresh
