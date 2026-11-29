@@ -47,3 +47,18 @@ setup takes longer than the default sync wait. The delay is emulated time after
 cartridge apply and before sync acquisition and the two warm-up fields.
 The stream records the requested delay. The option accepts 1–16,000 ms
 and defaults to no extra delay.
+
+Render a complete field from either capture command with Python and Pillow.
+The input can be plain text or gzip-compressed text.
+
+```sh
+python3 sim/plus/render_capture.py frame.txt field.png
+```
+
+The default is the first field. Select another with `--frame N`, counting
+from zero.
+
+Each row starts at a selected HSYNC rise. The PNG samples every four
+master clocks and pads shorter rows with black. It uses the recorded
+field and requires its summary. The result is a raw raster of the core
+output. Display scaling and CRT response belong to other tools.
