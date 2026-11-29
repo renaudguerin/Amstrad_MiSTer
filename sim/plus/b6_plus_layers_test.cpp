@@ -60,6 +60,7 @@ struct Layers {
     uint64_t byte_bad=0,word_bad=0,pixel_bad=0,color_bad=0,mixer_bad=0,sprite_bad=0;
     uint64_t dots=0,nonzero_words=0,asymmetric=0,scroll_changes=0,opaque=0;
     uint64_t blank_sprite=0,border_sprite=0,screen0=0,screen1=0,masked_color=0,mixed_color=0;
+    uint64_t live_blank_samples=0;
     std::vector<uint32_t> pixels;
     std::vector<uint32_t> final_pixels;
 };
@@ -74,8 +75,8 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
     h.initialize(program,true);
     h.download(build_cpr_image({{"cb00",program.code},{"cb03",std::vector<uint8_t>(16384,0)}}));
     h.wait_for_reset_release(); h.run(1900000);
-    if(h.dut.b6_plus_scroll!=scroll || h.dut.dbg_video_modeq!=2)
-        throw AuditFailure("CPU did not establish requested scroll/mode");
+    if(h.dut.b6_plus_scroll!=scroll || h.dut.dbg_video_modeq!=2 || h.dut.b6_applied!=mode)
+        throw AuditFailure("layers fixture did not establish the requested scroll and modes");
     Layers r;
     uint8_t history=0,even=0,odd=0;
     bool history_valid=false,even_valid=false,odd_valid=false;
@@ -124,8 +125,10 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
         previous_hs=hs;
         if(ce) {
             gamma_output=gamma_input; go_valid=gi_valid;
-            gamma_input=converted; gi_valid=converted_valid;
-            // The sampled Plus GA vertical blank masks RGB in every mode.
+            // All profiles carry the sampled blank alongside each dot. In
+            // steady Full, live GA blank masks the registered colour at onset
+            // before that tag arrives. This guest keeps ordinary line lengths.
+            gamma_input=(mode==0&&d.b6_raw_vblank)?0:converted; gi_valid=converted_valid;
             expected_color=raw_tag?0:expand(rendered);
             color_valid=rendered_valid;
             r.masked_color+=color_valid&&raw_tag&&rendered;
@@ -195,7 +198,11 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
             r.pixel_bad+=h.dut.dbg_video_rgb!=expected_pixel;
             if(ce) r.pixels.push_back(h.dut.dbg_video_rgb);
         }
-        if(color_valid) r.color_bad+=h.dut.b6_color_rgb!=expected_color;
+        if(color_valid) {
+            const bool live_blank=mode==0&&h.dut.b6_raw_vblank;
+            r.live_blank_samples+=live_blank&&expected_color!=0;
+            r.color_bad+=h.dut.b6_color_rgb!=(live_blank?0:expected_color);
+        }
         if(final_valid) {
             r.mixer_bad+=h.dut.b6_mixer_rgb!=final_rgb;
             if(output_enable) {
@@ -209,9 +216,10 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
 bool errors(const Layers&r) {
     return r.byte_bad||r.word_bad||r.pixel_bad||r.color_bad||r.mixer_bad||r.sprite_bad;
 }
-bool empty_case(const Layers&r) {
+bool empty_case(const Layers&r,unsigned mode) {
     return !r.nonzero_words||!r.asymmetric||!r.scroll_changes||!r.opaque||!r.blank_sprite||
-           !r.border_sprite||!r.screen0||!r.screen1||!r.mixed_color||!r.masked_color;
+           !r.border_sprite||!r.screen0||!r.screen1||!r.mixed_color||!r.masked_color||
+           (mode==0&&!r.live_blank_samples);
 }
 uint64_t differences(const std::vector<uint32_t>&a,const std::vector<uint32_t>&b) {
     if(a.size()!=b.size()) throw AuditFailure("control changed pixel sample count");
@@ -227,7 +235,8 @@ void report(const Layers&r,unsigned mode,unsigned scroll,bool sprites) {
              <<" scroll_differences="<<r.scroll_changes<<" opaque="<<r.opaque
              <<" blank_sprite="<<r.blank_sprite<<" border_sprite="<<r.border_sprite
              <<" screen_pens="<<r.screen0<<'/'<<r.screen1
-             <<" mask="<<r.masked_color<<" mixer_color="<<r.mixed_color<<std::endl;
+             <<" mask="<<r.masked_color<<" live_blank_samples="<<r.live_blank_samples
+             <<" mixer_color="<<r.mixed_color<<std::endl;
 }
 }
 int main(int argc,char**argv) {
@@ -237,12 +246,12 @@ int main(int argc,char**argv) {
         if(argc==3&&std::string(argv[1])=="--mode") {
             const unsigned mode=std::stoul(argv[2]);
             auto r=layers_run(mode,5,true); report(r,mode,5,true);
-            return errors(r)||empty_case(r);
+            return errors(r)||empty_case(r,mode);
         }
         Layers raw;
         for(unsigned mode=0;mode<3;++mode) {
             auto r=layers_run(mode,5,true); report(r,mode,5,true);
-            bad|=errors(r)||empty_case(r);
+            bad|=errors(r)||empty_case(r,mode);
             if(mode==1) raw=r;
             if(mode==2) bad|=raw.pixels!=r.pixels||raw.final_pixels!=r.final_pixels;
         }
