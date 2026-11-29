@@ -416,7 +416,6 @@ private:
 struct Options {
 	bool plus = true;
 	bool signature_only = false;
-	bool xfail = false;
 	unsigned crtc_type = 0;
 	std::string expected;
 	std::string baseline;
@@ -429,13 +428,17 @@ Options parse_options(int argc, char** argv) {
 	for (int i = 1; i < argc; ++i) {
 		const std::string arg(argv[i]);
 		if (arg == "--mode" && i + 1 < argc) {
-			options.plus = std::string(argv[++i]) == "plus";
+			const std::string mode(argv[++i]);
+			if (mode != "plus" && mode != "classic")
+				throw AuditFailure("--mode must be plus or classic");
+			options.plus = mode == "plus";
 		} else if (arg == "--signature-only") {
 			options.signature_only = true;
-		} else if (arg == "--xfail") {
-			options.xfail = true;
 		} else if (arg == "--crtc-type" && i + 1 < argc) {
-			options.crtc_type = static_cast<unsigned>(std::stoul(argv[++i]));
+			const std::string type(argv[++i]);
+			if (type != "0" && type != "1")
+				throw AuditFailure("--crtc-type must be 0 or 1");
+			options.crtc_type = type == "1";
 		} else if (arg == "--expected" && i + 1 < argc) {
 			options.expected = argv[++i];
 		} else if (arg == "--baseline" && i + 1 < argc) {
@@ -444,8 +447,12 @@ Options parse_options(int argc, char** argv) {
 			options.group = argv[++i];
 		} else if (arg.rfind("+mutate_module=", 0) == 0) {
 			options.mutation = arg.substr(std::string("+mutate_module=").size());
+		} else if (arg.rfind("+verilator+", 0) != 0) {
+			throw AuditFailure("unknown or incomplete B7 argument: " + arg);
 		}
 	}
+	if (!options.signature_only && options.expected != "changed" && options.expected != "unchanged")
+		throw AuditFailure("--expected must be changed or unchanged");
 	return options;
 }
 
@@ -471,7 +478,11 @@ unsigned mutation_id(const std::string& mutation) {
 uint64_t parse_hash(const std::string& text) {
 	if (text.empty())
 		throw AuditFailure("missing B7 baseline signature");
-	return std::stoull(text, nullptr, 0);
+	std::size_t consumed;
+	const uint64_t value = std::stoull(text, &consumed, 0);
+	if (consumed != text.size())
+		throw AuditFailure("invalid B7 baseline signature: " + text);
+	return value;
 }
 
 uint64_t run_fixture(const Options& options) {
@@ -498,48 +509,28 @@ uint64_t run_fixture(const Options& options) {
 	return signature.value();
 }
 
-int evaluate(const Options& options, uint64_t signature) {
+int evaluate(const Options& options, uint64_t signature, uint64_t baseline) {
 	std::cout << "SIGNATURE 0x" << std::hex << std::setfill('0') << std::setw(16)
 	          << signature << std::dec << '\n';
 	if (options.signature_only)
 		return 0;
 
-	const uint64_t baseline = parse_hash(options.baseline);
 	const bool changed = signature != baseline;
 	const bool expected_changed = options.expected == "changed";
-	const bool assertion_ok = expected_changed ? changed : !changed;
-	if (assertion_ok && !options.xfail) {
-		std::cout << "B7 PASS group=" << options.group
-		          << " mode=" << (options.plus ? "plus" : "classic")
-		          << " module=" << options.mutation
-		          << " baseline=0x" << std::hex << baseline
-		          << " mutated=0x" << signature << std::dec
-		          << " changed=" << (changed ? "yes" : "no")
-		          << " expected=" << (expected_changed ? "changed" : "unchanged")
-		          << '\n';
-		return 0;
-	}
-	if (assertion_ok && options.xfail) {
-		std::cout << "B7 XPASS group=" << options.group
-		          << " mode=" << (options.plus ? "plus" : "classic")
-		          << " module=" << options.mutation
-		          << " baseline=0x" << std::hex << baseline
-		          << " mutated=0x" << signature << std::dec
-		          << " changed=" << (changed ? "yes" : "no")
-		          << " expected=" << (expected_changed ? "changed" : "unchanged")
-		          << " finding=no longer reproduces; update the B7 findings table\n";
-		return 1;
-	}
-
-	std::cout << (options.xfail ? "B7 XFAIL" : "B7 FAIL")
+	const bool assertion_ok = expected_changed == changed;
+	std::cout << (assertion_ok ? "B7 PASS" : "B7 FAIL")
 	          << " group=" << options.group
 	          << " mode=" << (options.plus ? "plus" : "classic")
 	          << " module=" << options.mutation
 	          << " baseline=0x" << std::hex << baseline
 	          << " mutated=0x" << signature << std::dec
 	          << " changed=" << (changed ? "yes" : "no")
-	          << " expected=" << (expected_changed ? "changed" : "unchanged")
-	          << " finding=";
+	          << " expected=" << options.expected;
+	if (assertion_ok) {
+		std::cout << '\n';
+		return 0;
+	}
+	std::cout << " finding=";
 	if (options.group == "plus-active")
 		std::cout << "Plus mutation did not change the Plus signature; the module may be dead or muxed away";
 	else if (options.group == "classic-in-plus")
@@ -551,7 +542,7 @@ int evaluate(const Options& options, uint64_t signature) {
 	else
 		std::cout << "negative control changed the signature; the harness is nondiscriminating";
 	std::cout << '\n';
-	return options.xfail ? 0 : 1;
+	return 1;
 }
 
 } // namespace
@@ -560,10 +551,9 @@ int main(int argc, char** argv) {
 	Verilated::commandArgs(argc, argv);
 	try {
 		const Options options = parse_options(argc, argv);
-		if (options.crtc_type > 1)
-			throw AuditFailure("--crtc-type must be 0 or 1");
+		const uint64_t baseline = options.signature_only ? 0 : parse_hash(options.baseline);
 		const uint64_t signature = run_fixture(options);
-		return evaluate(options, signature);
+		return evaluate(options, signature, baseline);
 	} catch (const std::exception& error) {
 		std::cerr << "B7 FAIL: " << error.what() << '\n';
 		return 1;
