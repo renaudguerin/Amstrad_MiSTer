@@ -401,6 +401,16 @@ void audit_ga_readback() {
 int main(int argc,char **argv) {
  try {
   Verilated::commandArgs(argc,argv);
+  if (argc > 1 && std::string(argv[1]) == "--capture-cpr") {
+    const CaptureOptions options = parse_capture_options(argc, argv);
+    Harness h;
+    h.dut.d5_key = 0;
+    h.dut.d5_tape_in = 0;
+    h.dut.production_clocking = 1;
+    run_capture_cli(h, CaptureCpu::production_t80, options,
+                    resolve_simulator_identity(options, argv[0]));
+    return 0;
+  }
   if(argc == 2 && std::string(argv[1]) == "--asic-audit") { audit_ga_readback(); audit_page_readback(); audit_page_and_tape(); return 0; }
   if(argc == 2 && std::string(argv[1]) == "--ga-readback") { audit_ga_readback(); return 0; }
   if(argc == 2 && std::string(argv[1]) == "--page-readback") { audit_page_readback(); return 0; }

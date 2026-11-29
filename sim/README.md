@@ -16,3 +16,21 @@ make -C sim full                    # fast and slow benches, when needed
 Behaviour changes require a deterministic test that fails before the fix and passes after it. Derive expected results from hardware or a cited primary source, not simulator output. The French Amstrad CPC CRTC Compendium is the written reference for classic CRTC rules; hardware observations outrank it.
 
 The fixed seed randomized CRTC soak reports a rolling hash. The current expected hash is at the top of [soak-golden-history.md](soak-golden-history.md). A behaviour preserving refactor should reproduce it; an intentional behaviour change can update it with an explanation.
+
+## Capture a Plus cartridge with the production Z80
+
+Build the D5 fixture with GHDL and Verilator, then give it a CPR and a fresh
+output path.
+
+```sh
+make -C sim/plus d5-boot-build
+sim/plus/obj_dir/d5_boot/d5_boot --capture-cpr game.cpr --frames 1 --output frame.txt
+```
+
+The fixture boots as a 6128+ and records complete video fields after the two
+warm-up fields, up to 16 requested fields. It writes 64 MHz samples with raw
+and selected timing, RGB, and VRAM data. The header identifies the translated
+T80pa and production clock divider. The fixture supplies simulated memory,
+leaves keyboard input idle, and samples the motherboard's video output.
+Require a `frame_summary` for each requested field. A timeout can leave a
+partial capture that needs a fresh output path for the next run.
