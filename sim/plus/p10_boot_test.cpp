@@ -185,12 +185,15 @@ struct CaptureResult {
     uint64_t serialized_bytes = 0;
 };
 
+enum class CaptureCpu { reduced_tv80, production_t80 };
+
 struct CaptureProvenance {
     uint64_t cpr_size_bytes = 0;
     uint64_t cpr_content_hash = 0;
     uint8_t plus_model = 0;
     bool production_clocking = false;
     std::string simulator_binary_identity;
+    CaptureCpu cpu = CaptureCpu::reduced_tv80;
 };
 
 uint64_t hash_bytes(const std::vector<uint8_t> &bytes);
@@ -690,7 +693,9 @@ void write_capture_header(CaptureWriter &writer, uint8_t filter_selector,
     header << "# p10_frame_capture version=1\n"
            << "# clock_hz=64000000\n"
            << "# delimiter=selected_vsync rising edge (0-to-1)\n"
-           << "# cpu_surrogate=t80pa_wrapped_reduced_tv80 (fixture only; the production VHDL T80 is not compiled under Verilator, so JR/DJNZ/JP-cc/interrupt software is out of scope)\n"
+           << (provenance.cpu == CaptureCpu::production_t80
+                   ? "# cpu=production_t80pa (GHDL-translated VHDL)\n"
+                   : "# cpu_surrogate=t80pa_wrapped_reduced_tv80 (fixture only; the production VHDL T80 is not compiled under Verilator, so JR/DJNZ/JP-cc/interrupt software is out of scope)\n")
            << "# raw_* = motherboard hs_sel/vs_sel/de_sel source taps; selected_* = production output tuple\n"
            << "# RGB/MA/RA/VRAM are shared and filter-dependent taps, not pre/post-filter taps\n"
            << "# GA/filter internal stages are absent and reserved for a future capture version\n"
@@ -2157,12 +2162,11 @@ std::string resolve_simulator_identity(const CaptureOptions &options,
     return identity;
 }
 
-void run_capture_cli(const CaptureOptions &options,
+void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
                      const std::string &binary_identity) {
     const std::vector<uint8_t> image = read_cpr_file(options.cpr_path);
     reject_existing_capture_output(options.cpr_path, options.output_path);
 
-    Harness h;
     h.initialize();
     h.download(image);
     wait_for_cpr_apply(h);
@@ -2190,6 +2194,7 @@ void run_capture_cli(const CaptureOptions &options,
     provenance.plus_model = static_cast<uint8_t>(h.dut.plus_model_i);
     provenance.production_clocking = h.dut.production_clocking != 0;
     provenance.simulator_binary_identity = binary_identity;
+    provenance.cpu = cpu;
     const CaptureResult capture = capture_video_frames(
         h, options.frame_count, output, provenance, kCaptureWarmupFrames);
     require(capture.frames.size() == options.frame_count,
@@ -2217,7 +2222,8 @@ int main(int argc, char **argv) {
 		const std::string binary_identity =
 			resolve_simulator_identity(options, argc > 0 ? argv[0] : nullptr);
 		if (options.capture_requested) {
-			run_capture_cli(options, binary_identity);
+			Harness h;
+			run_capture_cli(h, CaptureCpu::reduced_tv80, options, binary_identity);
 			return 0;
 		}
 		test_p10a_vram_client_wiring();
