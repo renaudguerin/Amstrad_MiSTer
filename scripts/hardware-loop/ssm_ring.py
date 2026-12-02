@@ -4,7 +4,7 @@
 `rtl/ssm_marker.v` writes a 16-byte header plus a 64-entry ring of 16-byte
 records at the core-reserved DDR3 base. Nothing on the device serves it: the
 host reads the physical memory directly over the existing SSH transport with
-BusyBox `dd if=/dev/mem`, so there is no Main patch and no daemon.
+a read-only `/dev/mem` mapping, so there is no Main patch and no daemon.
 
 Layout, little-endian throughout, matching the RTL comment:
 
@@ -33,12 +33,13 @@ next to a controlled start.
 writer could not enqueue. `dropped` saturates at 255, so that value means "at
 least 255".
 
-Read coherence: a poll reads the header, the whole ring and then the header
-again. A record is only handed to the caller if the second header proves its
-slot cannot have been reused during the read. One new event is enough to lose
+Read coherence: a poll reads the ring including its header, then reads
+the header again. The reader returns only records inside the safe range
+set by the confirming count. One new event is enough to lose
 the oldest slot a reader still needs, and the core writes a record before it
 commits the header, so the margin allows for one uncounted record. Anything
-outside the margin is counted in `lost` and reported, never quietly returned.
+outside the margin is counted in `lost` and reported. If the counter moves
+backwards between these reads, the whole image is discarded as a restart.
 """
 
 from __future__ import annotations
@@ -77,7 +78,7 @@ class SsmRingError(Exception):
 
 
 class SsmTransportError(SsmRingError):
-    """The device read itself failed: `dd` error, empty output, bad base64.
+    """The device read failed, returned no bytes or produced invalid base64.
 
     This is never "no marker yet". It means the command did not produce the
     bytes, so nothing at all can be said about the ring.
@@ -262,8 +263,7 @@ def decode_payload(stdout: str) -> bytes:
     text = stdout.strip()
     if not text:
         raise SsmTransportError(
-            "the device returned no bytes for the ring read; dd produced nothing, "
-            "which is a transport or permission failure and not an empty ring"
+            "the device returned no bytes for the ring read"
         )
     try:
         return base64.b64decode(text, validate=True)
@@ -306,10 +306,19 @@ class SsmRingReader:
 
         Reads the image, then the header again, and only returns records whose
         slots the second header proves were not reused during the read.
-        Anything else is counted in `lost`.
+        Overwritten records count toward `lost`. A falling count discards
+        the old image. The header has no generation ID, so a new count that
+        catches up before confirmation can hide a restart.
         """
         header, records = parse_ring(self._read(header_only=False))
         after = parse_header(self._read(header_only=True))
+
+        if after.written < header.written:
+            self.restarts += 1
+            self.consumed = 0
+            self.last_margin = None
+            self.startup_seen |= after.written == 0
+            return after, []
 
         if header.written == 0:
             self.startup_seen = True
