@@ -623,25 +623,23 @@ always @(posedge clk_sys) begin
 				3'd5: sna_chunk_len[15:8]   <= ioctl_dout;
 				3'd6: sna_chunk_len[23:16]  <= ioctl_dout;
 				3'd7: begin
-					reg [31:0] next_name;
 					reg [31:0] next_len;
-					next_name = sna_chunk_name;
+					reg mem_prefix, cpc_plus_chunk;
 					next_len = {ioctl_dout, sna_chunk_len[23:0]};
+					mem_prefix = (sna_chunk_name[31:24] == "M") && (sna_chunk_name[23:16] == "E") &&
+					             (sna_chunk_name[15:8] == "M");
+					cpc_plus_chunk = (sna_chunk_name[31:24] == "C") && (sna_chunk_name[23:16] == "P") &&
+					                 (sna_chunk_name[15:8] == "C") && (sna_chunk_name[7:0] == "+");
 					sna_chunk_len[31:24] <= ioctl_dout;
-					sna_chunk_rem <= {ioctl_dout, sna_chunk_len[23:0]};
+					sna_chunk_rem <= next_len;
 					sna_chunk_data <= |next_len;
-					sna_chunk_mem <= (next_name[31:24] == "M") && (next_name[23:16] == "E") &&
-					                 (next_name[15:8] == "M") && (next_name[7:0] >= "0") &&
-					                 (next_name[7:0] <= "1");
-					sna_chunk_cpc_plus <= (next_name[31:24] == "C") && (next_name[23:16] == "P") &&
-					                      (next_name[15:8] == "C") && (next_name[7:0] == "+");
+					sna_chunk_mem <= mem_prefix && (sna_chunk_name[7:0] >= "0") && (sna_chunk_name[7:0] <= "1");
+					sna_chunk_cpc_plus <= cpc_plus_chunk;
 					sna_chunk_rle <= (next_len != 32'd65536);
 					sna_chunk_finish <= 1'b0;
-					sna_chunk_bank <= next_name[3:0];
-					if((next_name[31:24] == "M") && (next_name[23:16] == "E") &&
-					   (next_name[15:8] == "M") && (next_name[7:0] == "1")) sna_chunk_force_128k <= 1'b1;
-					if((next_name[31:24] == "C") && (next_name[23:16] == "P") &&
-					   (next_name[15:8] == "C") && (next_name[7:0] == "+")) begin
+					sna_chunk_bank <= sna_chunk_name[3:0];
+					if(mem_prefix && (sna_chunk_name[7:0] == "1")) sna_chunk_force_128k <= 1'b1;
+					if(cpc_plus_chunk) begin
 						sna_cpc_plus_start <= 1'b1;
 						sna_chunk_force_128k <= 1'b1;
 					end
@@ -661,35 +659,24 @@ always @(posedge clk_sys) begin
 				sna_cpc_plus_data <= ioctl_dout;
 			end
 			if(sna_chunk_mem && (sna_chunk_bank < 4'd2)) begin
+				reg emit_byte;
+				reg [7:0] chunk_byte;
+				emit_byte = 1'b0;
+				chunk_byte = ioctl_dout;
+
 				if(!sna_chunk_rle) begin
-					romdl_wait <= 1;
-					boot_dout <= ioctl_dout;
-					boot_bank <= sna_model;
-					boot_a[22:14] <= 9'd8 + {5'd0, sna_chunk_bank[1:0], sna_chunk_out[15:14]};
-					boot_a[13:0] <= sna_chunk_out[13:0];
-					sna_chunk_out <= sna_chunk_out + 1'd1;
+					emit_byte = 1'b1;
 				end
 				else begin
 					case(sna_rle_state)
 						2'd0: begin
 							if(ioctl_dout == 8'he5) sna_rle_state <= 2'd1;
-							else begin
-								romdl_wait <= 1;
-								boot_dout <= ioctl_dout;
-								boot_bank <= sna_model;
-								boot_a[22:14] <= 9'd8 + {5'd0, sna_chunk_bank[1:0], sna_chunk_out[15:14]};
-								boot_a[13:0] <= sna_chunk_out[13:0];
-								sna_chunk_out <= sna_chunk_out + 1'd1;
-							end
+							else emit_byte = 1'b1;
 						end
 						2'd1: begin
 							if(ioctl_dout == 8'd0) begin
-								romdl_wait <= 1;
-								boot_dout <= 8'he5;
-								boot_bank <= sna_model;
-								boot_a[22:14] <= 9'd8 + {5'd0, sna_chunk_bank[1:0], sna_chunk_out[15:14]};
-								boot_a[13:0] <= sna_chunk_out[13:0];
-								sna_chunk_out <= sna_chunk_out + 1'd1;
+								emit_byte = 1'b1;
+								chunk_byte = 8'he5;
 								sna_rle_state <= 2'd0;
 							end
 							else begin
@@ -699,16 +686,20 @@ always @(posedge clk_sys) begin
 						end
 						2'd2: begin
 							sna_rle_value <= ioctl_dout;
-							romdl_wait <= 1;
-							boot_dout <= ioctl_dout;
-							boot_bank <= sna_model;
-							boot_a[22:14] <= 9'd8 + {5'd0, sna_chunk_bank[1:0], sna_chunk_out[15:14]};
-							boot_a[13:0] <= sna_chunk_out[13:0];
-							sna_chunk_out <= sna_chunk_out + 1'd1;
+							emit_byte = 1'b1;
 							sna_rle_count <= sna_rle_count - 1'd1;
 							sna_rle_state <= 2'd0;
 						end
 					endcase
+				end
+
+				if(emit_byte) begin
+					romdl_wait <= 1;
+					boot_dout <= chunk_byte;
+					boot_bank <= sna_model;
+					boot_a[22:14] <= 9'd8 + {5'd0, sna_chunk_bank[1:0], sna_chunk_out[15:14]};
+					boot_a[13:0] <= sna_chunk_out[13:0];
+					sna_chunk_out <= sna_chunk_out + 1'd1;
 				end
 			end
 			if(next_rem == 32'd0 && sna_chunk_rle && sna_chunk_mem && (sna_chunk_bank < 4'd2) &&
