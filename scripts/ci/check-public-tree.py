@@ -51,6 +51,7 @@ PUBLIC_SCRIPTS = {
     "scripts/hardware-loop/test_driver.py",
     "scripts/hardware-loop/test_shaker_ssm_inventory.py",
     "scripts/hardware-loop/test_sna_pull.py",
+    "scripts/hardware-loop/test_ssm_ring_restart.py",
 }
 PUBLIC_SIM_DOCS = {"sim/README.md", "sim/TESTS.md", "sim/soak-golden-history.md"}
 PUBLIC_ROMS = {"roms/README.md", "roms/boot.rom", "roms/cpc464nd.eZ0", "roms/build_bundle.py"}
