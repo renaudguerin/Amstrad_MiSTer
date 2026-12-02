@@ -7,7 +7,7 @@
 ; its live MSR + counter and sticky LEFT F0 flag prevent a stale ACTIVE claim.
 
 BUFFER      equ 0x2000
-; Canonical CPC MSR/data ports. The P10 simulation uses Plus aliases FBDE/FBDF.
+; Canonical CPC MSR/data ports. The d5-fdc-read bench also covers FBDE/FBDF.
 MSR         equ 0xFB7E
 SCREEN      equ 0xC000
             org 0x8000

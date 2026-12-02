@@ -471,12 +471,6 @@ wire       type0_ivm_limit = type0_ivm_paired_entry ?
                              (parity_frame && (line == R9_v_max_line)) :
                              ({1'b0, type0_live_limit_value} == type0_limit_target6);
 
-// ACCC v1.10 section 10.3: C9 uses equality, never magnitude.  A zero limit
-// reached from C9>0 must let C9 run to 31 and wrap, so no unconditional
-// "limit is zero" match may short-circuit the comparison.  Adjustment keeps
-// its plain C9-vs-R5 reuse; outside adjustment the IVM comparison applies.
-wire       line_last = (in_adj && !type0_r9_compare_active) ?
-                       (line == crtc0_line_max) : type0_ivm_limit;
 wire [4:0] type0_r5_adjust_target_effective = type0_r5_window_write ?
 											(DI[4:0] - 1'd1) : type0_r5_adjust_target;
 wire       type0_r5_write = !CRTC_TYPE && register_write && addr == 5'd05;
@@ -625,10 +619,6 @@ assign line_next = type0_add_intercept ? type0_add_line_c9 :
                    5'd0 : line + 5'd1;
 assign c5_next = 5'd0;
 
-// ACCC v1.10 section 12: outside vertical adjustment C4 is equality-compared
-// too.  Type 0's R4=0 frame end comes from the `Last Line` / adjustment
-// arbitration above, not from a magnitude special case.
-wire       row_last_w = (row == R4_v_total);
 // French ACCC v1.11 sections 10.3.1.2 p.77 and 12.2 pp.94-95:
 // a frame reset consumes the combined Last Line decision. C4==R4 alone
 // cannot reset a frame after an early R9 write cancelled that decision.
