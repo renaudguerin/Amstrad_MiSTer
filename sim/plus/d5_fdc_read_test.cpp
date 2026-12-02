@@ -6,8 +6,14 @@
 #undef main
 
 namespace {
-constexpr uint16_t kStatusPort = 0xfb7e;
-constexpr uint16_t kDataPort = 0xfb7f;
+struct FdcPorts {
+    const char* name;
+    uint16_t motor;
+    uint16_t status;
+};
+
+constexpr FdcPorts kCanonicalPorts{"canonical", 0xfa7e, 0xfb7e};
+constexpr FdcPorts kAmsdosPorts{"AMSDOS aliases", 0xfadd, 0xfbde};
 constexpr uint16_t kPayload = 0x8000;
 constexpr uint16_t kResults = 0x8200;
 constexpr uint16_t kSuccess = 0x82ff;
@@ -63,7 +69,7 @@ struct Guest {
     uint16_t halt_pc = 0;
 };
 
-Guest read_guest() {
+Guest read_guest(const FdcPorts& ports) {
     Guest guest;
     auto& code = guest.page;
     code = {0xc3, 0x00, 0x01}; // JP0100, below payload/result RAM
@@ -72,6 +78,9 @@ Guest read_guest() {
         require(code.size() + bytes.size() <= 16384,
                 "synthetic READ DATA guest exceeds its 16KiB CPR page");
         code.insert(code.end(), bytes);
+    };
+    auto select_port = [&](uint16_t port) {
+        emit({0x01, uint8_t(port), uint8_t(port >> 8)}); // LD BC,port
     };
     auto poll = [&](uint8_t mask, uint8_t expected) {
         const size_t start = code.size();
@@ -86,17 +95,17 @@ Guest read_guest() {
         emit({0x0c, 0xed, 0x78, 0x32, uint8_t(address), uint8_t(address >> 8), 0x0d});
     };
     emit({0xf3, 0x31, 0x00, 0xc0}); // DI; SP=C000
-    emit({0x01, 0x7e, 0xfa, 0x3e, 1, 0xed, 0x79}); // motor, FA7E
+    select_port(ports.motor);
+    emit({0x3e, 1, 0xed, 0x79}); // enable drive A motor
     const std::array<uint8_t, 9> command{0x46, 0, 0, 0, 0x41, 2, 0x41, 0x1e, 0xff};
     for (uint8_t byte : command) {
-        emit({0x01, 0x7e, 0xfb}); // canonical status FB7E
+        select_port(ports.status);
         poll(0xc0, 0x80); // RQM=1, CPU-to-controller direction
         emit({0x0c, 0x3e, byte, 0xed, 0x79});
     }
-    emit({0x01, 0x7e, 0xfb});
-    // Straight-line service keeps the ready-to-data latency bounded. This
-    // preserves the existing P10 discriminator's instruction path while
-    // changing its CPU owner to the actual T80. Guest waits are host-bounded.
+    select_port(ports.status);
+    // Straight-line service keeps the ready-to-data latency bounded.
+    // Guest waits are host-bounded.
     for (unsigned index = 0; index < 512; ++index)
         read_to(kPayload + index, 0xf0);
     for (unsigned index = 0; index < 7; ++index)
@@ -109,7 +118,7 @@ Guest read_guest() {
     return guest;
 }
 
-void run_read(bool corrupt_media) {
+void run_read(const FdcPorts& ports, bool corrupt_media = false) {
     Harness h;
 #ifdef FDC_PRODUCTION_T80
     h.dut.d5_key = 0;
@@ -121,8 +130,9 @@ void run_read(bool corrupt_media) {
     const auto reference = sector_reference(h.disk_image);
     if (corrupt_media) h.disk_image[reference.offset + 37] ^= 0x80;
     h.mount_disk();
-    const auto guest = read_guest();
-    std::cout << "INPUT sector_offset=" << reference.offset << " bytes=" << reference.bytes.size()
+    const auto guest = read_guest(ports);
+    std::cout << "INPUT ports=" << ports.name
+              << " sector_offset=" << reference.offset << " bytes=" << reference.bytes.size()
               << " guest_bytes=" << guest.used << " CPR_page=" << guest.page.size()
               << " corrupt_media=" << corrupt_media << std::endl;
     h.download(build_cpr_image({{"cb00", guest.page}}));
@@ -138,7 +148,7 @@ void run_read(bool corrupt_media) {
     }
     require(halted, "production READ DATA guest did not reach its completion/HALT marker");
     h.run_cycles(256); // drain the final physical SDRAM write
-    require(h.dut.dbg_motor, "canonical FA7E write did not enable drive A motor");
+    require(h.dut.dbg_motor, "FDC motor port write did not enable drive A");
     require(std::find(h.fdc_sd_lbas.begin() + media_start, h.fdc_sd_lbas.end(),
                       uint32_t(reference.offset / 512)) != h.fdc_sd_lbas.end(),
             "READ DATA did not request the descriptor-derived payload LBA");
@@ -152,12 +162,12 @@ void run_read(bool corrupt_media) {
     uint8_t last_status = 0;
     bool polled = false;
     for (const auto& sample : h.fdc_cpu_latch_reads) {
-        if (sample.addr == kStatusPort) {
+        if (sample.addr == ports.status) {
             last_status = sample.cpu_di;
             polled = true;
             ++status_reads;
         } else {
-            require(sample.addr == kDataPort, "FDC latch used an unexpected port alias");
+            require(sample.addr == ports.status + 1, "FDC latch used an unexpected data port");
             const uint8_t phase = data_reads < 512 ? 0xf0 : 0xd0;
             require(polled && (last_status & 0xf0) == phase,
                     "FDC data read lacks preceding RQM-qualified execution/result poll at byte " +
@@ -203,7 +213,8 @@ void run_read(bool corrupt_media) {
     require((h.fdc_results[1] & 0x10) == 0, "READ DATA returned ST1 overrun");
     require(h.memory.at(kRamBase + kSuccess) == 0xa5,
             "guest success marker did not reach physical SDRAM");
-    std::cout << "PASS production-T80 FDC payload512 results7 RQM_polls=" << status_reads
+    std::cout << "PASS production-T80 FDC ports=" << ports.name
+              << " payload512 results7 RQM_polls=" << status_reads
               << " data_reads=" << data_reads << " physical_stores=" << physical_payload_writes
               << " media_requests=" << h.fdc_sd_reads << " LBAs";
     for (unsigned lba : h.fdc_sd_lbas) std::cout << ' ' << lba;
@@ -216,7 +227,8 @@ int main(int argc, char** argv) {
     try {
         require(argc == 1 || (argc == 2 && std::string(argv[1]) == "--corrupt-media"),
                 "usage d5_fdc_read [--corrupt-media]");
-        run_read(argc == 2);
+        if (argc == 1) run_read(kCanonicalPorts);
+        run_read(kAmsdosPorts, argc == 2);
     } catch (const std::exception& error) {
         std::cerr << "FDC acceptance " << error.what() << std::endl;
         return 1;
