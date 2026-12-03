@@ -501,21 +501,23 @@ assign r6_origin = frame_new_w | crtc1_stuck_r5_row_reset_event;
 wire adj_exit_progressive = !R8_interlace[0] && !(r8_write_hit && DI[0]) &&
                             !ivm && !count_ivm && !type1_add_line_active;
 wire adj_exit_late_phase = hcc_last || (hcc >= 8'd8 && (|c5));
-// HARDWARE VERIFIED: stock CRTC1 Q20 choice 1 (C5=1, R7=10) reads
-// 011111 after the clear and reapplication of R5. See t08v and the
-// 2026-11-28 tester report in shaker-stock-classic-followup-20261128.
-// MODEL LIMIT (B26): SHAKER 2.7 E 03FC also needs retirement when a
-// terminal R9 write counted adjustment rasters before C4 advanced
-// (French ACCC v1.11 §11.2.4 p85; t08w). Use C9=1 at live R4+1.
-// Raw VS high scopes this to the observed cases. VS-low clears, live
-// R4 rewrites and other write positions within the raster are unmeasured.
-wire adj_exit_vsync_first_row = in_adj && (line == 5'd1) &&
-                                (row == (R4_v_total + 7'd1)) && VSYNC_r &&
-                                (|R5_v_total_adj);
+// HARDWARE VERIFIED: the stock 6128 CRTC1 gives 011111 after the later
+// R5 reapplication. See Q20-C0 (shaker-c1-q20-stock-20261129) and
+// the Q20 photo and WAIT readouts (shaker-q20-stock-readouts-20261129).
+// Q20-R5-10 observes the 43-raster cadence after a positive match
+// before rematch. See t08j/t08v/t08x.
+// MODEL LIMIT (B26): arm retirement for the tested first-row clears
+// at C9=1 or 2, including VS low. Q20 clears at C0=0 or near C0=20.
+// Use C9 at live R4+1 so the E 03FC deferred row advance (t08w,
+// French §11.2.4 p85) keeps its observed result independently of C5,
+// including the C0=1 replay. Other write positions, rasters and live
+// R4 rewrites remain unqualified.
+wire adj_exit_first_row = in_adj && (line == 5'd1 || line == 5'd2) &&
+                           (row == (R4_v_total + 7'd1)) && (|R5_v_total_adj);
 wire adj_exit_write_accept = nRESET && !SNA_LOAD && r5_write_hit && !CLKEN &&
                              adj_exit_progressive && !(|DI[4:0]) &&
                              ((adj_exit_late_phase && crtc1_adj_end) ||
-                              adj_exit_vsync_first_row);
+                              adj_exit_first_row);
 wire adj_exit_zero_line_end = adj_exit_write_capture && CLKEN && hcc_end &&
                               in_adj && adj_exit_progressive &&
                               !(|R5_v_total_adj);
