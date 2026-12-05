@@ -138,6 +138,10 @@ struct Checkpoint {
     std::string path;
     std::vector<uint8_t> memory;
     uint64_t ticks = 0;
+    // The setup a checkpoint was taken with. Restoring it for a case with a
+    // different CRTC setup or program prefix would silently test the wrong state.
+    uint8_t position = 0, width = 0;
+    std::vector<uint8_t> prefix;
     ~Checkpoint() { if (!path.empty()) std::remove(path.c_str()); }
     void prepare(Bench& b, const Program& p, uint8_t position, uint8_t width) {
         if (path.empty()) {
@@ -159,7 +163,12 @@ struct Checkpoint {
             close(fd); path = name;
             VerilatedSave save; save.open(path.c_str()); save << b.d; save.close();
             memory = b.memory; ticks = b.ticks;
+            this->position = position; this->width = width;
+            prefix.assign(p.bytes.begin(), p.bytes.begin() + 12);
         } else {
+            require(position == this->position && width == this->width &&
+                    std::equal(prefix.begin(), prefix.end(), p.bytes.begin()),
+                    "checkpoint restored for a different setup or program prefix");
             VerilatedRestore restore; restore.open(path.c_str()); restore >> b.d; restore.close();
             b.memory = memory; b.ticks = ticks;
         }
