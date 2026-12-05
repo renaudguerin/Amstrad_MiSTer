@@ -24,9 +24,14 @@ Amstrad bitstream in `_Computer`, shares the Amstrad games directory, and
 has its own saved settings. Open the shortcut, then use **Load Plus cartridge**
 to select a `.CPR`.
 
-MiSTer picks the latest matching `Amstrad_*.rbf` in `_Computer`. If you
-have both the official classic core and this fork installed, edit the
-launcher's `<rbf>` to name this fork's dated build without `.rbf`.
+Each release also attaches `GX4000.mgl`. MiSTer resolves its
+`<rbf>_Computer/Amstrad</rbf>` to the alphabetically last file in
+`_Computer` whose name starts with `Amstrad_` or `Amstrad.`. A renamed
+official core such as `Amstrad_official_….rbf` sorts after this fork's dated
+builds and wins, so the shortcut opens a core without Plus support. Keep the
+official core under a name that doesn't start with `Amstrad_` or
+`Amstrad.`, or edit the launcher's `<rbf>` to name this fork's dated build
+without `.rbf`.
 
 Official MiSTer Main builds containing commit `e8e915a60cee` select GX4000 at
 launch through the generic MGL option setter. [Upstream Main change](https://github.com/MiSTer-devel/Main_MiSTer/commit/e8e915a60cee)
