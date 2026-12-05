@@ -78,8 +78,9 @@ Mac, including the Verilator build.
 | `sim/plus run/plus_cartridge_memory_min_tests` | fast | `rtl/plus/plus_cartridge_memory.v` | Same bench at the minimum image size |
 | `sim/plus run/sdram_cartridge_tests` | fast | `rtl/sdram.v` `rtl/tape_write_queue.v` | SDRAM slot arbitration and refresh deferral with the cartridge port |
 | `sim/plus run/plus_cpr_parser_tests` | fast | `rtl/plus/plus_cpr_parser.v` | CPR RIFF parser, including empty and short chunks |
+| `sim/plus run/plus_cro_parser_tests` | fast | `rtl/classic_cro_parser.v` `rtl/plus/plus_cartridge_loader.v` | CRO first-group physical pages, skipped ROM count, stalled payload, RIFF bounds and atomic refusal |
 | `sim/plus run/plus_mmu_tests` | fast | `rtl/plus/plus_mmu.v` | Plus MMU request/acknowledge port and I/O read-write aliasing |
-| `sim/plus run/p0_boot_tests` | fast | `rtl/sdram.v` `rtl/plus/plus_cpr_parser.v` `rtl/plus/plus_cartridge_memory.v` `rtl/plus/plus_mmu.v` | CPR download through parser and memory service to CPU cartridge reads |
+| `sim/plus run/p0_boot_tests` | fast | `rtl/sdram.v` `rtl/plus/plus_cpr_parser.v` `rtl/plus/plus_cartridge_memory.v` `rtl/plus/plus_mmu.v` `rtl/plus/plus_cartridge_loader.v` | CPR/CRO through the production loader and physical SDRAM to CPU cartridge reads, including CRO rollback after payload writes |
 | `sim/plus run/asic_ga_timing_diff_tests` | fast | `rtl/plus/asic_ga_timing.v` `rtl/GA40010/*.v` `rtl/GA40010/*.sv` | Plus common non-IRQ bus/sync/mode lockstep against GA40010 through random ACK/reset storms and U204 restart; delivered compatible IRQ cadence/rephase/ACK belongs to asic_pri and hardware program owners |
 | `sim/plus run/p1_video_tests` | fast | `rtl/plus/asic_ga_timing.v` `rtl/plus/asic_video.v` | Plus pixel phase and byte order at the production fetch cadence; connected PRI cross-line HSYNC delivery and restore/reset history guards |
 | `sim/plus run/p1_mobo_bench_tests` | fast | `rtl/Amstrad_motherboard.v` `rtl/Amstrad_MMU.v` `rtl/plus/asic_video.v` `rtl/plus/asic_ga_timing.v` | Plus-mode motherboard: register writes reach asic_video, interrupt reaches the CPU and clears |

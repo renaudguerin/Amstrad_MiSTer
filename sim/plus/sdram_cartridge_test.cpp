@@ -1466,8 +1466,15 @@ void test_top_level_wiring(TestState &test) {
                "Amstrad top must instantiate the Plus MMU");
     test.check(source.find(".plus_mem_wait(plus_cart_stall)") != std::string::npos,
                "cartridge stalls must reach the CPU WAIT input on the motherboard");
-    test.check(source.find("plus_cpr_parser cpr_parser") != std::string::npos,
-               "Amstrad top must instantiate the CPR parser");
+    const auto loader_start = source.find("plus_cartridge_loader cartridge_loader");
+    const auto loader_end = source.find(");", loader_start);
+    const auto loader = loader_end == std::string::npos
+                            ? std::string{}
+                            : source.substr(loader_start, loader_end - loader_start);
+    test.check(loader.find(".ioctl_download(ioctl_download)") != std::string::npos &&
+                   loader.find(".ioctl_index(ioctl_index)") != std::string::npos &&
+                   loader.find(".download(cart_download)") != std::string::npos,
+               "the cartridge loader must decode Main's download and drive the shared reset lifecycle");
     const auto legacy_gate_start =
         source.find("plus_legacy_cart_gate legacy_cart_gate");
     const auto legacy_gate_end = source.find(");", legacy_gate_start);
@@ -1496,16 +1503,14 @@ void test_top_level_wiring(TestState &test) {
                    source.find("dan_ena ? 2'b11 : cpu_mem_bank") !=
                        std::string::npos,
                "the production Dandanator lifecycle and both SDRAM overrides must pass through the Plus isolation gate");
-    test.check(source.find("cpr_download = ioctl_download && (ioctl_index == 8)") !=
-                   std::string::npos,
-               "the CPR stream must own its own ioctl index (8)");
-    // B16 selects 6128+ when a CPR is loaded with Plus Off. Main disables a
+    // B16 selects 6128+ when a cartridge is loaded with Plus Off. Main disables a
     // d<n>-gated item and stalls an MGL on it, so a Plus-only gate makes that
     // path unreachable on hardware (device run 2026-09-22, cdcb3c3).
-    test.check(source.find("\"F8,CPR,Load Plus cartridge;\"") != std::string::npos,
-               "the OSD must offer CPR in every model so B16 can select Plus from Off");
-    test.check(source.find("| cpr_ioctl_wait") != std::string::npos,
-               "parser backpressure must join the ioctl download throttle");
+    test.check(source.find("\"F8,CPRCRO,Load Plus cartridge;\"") != std::string::npos,
+               "the OSD must offer CPR and CRO in every model so B16 can select Plus from Off");
+    test.check(loader.find(".ioctl_wait(cart_ioctl_wait)") != std::string::npos &&
+                   source.find("| cart_ioctl_wait") != std::string::npos,
+               "cartridge backpressure must reach Main's ioctl download throttle");
     test.check(source.find("wire cart_load_begin = 1'b0") == std::string::npos,
                "the interim loader tie-off must be gone once the parser joins");
 }
