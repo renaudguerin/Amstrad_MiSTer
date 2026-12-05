@@ -138,6 +138,7 @@ module classic_mode_boundary_top (
         .video_de(),
         .classic_hcc(),
         .ga_mode_sync(),
+        .ga_blank_sample(),
         .ga_colour_mode()
     );
 
