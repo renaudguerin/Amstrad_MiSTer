@@ -85,7 +85,7 @@ localparam CONF_STR = {
 	"P2-;",
 	"P2OO,Playcity,Disabled,Enabled;",
 	"P2OEF,Multiface 2,Disabled,Enabled,Hidden;",
-	"P2OJ,Mouse,Enabled,Disabled;",
+	"P2OJ,Mouse (Kempston/SF2),On,Off;",
 	"P2OL,AMX Mouse,Disabled,Joystick 1;",
 	"P2-;",
 	"P2F5,ROM,Load Dandanator ROM;",
