@@ -1,8 +1,8 @@
 //============================================================================
-//  SNA v3 hardware header formatter for classic CPC hardware state
+//  SNA v3 hardware header formatter for classic and Plus hardware state
 //  (offsets 0x2E..0xB4) (B18 slice 3).
 //
-//  Purely combinational module that assembles classic hardware observations
+//  Purely combinational module that assembles hardware observations
 //  into the SNA v3 header bytes (offsets 0x2E to 0xB4, 135 bytes total).
 //
 //  Reference: SNA v3 file format
@@ -12,7 +12,7 @@
 //    0x40       GA multi-configuration register (0x80 | {hromen, lromen, mode})
 //    0x41       RAM configuration ({5'b0, RAMmap} on 6128, 0 on 464/664)
 //    0x42       CRTC register select (0-31)
-//    0x43-0x54  CRTC registers R0-R17 (R16, R17 = 0)
+//    0x43-0x54  CRTC registers R0-R17 (R16, R17 = 0 on classic)
 //    0x55       ROM selection (last byte written)
 //    0x56       PPI port A inputs (regardless of direction)
 //    0x57       PPI port B inputs (tape, jumpers, vsync)
@@ -21,13 +21,13 @@
 //    0x5A       PSG register select (low nibble 0-15)
 //    0x5B-0x6A  PSG registers 0-15
 //    0x6B-0x6C  Memory size in KB (little endian: 128 for 6128, 64 for 464/664)
-//    0x6D       CPC type (0=464, 1=664, 2=6128)
+//    0x6D       CPC type (0=464, 1=664, 2=6128, 4=6128+, 5=464+, 6=GX4000)
 //    0x6E-0x9B  Unused (set to 0)
 //    0x9C       FDD motor drive state (0=off, 1=on)
 //    0x9D-0xA0  FDD current physical tracks for drives A-D (C and D = 0)
 //    0xA1       Printer data / strobe register
 //    0xA2-0xA3  Unused (0)
-//    0xA4       CRTC type (0=type 0, 1=type 1)
+//    0xA4       CRTC type (0, 1 or Plus 3)
 //    0xA5-0xA8  Unused (0)
 //    0xA9       CRTC horizontal character counter (HCC)
 //    0xAA       Unused (0)
@@ -61,7 +61,7 @@ module sna_hw_header
 
 	// CRTC observations
 	input  [4:0]   crtc_addr,
-	input  [127:0] crtc_regs,
+	input  [143:0] crtc_regs,
 	input  [7:0]   crtc_hcc,
 	input  [6:0]   crtc_row,
 	input  [4:0]   crtc_line,
@@ -85,7 +85,9 @@ module sna_hw_header
 	// Motherboard / System observations
 	input  [7:0]   printer_data,
 	input  [1:0]   model,
-	input          crtc_type,
+	input  [1:0]   plus_model,
+	input          ram128,
+	input  [2:0]   crtc_type,
 	input          fdc_motor,
 	input  [7:0]   fdc_pcn_a,
 	input  [7:0]   fdc_pcn_b,
@@ -116,21 +118,15 @@ module sna_hw_header
 		hdr[(8'h40 - 8'h2E)*8 +: 8] = {1'b1, 2'b00, 1'b0, ga_hromen, ga_lromen, ga_mode};
 
 		// 41: RAM config (6128 map: RAMmap; 464/664: 0)
-		hdr[(8'h41 - 8'h2E)*8 +: 8] = (model == 2'd0) ? {5'b00000, mmu_rammap} : 8'h00;
+		hdr[(8'h41 - 8'h2E)*8 +: 8] = ram128 ? {5'b00000, mmu_rammap} : 8'h00;
 
 		// 42: CRTC register select
 		hdr[(8'h42 - 8'h2E)*8 +: 8] = {3'b000, crtc_addr};
 
-		// 43-52: CRTC registers R0-R15
-		for (i = 0; i < 16; i = i + 1) begin
+		// 43-54: CRTC registers R0-R17
+		for (i = 0; i < 18; i = i + 1) begin
 			hdr[(32'h43 + i - 32'h2E)*8 +: 8] = crtc_regs[i*8 +: 8];
 		end
-
-		// 53: CRTC register R16 (saved as 0)
-		hdr[(8'h53 - 8'h2E)*8 +: 8] = 8'h00;
-
-		// 54: CRTC register R17 (saved as 0)
-		hdr[(8'h54 - 8'h2E)*8 +: 8] = 8'h00;
 
 		// 55: ROM select shadow
 		hdr[(8'h55 - 8'h2E)*8 +: 8] = mmu_rom_select_shadow;
@@ -156,13 +152,19 @@ module sna_hw_header
 		end
 
 		// 6B: Memory size low byte (128 for 6128, 64 otherwise)
-		hdr[(8'h6B - 8'h2E)*8 +: 8] = (model == 2'd0) ? 8'd128 : 8'd64;
+		hdr[(8'h6B - 8'h2E)*8 +: 8] = ram128 ? 8'd128 : 8'd64;
 
 		// 6C: Memory size high byte
 		hdr[(8'h6C - 8'h2E)*8 +: 8] = 8'd0;
 
-		// 6D: CPC type (0=464, 1=664, 2=6128)
-		hdr[(8'h6D - 8'h2E)*8 +: 8] = (model == 2'd0) ? 8'd2 : (model == 2'd1) ? 8'd1 : 8'd0;
+		// 6D: CPC type (0=464, 1=664, 2=6128, 4=6128+, 5=464+, 6=GX4000)
+		case (plus_model)
+			2'd1: hdr[(8'h6D - 8'h2E)*8 +: 8] = 8'd6; // GX4000
+			2'd2: hdr[(8'h6D - 8'h2E)*8 +: 8] = 8'd4; // 6128 Plus
+			2'd3: hdr[(8'h6D - 8'h2E)*8 +: 8] = 8'd5; // 464 Plus
+			default: hdr[(8'h6D - 8'h2E)*8 +: 8] =
+				(model == 2'd0) ? 8'd2 : (model == 2'd1) ? 8'd1 : 8'd0;
+		endcase
 
 		// 6E-9B: Unused in classic SNA (default 0)
 
@@ -186,8 +188,8 @@ module sna_hw_header
 
 		// A2-A3: Unused (default 0)
 
-		// A4: CRTC type (0=type 0, 1=type 1)
-		hdr[(8'hA4 - 8'h2E)*8 +: 8] = {7'b0000000, crtc_type};
+		// A4: CRTC type (0, 1 or Plus 3)
+		hdr[(8'hA4 - 8'h2E)*8 +: 8] = {5'b00000, crtc_type};
 
 		// A5-A8: Unused (default 0)
 
@@ -203,7 +205,7 @@ module sna_hw_header
 		hdr[(8'hAC - 8'h2E)*8 +: 8] = {3'b000, crtc_line};
 
 		// AD: CRTC vertical total adjust counter (type 1: c5; type 0: line in adj)
-		hdr[(8'hAD - 8'h2E)*8 +: 8] = crtc_type ? {3'b000, crtc_c5} : (crtc_in_adj ? {3'b000, crtc_line} : 8'h00);
+		hdr[(8'hAD - 8'h2E)*8 +: 8] = (crtc_type == 3'd1) ? {3'b000, crtc_c5} : (crtc_in_adj ? {3'b000, crtc_line} : 8'h00);
 
 		// AE: CRTC horizontal sync width counter (hsc)
 		hdr[(8'hAE - 8'h2E)*8 +: 8] = {4'h0, crtc_hsc};

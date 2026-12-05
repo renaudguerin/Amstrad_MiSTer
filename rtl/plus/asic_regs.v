@@ -136,6 +136,12 @@ module asic_regs
 	output       [3:0]  spr_wr_data,
 
 	// Live attribute view for the sprite engine (§3/§4 storage).
+	input          snap_spr_rd,
+	input  [10:0]  snap_spr_addr,
+	output reg [7:0] snap_spr_rdata,
+	output [383:0] snap_pal,
+	output   [7:0] snap_dcsr_sources,
+
 	output [159:0] spr_x_view,   // sprite n X[9:0] at [n*10 +: 10]
 	output [143:0] spr_y_view,   // sprite n Y[8:0] at [n*9 +: 9]
 	output  [63:0] spr_mag_view, // sprite n magnification at [n*4 +: 4]
@@ -241,6 +247,9 @@ module asic_regs
 	assign ssa_hi = ssa_hi_r;
 	assign ssa_lo = ssa_lo_r;
 	// DCSR: bit 7 = last-raster, bit 6 = ch0 INT, bit 5 = ch1 INT, bit 4 = ch2 INT, bits 2:0 = enables
+	// FF taps only. The formatter combines the two sources of bit 7.
+	assign snap_dcsr_sources = {dcsr_stat, intack_raster, dcsr_flags[0],
+	                            dcsr_flags[1], dcsr_flags[2], dcsr_ena};
 	assign dcsr   = {dcsr_stat | intack_raster, dcsr_flags[0], dcsr_flags[1], dcsr_flags[2], 1'b0, dcsr_ena};
 
 	wire        eff_cs   = (asic_cs && mem_wr) || sna_wr;
@@ -713,6 +722,11 @@ module asic_regs
 	wire spr_host_wr = !reset && eff_cs && (eff_wsel == 2'b00);
 	wire spr_host_rd = asic_cs && mem_rd && (wsel == 2'b00);
 
+	wire [7:0] snap_spr_read;
+	// Keep the M10K output local. The stream samples one edge after this.
+	always @(posedge clk)
+		if (snap_spr_rd) snap_spr_rdata <= snap_spr_read;
+
 	plus_sprite_ram spr_ram_inst (
 		.clk        (clk),
 		.reset      (reset),
@@ -721,6 +735,9 @@ module asic_regs
 		.host_addr  (eff_addr[11:0]),
 		.host_wdata (eff_data[3:0]),
 		.host_rdata (spr_host_rdata),
+		.snap_rd    (snap_spr_rd),
+		.snap_addr  (snap_spr_addr),
+		.snap_rdata (snap_spr_read),
 		.video_rd   (sprq_req),
 		.video_addr (sprq_addr),
 		.video_rdata(spr_video_rdata)
@@ -752,6 +769,9 @@ module asic_regs
 			assign spr_x_view[gi*10 +: 10] = {spr_x_hi[gi], spr_x_lo[gi]};
 			assign spr_y_view[gi*9  +: 9 ] = {spr_y_hi[gi], spr_y_lo[gi]};
 			assign spr_mag_view[gi*4 +: 4] = spr_mag[gi][3:0];
+		end
+		for (gi = 0; gi < 32; gi = gi + 1) begin: g_snap_pal
+			assign snap_pal[gi*12 +: 12] = pal[gi];
 		end
 		for (gi = 0; gi < 15; gi = gi + 1) begin: g_sprpal
 			assign spr_pal_view[gi*12 +: 12] = pal[17 + gi];

@@ -140,6 +140,8 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 		.spr_wr_en(spr_wr_en),
 		.spr_wr_addr(spr_wr_addr),
 		.spr_wr_data(spr_wr_data),
+		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(),
+		.snap_pal(), .snap_dcsr_sources(),
 		.spr_x_view(spr_x_view),
 		.spr_y_view(spr_y_view),
 		.spr_mag_view(spr_mag_view),

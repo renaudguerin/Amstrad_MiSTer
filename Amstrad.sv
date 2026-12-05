@@ -819,7 +819,7 @@ wire  [5:0] snap_ga_intcnt;
 wire  [4:0] snap_ga_hcnt;
 wire        snap_ga_int_n;
 wire  [4:0] snap_crtc_addr;
-wire [127:0] snap_crtc_regs;
+wire [143:0] snap_crtc_regs;
 wire  [7:0] snap_crtc_hcc;
 wire  [6:0] snap_crtc_row;
 wire  [4:0] snap_crtc_line, snap_crtc_c5;
@@ -844,6 +844,13 @@ wire  [7:0] snap_pcn_a, snap_pcn_b;
 wire [211:0] cpu_reg;
 wire        cpu_insn_start, cpu_halt_n;
 wire        save_hold;
+wire        save_spr_rd;
+wire [10:0] save_spr_addr;
+wire  [7:0] save_spr_rdata;
+wire        snap_dma_idle;
+wire [1023:0] snap_asic;
+wire [12:0] snap_plus_mapping;
+wire  [7:0] snap_plus_romsel;
 
 wire [15:0] vram_dout;
 wire [14:0] vram_addr;
@@ -1430,7 +1437,9 @@ plus_mmu plus_mmu
 	.sna_unlock(plus_sna_unlock),
 	.sna_ga_config(sna_ga_config),
 	.sna_romsel(sna_rom_select),
-	.sna_seq_state(plus_sna_seq_state)
+	.sna_seq_state(plus_sna_seq_state),
+	.snap_romsel(snap_plus_romsel),
+	.snap_mapping(snap_plus_mapping)
 );
 
 plus_sna_parser plus_sna_parser
@@ -1622,6 +1631,11 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 
 	.sna_hold(sna_hold),
 	.save_hold(save_hold),
+	.snap_spr_rd(save_spr_rd),
+	.snap_spr_addr(save_spr_addr),
+	.snap_spr_rdata(save_spr_rdata),
+	.snap_dma_idle(snap_dma_idle),
+	.snap_asic(snap_asic),
 	.sna_hsync(sna_hsync),
 	.sna_dma_loop_cnt0(plus_sna_loop_cnt0),
 	.sna_dma_loop_cnt1(plus_sna_loop_cnt1),
@@ -1954,21 +1968,28 @@ reg old_save_osd = 1'b0;
 always @(posedge clk_sys) old_save_osd <= status[38];
 wire save_req = status[38] & ~old_save_osd;
 
-// Classic types 0/1 only, outside reset, downloads and snapshot apply. Plus
-// mode, the Dandanator and the Multiface II hold memory or mapping state the
-// file cannot carry, and an outstanding cartridge request would leave the
-// SDRAM port busy. Losing admission while armed cancels the request.
-// Dandanator attachment persists while its EEPROM chip-select (dan_ena) is idle.
-wire save_admit = !reset && !ioctl_download && !sna_hold && !sna_load && !plus_mode &&
-                  !sna_unavailable && !dan_eeprom_loaded && !mf2_en && !cart_mem_req;
+// Classic types 0/1 and Plus. The Plus cartridge may finish a CPU fetch
+// while held, but a cartridge download or an active legacy overlay excludes
+// saving. Dandanator attachment is inert in Plus mode.
+wire save_admit = !reset && !ioctl_download && !sna_hold && !sna_load &&
+                  !sna_unavailable && (!dan_eeprom_loaded || plus_mode) &&
+                  !mf2_en && !cart_service_busy;
 
-// Once the CPU is held, only a reset or a snapshot load stops the save: a
-// load rewrites the RAM being dumped. Every other download either resets the
-// core or leaves RAM alone.
-wire save_abort = reset | sna_download;
+// Abort before a load or reset can change memory being dumped. Plus ASIC
+// reset can precede CPU reset or occur during a ROM/Dandanator download.
+wire save_abort = reset | sna_download | (plus_mode && plus_asic_reset);
+wire save_ram128 = plus_mode ? plus_ram_128k : (model == 2'd0);
+wire save_has_fdc = !plus_mode || plus_has_fdc;
+// Imported snapshots can seed RAMmap even on a 64K model. The 64K Plus
+// header describes the base map and the dump cannot cover expansion pages.
+wire save_rampage_ok = (snap_mmu_rampage == 5'd3) &&
+                        (!plus_mode || save_ram128 || (snap_mmu_rammap == 3'd0));
 
 wire [8*135-1:0] save_hw_hdr;
 wire [2047:0]    save_header;
+wire [1036:0]    save_plus_state;
+wire [4:0]       save_asic_word_index;
+wire [63:0]      save_asic_word;
 wire             save_captured, save_refused, save_cancelled, save_done;
 
 sna_hw_header save_hw_header
@@ -1984,7 +2005,7 @@ sna_hw_header save_hw_header
 	.ga_int_n(snap_ga_int_n),
 
 	.mmu_rammap(snap_mmu_rammap),
-	.mmu_rom_select_shadow(snap_mmu_rom_select_shadow),
+	.mmu_rom_select_shadow(plus_mode ? snap_plus_romsel : snap_mmu_rom_select_shadow),
 
 	.crtc_addr(snap_crtc_addr),
 	.crtc_regs(snap_crtc_regs),
@@ -2008,10 +2029,12 @@ sna_hw_header save_hw_header
 
 	.printer_data(snap_printer_data),
 	.model(model),
-	.crtc_type(classic_crtc_type[0]),
-	.fdc_motor(motor),
-	.fdc_pcn_a(snap_pcn_a),
-	.fdc_pcn_b(snap_pcn_b),
+	.plus_model(plus_model),
+	.ram128(save_ram128),
+	.crtc_type(plus_mode ? 3'd3 : {2'b00, classic_crtc_type[0]}),
+	.fdc_motor(save_has_fdc && motor),
+	.fdc_pcn_a(save_has_fdc ? snap_pcn_a : 8'd0),
+	.fdc_pcn_b(save_has_fdc ? snap_pcn_b : 8'd0),
 
 	.hdr(save_hw_hdr)
 );
@@ -2022,7 +2045,10 @@ sna_save_capture save_capture
 	.reset(save_abort),
 	.save_req(save_req),
 	.admit(save_admit),
-	.rampage_ok(snap_mmu_rampage == 5'd3),
+	.snapshot_ready(!plus_mode || snap_dma_idle),
+	.plus_mode(plus_mode),
+	.plus_live({snap_asic, snap_plus_mapping}),
+	.rampage_ok(save_rampage_ok),
 	.release_req(save_done),
 	.insn_start(cpu_insn_start),
 	.halt_n(cpu_halt_n),
@@ -2033,7 +2059,15 @@ sna_save_capture save_capture
 	.refused(save_refused),
 	.cancelled(save_cancelled),
 	.busy(),
-	.header(save_header)
+	.header(save_header),
+	.plus_state(save_plus_state)
+);
+
+plus_sna_chunk_words save_chunk_words
+(
+	.plus_state(save_plus_state),
+	.word_index(save_asic_word_index),
+	.word_data(save_asic_word)
 );
 
 wire        save_ddr_request, save_ddr_grant, save_ddr_we, save_ddr_busy;
@@ -2041,14 +2075,19 @@ wire [28:0] save_ddr_addr;
 wire [63:0] save_ddr_din;
 wire  [7:0] save_ddr_be, save_ddr_burstcnt;
 
-// Admission excludes Plus mode and snapshot apply, so mem_bank is the
-// running classic model's bank; the stream latches it on start.
+// The stream latches the running model's RAM bank and size on start.
 sna_save_stream save_stream
 (
 	.clk(clk_sys),
 	.reset(save_abort),
 	.start(save_captured),
-	.ram128(model == 2'd0),
+	.ram128(save_ram128),
+	.plus_mode(plus_mode),
+	.spr_rd(save_spr_rd),
+	.spr_addr(save_spr_addr),
+	.spr_rdata(save_spr_rdata),
+	.asic_word_index(save_asic_word_index),
+	.asic_word_data(save_asic_word),
 	.bank(mem_bank),
 	.header(save_header),
 	.clkref(ce_ref),

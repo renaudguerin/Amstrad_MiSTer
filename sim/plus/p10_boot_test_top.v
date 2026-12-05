@@ -399,7 +399,8 @@ module p10_boot_test_top #(
 		.sna_unlock(1'b0),
 		.sna_ga_config(8'd0),
 		.sna_romsel(8'd0),
-		.sna_seq_state(5'd0)
+		.sna_seq_state(5'd0),
+		.snap_romsel(), .snap_mapping()
 	);
 
 	// SDRAM memory controller
@@ -589,6 +590,8 @@ module p10_boot_test_top #(
 		.plus_sna_addr(14'd0),
 		.plus_sna_data(8'd0),
 		.plus_asic_reset(sys_reset),
+		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(),
+		.snap_dma_idle(), .snap_asic(),
 		.joy1(7'd0),
 		.joy2(7'd0),
 		.tape_in(1'b0),

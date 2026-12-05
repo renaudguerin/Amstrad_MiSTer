@@ -242,6 +242,7 @@ module p10_dma_ppi_test_top (
 		.sar0_addr(sar0_addr_unused),
 		.sar1_addr(sar1_addr_unused),
 		.sar2_addr(sar2_addr_unused),
+		.snap_dma_idle(), .snap_dma_phase(),
 		.ram_req(dma_ram_req),
 		.ram_addr(dma_ram_addr),
 		.ram_data(dma_ram_data),

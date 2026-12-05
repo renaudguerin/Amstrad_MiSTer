@@ -1,4 +1,4 @@
-// The adapter injects the exact save_admit RHS from Amstrad.sv.
+// The adapter injects the exact save guards from Amstrad.sv.
 module b18_save_admission_test;
     timeunit 1ns;
     timeprecision 1ns;
@@ -12,11 +12,15 @@ module b18_save_admission_test;
     reg sna_unavailable = 1'b0;
     reg mf2_en = 1'b0;
     reg cart_mem_req = 1'b0;
+    reg cart_service_busy = 1'b0;
+    reg snapshot_ready = 1'b1;
     reg dan_download = 1'b0;
     reg dan_detach = 1'b0;
     reg dan_nce = 1'b1;
     reg save_req = 1'b0;
-    reg rampage_ok = 1'b1;
+    reg [4:0] snap_mmu_rampage = 5'd3;
+    reg [2:0] snap_mmu_rammap = 3'd0;
+    reg save_ram128 = 1'b0;
     reg release_req = 1'b0;
     reg insn_start = 1'b0;
     reg halt_n = 1'b1;
@@ -44,6 +48,7 @@ module b18_save_admission_test;
 
     // Replaced by prepare_b18_save_admission.py using the production RHS.
     wire save_admit = 1'b0;
+    wire save_rampage_ok = 1'b0;
     assign save_admit_out = save_admit;
 
     sna_save_capture save_capture (
@@ -51,7 +56,11 @@ module b18_save_admission_test;
         .reset(1'b0),
         .save_req(save_req),
         .admit(save_admit),
-        .rampage_ok(rampage_ok),
+        .snapshot_ready(snapshot_ready),
+        .plus_mode(plus_mode),
+        .plus_live('0),
+        .plus_state(),
+        .rampage_ok(save_rampage_ok),
         .release_req(release_req),
         .insn_start(insn_start),
         .halt_n(halt_n),
@@ -169,12 +178,55 @@ module b18_save_admission_test;
         check(captured && save_hold, "save must capture after explicit detach");
         release_save();
 
+        load_cartridge();
         plus_mode = 1'b1;
+        cart_mem_req = 1'b1;
         #1;
-        check_control("Plus mode");
+        check(dan_eeprom_loaded && !dan_ena, "retained attachment is inert in Plus mode");
+        check(save_admit_out, "Plus cartridge fetch must allow admission");
         request_save();
-        check(refused && !busy, "Plus save request must be refused");
+        instruction_boundary();
+        check(captured && save_hold, "Plus cartridge execution must allow capture");
+        release_save();
+
+        snapshot_ready = 1'b0;
+        request_save();
+        instruction_boundary();
+        check(busy && !save_hold, "DMA activity must postpone capture");
+        request_save();
+        check(cancelled && !busy, "second press must cancel a postponed save");
+        snapshot_ready = 1'b1;
+
+        request_save();
+        check(busy, "Plus save must arm before cartridge load starts");
+        cart_service_busy = 1'b1;
+        step();
+        check(cancelled && !busy, "cartridge loader ownership must cancel an armed save");
+        request_save();
+        check(refused && !busy, "cartridge loader ownership must refuse a new save");
+        cart_service_busy = 1'b0;
+        mf2_en = 1'b1;
+        #1;
+        check_control("Plus Multiface");
+        mf2_en = 1'b0;
+        // Foreign snapshots can seed RAMmap directly even on a Plus 64K
+        // model. Page 3 alone doesn't imply that a 64K dump covers the map.
+        snap_mmu_rammap = 3'd4;
+        request_save();
+        check(refused && !busy, "64K Plus cannot save an imported expansion map");
+        instruction_boundary();
+        release_save();
+        save_ram128 = 1'b1;
+        request_save();
+        instruction_boundary();
+        check(captured && save_hold, "128K Plus may save the same base expansion map");
+        release_save();
+        save_ram128 = 1'b0;
+        snap_mmu_rammap = 3'd0;
+
+        cart_mem_req = 1'b0;
         plus_mode = 1'b0;
+        detach_cartridge();
 
         sna_unavailable = 1'b1;
         #1;
@@ -188,13 +240,13 @@ module b18_save_admission_test;
         sna_hold = 1'b1; #1; check_control("snapshot hold"); sna_hold = 1'b0;
         sna_load = 1'b1; #1; check_control("snapshot load"); sna_load = 1'b0;
         mf2_en = 1'b1; #1; check_control("Multiface"); mf2_en = 1'b0;
-        cart_mem_req = 1'b1; #1; check_control("cartridge request"); cart_mem_req = 1'b0;
+        cart_service_busy = 1'b1; #1; check_control("cartridge load"); cart_service_busy = 1'b0;
 
         if (failures != 0) begin
             $display("FAIL B18 save admission: %0d assertion(s)", failures);
             $fatal(1);
         end
-        $display("PASS B18 save admission: attachment state, cancellation and classic controls");
+        $display("PASS B18 save admission: classic overlays, Plus cartridge reads, DMA postponement and cancellation");
         $finish;
     end
 endmodule

@@ -195,7 +195,12 @@ module asic_video #(
 	input            SNA_VS,     // header B0 bit 0
 	input            SNA_HS,     // header B0 bit 1
 	input            SNA_ADJ,    // header B0 bit 7
-	input      [1:0] SNA_MODE    // header 40 bits 1:0, settled GA mode
+	input      [1:0] SNA_MODE,   // header 40 bits 1:0, settled GA mode
+
+	output     [4:0] SNAP_ADDR,
+	output   [143:0] SNAP_REGS,
+	output     [3:0] SNAP_HSC,
+	output     [3:0] SNAP_VSC
 );
 
 /* verilator lint_off WIDTH */
@@ -254,6 +259,16 @@ reg [7:0] R15_cursor_l;
 // SNA header restore set them (named assumption; see the readback section).
 reg [5:0] R16_pen_h;
 reg [7:0] R17_pen_l;
+
+// Stored registers in header order (R0 in the least significant byte).
+assign SNAP_ADDR = addr;
+assign SNAP_REGS = {
+	R17_pen_l, {2'b0, R16_pen_h}, R15_cursor_l, {2'b0, R14_cursor_h},
+	R13_start_addr_l, R12_start_addr_h, 16'd0, {3'b0, R9_v_max_line},
+	{2'b0, R8_skew, 2'b0, R8_interlace}, {1'b0, R7_v_sync_pos}, {1'b0, R6_v_displayed},
+	{3'b0, R5_v_total_adj}, {1'b0, R4_v_total}, {R3_v_sync_width, R3_h_sync_width},
+	R2_h_sync_pos, R1_h_displayed, R0_h_total
+};
 /* verilator lint_on UNUSEDSIGNAL */
 
 // Registers and the index store on the first clock after the board-shaped
@@ -1090,6 +1105,8 @@ assign DE = (R8_skew == 2'b00) ? disp_raw :
             (R8_skew == 2'b01) ? dde[0] :
             (R8_skew == 2'b10) ? dde[1] : 1'b0;
 
+assign SNAP_HSC = hsc;
+assign SNAP_VSC = vsc;
 assign HCC  = hcc;
 assign LINE = charline;
 assign ROW  = raster;

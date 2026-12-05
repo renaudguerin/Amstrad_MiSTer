@@ -36,6 +36,8 @@ public:
 		dut.host_wdata = 0;
 		dut.video_rd = 0;
 		dut.video_addr = 0;
+		dut.snap_rd = 0;
+		dut.snap_addr = 0;
 		dut.eval();
 	}
 
@@ -238,6 +240,32 @@ void dual_port_and_collision(Bench& b) {
 	b.idle();
 }
 
+void snapshot_borrows_host_port(Bench& b) {
+	b.host_write(0x020, 0x9);
+	b.host_write(0x021, 0x6);
+	b.host_write(0x34A, 0x2);
+	b.host_write(0x34B, 0xD);
+	b.host_write(0x080, 0xC);
+	b.host_write(0x081, 0x3);
+
+	// Replicate a held CPU read while the snapshot reads an unrelated
+	// address and video independently reads yet another pair.
+	b.dut.host_rd = 1;
+	b.dut.host_addr = 0x021;
+	b.dut.snap_rd = 1;
+	b.dut.snap_addr = 0x1A5;
+	b.dut.video_rd = 1;
+	b.dut.video_addr = 0x040;
+	b.tick();
+	expect_equal(b.dut.snap_rdata, 0x2D, "SNA high nibble is the left pixel");
+	expect_equal(b.dut.video_rdata, 0x3C, "snapshot must leave video on Port B");
+
+	b.dut.snap_rd = 0;
+	b.tick();
+	expect_equal(b.dut.host_rdata, 0x6, "held CPU read recovers on the next edge");
+	b.idle();
+}
+
 void output_reset_preserves_memory(Bench& b) {
 	b.host_write(0x4A0, 0x6);
 	b.host_write(0x4A1, 0x9);
@@ -271,6 +299,7 @@ int main(int argc, char** argv) {
 		std::printf("PASS video: one-edge packed {odd,even} fetch latency\n");
 		dual_port_and_collision(b);
 		std::printf("PASS dual-port: independent reads and read-first write collisions\n");
+		snapshot_borrows_host_port(b);
 		output_reset_preserves_memory(b);
 		std::printf("PASS reset: read pipelines clear and pixel storage survives\n");
 		std::printf("All plus_sprite_ram contract vectors passed\n");

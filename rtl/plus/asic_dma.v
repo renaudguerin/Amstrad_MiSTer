@@ -45,6 +45,10 @@ module asic_dma (
 	input  wire [7:0]  sna_pause_presc2,
 	input  wire        sna_hsync,
 
+	output wire        snap_dma_idle,
+	// Per channel: {prescaler, pause, loop address, loop count}.
+	output wire [143:0] snap_dma_phase,
+
 	// Channel register inputs from asic_regs
 	input  wire [7:0]  sar0_lo,
 	input  wire [7:0]  sar0_hi,
@@ -145,6 +149,15 @@ module asic_dma (
 		ST_DONE      = 5'd29;
 
 	reg [4:0] state;
+	// A rising HSYNC already owns this edge, even before the FSM advances.
+	assign snap_dma_idle = (state == ST_IDLE) && !hsync_rising;
+	genvar ch;
+	generate
+		for (ch = 0; ch < 3; ch = ch + 1) begin: g_snap_dma
+			assign snap_dma_phase[ch*48 +: 48] =
+				{prescaler_cnt[ch], pause_cnt[ch], loop_addr[ch], loop_cnt[ch]};
+		end
+	endgenerate
 	// Arnold V §2.6 extends a LOAD by one 1us cycle for an overlapping
 	// 8255 access, or by two cycles when that access is a PSG register write.
 	// Capture the strongest collision while the LOAD remains busy. Exclusive

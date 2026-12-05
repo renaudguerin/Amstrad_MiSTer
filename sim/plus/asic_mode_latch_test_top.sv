@@ -61,7 +61,9 @@ module asic_mode_latch_test_top(input clk, RESET_N, sna_load,
 		.GAMODE_O(gamode),
         .SNA_LOAD(sna_load), .SNA_HS(snapshot_hs), .SNA_VS(1'b0),
         .SNA_INKSEL(5'd0), .SNA_PALETTE(136'd0), .SNA_CONFIG({6'd0,snapshot_mode}),
-        .SNA_INTCNT(6'd0), .SNA_INT(1'b0), .SNA_VSDELAY(2'd0)
+        .SNA_INTCNT(6'd0), .SNA_INT(1'b0), .SNA_VSDELAY(2'd0),
+        .SNAP_INKSEL(), .SNAP_HROMEN(), .SNAP_LROMEN(),
+        .SNAP_INTCNT(), .SNAP_HCNT()
 	);
 
 	asic_video vid (
@@ -107,7 +109,8 @@ module asic_mode_latch_test_top(input clk, RESET_N, sna_load,
         .SNA_HCC(8'd1), .SNA_LINE(7'd0),
         .SNA_RASTER(5'd0), .SNA_VTA(5'd0),
         .SNA_HSW(4'd0), .SNA_VSW(4'd0), .SNA_HS(snapshot_hs),
-        .SNA_VS(1'b0), .SNA_ADJ(1'b0), .SNA_MODE(snapshot_mode)
+        .SNA_VS(1'b0), .SNA_ADJ(1'b0), .SNA_MODE(snapshot_mode),
+        .SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC()
 	);
 
  assign dot=cen_16;assign pen_o=pen;assign hs=crtc_hs;assign de=crtc_de;
