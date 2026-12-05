@@ -231,11 +231,13 @@ T80_TRACE_TEST_BIN := $(OBJ_DIR)/t80_verilog/t80_trace_tests
 t80-trace-test: $(T80_TRACE_TEST_BIN) $(T80_VHDL_TRACE_LOG)
 	$(T80_TRACE_TEST_BIN) $(T80_VHDL_TRACE_LOG)
 
+# GHDL's work library is a single shared output directory. Keep the trace
+# elaboration out of $(OBJ_DIR)/t80 so -j can build it beside the netlist.
 $(T80_VHDL_TRACE_LOG): $(T80_TRACE_TB_SRC) $(T80_VHDL_SRC)
-	mkdir -p $(OBJ_DIR)/t80
-	$(GHDL) -a --std=08 -fsynopsys --workdir=$(OBJ_DIR)/t80 $(T80_VHDL_SRC) $(T80_TRACE_TB_SRC)
-	$(GHDL) -e --std=08 -fsynopsys --workdir=$(OBJ_DIR)/t80 -o $(OBJ_DIR)/t80/t80_trace_tb t80_trace_tb
-	$(OBJ_DIR)/t80/t80_trace_tb > $@.tmp && mv $@.tmp $@
+	mkdir -p $(OBJ_DIR)/t80_trace
+	$(GHDL) -a --std=08 -fsynopsys --workdir=$(OBJ_DIR)/t80_trace $(T80_VHDL_SRC) $(T80_TRACE_TB_SRC)
+	$(GHDL) -e --std=08 -fsynopsys --workdir=$(OBJ_DIR)/t80_trace -o $(OBJ_DIR)/t80_trace/t80_trace_tb t80_trace_tb
+	$(OBJ_DIR)/t80_trace/t80_trace_tb > $@.tmp && mv $@.tmp $@
 
 $(T80_TRACE_TEST_BIN): $(T80_NETLIST) t80_trace_test.cpp Makefile
 	mkdir -p $(OBJ_DIR)/t80_verilog
