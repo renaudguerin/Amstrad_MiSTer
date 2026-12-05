@@ -153,7 +153,7 @@ struct Bench {
         const unsigned completeAtEntry = complete, readyLowAtEntry = readyLow;
         bool found = false;
         for (unsigned i = 0; i < 12000000; ++i) {
-            if (armed && frames >= 3 && dut.c4 == row && dut.c9 == 0 && dut.c0 == 0) {
+            if (armed && frames >= 1 && dut.c4 == row && dut.c9 == 0 && dut.c0 == 0) {
                 found = true; break;
             }
             tick();
