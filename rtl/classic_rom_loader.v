@@ -145,7 +145,10 @@ wire [17:0] rom_set_placed;
 assign cro_use_cart = |first_group_families ?
                       (first_group_families[1] && (!first_group_families[0] || !classic_mode)) :
                       first_group_bankable;
-assign cro_use_rom_set = !cro_use_cart && classic_mode;
+// A content-routed set commits only when it parsed completely. The second
+// staging slot keeps the active set, so a broken file is refused (the
+// cartridge loader raises the notice) and the active set stays in place.
+assign cro_use_rom_set = !cro_use_cart && classic_mode && rom_set_ok;
 
 classic_cro_parser classic_cro_parser
 (

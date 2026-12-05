@@ -38,7 +38,7 @@ module plus_cartridge_memory #(
 	input             load_preserve,
 	input       [3:0] load_group_count,
 	input     [255:0] load_group_numbers,
-	input     [151:0] load_group_masks, // sampled with load_begin
+	input     [151:0] load_group_masks, // sampled with load_commit
 	input             load_commit,
 	input             load_abort,
 	input             load_valid,
@@ -301,6 +301,12 @@ always @(posedge clk) begin
 		end
 	end
 	else if (begin_event) begin
+		// A download holds the machine in reset without cold_reset
+		// (Amstrad.sv reset_base excludes cart_download). Clear the protocol
+		// as that reset would, so a refused load cannot leave a pending
+		// reply or a stale status for the first boot fetches.
+		cro_state      <= CRO_IDLE;
+		cro_unknown_id <= 1'b0;
 		load_slot      <= image_slot ^ (load_preserve && image_valid);
 		if (!load_preserve) image_valid <= 1'b0;
 		load_active    <= 1'b1;

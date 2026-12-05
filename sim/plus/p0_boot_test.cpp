@@ -539,6 +539,9 @@ void test_cro_entry_routing() {
         {"classic-only GTGT on Plus", 3, true, 0x02, false, false, true},
         {"Plus-only GTGT on classic", 0, false, 0x20, false, false, true},
         {"truncated BANKABLE on classic", 0, true, 0, false, false, true, true},
+        // The second staging slot keeps the active set, so a broken ROM-set
+        // file is refused like a broken cartridge instead of wiping it.
+        {"truncated LOW/HIGH on classic", 0, false, 0, false, false, true, true},
     };
     bool failed = false;
     for (const auto &test : cases) {
@@ -711,10 +714,17 @@ void test_cro_group_switch() {
     require(read(0) == 0x57, "machine reset changed the active group or retained a pending reply");
     query(7, 0);
 
+    // A cartridge download holds the machine in reset without pulsing the
+    // service's cold_reset (Amstrad.sv reset_base excludes cart_download).
+    // A refused load must still leave no pending reply and a clear status.
+    require(select(0xee) == 0x57, "unknown GNUM changed the active group");
+    command(0x11);
     auto truncated = make_image(0x80);
     truncated.pop_back();
     h.download(truncated, 0x48);
-    require(h.publications == 2 && read(0) == 0x57, "refusal replaced the active group");
+    require(h.publications == 2 && read(0) == 0x57,
+            "refusal replaced the active group or kept a pending query reply");
+    query(7, 0);
     for (unsigned i = 0; i < 8; ++i) {
         const unsigned id = i == 0 ? 0x29 : i;
         require(select(id) == 0x50 + i && read(0) == 0x50 + i,

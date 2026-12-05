@@ -124,8 +124,11 @@ BASIC ROMs take precedence over **Firmware language**. A ROM loaded into a
 slot afterwards replaces the set's ROM for that slot. The set becomes
 visible only when the file's RIFF structure is intact up to its declared
 end and its first group parsed completely; later groups are skipped
-without checking their contents. A truncated or malformed file leaves the
-model on its boot firmware without the previous set. A CRO routed to the
+without checking their contents. A truncated or malformed file shows
+**Cartridge refused** and the previous set stays applied. (An old MGL
+launcher that loads a set through index 2 keeps the earlier rule: a broken
+file leaves the model on its boot firmware without the previous set.) A CRO
+routed to the
 cartridge loader preserves the applied classic set. If a Plus machine is
 running, a CRO routed to the classic path shows **Cartridge refused** and
 keeps the previous cartridge. Load the file again after each core start.
