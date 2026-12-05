@@ -109,11 +109,11 @@ On a classic CPC the core reads the file's first group:
 - `MF2` replaces the Multiface 2 ROM.
 
 Each ROM's data must be 16 KiB; a Multiface 2 ROM may also be 8 KiB.
-Other ROMs (Plus `BANKABLE` ROMs, upper numbers above 15, a `HIGH` ROM
-without a logical number, other sizes, a second ROM for a slot already
-filled, later groups) are skipped. When the set loads and some ROMs were
-skipped, the core shows **ROM set loaded (ROMs skipped)**. A ROM's type and logical number must
-come before its data, as in every published CRO file.
+Other ROMs in the first group (Plus `BANKABLE` ROMs, upper numbers above
+15, a `HIGH` ROM without a logical number, other sizes, a second ROM for a
+slot already filled) are skipped, and the core shows **ROM set loaded (ROMs
+skipped)**. Later groups are skipped without a notice. A ROM's type and
+logical number must come before its data, as in every published CRO file.
 
 The set applies to the selected model only and replaces the previous set;
 the model's other slots keep their firmware, and the set's lower and
@@ -123,12 +123,15 @@ visible only when the file's RIFF structure is intact up to its declared
 end and its first group parsed completely; later groups are skipped
 without checking their contents. A truncated or malformed file leaves the
 model on its boot firmware, without the previous set. MiSTer
-remembers the file and reloads it when the core starts, for the model
-saved in the core's options.
+remembers the file and reloads it when the core starts, for the classic
+model saved in the core's options.
 
 With a Plus model already running, the same menu item loads the CRO as the
 Plus cartridge and does not change the model. Placement follows the
 cartridge rules below. A refused file leaves the previous cartridge.
+MiSTer's reload at core start runs before the core knows which machine the
+saved options select, so it always goes to the classic ROM set: load a CRO
+cartridge again after each start in Plus mode.
 
 ### Load a Plus cartridge (.cro)
 

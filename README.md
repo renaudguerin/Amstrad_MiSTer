@@ -70,7 +70,7 @@ appear only when the selected machine has them) and these pages:
   FDC and CPU timings.
 - **Expansions**: Playcity, Multiface 2 (off by default), mice, and the
   Dandanator loader.
-- **Audio & Video**: picture, display and stereo settings.
+- **Audio & Video**: picture, display, stereo and tape sound settings.
 - **Input**: joystick swap, SNAC and keyboard mapping.
 - **ROMs**: ROM slot loading (classic only) and CRO ROM sets (classic and Plus).
 - **Developer**: sync filter, SSM markers and snapshot saving, which are

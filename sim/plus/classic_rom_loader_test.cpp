@@ -340,6 +340,7 @@ std::vector<uint8_t> full_set() {
 }
 
 void load_set(const std::vector<uint8_t>& file, unsigned model) {
+    dut.plus_mode = 0;  // a classic machine owns index 2
     download(2, "RO", file, model);
 }
 
@@ -512,6 +513,9 @@ void test_rom_set_plus_download_ignored() {
                                                      rom("B", HIGH, 7, 0xef)})});
     unsigned accepted = feed_rom_set(replacement, true, false);
     expect("Plus-mode index 2 staged no classic bytes", static_cast<int>(accepted), 0);
+    // The idle classic parser still holds full_set()'s skipped ROMs; a commit
+    // at the end of a Plus download would announce them.
+    expect("Plus-mode index 2 gives no classic skip notice", dut.rom_set_skipped, 0);
     expect("Plus-mode index 2 left the lower OS", cpu_rom_read(k464, 0x0000), 0xa0);
     expect("Plus-mode index 2 left upper 7", cpu_rom_read(k464, 0xc000, 7), 0xa7);
     expect("6128 still on boot firmware", cpu_rom_read(k6128, 0x0000), 1);
