@@ -126,8 +126,8 @@ saved in the core's options.
 Use **Load Plus cartridge** for a CRO cartridge. Only the first group supplies
 pages, and it must contain a BANKABLE ROM. LOW, BANKABLE and HIGH ROMs use their
 physical number (RPHY) for pages 0–31. HIGH ROMs above page 31 and other types
-are skipped. Each ROM's RTYP and RPHY fields must precede RDT so the core can
-stream the data. Short pages are zero-filled. Duplicate pages, payloads larger
+are skipped. A ROM without RTYP counts as BANKABLE. Each ROM's RTYP and RPHY
+must precede RDT so the core can stream the data. Short pages are zero-filled. Duplicate pages, payloads larger
 than 16 KiB, LOW or BANKABLE pages above 31, and malformed or incomplete files
 are refused, leaving the previous cartridge available.
 
