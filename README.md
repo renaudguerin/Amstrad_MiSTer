@@ -61,13 +61,17 @@ choice. **Green (GT-65)** and **White (MM-12)** name the Amstrad monitors they
 model. Classic monochrome shades follow firmware ink order, as on a green
 screen.
 
-### Narrow border
+### Border
 
-Set **Audio & Video → Border → Narrow** to zoom into a 672×216 window around
-the center of the CPC picture on scaled output. Use **Full** for titles that
-draw in the border or move the picture outside that window. Narrow takes
-precedence over Vertical Crop. Direct Video and Raw CRT keep the full raster.
-An unscaled analog output blanks the cropped area without enlarging the picture.
+**Audio & Video → Border** chooses how much of the CPC raster a scaled
+output shows. **Full** keeps the whole picture. **Narrow** keeps a 672×216
+window, the standard 640×200 firmware picture with a small margin; 216 lines
+fill a 1080p screen at exactly 5× vertically. **None** crops to the 640×200
+firmware picture itself. Overscan software loses its edges in both Narrow and
+None, so use **Full** for titles that draw in the border or move the picture.
+Both crops take precedence over Vertical Crop. Direct Video and Raw CRT keep
+the full raster. An unscaled analog output blanks the cropped area without
+enlarging the picture.
 
 ## Features
 

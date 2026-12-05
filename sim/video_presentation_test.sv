@@ -47,7 +47,7 @@ module video_presentation_test;
             .r4(lane_rgb[11:8]), .g4(lane_rgb[7:4]), .b4(lane_rgb[3:0]),
             .hs((lane == 1) ? out_hs : hs), .vs((lane == 1) ? out_vs : vs),
             .hbl((lane == 1) ? out_hb : hb), .vbl((lane == 1) ? out_vb : vb), .field_in((lane == 1) ? out_field : field),
-            .pixel_rate_select(1'b1), .forced_scandoubler(1'b0), .vcrop_en(1'b0), .narrow_border(1'b0),
+            .pixel_rate_select(1'b1), .forced_scandoubler(1'b0), .vcrop_en(1'b0), .border_crop(2'd0),
             .HDMI_WIDTH(12'd0), .HDMI_HEIGHT(12'd0), .HDMI_FREEZE(1'b0),
             .progress_pix((lane == 1) ? out_progress : progress_pixel), .gamma_bus(gamma_bus),
             .CE_PIXEL(path_output[lane].vga_ce), .VGA_HS(path_output[lane].vga_hs),
