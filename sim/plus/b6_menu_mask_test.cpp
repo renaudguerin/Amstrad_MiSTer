@@ -22,12 +22,13 @@ constexpr std::array<ModelCase, 4> kModels = {{
 // the 6128+ is 128K, and Off fails closed. The mask contract does not
 // cover ram_128k, so this fixture pins it directly; it is the only
 // consumer-side check of that output alongside the production RAM gates.
-    // Classic keeps both media controls and the classic-only options.
-    {0, 0, 0x0038, 0x003a, "classic"},
+    // Classic keeps both media controls and the classic-only options; bit 12
+    // (classic requested) shows Model and CRTC.
+    {0, 0, 0x1138, 0x113a, "classic"},
     // Plus-only visibility is independent of the selected media capability.
-    {1, 0, 0x0004, 0x0006, "GX4000"},
-    {2, 1, 0x0014, 0x0016, "6128+"},
-    {3, 0, 0x0024, 0x0026, "464+"},
+    {1, 0, 0x0104, 0x0106, "GX4000"},
+    {2, 1, 0x0114, 0x0116, "6128+"},
+    {3, 0, 0x0124, 0x0126, "464+"},
 }};
 
 bool check(const char* name, std::uint16_t actual, std::uint16_t expected) {
@@ -104,11 +105,13 @@ int main(int argc, char** argv) {
     passed &= check("legacy default Type 1", dut.crtc_type, 1);
     dut.crtc_request = 1;
     tick();
-    passed &= check("legacy live Type 0", dut.crtc_type, 0);
+    passed &= check("Type 0 waits for reset", dut.crtc_type, 1);
+    apply();
+    passed &= check("applied Type 0", dut.crtc_type, 0);
     dut.crtc_request = 2;
     tick();
     passed &= check("pending Type 2 keeps Type 0 running", dut.crtc_type, 0);
-    passed &= check("pending Type 2 keeps snapshot menu", dut.status_menumask, 0x0038);
+    passed &= check("pending Type 2 keeps snapshot menu", dut.status_menumask, 0x1138);
     dut.sna_download_request = 1;
     tick();
     passed &= check("pending Type 2 admits classic F6", dut.sna_download, 1);
@@ -118,20 +121,20 @@ int main(int argc, char** argv) {
 
     apply();
     passed &= check("applied Type 2", dut.crtc_type, 2);
-    passed &= check("Type 2 hides snapshots only", dut.status_menumask, 0x0078);
+    passed &= check("Type 2 hides snapshots only", dut.status_menumask, 0x1178);
     dut.crtc_request = 3;
     tick();
     passed &= check("pending Type 4 keeps Type 2 running", dut.crtc_type, 2);
     apply();
     passed &= check("applied Type 4", dut.crtc_type, 3);
-    passed &= check("Type 4 hides snapshots only", dut.status_menumask, 0x0078);
+    passed &= check("Type 4 hides snapshots only", dut.status_menumask, 0x1178);
     dut.sna_download_request = 1;
     tick();
     passed &= check("active Type 4 rejects external F6", dut.sna_download, 0);
 
     dut.plus_model = 2;
     tick();
-    passed &= check("Plus overrides classic snapshot menu", dut.status_menumask, 0x0014);
+    passed &= check("Plus overrides classic snapshot menu", dut.status_menumask, 0x0114);
     passed &= check("rejected F6 cannot start midway", dut.sna_download, 0);
     passed &= check("rejected F6 leaves snapshot hold idle", dut.sna_hold, 0);
     dut.sna_download_request = 0;
@@ -145,17 +148,19 @@ int main(int argc, char** argv) {
     dut.crtc_request = 1;
     tick();
     passed &= check("pending Type 0 keeps Type 4 running", dut.crtc_type, 3);
-    passed &= check("pending exit keeps snapshots hidden", dut.status_menumask, 0x0078);
+    passed &= check("pending exit keeps snapshots hidden", dut.status_menumask, 0x1178);
     apply();
     passed &= check("explicit reset exits Type 4", dut.crtc_type, 0);
-    passed &= check("Type 0 restores snapshot menu", dut.status_menumask, 0x0038);
+    passed &= check("Type 0 restores snapshot menu", dut.status_menumask, 0x1138);
     dut.crtc_request = 0;
     tick();
-    passed &= check("legacy live Type 1 restored", dut.crtc_type, 1);
+    passed &= check("Type 1 waits for reset", dut.crtc_type, 0);
+    apply();
+    passed &= check("applied Type 1", dut.crtc_type, 1);
 
     // An already-admitted Plus upload may still finish after Plus is
-    // deselected. Preserve the last running Type 1 through that apply,
-    // even with a different legacy choice currently shown in the menu.
+    // deselected. Preserve the last applied legacy Type 1 through that
+    // apply, even with a different legacy choice currently shown in the menu.
     dut.crtc_request = 3;
     apply();
     dut.plus_model = 2;

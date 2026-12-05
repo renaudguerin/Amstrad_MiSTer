@@ -77,7 +77,8 @@ module b18_snapshot_top #(
         .requested({crtc_type[1], crtc_type[0] ^ !crtc_type[1]}),
         .plus_mode(PLUS_MODE),
         .sna_download_request(sna_download), .sna_hold(sna_hold),
-        .crtc_type(active_crtc), .sna_unavailable(sna_unavailable),
+        .crtc_type(active_crtc), .applied_request(),
+        .sna_unavailable(sna_unavailable),
         .sna_download(sna_admitted)
     );
     always @(posedge clk) begin

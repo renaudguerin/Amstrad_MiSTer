@@ -38,12 +38,13 @@ struct RouteResult {
 // rather than reading expected values back out of the new helper.
 RouteResult legacy_route(uint8_t ioctl_index, uint16_t chunk, uint16_t page) {
     RouteResult result{};
-    result.rom_active = ((ioctl_index & 0x1fU) < 4U) || ioctl_index == 7U;
+    // The retired F7 "Load CPC464 ROM" route (index 7, forced bank 2) is gone.
+    result.rom_active = (ioctl_index & 0x1fU) < 4U;
     result.promote = ((ioctl_index >> 6U) == 1U) || ((ioctl_index & 0x3fU) != 0U);
 
     if (ioctl_index != 0U) {
         result.addr_valid = true;
-        result.bank = ioctl_index == 7U ? 2U : (((ioctl_index >> 6U) == 3U) ? 1U : 0U);
+        result.bank = ((ioctl_index >> 6U) == 3U) ? 1U : 0U;
         result.dest_a_hi = (page & 0x100U) |
             (((page & 0xffU) + (chunk & 0xffU)) & 0xffU);
         return result;
@@ -156,14 +157,6 @@ const RouteExpectation kMainBundleCases[] = {
     {0, 0x1FFC000, 0x000, true, false, 0, 0x000, false, "Main bundle chunk 2047: max overflow rejected"}
 };
 
-// 2. Index 7 forced CPC464 route
-const RouteExpectation kIndex7Cases[] = {
-    {7, 0x00000, 0x000, true, true, 2, 0x000, true, "Index 7 CPC464 ROM: page 0x000 -> bank 2, a_hi 0x000"},
-    {7, 0x04000, 0x100, true, true, 2, 0x101, true, "Index 7 CPC464 ROM: page 0x100, chunk 1 -> bank 2, a_hi 0x101"},
-    {7, 0x08000, 0x107, true, true, 2, 0x109, true, "Index 7 CPC464 ROM: page 0x107, chunk 2 -> bank 2, a_hi 0x109"},
-    {7, 0x00000, 0x1EE, true, true, 2, 0x1EE, true, "Index 7 CPC464 ROM: page 0x1EE malformed -> bank 2, a_hi 0x1EE"}
-};
-
 // 3. Generic nonzero index bank selection and auto routes
 const RouteExpectation kGenericCases[] = {
     // Menu entries
@@ -187,6 +180,7 @@ const RouteExpectation kGenericCases[] = {
     {4, 0x00000, 0x000, false, true, 0, 0x000, true,  "Index 4 (Tape): rom_active false"},
     {5, 0x00000, 0x000, false, true, 0, 0x000, true,  "Index 5 (Dandanator): rom_active false"},
     {6, 0x00000, 0x000, false, true, 0, 0x000, true,  "Index 6 (Snapshot): rom_active false"},
+    {7, 0x00000, 0x000, false, true, 0, 0x000, true,  "Index 7 (retired CPC464 ROM): rom_active false"},
     {8, 0x00000, 0x000, false, true, 0, 0x000, true,  "Index 8 (Plus CPR): rom_active false"},
     {0x14, 0x00000, 0x000, false, true, 0, 0x000, true,  "Index 0x14: rom_active false"},
     {0x1F, 0x00000, 0x000, false, true, 0, 0x000, true,  "Index 0x1F: rom_active false"}
@@ -211,11 +205,6 @@ int main(int argc, char** argv) {
 
     // 1. Run main bundle tests
     for (const auto& test : kMainBundleCases) {
-        check_case(dut, test);
-    }
-
-    // 2. Run index 7 tests
-    for (const auto& test : kIndex7Cases) {
         check_case(dut, test);
     }
 

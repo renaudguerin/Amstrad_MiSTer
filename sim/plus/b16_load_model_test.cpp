@@ -12,7 +12,7 @@ struct Bench {
  std::vector<uint64_t> requests;
  Bench() { d.status = 0; d.clk = 0; d.fn_toggle = 0; d.cpr_apply = 0; d.cpr_image_valid = 1;
   d.sna_download = 0; d.sna_header_wr = 0; d.sna_addr = 0; d.sna_data = 0;
-  d.drain_busy = 0; tick(); }
+  d.drain_busy = 0; d.reset_apply = 0; d.dan_download = 0; tick(); }
  void tick() {
   d.clk = 0; d.eval();
   // Actual hps_io consumes only rising status_set, and Main echoes later.
@@ -21,6 +21,10 @@ struct Bench {
   d.clk = 1; d.eval();
  }
  void ticks(int n=10) { while(n--) tick(); }
+ // Explicit reset (OSD Reset, status[0] at boot, user button).
+ void reset() { d.reset_apply=1; tick(); d.reset_apply=0; tick(); }
+ bool pending_menu() { return (d.status_menumask>>7 & 1) && !(d.status_menumask>>8 & 1); }
+ bool reset_menu() { return !(d.status_menumask>>7 & 1) && (d.status_menumask>>8 & 1); }
  void byte(int a, int v) { d.sna_addr=a; d.sna_data=v; d.sna_header_wr=1; tick(); d.sna_header_wr=0; }
  void start(int machine, int version=3) {
   d.sna_download=1; tick(); byte(0x10, version); byte(0x6d,machine);
@@ -44,27 +48,32 @@ int main(int argc,char**argv) {
  // B16 contract: Off -> 6128+ before CPR reset countdown releases; no Main echo.
  for(int model=0;model<4;model++) {
   Bench b; b.d.status=(uint64_t(model)<<33) | (1ULL<<44) | (1ULL<<32) | (1ULL<<38) | 0x12341;
-  b.tick(); b.d.cpr_apply=1; b.tick(); b.d.cpr_apply=0; b.ticks();
+  b.reset(); b.d.cpr_apply=1; b.tick(); b.d.cpr_apply=0; b.ticks();
   check(b.d.plus_model==(model ? model:2),"CPR Off must select 6128+ without waiting for Main");
+  check(!b.d.apply_pending,"a load selection is not a pending menu change");
   if(!model) {
    check(b.requests.size()==1,"CPR publishes one update");
    check(b.requests.back()==((b.d.status | (2ULL<<33)) & ~((1ULL<<32)|(1ULL<<38)|1ULL)),"CPR preserves settings without replaying reset/save triggers");
    b.d.status=b.requests.back(); b.ticks();
    b.d.status=(b.d.status & ~(3ULL<<33)) | (3ULL<<33); b.ticks();
-   check(b.d.plus_model==3,"manual selection works after echo");
+   check(b.d.plus_model==2 && b.pending_menu(),"manual selection after echo waits for reset");
+   b.reset(); check(b.d.plus_model==3 && b.reset_menu(),"manual selection applies at reset");
   } else check(b.requests.empty(),"existing Plus model preserved without update");
  }
  // Header specification the cited specification:
  // 6D types 4=6128+, 5=464+, 6=GX4000; zero/unknown retain menu policy.
+ // Like a CPR, a Plus SNA selects its model only while the applied model is Off.
  for(int initial=0;initial<4;initial++) for(int machine=0;machine<8;machine++) {
-  Bench b; b.d.status=uint64_t(initial)<<33; b.tick(); b.start(machine);
-  int expected=machine==4?2:machine==5?3:machine==6?1:initial;
+  Bench b; b.d.status=uint64_t(initial)<<33; b.reset(); b.start(machine);
+  bool selects=initial==0 && machine>=4 && machine<=6;
+  int expected=!selects?initial:machine==4?2:machine==5?3:1;
   b.apply(expected);
-  if(machine>=4 && machine<=6) {
+  if(selects) {
    check(!b.requests.empty(),"Plus SNA publishes selection");
    check((b.requests.back()>>33 & 3)==unsigned(expected),"SNA publishes matching OSD model");
    b.ticks(100); check(b.d.plus_model==expected,"SNA model survives delayed echo");
-  } else check(b.requests.empty(),"classic or unknown header leaves status alone");
+  } else check(b.requests.empty(),"classic, unknown or non-Off applied model leaves status alone");
+  check(!b.d.apply_pending,"snapshot restore leaves no pending menu change");
  }
  // Repeated downloads must clear a prior header, and v1 reserved bytes cannot select Plus.
  { Bench b; b.start(4); b.d.sna_download=0; b.d.drain_busy=1; b.tick();
@@ -80,16 +89,55 @@ int main(int argc,char**argv) {
    bool saw_model=false;
    for(auto r:b.requests) { if((r>>33 & 3)==2) saw_model=true; check(r & (1ULL<<20),"model request preserves pending Fn toggle"); check(!(r & (1ULL<<32)),"pending reset clear preserved"); }
    check(saw_model && b.requests.size()<=2,"edge-triggered HPS receives model without repeated held-key updates"); }
- // Two restores before Main acknowledges: a return to the original model
- // must not be mistaken for an acknowledgement of the newest request.
- { Bench b; b.d.status=1ULL<<33; b.tick(); b.start(4); b.apply(2);
-   auto first=b.requests.back(); b.start(6); b.apply(1);
-   check(b.requests.size()==1,"coalesce later load while previous request is outstanding");
+ // A second Plus restore before Main acknowledges the first runs on the
+ // model the first one selected, and an explicit reset in that window keeps
+ // the unechoed load selection rather than the stale menu value.
+ { Bench b; b.reset(); b.start(4); b.apply(2);
+   auto first=b.requests.back(); b.start(6); b.apply(2);
+   b.reset(); check(b.d.plus_model==2,"reset before the echo keeps the load selection");
    b.d.status=first; b.ticks();
-   check(b.d.plus_model==1,"older echo must not override a newer SNA selection");
-   check(b.requests.size()==2 && (b.requests.back()>>33 & 3)==1,"newest model published after old echo");
-   b.d.status=b.requests.back(); b.ticks();
-   b.d.status=3ULL<<33; b.ticks(); check(b.d.plus_model==3,"override retires after final echo"); }
+   check(b.requests.size()==1 && b.d.plus_model==2 && b.reset_menu(),"echo settles one selection");
+   b.d.status=3ULL<<33; b.ticks(); check(b.d.plus_model==2,"override retires after echo; menu waits for reset");
+   b.reset(); check(b.d.plus_model==3,"menu applies after the load selection retired"); }
+ // Browsing hardware options never switches hardware. Each field holds its
+ // applied value, the OSD offers Reset & apply changes, and reset applies it.
+ struct Field { uint64_t bits; const char* name; };
+ for (Field f : {Field{2ULL<<33,"Plus model"}, Field{1ULL<<2,"CRTC"},
+                 Field{2ULL<<4,"Model"}, Field{5ULL<<42,"Distributor"}}) {
+  Bench b; b.reset();
+  check(b.reset_menu(),"no change offers plain Reset");
+  check(b.d.plus_model==0 && b.d.crtc_type==1 && b.d.model==0 && b.d.distributor==0,"applied defaults");
+  b.d.status=f.bits; b.ticks();
+  check(b.d.plus_model==0 && b.d.crtc_type==1 && b.d.model==0 && b.d.distributor==0,f.name);
+  check(b.pending_menu(),"changed field offers Reset & apply changes");
+  check(b.d.status_menumask>>3 & 1,"classic-only entries follow the running machine");
+  b.d.status=0; b.ticks();
+  check(b.reset_menu(),"reverting the menu clears the pending change");
+  b.d.status=f.bits; b.ticks(); b.reset();
+  check(b.d.plus_model==(f.bits>>33 & 3) && b.d.model==(f.bits>>4 & 3) &&
+        b.d.distributor==(f.bits>>42 & 7) && b.d.crtc_type==(f.bits==(1ULL<<2)?0:1),f.name);
+  check(b.reset_menu(),"reset applies the change");
+ }
+ // Plus -> classic in one menu visit: Model and CRTC (hC) follow the machine
+ // the next reset starts, while FDC/tape entries follow the running one.
+ { Bench b; b.d.status=2ULL<<33; b.ticks(); b.reset();
+   check(b.d.plus_model==2 && !(b.d.status_menumask>>12 & 1),"running Plus hides classic hardware entries");
+   b.d.status=0; b.ticks();
+   check(b.d.plus_model==2 && (b.d.status_menumask>>12 & 1) && !(b.d.status_menumask>>3 & 1),"Plus model Off shows Model and CRTC before reset");
+   b.d.status=1ULL<<33; b.ticks();
+   check(!(b.d.status_menumask>>12 & 1),"choosing another Plus model hides them again"); }
+ // F1 publishes the whole status word; a pending Plus choice must survive it.
+ { Bench b; b.reset(); b.d.status=3ULL<<33; b.ticks();
+   b.d.fn_toggle=1; b.tick(); b.d.fn_toggle=0; b.ticks();
+   check(b.requests.size()==1 && (b.requests.back()>>33 & 3)==3 && (b.requests.back()>>20 & 1),"F1 keeps the pending Plus choice");
+   check(b.d.plus_model==0 && b.pending_menu(),"F1 does not apply the Plus choice"); }
+ // Detach is offered only while a Dandanator ROM is attached.
+ { Bench b; b.reset(); check(!(b.d.status_menumask>>9 & 1),"no Dandanator, no detach entry");
+   b.d.dan_download=1; b.ticks(2); b.d.dan_download=0; b.ticks(2);
+   check(b.d.status_menumask>>9 & 1,"attached Dandanator offers detach");
+   b.reset(); check(b.d.status_menumask>>9 & 1,"plain reset keeps the Dandanator attached");
+   b.d.status=1ULL<<32; b.tick(); b.d.status=0; b.ticks();
+   check(!(b.d.status_menumask>>9 & 1),"detach removes the entry"); }
  // The same equality trap applies to two F1 presses before the first echo.
  { Bench b; b.d.fn_toggle=1; b.tick(); b.d.fn_toggle=0; b.ticks();
    auto first=b.requests.back(); b.d.fn_toggle=1; b.tick(); b.d.fn_toggle=0; b.ticks();

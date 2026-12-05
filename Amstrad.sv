@@ -54,72 +54,79 @@ localparam ENABLE_CRT_RESPONSE = 0;
 `endif
 localparam CONF_STR = {
 	"Amstrad;;",
-	"d4S0,DSK,Mount A:;",
-	"d4S1,DSK,Mount B:;",
-	"d5F4,CDT,Load tape;",
+	// status_menumask bits: rtl/plus/plus_menu_capability_mask.v. H<n> hides
+	// an entry while bit n is set, h<n> while it is clear; hidden entries take
+	// no row. Hardware options apply only at reset (hardware_apply_pending).
+	"h4S0,DSK,Mount A:;",
+	"h4S1,DSK,Mount B:;",
+	"h5F4,CDT,Load tape;",
+	"h5OK,Tape sound,Disabled,Enabled;",
 	"F8,CPR,Load Plus cartridge;",
-	"d5OK,Tape sound,Disabled,Enabled;",
-	"-;",
-	"FC0,ROM,Load Main ROM;",
-	"FC3,E??,Load expansion;",
-	"-;",
-	"F5,ROM,Load Dandanator ROM;",
 	"H6F6,SNA,Load snapshot;",
-	"H6T[38],Save snapshot;",
-	"F7,E??,Load CPC464 ROM;",
 	"-;",
-	"O[62:61],SNAC,Off,Player 1,Player 2;",
-	"-;",
-	"OI,Joysticks swap,No,Yes;",
-	"-;",
-	
-	"P1,Audio & Video;",
-	"P1-;",
-	"P1OPQ,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
-	"P1O9A,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%;",
-	"P1-;",
-	"P1O[50:49],Border,Full,Narrow,None;",
-	"d1P1OR,Vertical Crop,No,Yes;",
-	"P1OST,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
-	"P1OU,Pixel Clock,16MHz,Adaptive;",
-	"P1-;",
-	"d3P1O[3:2],CRTC,Type 1,Type 0,Type 2 (experimental),Type 4 (experimental);",
-`ifdef V1_CRT_RESPONSE_PRIVATE
-	"P1O[36:35],Video output,Full,Raw pixels,Raw CRT,CRT response;",
-`else
-	"P1O[36:35],Sync filter,Full,Raw pixels,Raw CRT;",
-`endif
-	"H2P1OBD,Display,Color (GA),Color (ASIC),Green (GT-65),Amber,Cyan,White;",
-	"H3P1O[58:56],Display,Color,Green,Amber,Cyan,White (MM-12);",
-	"P1-;",
-	"P1O78,Stereo mix,none,25%,50%,100%;",
-	"P1OO,Playcity,Disabled,Enabled;",
+	"P1,Hardware;",
+	"P2,Expansions;",
+	"P3,Audio & Video;",
+	"P4,Input;",
+	"P5,ROMs;",
+	"P6,Developer;",
 
-	"P2,Hardware;",
+	"P1-;",
+	"P1O[34:33],Plus model,Off,GX4000,6128+,464+;",
+	"hCP1O[5:4],Model,CPC 6128,CPC 664,CPC 464;",
+	"hCP1O[3:2],CRTC,Type 1,Type 0,Type 2 (experimental),Type 4 (experimental);",
+	"P1oAC,Distributor,Amstrad,Orion,Schneider,Awa,Solavox,Saisho,Triumph,Isp;",
+	"h7P1R0,Reset & apply changes;",
+	"h8P1R0,Reset;",
+	"P1-;",
+	"h4P1OGH,FDC,Original,Fast,Disabled;",
+	"P1O6,CPU timings,Original,Fast;",
+
 	"P2-;",
+	"P2OO,Playcity,Disabled,Enabled;",
+	"P2OEF,Multiface 2,Disabled,Enabled,Hidden;",
 	"P2OJ,Mouse,Enabled,Disabled;",
 	"P2OL,AMX Mouse,Disabled,Joystick 1;",
-	"P2OM,Right Shift,Backslash,Shift;",
-	"P2ON,Keypad,Numbers,Symbols;",
 	"P2-;",
-	"P2OEF,Multiface 2,Enabled,Hidden,Disabled;",
-	"P2O6,CPU timings,Original,Fast;",
-	"d4P2OGH,FDC,Original,Fast,Disabled;",
-	"P2-;",
-	"P2oAC,Distributor,Amstrad,Orion,Schneider,Awa,Solavox,Saisho,Triumph,Isp;",
-	"d3P2O[5:4],Model,CPC 6128,CPC 664,CPC 464;",
-	"P2O[34:33],Plus model,Off,GX4000,6128+,464+;",
-	"P2OV,Tape progressbar,Off,On;",
-	"P2O[37],SSM markers,Off,On;",
+	"P2F5,ROM,Load Dandanator ROM;",
+	"h9P2R[32],Reset & detach Dandanator;",
 
-	"d3P3,ROM slots;",
 	"P3-;",
-	"d3P3O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
-	"d3P3F9,ROM,Load into selected slot;",
+	"P3OPQ,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"P3OST,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+	"P3O[50:49],Border,Full,Narrow,None;",
+	"h1P3OR,Vertical crop,No,Yes;",
+	"P3O9A,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%;",
+	"P3OU,Pixel clock,16MHz,Adaptive;",
+	"H2P3OBD,Display,Color (GA),Color (ASIC),Green (GT-65),Amber,Cyan,White;",
+	"H3P3O[58:56],Display,Color,Green,Amber,Cyan,White (MM-12);",
+	"P3OV,Tape progressbar,Off,On;",
+	"P3-;",
+	"P3O78,Stereo mix,none,25%,50%,100%;",
+
+	"P4-;",
+	"P4OI,Joysticks swap,No,Yes;",
+	"P4O[62:61],SNAC,Off,Player 1,Player 2;",
+	"P4OM,Right Shift,Backslash,Shift;",
+	"P4ON,Keypad,Numbers,Symbols;",
+
+	"P5-;",
+	"h3P5O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
+	"h3P5F9,ROM,Load into selected slot;",
+	"P5FC0,ROM,Load Main ROM;",
+	"P5FC3,E??,Load expansion;",
+
+	"P6-;",
+`ifdef V1_CRT_RESPONSE_PRIVATE
+	"P6O[36:35],Video output,Full,Raw pixels,Raw CRT,CRT response;",
+`else
+	"P6O[36:35],Sync filter,Full,Raw pixels,Raw CRT;",
+`endif
+	"P6O[37],SSM markers (dev),Off,On;",
+	"H6P6T[38],Save snapshot (dev);",
 
 	"-;",
-	"R0,Reset & apply model;",
-	"R[32],Reset & Detach Dandanator;",
+	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
 	"I,Snapshot saved,Snapshot refused,Snapshot cancelled;",
 	"V,v",`BUILD_ID
@@ -215,6 +222,10 @@ wire [6:0] joy2     = joydb_2ena ? joy2_db9 : joydb_1ena ? joy1_usb : joy2_usb;
 wire [63:0] load_status_in;
 wire load_status_set;
 wire [1:0] plus_model;
+wire [1:0] plus_model_requested;
+// Declared ahead of the port connections that use them (see valid_model below).
+wire reset_apply;
+wire dan_eeprom_loaded;
 
 hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 (
@@ -381,7 +392,10 @@ function automatic [1:0] valid_model(input [1:0] requested);
 	end
 endfunction
 
-wire [1:0] menu_model = valid_model(status[5:4]);
+// Applied at reset_apply by hardware_apply_pending (instanced beside reset_apply).
+wire [1:0] applied_model;
+wire [2:0] applied_distributor;
+wire [1:0] menu_model = valid_model(applied_model);
 
 // Z80/PPI/PSG/RAM-config/memory-size header decode, shared with the B18
 // save/reload fixture. `wr`/`addr`/`data` are exactly the old inline
@@ -577,7 +591,7 @@ always @(posedge clk_sys) begin
 	old_download <= ioctl_download;
 	if(~old_download & ioctl_download & rom_download) begin
 		if(ioctl_index == 8'd9) begin
-			// ROM downloads reset and apply the requested classic model.
+			// A slot load targets the applied classic model, which its reset restarts.
 			rom_selected_bank <= menu_model;
 			rom_selected_slot <= status[55:51];
 			rom_selected_full <= 0;
@@ -751,6 +765,7 @@ plus_load_model load_model
 (
  .clk(clk_sys),
  .status(status),
+ .reset_apply(reset_apply),
  .fn_toggle(Fn[1]),
  .cpr_apply(cpr_finish_pending && !cart_service_busy),
  .cpr_image_valid(cart_image_valid),
@@ -760,6 +775,7 @@ plus_load_model load_model
  .sna_data(ioctl_dout),
  .sna_prepare(sna_apply_cnt == 3'd5),
  .plus_model(plus_model),
+ .plus_model_requested(plus_model_requested),
  .status_in(load_status_in),
  .status_set(load_status_set)
 );
@@ -832,8 +848,8 @@ wire [15:0] vram_dout;
 wire [14:0] vram_addr;
 
 // Plus model decode outputs are declared before the SDRAM bank select (HF-3).
-// plus_model comes from load_model, including a pending selection until Main
-// echoes the OSD status request.
+// plus_model comes from load_model: the menu value applied at reset_apply, or
+// a CPR/SNA load selection made while the applied model was Off.
 wire       plus_mode;
 wire       plus_ram_128k;
 wire       plus_has_fdc;
@@ -901,8 +917,25 @@ reg [1:0] model = 2'd0;
 reg reset;
 
 // MiSTer Main holds status[0] while sending the saved options at cold boot.
-wire reset_apply = RESET | status[0] | status[32] | buttons[1] | key_reset;
+assign reset_apply = RESET | status[0] | status[32] | buttons[1] | key_reset;
 wire reset_base = reset_apply | rom_download | dan_download | sna_owner_reset_hold;
+wire [1:0] classic_crtc_applied;
+wire apply_pending;
+
+hardware_apply_pending hardware_apply
+(
+	.clk(clk_sys),
+	.reset_apply(reset_apply),
+	.model_requested(status[5:4]),
+	.distributor_requested(status[44:42]),
+	.model(applied_model),
+	.distributor(applied_distributor),
+	.crtc_requested(status[3:2]),
+	.crtc_applied(classic_crtc_applied),
+	.plus_model_requested(plus_model_requested),
+	.plus_model_applied(plus_model),
+	.apply_pending(apply_pending)
+);
 
 classic_crtc_select classic_crtc_selector
 (
@@ -913,6 +946,7 @@ classic_crtc_select classic_crtc_selector
 	.sna_download_request(sna_download_request),
 	.sna_hold(sna_hold),
 	.crtc_type(classic_crtc_type),
+	.applied_request(classic_crtc_applied),
 	.sna_unavailable(sna_unavailable),
 	.sna_download(sna_download)
 );
@@ -1157,6 +1191,10 @@ always @(posedge clk_sys) begin
 	else mf2_ram_out <= mf2_ram[mf2_ram_a];
 end
 
+// status[15:14]: 0 Disabled (default), 1 Enabled, 2 Hidden; 3 is unused.
+wire mf2_disabled = status[15] == status[14];
+wire mf2_start_hidden = status[15:14] != 2'b01;
+
 always @(posedge clk_sys) begin
 	reg old_key_nmi, old_m1, old_io_wr;
 
@@ -1166,11 +1204,11 @@ always @(posedge clk_sys) begin
 
 	if (reset) begin
 		mf2_en <= 0;
-		mf2_hidden <= |status[15:14];
+		mf2_hidden <= mf2_start_hidden;
 		mf2_nmi <= 0;
 	end
 
-	if(~old_key_nmi & key_nmi & ~mf2_en & ~status[15]) mf2_nmi <= 1;
+	if(~old_key_nmi & key_nmi & ~mf2_en & ~mf2_disabled) mf2_nmi <= 1;
 	if (mf2_nmi & ~old_m1 & m1 & (cpu_addr == 'h66)) begin
 		mf2_en <= 1;
 		mf2_hidden <= 0;
@@ -1181,7 +1219,7 @@ always @(posedge clk_sys) begin
 	end
 
 	if (~old_io_wr & io_wr & cpu_addr[15:2] == 14'b11111110111010) begin //fee8/feea
-		mf2_en <= ~cpu_addr[1] & ~mf2_hidden & ~status[15];
+		mf2_en <= ~cpu_addr[1] & ~mf2_hidden & ~mf2_disabled;
 	end else if (~old_io_wr & io_wr & |mf2_store_addr[12:0]) begin //store hw register in MF2 RAM
 		if (cpu_addr[15:8] == 8'h7f & cpu_dout[7:6] == 2'b00) mf2_pen_index <= cpu_dout[4:0];
 		if (cpu_addr[15:8] == 8'hbc) mf2_crtc_register <= cpu_dout[3:0];
@@ -1337,6 +1375,9 @@ plus_menu_capability_mask menu_capability_mask
 	.plus_has_fdc(plus_has_fdc),
 	.plus_has_tape(plus_has_tape),
 	.sna_unavailable(sna_unavailable),
+	.apply_pending(apply_pending),
+	.dandanator_attached(dan_eeprom_loaded),
+	.classic_requested(plus_model_requested == 2'd0),
 	.status_menumask(status_menumask)
 );
 
@@ -1538,7 +1579,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.Fn(Fn),
 
 	.no_wait(status[6] & ~tape_motor),
-	.ppi_jumpers({1'b1, ~status[44:42]}),
+	.ppi_jumpers({1'b1, ~applied_distributor}),
 	.crtc_type(classic_crtc_type),
 	// 0 Full, 1 Raw pixels, 2 Raw CRT; private3 only when explicitly compiled.
 	// Raw pixels keeps the whole Full acquisition tuple and changes only the
@@ -1719,7 +1760,6 @@ wire dan_ramdis;
 wire dan_eeprom_nce;
 wire dan_eeprom_nwr;
 //wire dan_nnmi;
-wire dan_eeprom_loaded;
 wire dan_ena;
 
 plus_legacy_cart_gate legacy_cart_gate

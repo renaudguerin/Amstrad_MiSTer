@@ -25,6 +25,9 @@ plus_model_select model_decode
 );
 
 wire sna_unavailable;
+/* verilator lint_off UNUSEDSIGNAL */
+wire [1:0] crtc_applied;  // compared by hardware_apply_pending (b16 bench)
+/* verilator lint_on UNUSEDSIGNAL */
 
 classic_crtc_select crtc_selector
 (
@@ -35,6 +38,7 @@ classic_crtc_select crtc_selector
     .sna_download_request(sna_download_request),
     .sna_hold(sna_hold),
     .crtc_type(crtc_type),
+    .applied_request(crtc_applied),
     .sna_unavailable(sna_unavailable),
     .sna_download(sna_download)
 );
@@ -64,6 +68,9 @@ plus_menu_capability_mask menu_decode
 	.plus_has_fdc(plus_has_fdc),
 	.plus_has_tape(plus_has_tape),
 	.sna_unavailable(sna_unavailable),
+	.apply_pending(1'b0),
+	.dandanator_attached(1'b0),
+	.classic_requested(plus_model == 2'd0),
 	.status_menumask(status_menumask)
 );
 

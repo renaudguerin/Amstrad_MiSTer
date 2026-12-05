@@ -42,7 +42,7 @@ Copy the output to the Amstrad games directory and select it via
 ### Load an expansion ROM
 
 For a headerless 16 KiB `.rom` file, select the classic machine under
-**Hardware → Model**, then use **ROM slots → ROM slot** to pick **Lower OS** or
+**Hardware → Model** and reset, then use **ROMs → ROM slot** to pick **Lower OS** or
 **Upper 0** through **Upper 15**. Select the file with **Load into selected
 slot**. That load writes the chosen model's bank and resets into that model.
 The override survives a core reset and is cleared when you reload the FPGA
@@ -51,23 +51,13 @@ core. Use the startup filenames below for persistent overrides.
 For a raw 16 KiB upper ROM, give the file an `.eNN` extension where `NN` is
 the two-digit slot number in hexadecimal. For example, rename a ROM for
 slot 10 to `myrom.e0A` and select it using **Load expansion**. This writes the
-slot in both the CPC 6128 and 664 banks. Use **Load CPC464 ROM** to write the
-same slot in the CPC 464 bank. Slot 0 is normally BASIC, and slot 7 is
+slot in both the CPC 6128 and 664 banks. For the CPC 464 bank, select CPC 464
+and use **ROMs → ROM slot**. Slot 0 is normally BASIC, and slot 7 is
 normally AMSDOS on the disk models.
 
 The `.eZZ` extension selects the lower OS ROM. For a combined image with
-the lower ROM followed by upper slots starting at 0, use `.eZ0`. The
-included `cpc464nd.eZ0` uses that format. Copy it into the Amstrad games
-directory and select it through **Load CPC464 ROM** to load its CPC 464 bank.
-Its OS and BASIC are identical to the 464 pair in `boot.rom`, and its
-upper slots 1–7 contain filler.
-
-That picker is a legacy file route. The core keeps separate firmware banks in
-SDRAM for its three classic models. The picker directs the file to the 464's
-bank regardless of the selected model. A standard `boot.rom` already supplies
-the 464 OS and BASIC. For a single raw 16 KiB image, select CPC 464 and use
-**ROM slots**. The old picker also accepts `.eZ0` bundles and `.eNN` upper
-slots above 15, and provides the `F7` route for MGL launchers.
+the lower ROM followed by upper slots starting at 0, use `.eZ0`. Both write
+the CPC 6128 and 664 banks.
 
 ### Load ROM overrides at startup
 

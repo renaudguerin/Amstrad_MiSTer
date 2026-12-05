@@ -8,6 +8,7 @@ module classic_crtc_select (
     input        sna_download_request,
     input        sna_hold,
     output [1:0] crtc_type,
+    output [1:0] applied_request,
     output       sna_unavailable,
     output       sna_download
 );
@@ -23,17 +24,16 @@ wire disarm_experimental = !plus_mode && applied[1] && sna_hold;
 wire use_restore_legacy = disarm_experimental || restore_legacy;
 
 always @(posedge clk) begin
-    if (!requested[1] && !applied[1] && !restore_legacy)
-        legacy_type1 <= !requested[0];
-    if (disarm_experimental) applied <= 2'd0;
+    if (!applied[1]) legacy_type1 <= !applied[0];
+    if (disarm_experimental) applied <= {1'b0, !legacy_type1};
     else if (reset_apply && !sna_hold) applied <= requested;
     restore_legacy <= sna_hold && use_restore_legacy;
 end
 
-// Preserve live Type 0/1 changes and hold the last running type while an
-// experimental choice waits for reset.
-assign crtc_type = applied[1] && !disarm_experimental ? applied :
-                   {1'b0, (requested[1] || use_restore_legacy) ? legacy_type1 : !requested[0]};
+// Every type, including Type 0/1, changes only at reset_apply.
+assign crtc_type = use_restore_legacy ? {1'b0, legacy_type1} :
+                   applied[1] ? applied : {1'b0, !applied[0]};
+assign applied_request = applied;
 
 // Use the latched selection for admission. The admitted transfer itself
 // drives sna_hold and can trigger fallback.
