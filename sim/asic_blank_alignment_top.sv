@@ -27,6 +27,8 @@ module asic_blank_alignment_top (
 );
     // A saved Type 4 classic choice must leave Plus CRTC3 video and SNA in charge.
     b18_snapshot_top #(.PLUS_MODE(1'b1), .VIDEO_RAM(1'b1)) machine (
+        .cart_load(1'b0), .cart_grant(1'b0), .cart_wr(), .cart_load_ready(),
+        .cart_service_busy(), .cart_owned(), .cart_wdata(), .sna_wait(), .snap_dma_idle(),
         .clk(clk), .reset_btn(reset_btn), .pause(1'b0), .filter_request(2'd0), .model(2'd0), .crtc_type(2'd3),
         .save_req(1'b0), .sna_download(sna_download), .load_wr(load_wr),
         .load_addr(load_addr), .load_data(load_data), .mem_din(mem_din),
@@ -55,7 +57,8 @@ module asic_blank_alignment_top (
         .SNA_REGS(144'h000000000030000007001e1900260216283f),
         .SNA_HCC(life_hcc), .SNA_LINE(7'd0), .SNA_RASTER(5'd0),
         .SNA_VTA(5'd0), .SNA_HSW(life_hsw), .SNA_VSW(4'd0),
-        .SNA_VS(1'b0), .SNA_HS(life_hs), .SNA_ADJ(1'b0), .SNA_MODE(2'd1)
+        .SNA_VS(1'b0), .SNA_HS(life_hs), .SNA_ADJ(1'b0), .SNA_MODE(2'd1),
+        .SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC()
     );
     assign life_rgb = {red, green, blue};
 endmodule

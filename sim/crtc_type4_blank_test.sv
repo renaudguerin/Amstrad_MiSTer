@@ -35,7 +35,9 @@ module crtc_type4_blank_test;
 		.LEGACY_PAL_WR(), .LEGACY_PAL_ADDR(), .LEGACY_PAL_DATA(),
 		.SNA_LOAD(sna_load), .SNA_INKSEL(5'd0), .SNA_PALETTE(136'd0),
 		.SNA_CONFIG({6'd0, snapshot_mode}), .SNA_VSDELAY(2'd0), .SNA_INTCNT(6'd0),
-		.SNA_INT(1'b0), .SNA_VS(1'b0), .SNA_HS(sna_hs)
+		.SNA_INT(1'b0), .SNA_VS(1'b0), .SNA_HS(sna_hs),
+		.SNAP_INKSEL(), .SNAP_HROMEN(), .SNAP_LROMEN(),
+		.SNAP_INTCNT(), .SNAP_HCNT()
 	);
 
 	for (genvar profile = 0; profile < 2; profile++) begin : video
@@ -55,7 +57,8 @@ module crtc_type4_blank_test;
 			.SNA_LOAD(sna_load), .SNA_ADDR(5'd0), .SNA_REGS(regs), .SNA_HCC(sna_hcc),
 			.SNA_LINE(7'd0), .SNA_RASTER(5'd0), .SNA_VTA(5'd0),
 			.SNA_HSW(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(sna_hs),
-			.SNA_ADJ(1'b0), .SNA_MODE(snapshot_mode));
+			.SNA_ADJ(1'b0), .SNA_MODE(snapshot_mode),
+			.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC());
 	end
 
 	task automatic step(input bit pixel, character);

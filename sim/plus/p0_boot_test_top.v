@@ -109,7 +109,8 @@ plus_mmu mmu
 		.sna_unlock(1'b0),
 		.sna_ga_config(8'd0),
 		.sna_romsel(8'd0),
-		.sna_seq_state(5'd0)
+		.sna_seq_state(5'd0),
+		.snap_romsel(), .snap_mapping()
 	);
 
 plus_cartridge_loader loader

@@ -168,7 +168,13 @@ module asic_ga_timing
 	input   [5:0] SNA_INTCNT,   // header B3, interrupt scanline counter 0..51
 	input         SNA_INT,      // header B4 (already attributed to this owner)
 	input         SNA_VS,       // header B0 bit 0, raw CRTC VSYNC level
-	input         SNA_HS        // header B0 bit 1, raw CRTC HSYNC level
+	input         SNA_HS,       // header B0 bit 1, raw CRTC HSYNC level
+
+	output [4:0]  SNAP_INKSEL,
+	output        SNAP_HROMEN,
+	output        SNAP_LROMEN,
+	output [5:0]  SNAP_INTCNT,
+	output [4:0]  SNAP_HCNT
 );
 
 	wire reset = ~RESET_N;
@@ -361,6 +367,11 @@ module asic_ga_timing
 
 	reg [5:0] intcnt_reg, intcnt_next;
 	reg [4:0] hcnt_reg, hcnt_next;
+	assign SNAP_INKSEL = inksel;
+	assign SNAP_HROMEN = hromen;
+	assign SNAP_LROMEN = lromen;
+	assign SNAP_INTCNT = intcnt_reg;
+	assign SNAP_HCNT = hcnt_reg;
 	reg [3:0] hdelay_reg;
 
 	reg  vsync_d;    // u803

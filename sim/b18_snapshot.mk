@@ -3,7 +3,7 @@ B18_MBOARD := $(OBJ_DIR)/b18_snapshot/Amstrad_motherboard.v
 B18_SNAPSHOT_RTL := b18_snapshot_top.sv $(T80_NETLIST) $(B18_MBOARD) \
 	$(addprefix ../rtl/,Amstrad_MMU.v CRTC.v crtc_type0_engine.v crtc_type1_engine.v crtc_type2.v classic_crtc_select.v crt_filter.v crt_response.sv i8255.v YM2149.sv hid.sv sna_hw_header.v sna_save_capture.v sna_save_stream.v sna_cpu_header.v) \
 	$(addprefix ../rtl/GA40010/,ga40010.sv syncgen.v syncgen_sync.v casgen.v casgen_sync.v video.sv rslatch.v) \
-	$(addprefix ../rtl/plus/,asic_regs.v plus_sprite_ram.v asic_ga_timing.v asic_video.v asic_sprites.v asic_dma.v plus_sna_header.v plus_sna_apply.v)
+	$(addprefix ../rtl/plus/,asic_regs.v plus_sprite_ram.v asic_ga_timing.v asic_video.v asic_sprites.v asic_dma.v plus_sna_header.v plus_sna_apply.v plus_model_select.v)
 B18_SNAPSHOT_BIN := $(OBJ_DIR)/b18_snapshot/b18_snapshot_tests
 ASIC_R0_TERMINAL_BIN := $(OBJ_DIR)/asic_r0_terminal/asic_r0_terminal_tests
 
@@ -26,6 +26,22 @@ $(B18_SNAPSHOT_BIN): $(B18_SNAPSHOT_RTL) b18_snapshot_test.cpp b18_snapshot.mk M
 		+1364-2001ext+.v +1800-2017ext+.sv \
 		--Mdir $(OBJ_DIR)/b18_snapshot -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
 		-o b18_snapshot_tests $(B18_SNAPSHOT_RTL) b18_snapshot_test.cpp
+
+# B18 Plus uses the same production CPU/header fixture with the real
+# cartridge service, save-port owner and CPC+ parser enabled.
+B18_PLUS_BIN := $(OBJ_DIR)/b18_plus_snapshot/b18_plus_snapshot_tests
+B18_PLUS_RTL := $(B18_SNAPSHOT_RTL) ../rtl/sna_cart_mux.v \
+	$(addprefix ../rtl/plus/,plus_mmu.v asic_unlock.v plus_cartridge_memory.v plus_sna_parser.v plus_sna_chunk_words.v)
+.PHONY: b18-plus-snapshot-test
+b18-plus-snapshot-test: $(B18_PLUS_BIN)
+	python3 b18_plus_snapshot_host.py "$<"
+
+$(B18_PLUS_BIN): $(B18_PLUS_RTL) b18_plus_snapshot_test.cpp b18_snapshot.mk Makefile
+	mkdir -p $(@D)
+	$(VERILATOR) --cc --exe --build --top-module b18_snapshot_top -UVERILATOR \
+		-GPLUS_MODE=1 -GPLUS_SAVE=1 -GVIDEO_RAM=1 +1364-2001ext+.v +1800-2017ext+.sv \
+		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
+		-CFLAGS "$(CXXFLAGS)" -o b18_plus_snapshot_tests $(B18_PLUS_RTL) b18_plus_snapshot_test.cpp
 
 # Classic CPU/R4 write aperture measured at the next PPI VSYNC read.
 CLASSIC_R4_APERTURE_BIN := $(OBJ_DIR)/classic_r4_aperture/classic_r4_aperture_tests

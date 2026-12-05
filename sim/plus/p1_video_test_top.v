@@ -151,7 +151,9 @@ module p1_video_test_top (
 		.GAMODE_O(gamode),
         .SNA_LOAD(pri_sna_load), .SNA_HS(pri_sna_hs), .SNA_VS(1'b0),
         .SNA_INKSEL(5'd0), .SNA_PALETTE(136'd0), .SNA_CONFIG(8'd0),
-        .SNA_INTCNT(6'd0), .SNA_INT(1'b0), .SNA_VSDELAY(2'd0)
+        .SNA_INTCNT(6'd0), .SNA_INT(1'b0), .SNA_VSDELAY(2'd0),
+        .SNAP_INKSEL(), .SNAP_HROMEN(), .SNAP_LROMEN(),
+        .SNAP_INTCNT(), .SNAP_HCNT()
 	);
 
 	// ---- asic_video ----
@@ -204,7 +206,8 @@ module p1_video_test_top (
         .SNA_HCC(8'd1), .SNA_LINE({1'b0, pri_sna_line[8:3]}),
         .SNA_RASTER({2'b0, pri_sna_line[2:0]}), .SNA_VTA(5'd0),
         .SNA_HSW(4'd3), .SNA_VSW(4'd0), .SNA_HS(pri_sna_hs),
-        .SNA_VS(1'b0), .SNA_ADJ(1'b0), .SNA_MODE(2'd0)
+        .SNA_VS(1'b0), .SNA_ADJ(1'b0), .SNA_MODE(2'd0),
+        .SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC()
 	);
 	assign dbg_vidword = vidword;
 	assign dbg_vbs = vram_bs;

@@ -116,6 +116,8 @@ module ssm_provider_top #(parameter CRTC_KIND=0) (
  .plus_sna_addr('0),
  .plus_sna_data('0),
  .plus_asic_reset('0),
+ .snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(),
+ .snap_dma_idle(), .snap_asic(),
  .tape_in(1'b1),
  .tape_out(),
  .tape_motor(),

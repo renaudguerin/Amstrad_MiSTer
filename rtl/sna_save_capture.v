@@ -11,6 +11,9 @@ module sna_save_capture
 	input          reset,          // core reset: cancels everything, hold released
 	input          save_req,       // one-clock request pulse (OSD action in 4b)
 	input          admit,          // 1 when outside reset, download and snapshot apply
+	input          snapshot_ready, // Plus DMA is between scanline transactions
+	input          plus_mode,
+	input [1036:0] plus_live,      // raw ASIC and MMU FFs, excluding sprite pixel RAM
 	input          rampage_ok,     // MMU RAMpage == 3 (no expansion page mapped)
 	input          release_req,    // one-clock pulse from the stream (4b) or the test
 	input          insn_start,     // T80pa INSN_START
@@ -22,7 +25,8 @@ module sna_save_capture
 	output reg     refused,        // one-clock pulse: request refused (rampage_ok low or !admit)
 	output reg     cancelled,      // one-clock pulse: pending request cancelled
 	output         busy,           // armed or holding
-	output reg [2047:0] header     // latched 256-byte SNA v3 header, byte o at [o*8 +: 8]
+	output reg [2047:0] header,    // latched 256-byte SNA v3 header, byte o at [o*8 +: 8]
+	output reg [1036:0] plus_state // immutable for the lifetime of a Plus stream
 );
 
 	localparam [1:0] S_IDLE  = 2'd0;
@@ -91,7 +95,7 @@ module sna_save_capture
 		assembled_header[8'h2C*8 +: 8] = cpu_reg[183:176]; // L'
 		assembled_header[8'h2D*8 +: 8] = cpu_reg[191:184]; // H'
 
-		// 0x2E-0xB4: classic hardware state from sna_hw_header (135 bytes)
+		// 0x2E-0xB4: hardware state from sna_hw_header (135 bytes)
 		for (i = 0; i < 135; i = i + 1) begin
 			assembled_header[(32'h2E + i)*8 +: 8] = hw_hdr[i*8 +: 8];
 		end
@@ -133,10 +137,13 @@ module sna_save_capture
 						// boundary; the 128K dump would no longer match the header.
 						refused <= 1'b1;
 						state   <= S_IDLE;
-					end else if (insn_start_rising) begin
+					end else if (insn_start_rising && snapshot_ready) begin
 						hold     <= 1'b1;
 						captured <= 1'b1;
 						header   <= assembled_header;
+						// No formatter on this path. An aborted save never reads
+						// this latch, so it needs neither a clear nor initial data.
+						if (plus_mode) plus_state <= plus_live;
 						state    <= S_HELD;
 					end
 				end

@@ -210,6 +210,8 @@ module sna_save_stream_test_top
 		.ram128(ram128),
 		.bank(bank),
 		.header(header),
+		.plus_mode(1'b0), .spr_rd(), .spr_addr(), .spr_rdata(8'd0),
+		.asic_word_index(), .asic_word_data(64'd0),
 		.clkref(clkref),
 		.cart_req(cart_req),
 		.cart_bank(cart_bank),

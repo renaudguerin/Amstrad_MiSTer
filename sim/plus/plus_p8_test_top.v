@@ -414,6 +414,8 @@ module plus_p8_test_top (
 		.spr_wr_addr(),
 		.spr_wr_data(),
 
+		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(),
+		.snap_pal(), .snap_dcsr_sources(),
 		.spr_x_view(aregs_spr_x_view),
 		.spr_y_view(aregs_spr_y_view),
 		.spr_mag_view(aregs_spr_mag_view),
@@ -508,6 +510,7 @@ module plus_p8_test_top (
 		.sar0_addr(dma_sar0_addr),
 		.sar1_addr(dma_sar1_addr),
 		.sar2_addr(dma_sar2_addr),
+		.snap_dma_idle(), .snap_dma_phase(),
 
 		.ram_req(dma_ram_req),
 		.ram_addr(dma_ram_addr),
@@ -596,7 +599,9 @@ module plus_p8_test_top (
 		.SNA_INTCNT(hdr_ga_intcnt),
 		.SNA_INT(hdr_ga_int_pending),
 		.SNA_VS(hdr_crtc_vs),
-		.SNA_HS(hdr_hsync)
+		.SNA_HS(hdr_hsync),
+		.SNAP_INKSEL(), .SNAP_HROMEN(), .SNAP_LROMEN(),
+		.SNAP_INTCNT(), .SNAP_HCNT()
 	);
 
 	asic_video asic_vid
@@ -664,7 +669,8 @@ module plus_p8_test_top (
 		.SNA_VS(hdr_crtc_vs),
 		.SNA_HS(hdr_hsync),
 		.SNA_ADJ(hdr_crtc_adj),
-		.SNA_MODE(hdr_ga_config[1:0])
+		.SNA_MODE(hdr_ga_config[1:0]),
+		.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC()
 	);
 
 	plus_mmu mmu
@@ -697,7 +703,8 @@ module plus_p8_test_top (
 		.sna_unlock(asic_sna_unlock),
 		.sna_ga_config(hdr_ga_config),
 		.sna_romsel(hdr_romsel),
-		.sna_seq_state(sna_seq_state)
+		.sna_seq_state(sna_seq_state),
+		.snap_romsel(), .snap_mapping()
 	);
 
 endmodule

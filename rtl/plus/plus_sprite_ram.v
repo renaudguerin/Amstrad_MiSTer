@@ -9,6 +9,8 @@
 //      Accepts CPU and SNA writes; returns registered read data exactly one
 //      64 MHz edge after host_rd. host_addr[0] selects the odd bank (1) or
 //      even bank (0); host_addr[11:1] addresses the 2048 locations.
+//      A snapshot borrows Port A while the CPU is held and reads both
+//      banks at one address in SNA order, {even bank nibble, odd bank nibble}.
 //    - Port B (Video): 11-bit address (video_addr[10:0]), 8-bit packed data.
 //      Returns {odd bank nibble, even bank nibble} in one registered read.
 //
@@ -45,6 +47,10 @@ module plus_sprite_ram
 	input       [3:0] host_wdata,
 	output      [3:0] host_rdata,
 
+	input             snap_rd,
+	input      [10:0] snap_addr,
+	output      [7:0] snap_rdata,
+
 	// Video port (sprite row-fetch)
 	input             video_rd,
 	input      [10:0] video_addr,
@@ -59,8 +65,11 @@ module plus_sprite_ram
 	reg       host_valid_q;
 	reg       video_valid_q;
 
-	wire host_rd_en = host_rd && !reset;
-	wire host_wr_en = host_wr && !reset;
+	wire snap_rd_en = snap_rd && !reset;
+	wire host_rd_en = host_rd && !reset && !snap_rd;
+	wire host_wr_en = host_wr && !reset && !snap_rd;
+	wire [10:0] host_pair_addr = snap_rd ? snap_addr : host_addr[11:1];
+	assign snap_rdata = {host_even_q, host_odd_q};
 	wire video_rd_en = video_rd && !reset;
 
 	assign host_rdata = host_valid_q ? (host_bank_q ? host_odd_q : host_even_q) : 4'd0;
@@ -78,9 +87,9 @@ module plus_sprite_ram
 	plus_sprite_ram_bank even_bank
 	(
 		.clk(clk),
-		.host_rd(host_rd_en && !host_addr[0]),
+		.host_rd(snap_rd_en || (host_rd_en && !host_addr[0])),
 		.host_wr(host_wr_en && !host_addr[0]),
-		.host_addr(host_addr[11:1]),
+		.host_addr(host_pair_addr),
 		.host_wdata(host_wdata),
 		.host_q(host_even_q),
 		.video_rd(video_rd_en),
@@ -91,9 +100,9 @@ module plus_sprite_ram
 	plus_sprite_ram_bank odd_bank
 	(
 		.clk(clk),
-		.host_rd(host_rd_en && host_addr[0]),
+		.host_rd(snap_rd_en || (host_rd_en && host_addr[0])),
 		.host_wr(host_wr_en && host_addr[0]),
-		.host_addr(host_addr[11:1]),
+		.host_addr(host_pair_addr),
 		.host_wdata(host_wdata),
 		.host_q(host_odd_q),
 		.video_rd(video_rd_en),
@@ -110,7 +119,7 @@ module plus_sprite_ram
 			video_valid_q <= 1'b0;
 		end
 		else begin
-			if (host_rd) begin
+			if (host_rd_en) begin
 				host_bank_q <= host_addr[0];
 				host_valid_q <= 1'b1;
 			end

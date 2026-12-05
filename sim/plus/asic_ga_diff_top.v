@@ -183,7 +183,9 @@ module asic_ga_diff_top (
 		.MODE(as_MODE),
 		.BORDER_O(as_BORDER_O),
 		.INKR_O(as_INKR_O),
-		.GAMODE_O(as_GAMODE_O)
+		.GAMODE_O(as_GAMODE_O),
+		.SNAP_INKSEL(), .SNAP_HROMEN(), .SNAP_LROMEN(),
+		.SNAP_INTCNT(), .SNAP_HCNT()
 	);
 
 endmodule

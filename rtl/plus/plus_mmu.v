@@ -125,6 +125,8 @@ module plus_mmu
 	input      [7:0]  sna_ga_config,
 	/* verilator lint_on UNUSEDSIGNAL */
 	input      [7:0]  sna_romsel,
+	output     [7:0]  snap_romsel,
+	output    [12:0]  snap_mapping,
 	input      [4:0]  sna_seq_state
 );
 
@@ -143,6 +145,9 @@ wire       unlocked;
 reg [1:0]  rmr2_pos;    // low-window position as A[15:14] compare code
 reg [2:0]  rmr2_page;
 reg [7:0]  romsel;
+wire [5:0] snap_unlock_progress;
+assign snap_romsel = romsel;
+assign snap_mapping = {asic_page_on, rmr2_pos, rmr2_page, unlocked, snap_unlock_progress};
 
 reg [1:0]  cart_state;
 reg [15:0] stall_count;
@@ -176,7 +181,8 @@ asic_unlock unlock_detector
 	.unlocked(unlocked),
 	.sna_load(sna_load),
 	.sna_unlock(sna_unlock),
-	.sna_seq_state(sna_seq_state)
+	.sna_seq_state(sna_seq_state),
+	.snap_unlock_progress(snap_unlock_progress)
 );
 
 // Do not let the Plus lock status act as a classic-mode control input if the

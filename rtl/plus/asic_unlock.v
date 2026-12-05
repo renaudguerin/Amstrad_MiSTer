@@ -17,12 +17,15 @@ module asic_unlock
 	// B8-5 slice A: SNA CPC+ 0x8F7 next-expected-unlock-byte state.
 	// 0 waits nonzero, 1 waits zero, 2..E wait FF..8A, F waits CD, 10h
 	// waits the terminal EE (which never alters the lock decision).
-	input      [4:0] sna_seq_state
+	input      [4:0] sna_seq_state,
+	// Raw detector state, encoded as a file byte only after capture.
+	output     [5:0] snap_unlock_progress
 );
 
 reg       matching_sequence;
 reg       previous_nonzero;
 reg [3:0] sequence_index;
+assign snap_unlock_progress = {matching_sequence, previous_nonzero, sequence_index};
 
 function [7:0] sequence_byte;
 	input [3:0] index;

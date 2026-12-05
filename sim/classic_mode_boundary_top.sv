@@ -76,6 +76,8 @@ module classic_mode_boundary_top (
     output [79:0] observed_inks
 );
     b18_snapshot_top #(.PLUS_MODE(1'b0), .VIDEO_RAM(1'b1)) machine (
+        .cart_load(1'b0), .cart_grant(1'b0), .cart_wr(), .cart_load_ready(),
+        .cart_service_busy(), .cart_owned(), .cart_wdata(), .sna_wait(), .snap_dma_idle(),
         .clk(clk),
         .reset_btn(reset_btn),
         .pause(pause),

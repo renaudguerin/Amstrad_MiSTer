@@ -202,7 +202,7 @@ module Amstrad_motherboard #(
 	input         nmi,
 	output        cursor,
 
-	// B18 SNA save observation ports (classic)
+	// B18 SNA save observation ports (running video owner)
 	output  [4:0] snap_ga_inksel,
 	output  [4:0] snap_ga_border,
 	output [79:0] snap_ga_inkr,
@@ -214,7 +214,7 @@ module Amstrad_motherboard #(
 	output        snap_ga_int_n,
 
 	output  [4:0] snap_crtc_addr,
-	output [127:0] snap_crtc_regs,
+	output [143:0] snap_crtc_regs,
 	output  [7:0] snap_crtc_hcc,
 	output  [6:0] snap_crtc_row,
 	output  [4:0] snap_crtc_line,
@@ -245,11 +245,27 @@ module Amstrad_motherboard #(
 
 	output  [7:0] snap_printer_data,
 
+	// Plus CPC+ observations. The 1024-bit register/DMA bundle excludes
+	// MMU state (owned at top level) and pixel RAM (read through Port A).
+	input         snap_spr_rd,
+	input  [10:0] snap_spr_addr,
+	output  [7:0] snap_spr_rdata,
+	output        snap_dma_idle,
+	output [1023:0] snap_asic,
+
 	// B18 slice 4a CPU observation ports
 	output [211:0] cpu_reg,
 	output        cpu_insn_start,
 	output        cpu_halt_n
 );
+
+wire [4:0] classic_snap_crtc_addr;
+wire [127:0] classic_snap_crtc_regs;
+wire [7:0] classic_snap_crtc_hcc;
+wire [6:0] classic_snap_crtc_row;
+wire [4:0] classic_snap_crtc_line, classic_snap_crtc_c5;
+wire classic_snap_crtc_in_adj, classic_snap_crtc_hsync, classic_snap_crtc_vsync_r;
+wire [3:0] classic_snap_crtc_hsc, classic_snap_crtc_vsw_elapsed;
 
 wire crtc_shift;
 wire crtc_extra_byte, crtc_start_gen, crtc_end_gen;
@@ -465,7 +481,7 @@ wire  [7:0] crtc_dout_sel = plus_mode ? plus_crtc_dout :
 // (French ACCC v1.11 §11.2.2 pp.82–83).
 wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset && !sna_load;
 wire classic_r4_write = classic_r4_write_context && io_wr && !A[14] && !A[9] &&
-                       A[8] && (snap_crtc_addr == 5'd4);
+                       A[8] && (classic_snap_crtc_addr == 5'd4);
 reg classic_r4_write_q;
 reg [7:0] classic_r4_data_q;
 always @(posedge clk) begin
@@ -509,17 +525,17 @@ CRTC crtc
 	.MA(legacy_ma),
 	.RA(legacy_ra),
 
-	.SNAP_ADDR(snap_crtc_addr),
-	.SNAP_REGS(snap_crtc_regs),
-	.SNAP_HCC(snap_crtc_hcc),
-	.SNAP_ROW(snap_crtc_row),
-	.SNAP_LINE(snap_crtc_line),
-	.SNAP_C5(snap_crtc_c5),
-	.SNAP_IN_ADJ(snap_crtc_in_adj),
-	.SNAP_HSC(snap_crtc_hsc),
-	.SNAP_HSYNC(snap_crtc_hsync),
-	.SNAP_VSYNC_R(snap_crtc_vsync_r),
-	.SNAP_VSW_ELAPSED(snap_crtc_vsw_elapsed)
+	.SNAP_ADDR(classic_snap_crtc_addr),
+	.SNAP_REGS(classic_snap_crtc_regs),
+	.SNAP_HCC(classic_snap_crtc_hcc),
+	.SNAP_ROW(classic_snap_crtc_row),
+	.SNAP_LINE(classic_snap_crtc_line),
+	.SNAP_C5(classic_snap_crtc_c5),
+	.SNAP_IN_ADJ(classic_snap_crtc_in_adj),
+	.SNAP_HSC(classic_snap_crtc_hsc),
+	.SNAP_HSYNC(classic_snap_crtc_hsync),
+	.SNAP_VSYNC_R(classic_snap_crtc_vsync_r),
+	.SNAP_VSW_ELAPSED(classic_snap_crtc_vsw_elapsed)
 `ifdef SSM_S_PASSIVE_TRACE
  , .S_TRACE_STATE(s_trace_crtc_state)
 `endif
@@ -551,6 +567,19 @@ crtc_type2 crtc2 (
 // ga40010 path is untouched bit-for-bit, which the classic suites and the
 // soak hash pin. See the Plus architecture contract §2/§5 Risk 1.
 // -----------------------------------------------------------------------
+wire [4:0] classic_snap_ga_inksel, classic_snap_ga_border, classic_snap_ga_hcnt;
+wire [79:0] classic_snap_ga_inkr;
+wire classic_snap_ga_hromen, classic_snap_ga_lromen;
+wire [1:0] classic_snap_ga_mode;
+wire [5:0] classic_snap_ga_intcnt;
+wire [4:0] plus_snap_ga_inksel, plus_snap_ga_hcnt;
+wire plus_snap_ga_hromen, plus_snap_ga_lromen;
+wire [5:0] plus_snap_ga_intcnt;
+wire [4:0] plus_snap_crtc_addr;
+wire [143:0] plus_snap_crtc_regs;
+wire [7:0] plus_snap_crtc_hcc;
+wire [3:0] plus_snap_crtc_hsc, plus_snap_crtc_vsc;
+
 wire plus_crtc_hs, plus_crtc_vs, plus_crtc_de;
 wire [13:0] plus_ma;
 wire [4:0]  plus_ra;
@@ -695,7 +724,12 @@ asic_ga_timing asic_ga
 	.SNA_INTCNT(sna_ga_intcnt),
 	.SNA_INT(sna_ga_int_pending),
 	.SNA_VS(sna_crtc_vs),
-	.SNA_HS(sna_hsync)
+	.SNA_HS(sna_hsync),
+	.SNAP_INKSEL(plus_snap_ga_inksel),
+	.SNAP_HROMEN(plus_snap_ga_hromen),
+	.SNAP_LROMEN(plus_snap_ga_lromen),
+	.SNAP_INTCNT(plus_snap_ga_intcnt),
+	.SNAP_HCNT(plus_snap_ga_hcnt)
 );
 
 // Header B4 attribution (B8-5). The field is a single aggregate "an interrupt
@@ -740,7 +774,7 @@ asic_video #(.BYTE_DISPLAY_METADATA(1'b1), .EXTERNAL_VIDEO_HSYNC(1'b1)) asic_vid
 	.MA(plus_ma),
 	.RA(plus_ra),
 
-	.HCC(),
+	.HCC(plus_snap_crtc_hcc),
 	.LINE(plus_vc),
 	.ROW(plus_rc),
 	.ADJ(plus_adj),
@@ -789,7 +823,11 @@ asic_video #(.BYTE_DISPLAY_METADATA(1'b1), .EXTERNAL_VIDEO_HSYNC(1'b1)) asic_vid
 	.SNA_VS(sna_crtc_vs),
 	.SNA_HS(sna_hsync),
 	.SNA_ADJ(sna_crtc_adj),
-	.SNA_MODE(sna_ga_config[1:0])
+	.SNA_MODE(sna_ga_config[1:0]),
+	.SNAP_ADDR(plus_snap_crtc_addr),
+	.SNAP_REGS(plus_snap_crtc_regs),
+	.SNAP_HSC(plus_snap_crtc_hsc),
+	.SNAP_VSC(plus_snap_crtc_vsc)
 );
 
 // The cost-reduced 40226 uses the integrated GA timing and legacy palette.
@@ -834,7 +872,8 @@ asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 	.SNA_LOAD(1'b0), .SNA_ADDR(5'd0), .SNA_REGS(144'd0),
 	.SNA_HCC(8'd0), .SNA_LINE(7'd0), .SNA_RASTER(5'd0), .SNA_VTA(5'd0),
 	.SNA_HSW(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0),
-	.SNA_ADJ(1'b0), .SNA_MODE(2'd0)
+	.SNA_ADJ(1'b0), .SNA_MODE(2'd0),
+	.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC()
 );
 
 // ASIC register page (P2). The accepted legacy palette write event comes
@@ -849,6 +888,11 @@ wire [7:0] asic_splt;
 wire [7:0] asic_sscr;
 wire [7:0] asic_ssa_hi;
 wire [7:0] asic_ssa_lo;
+wire [7:0] asic_ivr;
+wire [383:0] snap_asic_pal;
+wire [7:0] snap_dcsr_sources;
+wire [15:0] snap_dma_sar0, snap_dma_sar1, snap_dma_sar2;
+wire [143:0] snap_dma_phase;
 wire       asic_int_last_raster;
 // The page answers only under Plus mode: plus_mmu captures RMR2 without a
 // mode gate, so a classic program emitting the unlock sequence could
@@ -908,7 +952,7 @@ asic_regs asic_page
 	.pal_raddr(plus_pal_raddr),
 	.pal_rdata(plus_pal_rdata),
 
-	.pri(asic_pri), .splt(asic_splt), .sscr(asic_sscr), .ivr(),
+	.pri(asic_pri), .splt(asic_splt), .sscr(asic_sscr), .ivr(asic_ivr),
 	.ssa_hi(asic_ssa_hi), .ssa_lo(asic_ssa_lo), .dcsr(),
 	.intack_raster(asic_int_last_raster),
 	.intack_m1(plus_mode & ~M1_n),
@@ -930,6 +974,11 @@ asic_regs asic_page
 	.spr_wr_en(plus_spr_wr_en),
 	.spr_wr_addr(plus_spr_wr_addr),
 	.spr_wr_data(plus_spr_wr_data),
+	.snap_spr_rd(snap_spr_rd),
+	.snap_spr_addr(snap_spr_addr),
+	.snap_spr_rdata(snap_spr_rdata),
+	.snap_pal(snap_asic_pal),
+	.snap_dcsr_sources(snap_dcsr_sources),
 	.spr_x_view(plus_spr_x),
 	.spr_y_view(plus_spr_y),
 	.spr_mag_view(plus_spr_mag),
@@ -1053,9 +1102,11 @@ asic_dma dma_sound
 	.dcsr_ena_clr(dma_dcsr_ena_clr),
 	.dma_int_set(dma_int_set),
 
-	.sar0_addr(),
-	.sar1_addr(),
-	.sar2_addr(),
+	.sar0_addr(snap_dma_sar0),
+	.sar1_addr(snap_dma_sar1),
+	.sar2_addr(snap_dma_sar2),
+	.snap_dma_idle(snap_dma_idle),
+	.snap_dma_phase(snap_dma_phase),
 
 	.ram_req(dma_ram_req),
 	.ram_addr(dma_ram_addr),
@@ -1236,7 +1287,7 @@ assign cclk_en_n = integrated_timing ? plus_cclk_en_n : ga_cclk_en_n;
 // The Plus ASIC path retains its own B31 strobe-end store.
 reg  crtc_wr_late_phase, crtc_wr_d, crtc_wr_hold;
 wire crtc_wr = io_wr & ~A[14];
-wire crtc_type1_r0_write = classic_type1 && A[8] && !A[9] && (snap_crtc_addr == 5'd0);
+wire crtc_type1_r0_write = classic_type1 && A[8] && !A[9] && (classic_snap_crtc_addr == 5'd0);
 always @(posedge clk) begin
 	if (cclk_en_p) crtc_wr_late_phase <= 1'b1;
 	else if (cclk_en_n) crtc_wr_late_phase <= 1'b0;
@@ -1424,7 +1475,7 @@ assign plus_full_vblank = plus_full_video && vblank_ga;
 generate
 if (ENABLE_CRT_RESPONSE) begin : g_crt_response_vertical
     wire classic_progressive = !integrated_timing && !classic_crtc2 &&
-                               !crtc_type && snap_crtc_regs[65:64] == 2'b00;
+                               !crtc_type && classic_snap_crtc_regs[65:64] == 2'b00;
     crt_response_vertical acquisition (
         .clk(clk), .ce_16(ce_16), .reset(reset | sna_load | sync_filter_commit),
         .owner_changed(filter_h_owner_changed),
@@ -1808,14 +1859,14 @@ ga40010 GateArray (
 	.SNA_PALETTE(sna_ga_palette),
 	.SNA_CONFIG(sna_ga_config),
 
-	.SNAP_INKSEL(snap_ga_inksel),
-	.SNAP_BORDER(snap_ga_border),
-	.SNAP_INKR(snap_ga_inkr),
-	.SNAP_HROMEN(snap_ga_hromen),
-	.SNAP_LROMEN(snap_ga_lromen),
-	.SNAP_MODE(snap_ga_mode),
-	.SNAP_INTCNT(snap_ga_intcnt),
-	.SNAP_HCNT(snap_ga_hcnt)
+	.SNAP_INKSEL(classic_snap_ga_inksel),
+	.SNAP_BORDER(classic_snap_ga_border),
+	.SNAP_INKR(classic_snap_ga_inkr),
+	.SNAP_HROMEN(classic_snap_ga_hromen),
+	.SNAP_LROMEN(classic_snap_ga_lromen),
+	.SNAP_MODE(classic_snap_ga_mode),
+	.SNAP_INTCNT(classic_snap_ga_intcnt),
+	.SNAP_HCNT(classic_snap_ga_hcnt)
 );
 
 Amstrad_MMU MMU
@@ -1929,7 +1980,34 @@ YM2149 PSG
 
 assign snap_ppi_porta_in = portAin;
 assign snap_ppi_portb_in = ppi_ipb;
-assign snap_ga_int_n     = ga_int_n;
+// Save taps only. Classic timing and register consumers stay on their own nets.
+assign snap_ga_inksel = plus_mode ? plus_snap_ga_inksel : classic_snap_ga_inksel;
+assign snap_ga_border = plus_mode ? asic_border : classic_snap_ga_border;
+assign snap_ga_inkr   = plus_mode ? asic_inkr : classic_snap_ga_inkr;
+assign snap_ga_hromen = plus_mode ? plus_snap_ga_hromen : classic_snap_ga_hromen;
+assign snap_ga_lromen = plus_mode ? plus_snap_ga_lromen : classic_snap_ga_lromen;
+assign snap_ga_mode   = plus_mode ? plus_gamode : classic_snap_ga_mode;
+assign snap_ga_intcnt = plus_mode ? plus_snap_ga_intcnt : classic_snap_ga_intcnt;
+assign snap_ga_hcnt   = plus_mode ? plus_snap_ga_hcnt : classic_snap_ga_hcnt;
+assign snap_ga_int_n  = plus_mode ? plus_int_n : ga_int_n;
+
+assign snap_crtc_addr = plus_mode ? plus_snap_crtc_addr : classic_snap_crtc_addr;
+assign snap_crtc_regs = plus_mode ? plus_snap_crtc_regs : {16'd0, classic_snap_crtc_regs};
+assign snap_crtc_hcc  = plus_mode ? plus_snap_crtc_hcc : classic_snap_crtc_hcc;
+assign snap_crtc_row  = plus_mode ? plus_vc : classic_snap_crtc_row;
+assign snap_crtc_line = plus_mode ? plus_rc : classic_snap_crtc_line;
+assign snap_crtc_c5   = classic_snap_crtc_c5;
+assign snap_crtc_in_adj = plus_mode ? plus_adj : classic_snap_crtc_in_adj;
+assign snap_crtc_hsc    = plus_mode ? plus_snap_crtc_hsc : classic_snap_crtc_hsc;
+assign snap_crtc_hsync  = plus_mode ? plus_crtc_hs : classic_snap_crtc_hsync;
+assign snap_crtc_vsync_r = plus_mode ? plus_crtc_vs : classic_snap_crtc_vsync_r;
+assign snap_crtc_vsw_elapsed = plus_mode ? plus_snap_crtc_vsc : classic_snap_crtc_vsw_elapsed;
+
+// Raw FF taps in plus_sna_chunk_words order.
+assign snap_asic = {plus_spr_x, plus_spr_y, plus_spr_mag, snap_asic_pal,
+                    asic_ivr, asic_sscr, asic_ssa_lo, asic_ssa_hi, asic_splt, asic_pri,
+                    snap_dcsr_sources, dma_ppr2, dma_ppr1, dma_ppr0,
+                    snap_dma_sar2, snap_dma_sar1, snap_dma_sar0, snap_dma_phase};
 
 wire [7:0] kbd_out;
 hid HID

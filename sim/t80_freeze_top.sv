@@ -116,6 +116,8 @@ module t80_freeze_top(
     .reset(reset),
     .save_req(save_req),
     .admit(admit),
+    .snapshot_ready(1'b1),
+    .plus_mode(1'b0), .plus_live('0), .plus_state(),
     .rampage_ok(rampage_ok),
     .release_req(release_req),
     .insn_start(insn_start),
