@@ -181,6 +181,26 @@ wire hsync_start = next_hcc == h_sync_pos;
 wire hsync_end = HSYNC && hsc + 4'd1 == h_sync_width && !hsync_start;
 wire hsync_next = hsync_end ? 1'b0 : HSYNC || hsync_start;
 
+// R2.JIT, FR §14.7.1 pp.142–143: an OUT(C),r8 that makes R2 equal to the
+// current C0 still starts HSYNC, 4 Pixel-M2 later than when R2 was written
+// before C0 reached it (also FR §9.3.4.1 p.54). R3 is then counted as usual
+// from C0=R2, so the release character is unchanged. The strobe is a level:
+// only its first clock compares, and the chance expires with that C0.
+// MODEL LIMIT (B26): the production OUT(C),r strobe begins 9 of 64 clocks
+// into the character (crtc2-board-test fixture), so seven clocks place the
+// pin 16 clocks (4 Pixel-M2) after this module's ordinary onset at the
+// character edge. Neither onset is optically qualified on CRTC2. FR p.143
+// says OUTI on C0=R2 behaves like an early write. This model does not
+// distinguish OUTI, which the board's I/O strobe phase would have to show.
+reg r2_write_held;
+wire r2_write_level = write_selected && selected == 5'd2;
+wire r2_jit_write = r2_write_level && !r2_write_held && !CLKEN && !HSYNC &&
+                    DI == hcc && DI != h_sync_pos;
+reg r2_jit_pending;
+reg [2:0] r2_jit_count;
+always @(posedge CLOCK)
+	r2_write_held <= nRESET && r2_write_level;
+
 // FR §12.4.1 pp.97–99: both vertical matches arm the current last line.
 // The last HSYNC character supplies the previous-match memory.
 wire [6:0] compare_r4 = write_selected && selected == 5'd4 ? DI[6:0] : v_total;
@@ -249,6 +269,8 @@ always @(posedge CLOCK) begin
 		hsc <= 0;
 		vsc <= 0;
 		hsync_released <= 0;
+		r2_jit_pending <= 0;
+		r2_jit_count <= 0;
 		HSYNC <= 0;
 		VSYNC <= 0;
 		vsync_counting <= 0;
@@ -285,6 +307,17 @@ always @(posedge CLOCK) begin
 			             !HSYNC && last_line_match) begin
 				last_line <= 1;
 			end
+		end
+
+		if (CLKEN) r2_jit_pending <= 0;
+		else if (r2_jit_write) begin
+			r2_jit_pending <= 1;
+			r2_jit_count <= 3'd6;
+		end else if (r2_jit_pending) begin
+			if (r2_jit_count == 0) begin
+				HSYNC <= 1;
+				r2_jit_pending <= 0;
+			end else r2_jit_count <= r2_jit_count - 3'd1;
 		end
 
 		if (CLKEN) begin
