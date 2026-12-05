@@ -184,6 +184,24 @@ void test_optional_fields(Harness &h) {
     require(result.writes == std::vector<ByteWrite>({{6, 0, 0x55}, {7, 0, 0x66}}),
             "ROM without a 4-byte RTYP was not placed as BANKABLE by RPHY");
     require(result.ignored == 1, "MF2 without RPHY was not skipped and counted");
+
+    // A non-4 field is ignored in any position; a second 4-byte field is not.
+    const auto mixed = h.send(cartridge({
+        {"ROM ", pack_chunks({number("RTYP", 2), {"RTYP", {1, 2}}, number("RPHY", 8),
+                              {"RDT ", {0x88}}, {"RPHY", {}}})},
+        {"ROM ", pack_chunks({number("RPHY", 40), number("RTYP", 1), {"RDT ", {0x99}}})}}));
+    require(mixed.commits == 1 && mixed.writes == std::vector<ByteWrite>({{8, 0, 0x88}}) &&
+                mixed.ignored == 1,
+            "non-4 RTYP/RPHY around a placed ROM, or an RPHY-first HIGH above 31, was mishandled");
+    auto refused = [&h](const std::string &label, const std::vector<uint8_t> &image) {
+        require(h.send(image).aborts == 1, label + " was accepted");
+    };
+    refused("second 4-byte RTYP", cartridge({{"ROM ", pack_chunks({
+        {"RTYP", {0, 0}}, number("RTYP", 2), number("RTYP", 2), number("RPHY", 0), {"RDT ", {1}}})}}));
+    refused("defaulted BANKABLE at page 40", cartridge({cro_rom(2, 0, {1}),
+        {"ROM ", pack_chunks({number("RPHY", 40), {"RDT ", {1}}})}}));
+    refused("RPHY after an MF2 RDT", cartridge({cro_rom(2, 0, {1}),
+        {"ROM ", pack_chunks({number("RTYP", 3), {"RDT ", {1}}, number("RPHY", 1)})}}));
 }
 
 } // namespace
