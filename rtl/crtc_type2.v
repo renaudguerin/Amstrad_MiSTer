@@ -126,7 +126,8 @@ reg last_line, previous_last_line, last_line_enabled;
 reg at_line_opening, opening_raster_match;
 reg [3:0] hsc, vsc;
 // Internal HSYNC state, updated at the character edge like the counters.
-reg hsync;
+// The HSYNC pin follows it one clock later (end of module).
+reg hsync_state;
 reg hsync_released;
 reg vsync_counting, vsync_matched;
 reg vsync_mid_pending;
@@ -197,8 +198,8 @@ wire [7:0] r2_compare = held_r2_write ? DI : h_sync_pos;
 wire hsync_start = next_hcc == r2_compare;
 // FR §15.3.1–2 p.150: an R2 match on the end edge keeps the
 // same pulse active while the width counter rolls over.
-wire hsync_end = hsync && hsc + 4'd1 == h_sync_width && !hsync_start;
-wire hsync_next = hsync_end ? 1'b0 : hsync || hsync_start;
+wire hsync_end = hsync_state && hsc + 4'd1 == h_sync_width && !hsync_start;
+wire hsync_next = hsync_end ? 1'b0 : hsync_state || hsync_start;
 
 // R2.JIT, FR §14.7.1 pp.143–144: an OUT(C),r8 that makes R2 equal to the
 // current C0 still starts HSYNC, 4 Pixel-M2 later than when R2 was written
@@ -213,7 +214,7 @@ wire hsync_next = hsync_end ? 1'b0 : hsync || hsync_start;
 // reaches this path: its held strobe starts HSYNC at the edge (above).
 reg r2_write_held;
 wire r2_write_level = write_selected && selected == 5'd2;
-wire r2_jit_write = r2_write_level && !r2_write_held && !CLKEN && !hsync &&
+wire r2_jit_write = r2_write_level && !r2_write_held && !CLKEN && !hsync_state &&
                     DI == hcc && DI != h_sync_pos;
 reg r2_jit_pending;
 reg [2:0] r2_jit_count;
@@ -257,8 +258,8 @@ wire vsync_event = (vsync_admit && !vsync_arm_mid) || vsync_mid_event;
 wire vsync_end = vsync_line_tick && vsc == 4'd15;
 // FR §15.6 p.157: the natural row-entry compare sees the outgoing
 // character. HSYNC starting at C0=0 can still blank DE on that line.
-wire vsync_hidden = vsync_line_tick ? hsync :
-                    CLKEN ? hsync_next || hsync_end : hsync || hsync_released;
+wire vsync_hidden = vsync_line_tick ? hsync_state :
+                    CLKEN ? hsync_next || hsync_end : hsync_state || hsync_released;
 
 assign MA = video_addr;
 assign RA = ivm_mode ? {ivm_raster, frame_odd} : raster;
@@ -290,7 +291,7 @@ always @(posedge CLOCK) begin
 		hsync_released <= 0;
 		r2_jit_pending <= 0;
 		r2_jit_count <= 0;
-		hsync <= 0;
+		hsync_state <= 0;
 		VSYNC <= 0;
 		vsync_counting <= 0;
 		vsync_matched <= 0;
@@ -320,10 +321,10 @@ always @(posedge CLOCK) begin
 			// a write uses the new R4 and the opening R9.
 			if (at_line_opening) begin
 				if (selected == 5'd4)
-					last_line <= !hsync && !previous_last_line &&
+					last_line <= !hsync_state && !previous_last_line &&
 					             row == compare_r4 && opening_raster_match;
 			end else if (last_line_enabled && !previous_last_line &&
-			             !hsync && last_line_match) begin
+			             !hsync_state && last_line_match) begin
 				last_line <= 1;
 			end
 		end
@@ -334,7 +335,7 @@ always @(posedge CLOCK) begin
 			r2_jit_count <= 3'd6;
 		end else if (r2_jit_pending) begin
 			if (r2_jit_count == 0) begin
-				hsync <= 1;
+				hsync_state <= 1;
 				r2_jit_pending <= 0;
 			end else r2_jit_count <= r2_jit_count - 3'd1;
 		end
@@ -343,11 +344,11 @@ always @(posedge CLOCK) begin
 			hcc <= next_hcc;
 			at_line_opening <= line_end;
 			video_addr <= line_end ? line_addr_on_wrap : next_video_addr;
-			hsync <= hsync_next;
+			hsync_state <= hsync_next;
 			// Clear C3 on the release edge too: an R2.JIT start inside the
 			// release character counts R3 from zero (FR §14.7.1 pp.143–144).
 			// hsync_end excludes the §15.3.1–2 p.150 rollover, which still counts.
-			hsc <= hsync && !hsync_end ? hsc + 4'd1 : 4'd0;
+			hsc <= hsync_state && !hsync_end ? hsc + 4'd1 : 4'd0;
 			hsync_released <= hsync_end;
 			if (hsync_end && !last_line_match) last_line_enabled <= 1;
 			if (hsync_end) previous_last_line <= last_line_match;
@@ -409,6 +410,6 @@ end
 // MODEL LIMIT (B26): the release must stay high past the GA's CCLK sample.
 // One 64 MHz clock is the minimum; the MC6845 output delay is unmeasured.
 always @(posedge CLOCK)
-	HSYNC <= nRESET && hsync;
+	HSYNC <= nRESET && hsync_state;
 
 endmodule
