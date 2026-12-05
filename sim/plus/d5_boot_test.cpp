@@ -1,3 +1,4 @@
+#define P10_SNA_UPLOAD 1
 #define main p10_unused_main
 #include "p10_boot_test.cpp"
 #undef main
@@ -406,6 +407,8 @@ int main(int argc,char **argv) {
     Harness h;
     h.dut.d5_key = 0;
     h.dut.d5_tape_in = 0;
+    h.dut.d5_sna_dl = 0;
+    h.dut.d5_sna_en = 0;
     h.dut.production_clocking = 1;
     run_capture_cli(h, CaptureCpu::production_t80, options,
                     resolve_simulator_identity(options, argv[0]));

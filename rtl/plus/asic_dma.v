@@ -146,7 +146,8 @@ module asic_dma (
 		ST_EXEC2_F   = 5'd26,
 		ST_EXEC2_G   = 5'd27,
 		ST_EXEC2_H   = 5'd28,
-		ST_DONE      = 5'd29;
+		ST_DONE      = 5'd29,
+		ST_WAIT_CCLK = 5'd30;
 
 	reg [4:0] state;
 	// A rising HSYNC already owns this edge, even before the FSM advances.
@@ -177,15 +178,11 @@ module asic_dma (
 	                               active_ch[2] ? ST_EXEC2_A : ST_DONE;
 	wire [4:0] exec_after1_state = active_ch[2] ? ST_EXEC2_A : ST_DONE;
 
-	// Pause is over, or its final tick expires on the current HSYNC edge.
-	// Adapted to B20-1 live PPR (S02 p.4, S22 p.10): a PPR write on this edge
-	// forces the current prescaler interval to end, ticking pause_cnt immediately.
-	wire pause_done0 = (pause_cnt[0] == 12'd0) ||
-	                   ((pause_cnt[0] == 12'd1) && ((prescaler_cnt[0] == 8'd0) || ppr0_wr));
-	wire pause_done1 = (pause_cnt[1] == 12'd0) ||
-	                   ((pause_cnt[1] == 12'd1) && ((prescaler_cnt[1] == 8'd0) || ppr1_wr));
-	wire pause_done2 = (pause_cnt[2] == 12'd0) ||
-	                   ((pause_cnt[2] == 12'd1) && ((prescaler_cnt[2] == 8'd0) || ppr2_wr));
+	// The HSYNC update has already counted any terminal prescaled tick
+	// by the time the fetch phase selects the channels for this line.
+	wire [2:0] fetch_ch = dcsr_ena & {pause_cnt[2] == 12'd0,
+	                                 pause_cnt[1] == 12'd0,
+	                                 pause_cnt[0] == 12'd0};
 
 	integer c;
 
@@ -282,8 +279,7 @@ module asic_dma (
 			// coinciding with this edge shares that single tick (one
 			// natural/forced event total, reload wins over reset): the
 			// exact same-64MHz-cycle priority is a deterministic model
-			// convention, not measured silicon. active_ch still uses the
-			// old pause count, preserving the existing dispatch cadence.
+			// convention, not measured silicon.
 			if (hsync_rising) begin
 				// Advance Pause counters for all enabled channels
 				for (c = 0; c < 3; c = c + 1) begin
@@ -299,17 +295,9 @@ module asic_dma (
 					end
 				end
 
-				// Snapshot active channels: enabled and either not pausing or
-				// expiring the last prescaled tick on this edge.  Arnold V
-				// §2.6 gives a N*(PPR+1) line delay without saying whether the
-				// PAUSE line counts; the Sonic title chain (PPR 0, repeated
-				// PAUSE 7 / INT) interrupts every 8 lines on AmSpirit, so the
-				// expiry line itself executes the next instruction.
-				active_ch[0] <= dcsr_ena[0] && pause_done0;
-				active_ch[1] <= dcsr_ena[1] && pause_done1;
-				active_ch[2] <= dcsr_ena[2] && pause_done2;
-
-				state <= ST_DEAD;
+				// Capture the raw edge even between CCLK enables. Arnold V
+				// §2.6 gives one dead 1us cycle before the fetch phase.
+				state <= ST_WAIT_CCLK;
 			end
 			else begin
 				// Outside HSYNC a live write forces the prescaler to 0
@@ -336,11 +324,22 @@ module asic_dma (
 					psg_bc1        <= 1'b0;
 				end
 
-				// 1 dead cycle (1us) after HSYNC leading edge
+				ST_WAIT_CCLK: begin
+					ram_req <= 1'b0;
+					state   <= ST_DEAD;
+				end
+
+				// MODEL LIMIT (B26): the first CCLK after raw HSYNC starts
+				// the dead cycle. Qualify enables at its end. This admits
+				// Sonic GX's DCSR write at C52 on the current line and
+				// preserves the original-Plus PA7 overlap records. See the
+				// 2026-12-05 Sonic investigation in the development companion
+				// for the unmeasured silicon aperture and the probe.
 				ST_DEAD: begin
 					ram_req <= 1'b0;
-					if (|active_ch) begin
-						if (active_ch[0]) begin
+					active_ch <= fetch_ch;
+					if (|fetch_ch) begin
+						if (fetch_ch[0]) begin
 							// The Arnold V timing rule provides one fetch cycle for
 							// each active channel, in channel order.  Select the
 							// first active channel here so an inactive lower-numbered
@@ -349,7 +348,7 @@ module asic_dma (
 							ram_req  <= 1'b1;
 							ram_addr <= {sar_cur[0][15:1], 1'b0};
 						end
-						else if (active_ch[1]) begin
+						else if (fetch_ch[1]) begin
 							state    <= ST_FETCH1;
 							ram_req  <= 1'b1;
 							ram_addr <= {sar_cur[1][15:1], 1'b0};

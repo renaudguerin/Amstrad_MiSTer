@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <charconv>
+#include <chrono>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
@@ -11,9 +13,11 @@
 #include <filesystem>
 #include <fcntl.h>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -41,6 +45,8 @@ constexpr uint64_t kCaptureWarmupFrames = 2;
 constexpr uint64_t kCaptureMaxFrames = 16;
 constexpr uint64_t kCaptureMaxSettleMs = 16'000;
 constexpr uint64_t kCaptureMaxCprBytes = 0x02000000;
+constexpr uint64_t kCaptureMaxSnaBytes = 0x08000000;
+constexpr uint64_t kCaptureMaxSkipFrames = 100000;
 constexpr uint64_t kCaptureMaxOutputBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
 
 class TestFailure : public std::runtime_error {
@@ -187,6 +193,9 @@ struct CaptureProvenance {
     std::string simulator_binary_identity;
     CaptureCpu cpu = CaptureCpu::reduced_tv80;
     uint64_t settle_ms = 0;
+    uint64_t sna_size_bytes = 0;
+    uint64_t sna_content_hash = 0;
+    uint64_t skip_frames = 0;
 };
 
 uint64_t hash_bytes(const std::vector<uint8_t> &bytes);
@@ -323,6 +332,15 @@ public:
 	bool fdc_success = false;
 	bool cpr_load_abort_seen = false;
 	bool cpr_load_error_seen = false;
+	// Optional per-window PC census (capture --sna): which PCs the CPU
+	// presented between two frame boundaries.
+	bool track_pc = false;
+	std::bitset<65536> pc_seen;
+	uint64_t pc_ticks = 0;
+	uint16_t pc_min = 0xffff, pc_max = 0;
+	// Optional per-tick observer (capture diagnostics); sampled after the
+	// falling-edge evaluation, like every other probe in this class.
+	std::function<void()> observer;
 
     Harness() {
         dut.clk = 0;
@@ -390,6 +408,14 @@ public:
 
         dut.clk = 0;
         dut.eval();
+		if (track_pc) {
+			const uint16_t pc = dut.dbg_pc;
+			pc_seen.set(pc);
+			++pc_ticks;
+			pc_min = std::min(pc_min, pc);
+			pc_max = std::max(pc_max, pc);
+		}
+		if (observer) observer();
 		if (dut.dbg_cpr_load_abort) cpr_load_abort_seen = true;
 		if (dut.dbg_cpr_load_error) cpr_load_error_seen = true;
         if (dut.dbg_cart_own && !dut.dbg_cart_stall && !dut.dbg_mreq_n &&
@@ -489,6 +515,58 @@ public:
         if (cpr_load_abort_seen)
             throw TestFailure("CPR parser aborted while applying download");
     }
+
+#ifdef P10_SNA_UPLOAD
+    // SNA upload as hps_io index 6: the production Amstrad.sv chunk walker,
+    // header decoders and CPC+ parser (sliced into the d5 top) consume the
+    // bytes; this only paces ioctl_wr against ioctl_wait.
+    struct SnaStats {
+        uint64_t bytes = 0;
+        uint64_t cpc_plus_starts = 0;
+        uint64_t load_pulses = 0;
+        uint64_t asic_active_ticks = 0;
+        uint64_t wait_ticks = 0;
+        unsigned model_seen = 0;
+    };
+
+    SnaStats download_sna(const std::vector<uint8_t> &image) {
+        SnaStats stats;
+        auto observe = [&]() {
+            if (dut.d5_sna_cpc_plus_start) ++stats.cpc_plus_starts;
+            if (dut.d5_sna_load) ++stats.load_pulses;
+            if (dut.d5_sna_active) ++stats.asic_active_ticks;
+            stats.model_seen = dut.d5_sna_model;
+        };
+        dut.d5_sna_en = 1;
+        dut.d5_sna_dl = 1;
+        tick();
+        for (size_t i = 0; i < image.size(); ++i) {
+            dut.ioctl_addr = static_cast<uint32_t>(i);
+            dut.ioctl_dout = image[i];
+            dut.ioctl_wr = 1;
+            tick();
+            observe();
+            dut.ioctl_wr = 0;
+            unsigned wait_count = 0;
+            while (dut.ioctl_wait) {
+                tick();
+                observe();
+                ++stats.wait_ticks;
+                if (++wait_count > kIoctlWaitLimit)
+                    throw TestFailure("ioctl_wait stuck during SNA download at byte " +
+                                      std::to_string(i));
+            }
+            ++stats.bytes;
+        }
+        dut.d5_sna_dl = 0;
+        for (uint64_t t = 0; t < kCaptureWaitLimit; ++t) {
+            tick();
+            observe();
+            if (!dut.d5_sna_hold && !dut.dbg_reset) return stats;
+        }
+        throw TestFailure("timed out waiting for SNA apply/reset release");
+    }
+#endif
 
     void run_until_pc(uint16_t target_pc, uint64_t max_cycles = 100000) {
         uint64_t start = cycles;
@@ -679,6 +757,10 @@ void write_capture_header(CaptureWriter &writer, uint8_t filter_selector,
            << "# warmup_frames_discarded=" << warmup_frames << "\n";
     if (provenance.settle_ms)
         header << "# settle_ms=" << provenance.settle_ms << "\n";
+    if (provenance.sna_size_bytes)
+        header << "# sna_size_bytes=" << provenance.sna_size_bytes << "\n"
+               << "# sna_content_hash=" << format_hash(provenance.sna_content_hash) << "\n"
+               << "# skip_frames=" << provenance.skip_frames << "\n";
     header << "frame sample raw_hsync raw_vsync raw_de selected_hsync selected_vsync selected_hblank selected_vblank rgb ma ra vram_addr vram_word vram_byte filter_selector\n";
     writer.write(header.str());
 }
@@ -746,6 +828,18 @@ void append_capture_sample(CaptureWriter &writer, FrameCaptureStats &stats,
     hasher.update(fields);
     ++stats.sample_count;
     update_frame_counts(stats, sample, previous);
+}
+
+void report_pc_window(Harness &h, const std::string &label) {
+    if (!h.track_pc) return;
+    std::cout << "PCWINDOW " << label << " unique_pcs=" << h.pc_seen.count()
+              << " min=0x" << std::hex << h.pc_min << " max=0x" << h.pc_max
+              << " last=0x" << static_cast<unsigned>(h.dut.dbg_pc) << std::dec
+              << " ticks=" << h.pc_ticks << std::endl;
+    h.pc_seen.reset();
+    h.pc_ticks = 0;
+    h.pc_min = 0xffff;
+    h.pc_max = 0;
 }
 
 void wait_for_reset_release(Harness &h, const char *name) {
@@ -829,6 +923,7 @@ CaptureResult capture_video_frames(Harness &h, uint64_t frame_count,
     for (uint64_t warmup = 0; warmup < warmup_frames; ++warmup) {
         boundary = wait_for_selected_vsync_rising(
             h, previous, "warm-up", kCaptureWaitLimit, &boundary_before);
+        report_pc_window(h, "skipped_frame=" + std::to_string(warmup));
     }
 
     FrameCaptureStats current;
@@ -849,6 +944,7 @@ CaptureResult capture_video_frames(Harness &h, uint64_t frame_count,
             current.hash = hasher.value();
             write_frame_summary(writer, current);
             report_frame_summary(current);
+            report_pc_window(h, "captured_frame=" + std::to_string(current.frame_index));
             result.frames.push_back(current);
             if (result.frames.size() == frame_count) {
                 previous = sample;
@@ -1683,6 +1779,19 @@ struct CaptureOptions {
     bool have_frame_count = false;
     bool have_output_path = false;
     bool have_build_id = false;
+    bool have_sna_path = false;
+    std::string sna_path;
+    std::string ack_log_path;
+    std::string line_trace_path;
+    std::string event_log_path;
+    std::vector<unsigned> event_fetch_pcs;
+    bool event_fetch_all = false;
+    uint64_t line_trace_lo = 0, line_trace_hi = UINT64_MAX;
+    uint64_t max_frames = 0;
+    bool have_max_frames = false;
+    bool no_capture = false;
+    uint64_t skip_frames = 0;
+    bool have_skip_frames = false;
     std::string cpr_path;
     std::string output_path;
     std::string build_id;
@@ -1694,10 +1803,16 @@ struct CaptureOptions {
 void print_capture_usage(std::ostream &output) {
     output << "Usage: p10_boot_tests [--capture-cpr <path> --frames <n> "
               "--output <path> [--model <6128+|464+|GX4000>] "
-              "[--settle-ms <n>] [--build-id <text>]]\n"
+              "[--settle-ms <n>] [--build-id <text>] "
+              "[--sna <path> [--skip-frames <n>]] [--ack-log <path>] "
+              "[--line-trace <path> [--line-trace-frames a:b]] "
+              "[--event-log <path> [--event-fetch-pcs <hex,hex,...|all>]] "
+              "[--no-capture --max-frames <n>]]\n"
            << "       p10_boot_tests --help\n"
            << "Default mode runs the P10 regression suite. Capture mode uploads "
-              "a CPR and writes 64-MHz frame samples.\n";
+              "a CPR and writes 64-MHz frame samples. --sna (production-T80 d5_boot "
+              "build only) then loads an SNA through the production loader and "
+              "captures after it applies; --skip-frames discards n frames first.\n";
 }
 
 uint64_t parse_capture_frame_count(const std::string &text) {
@@ -1785,6 +1900,111 @@ CaptureOptions parse_capture_options(int argc, char **argv) {
                 throw TestFailure("--model requires 6128+, 464+ or GX4000");
             options.capture_requested = true;
         }
+        else if (argument == "--sna") {
+            if (options.have_sna_path)
+                throw TestFailure("--sna specified more than once");
+            if (++i >= argc || !argv[i] || argv[i][0] == '\0' ||
+                argv[i][0] == '-')
+                throw TestFailure("--sna requires a file path");
+            options.have_sna_path = true;
+            options.capture_requested = true;
+            options.sna_path = argv[i];
+        }
+        else if (argument == "--ack-log" || argument == "--line-trace") {
+            std::string &target = argument == "--ack-log" ? options.ack_log_path
+                                                         : options.line_trace_path;
+            if (!target.empty())
+                throw TestFailure(argument + " specified more than once");
+            if (++i >= argc || !argv[i] || argv[i][0] == '\0' || argv[i][0] == '-')
+                throw TestFailure(argument + " requires a file path");
+            target = argv[i];
+            options.capture_requested = true;
+        }
+        else if (argument == "--event-log") {
+            if (!options.event_log_path.empty())
+                throw TestFailure("--event-log specified more than once");
+            if (++i >= argc || !argv[i] || argv[i][0] == '\0' || argv[i][0] == '-')
+                throw TestFailure("--event-log requires a file path");
+            options.event_log_path = argv[i];
+            options.capture_requested = true;
+        }
+        else if (argument == "--event-fetch-pcs") {
+            if (++i >= argc || !argv[i])
+                throw TestFailure("--event-fetch-pcs requires hex addresses");
+            std::string list = argv[i];
+            if (list == "all") {
+                options.event_fetch_all = true;
+                continue;
+            }
+            size_t start = 0;
+            while (start <= list.size()) {
+                size_t comma = list.find(',', start);
+                if (comma == std::string::npos) comma = list.size();
+                std::string item = list.substr(start, comma - start);
+                if (item.rfind("0x", 0) == 0) item = item.substr(2);
+                unsigned value = 0;
+                const auto parsed = std::from_chars(item.data(), item.data() + item.size(),
+                                                    value, 16);
+                if (item.empty() || parsed.ec != std::errc() ||
+                    parsed.ptr != item.data() + item.size() || value > 0xffff)
+                    throw TestFailure("--event-fetch-pcs requires comma-separated hex addresses");
+                options.event_fetch_pcs.push_back(value);
+                start = comma + 1;
+            }
+            options.capture_requested = true;
+        }
+        else if (argument == "--line-trace-frames") {
+            if (++i >= argc || !argv[i])
+                throw TestFailure("--line-trace-frames requires a:b");
+            const std::string_view range = argv[i];
+            const size_t colon = range.find(':');
+            if (colon == std::string_view::npos)
+                throw TestFailure("--line-trace-frames requires a:b");
+            const auto a = std::from_chars(range.data(), range.data() + colon,
+                                           options.line_trace_lo);
+            const auto b = std::from_chars(range.data() + colon + 1,
+                                           range.data() + range.size(),
+                                           options.line_trace_hi);
+            if (a.ec != std::errc() || a.ptr != range.data() + colon ||
+                b.ec != std::errc() || b.ptr != range.data() + range.size() ||
+                options.line_trace_hi < options.line_trace_lo)
+                throw TestFailure("--line-trace-frames requires a:b with a<=b");
+            options.capture_requested = true;
+        }
+        else if (argument == "--max-frames") {
+            if (options.have_max_frames)
+                throw TestFailure("--max-frames specified more than once");
+            if (++i >= argc || !argv[i])
+                throw TestFailure("--max-frames requires a positive integer");
+            const std::string_view count = argv[i];
+            const auto parsed = std::from_chars(count.data(), count.data() + count.size(),
+                                                options.max_frames);
+            if (parsed.ec != std::errc() || parsed.ptr != count.data() + count.size() ||
+                options.max_frames == 0 || options.max_frames > kCaptureMaxSkipFrames)
+                throw TestFailure("--max-frames requires an integer from 1 to " +
+                                  std::to_string(kCaptureMaxSkipFrames));
+            options.have_max_frames = true;
+            options.capture_requested = true;
+        }
+        else if (argument == "--no-capture") {
+            options.no_capture = true;
+            options.capture_requested = true;
+        }
+        else if (argument == "--skip-frames") {
+            if (options.have_skip_frames)
+                throw TestFailure("--skip-frames specified more than once");
+            if (++i >= argc || !argv[i])
+                throw TestFailure("--skip-frames requires a decimal integer");
+            const std::string_view count = argv[i];
+            const auto parsed = std::from_chars(count.data(), count.data() + count.size(),
+                                                options.skip_frames);
+            if (parsed.ec != std::errc() || parsed.ptr != count.data() + count.size() ||
+                options.skip_frames > kCaptureMaxSkipFrames)
+                throw TestFailure("--skip-frames requires an integer from 0 to " +
+                                  std::to_string(kCaptureMaxSkipFrames));
+            options.have_skip_frames = true;
+            options.capture_requested = true;
+        }
         else if (argument == "--build-id") {
             if (options.have_build_id)
                 throw TestFailure("--build-id specified more than once");
@@ -1802,10 +2022,26 @@ CaptureOptions parse_capture_options(int argc, char **argv) {
     }
 
     if (options.show_help) return options;
-    if (options.capture_requested &&
+    if (options.no_capture) {
+        if (!options.have_cpr_path || !options.have_max_frames)
+            throw TestFailure("--no-capture requires --capture-cpr and --max-frames");
+        if (options.have_frame_count || options.have_output_path)
+            throw TestFailure("--no-capture cannot be combined with --frames or --output");
+    }
+    else if (options.capture_requested &&
         (!options.have_cpr_path || !options.have_frame_count ||
          !options.have_output_path))
         throw TestFailure("capture mode requires --capture-cpr, --frames, and --output");
+    if (options.have_max_frames && !options.no_capture)
+        throw TestFailure("--max-frames requires --no-capture");
+    if (options.line_trace_path.empty() && options.event_log_path.empty() &&
+        options.line_trace_hi != UINT64_MAX)
+        throw TestFailure("--line-trace-frames requires --line-trace or --event-log");
+    if ((!options.event_fetch_pcs.empty() || options.event_fetch_all) &&
+        options.event_log_path.empty())
+        throw TestFailure("--event-fetch-pcs requires --event-log");
+    if (options.have_skip_frames && !options.have_sna_path)
+        throw TestFailure("--skip-frames requires --sna");
     return options;
 }
 
@@ -1909,10 +2145,310 @@ std::string resolve_simulator_identity(const CaptureOptions &options,
     return identity;
 }
 
+#ifdef P10_SNA_UPLOAD
+// Opt-in diagnostics for the d5 capture CLI. Everything is sampled from
+// production RTL taps (asic_regs acknowledge logic, asic_video counters and
+// capture events, the ASIC register-page write strobe) once per 64 MHz tick;
+// no RTL behaviour is changed. Frame numbers count selected-VSYNC rising
+// edges from logger start (the first edge starts frame 0, matching the
+// capture's frame 0 when --skip-frames is 0); frame -1 is the partial
+// interval before it. "line" counts C0 wraps since that VSYNC edge (the line
+// in which VSYNC rises is line 0).
+class CaptureDiagnostics {
+public:
+    CaptureDiagnostics(Harness &harness, const CaptureOptions &options)
+        : h_(harness), lo_(options.line_trace_lo), hi_(options.line_trace_hi) {
+        if (!options.ack_log_path.empty()) {
+            ack_.open(options.ack_log_path, std::ios::out | std::ios::trunc);
+            if (!ack_) throw TestFailure("cannot create " + options.ack_log_path);
+            ack_ << "frame,line,hcc,vec_byte,ack_src,int_pending,dcsr_flags(ch2ch1ch0),"
+                    "intack_m1,ack_seen_before,cpu_latched_vec,next_fetch_pc\n";
+        }
+        if (!options.line_trace_path.empty()) {
+            trace_.open(options.line_trace_path, std::ios::out | std::ios::trunc);
+            if (!trace_) throw TestFailure("cannot create " + options.line_trace_path);
+            trace_ << "frame,line,charline,raster,ra_eff,vma_line_start,vma_latch_at_r1,"
+                      "splt_at_r1,ssa_at_r1,sscr_at_r1,split_latch_event_hcc,"
+                      "row_latch_event_hcc,writes(addr=data@hcc)\n";
+        }
+        if (!options.event_log_path.empty()) {
+            event_.open(options.event_log_path, std::ios::out | std::ios::trunc);
+            if (!event_) throw TestFailure("cannot create " + options.event_log_path);
+            event_ << "# time_us = simulated time (64 MHz ticks / 64) since the process started;"
+                      " pc = address of the last M1 fetch (for ED-prefixed IN/OUT, the second byte)\n"
+                      "# W,time_us,frame,line,hcc,addr,data,pc          CPU write to &6C00-&6C0F\n"
+                      "# P,time_us,frame,line,hcc,value,pc              PPI port B read\n"
+                      "# F,time_us,frame,line,hcc,pc                    M1 fetch at an --event-fetch-pcs address\n"
+                      "# L,time_us,frame,line,tstates,stall,stall_ready,stall_cart,stall_dmappi,"
+                      "m1,m1_cart,dma_owner_slots,sprq_slots   per scanline; stall = T-states in which the T80 "
+                      "held at T2 (WAIT_n low at the CEN_n sample, 0.25 us each); the three stall_* "
+                      "counts are the wait_n terms active in those slots (they can overlap); "
+                      "m1_cart = fetches while plus_cart_own; dma_owner_slots/sprq_slots = T-states with "
+                      "dma_load_owner / sprite fetch request high (context, not wait sources)\n";
+            fetch_pcs_ = options.event_fetch_pcs;
+            fetch_all_ = options.event_fetch_all;
+        }
+        ack_on_ = ack_.is_open();
+        trace_on_ = trace_.is_open();
+        event_on_ = event_.is_open();
+        // The frame window applies to the per-line files, not the ack log.
+        h_.observer = [this]() { sample(); };
+    }
+    ~CaptureDiagnostics() { h_.observer = nullptr; }
+
+    int64_t frame() const { return frame_; }
+    bool trap_seen() const { return trap_seen_; }
+    int64_t trap_frame() const { return trap_frame_; }
+    uint64_t acks() const { return ack_count_; }
+    uint64_t trap_entries() const { return trap_entries_; }
+
+    void finish() {
+        flush_acks(true);
+        if (ack_on_) ack_.flush();
+        if (trace_on_) trace_.flush();
+        if (event_on_) event_.flush();
+    }
+
+private:
+    struct PendingAck {
+        int64_t frame; int line; unsigned hcc, vec, src, intp, flags, m1, seen;
+    };
+    struct LineState {
+        bool started = false, r1 = false;
+        unsigned charline = 0, raster = 0, raeff = 0, vma0 = 0, vmal = 0, splt = 0,
+                 ssa = 0, sscr = 0;
+        int split_hcc = -1, row_hcc = -1;
+        std::string writes;
+        unsigned ts = 0, stall = 0, st_rdy = 0, st_cart = 0, st_ppi = 0, m1 = 0,
+                 m1_cart = 0, dmaown = 0, sprq = 0;
+    };
+    double time_us() const { return static_cast<double>(h_.cycles) / 64.0; }
+    bool in_frame_window() const {
+        return frame_ >= 0 && static_cast<uint64_t>(frame_) >= lo_ &&
+               static_cast<uint64_t>(frame_) <= hi_;
+    }
+
+    static std::string hex(unsigned value, int width) {
+        std::ostringstream text;
+        text << std::hex << std::setfill('0') << std::setw(width) << value;
+        return text.str();
+    }
+
+    void flush_acks(bool at_end) {
+        for (const PendingAck &ack : pending_) {
+            ack_ << ack.frame << ',' << ack.line << ',' << ack.hcc << ",0x"
+                 << hex(ack.vec, 2) << ',' << ack.src << ',' << ack.intp << ','
+                 << ack.flags << ',' << ack.m1 << ',' << ack.seen << ','
+                 << (cpu_vec_valid_ ? "0x" + hex(cpu_vec_, 2) : std::string("-")) << ','
+                 << (at_end ? std::string("-") : "0x" + hex(fetch_pc_, 4)) << '\n';
+        }
+        pending_.clear();
+        cpu_vec_valid_ = false;
+    }
+
+    void emit_line() {
+        const bool in_range = frame_ >= 0 && static_cast<uint64_t>(frame_) >= lo_ &&
+                              static_cast<uint64_t>(frame_) <= hi_;
+        if (trace_on_ && in_range && line_.started) {
+            trace_ << frame_ << ',' << line_no_ << ',' << line_.charline << ','
+                   << line_.raster << ',' << line_.raeff << ",0x" << hex(line_.vma0, 4)
+                   << ',';
+            if (line_.r1)
+                trace_ << "0x" << hex(line_.vmal, 4) << ",0x" << hex(line_.splt, 2)
+                       << ",0x" << hex(line_.ssa, 4) << ",0x" << hex(line_.sscr, 2);
+            else
+                trace_ << "-,-,-,-";
+            trace_ << ',' << line_.split_hcc << ',' << line_.row_hcc << ','
+                   << line_.writes << '\n';
+        }
+        if (event_on_ && in_frame_window() && line_.started)
+            event_ << std::fixed << std::setprecision(3) << "L," << time_us() << ','
+                   << frame_ << ',' << line_no_ << ',' << line_.ts << ',' << line_.stall
+                   << ',' << line_.st_rdy << ',' << line_.st_cart << ',' << line_.st_ppi
+                   << ',' << line_.m1 << ',' << line_.m1_cart << ',' << line_.dmaown
+                   << ',' << line_.sprq << '\n';
+        line_ = LineState{};
+    }
+
+    void sample() {
+        auto &d = h_.dut;
+        const bool vs = d.dbg_selected_vsync;
+        if (vs && !prev_vs_) { ++frame_; line_no_ = 0; }
+        prev_vs_ = vs;
+        const unsigned hcc = d.d5_v_hcc;
+
+        // ASIC register-page writes: first strobe cycle gives hcc, the last
+        // cycle gives the data the register captures.
+        const bool wcs = d.d5_w_cs;
+        const unsigned waddr = d.d5_w_addr;
+        if (wcs && !prev_wcs_) { w_hcc_ = hcc; w_addr_ = waddr; }
+        if (wcs) w_data_ = d.d5_w_data;
+        if (!wcs && prev_wcs_ && event_on_ && in_frame_window() &&
+            w_addr_ >= 0x2c00 && w_addr_ <= 0x2c0f)
+            event_ << std::fixed << std::setprecision(3) << "W," << time_us() << ',' << frame_
+                   << ',' << line_no_ << ',' << w_hcc_ << ",0x" << hex(0x4000 | w_addr_, 4)
+                   << ",0x" << hex(w_data_, 2) << ",0x" << hex(d.dbg_pc, 4) << '\n';
+        if (!wcs && prev_wcs_ && ((w_addr_ >= 0x2800 && w_addr_ <= 0x2805) || w_addr_ == 0x2401)) {
+            if (!line_.writes.empty()) line_.writes += ';';
+            line_.writes += hex(0x4000 | w_addr_, 4) + "=" + hex(w_data_, 2) + "@" +
+                            std::to_string(w_hcc_);
+        }
+        prev_wcs_ = wcs;
+
+        // PPI port B read (A11 low, A9:8 = 01) as an I/O read, not an interrupt acknowledge.
+        const bool ppib = !d.dbg_iorq_n && !d.dbg_rd_n && d.dbg_m1_n &&
+                          !(d.dbg_addr & 0x0800) && ((d.dbg_addr >> 8) & 3) == 1;
+        if (ppib && !prev_ppib_) p_hcc_ = hcc;
+        if (ppib) p_value_ = d.dbg_din;
+        if (!ppib && prev_ppib_ && event_on_ && in_frame_window())
+            event_ << std::fixed << std::setprecision(3) << "P," << time_us() << ',' << frame_
+                   << ',' << line_no_ << ',' << p_hcc_ << ",0x" << hex(p_value_, 2)
+                   << ",0x" << hex(d.dbg_pc, 4) << '\n';
+        prev_ppib_ = ppib;
+        // With --event-fetch-pcs all, also log every non-acknowledge I/O read.
+        const bool ior = !d.dbg_iorq_n && !d.dbg_rd_n && d.dbg_m1_n;
+        if (ior && !prev_ior_ && fetch_all_ && event_on_ && in_frame_window())
+            event_ << std::fixed << std::setprecision(3) << "R," << time_us() << ',' << frame_
+                   << ',' << line_no_ << ',' << hcc << ",0x" << hex(d.dbg_addr, 4) << ",0x"
+                   << hex(d.dbg_pc, 4) << '\n';
+        prev_ior_ = ior;
+
+        if (d.d5_s_tick) {
+            ++line_.ts;
+            if (d.d5_s_dmaown) ++line_.dmaown;
+            if (d.d5_s_sprq) ++line_.sprq;
+        }
+        if (d.d5_s_stall) {
+            ++line_.stall;
+            if (d.d5_s_rdy) ++line_.st_rdy;
+            if (d.d5_s_cart) ++line_.st_cart;
+            if (d.d5_s_ppi) ++line_.st_ppi;
+        }
+
+        if (d.d5_v_clken) {
+            if (!line_.started && hcc == 0) {
+                line_.started = true;
+                line_.vma0 = d.d5_v_vma;
+            }
+            if (!line_.r1 && hcc == d.d5_v_r1) {
+                line_.r1 = true;
+                line_.charline = d.d5_v_charline;
+                line_.raster = d.d5_v_raster;
+                line_.raeff = d.d5_v_raeff;
+                line_.vmal = d.d5_v_vmal;
+                line_.splt = d.d5_v_splt;
+                line_.ssa = d.d5_v_ssa;
+                line_.sscr = d.d5_v_sscr;
+            }
+            if (d.d5_v_split_ev && line_.split_hcc < 0) line_.split_hcc = hcc;
+            if (d.d5_v_row_ev && line_.row_hcc < 0) line_.row_hcc = hcc;
+            if (d.d5_v_hcc_last) { emit_line(); ++line_no_; }
+        }
+
+        // Interrupt acknowledge: the decision inputs are the pre-edge state;
+        // vec_byte/ack_src become valid the tick after the rising edge.
+        const bool intack = d.d5_a_intack;
+        if (ack_pending_fill_) {
+            PendingAck &ack = pending_.back();
+            ack.vec = d.d5_a_vec;
+            ack.src = d.d5_a_src;
+            ack_pending_fill_ = false;
+        }
+        if (intack && !prev_intack_) {
+            ++ack_count_;
+            if (ack_on_) {
+                pending_.push_back({frame_, line_no_, hcc, 0, 0, d.d5_a_int,
+                                    d.d5_a_flags, d.d5_a_intack_m1, d.d5_a_seen});
+                ack_pending_fill_ = true;
+            }
+        }
+        prev_intack_ = intack;
+        if (d.d5_ack_sample) {
+            cpu_vec_ = d.dbg_din;
+            cpu_vec_valid_ = true;
+        }
+
+        const bool fetch = !d.dbg_m1_n && !d.dbg_mreq_n && !d.dbg_rd_n && d.dbg_wait_n;
+        if (fetch && !prev_fetch_) {
+            fetch_pc_ = d.dbg_addr;
+            ++line_.m1;
+            if (d.dbg_cart_own) ++line_.m1_cart;
+            if (event_on_ && in_frame_window() &&
+                (fetch_all_ || std::find(fetch_pcs_.begin(), fetch_pcs_.end(),
+                                         fetch_pc_) != fetch_pcs_.end()))
+                event_ << std::fixed << std::setprecision(3) << "F," << time_us() << ','
+                       << frame_ << ',' << line_no_ << ',' << hcc << ",0x"
+                       << hex(fetch_pc_, 4) << '\n';
+            if (ack_on_ && !pending_.empty() && !ack_pending_fill_) flush_acks(false);
+            const bool in_trap = fetch_pc_ >= 0xa110 && fetch_pc_ <= 0xa115;
+            if (in_trap && !prev_in_trap_) {
+                ++trap_entries_;
+                if (!trap_seen_) { trap_seen_ = true; trap_frame_ = frame_; }
+                if (ack_on_)
+                    ack_ << "# TRAP frame=" << frame_ << " line=" << line_no_
+                         << " hcc=" << hcc << " fetch_pc=0x" << hex(fetch_pc_, 4) << '\n';
+            }
+            prev_in_trap_ = in_trap;
+        }
+        prev_fetch_ = fetch;
+    }
+
+    Harness &h_;
+    uint64_t lo_, hi_;
+    std::ofstream ack_, trace_, event_;
+    bool ack_on_ = false, trace_on_ = false, event_on_ = false;
+    bool prev_ppib_ = false, prev_ior_ = false;
+    unsigned p_hcc_ = 0, p_value_ = 0;
+    std::vector<unsigned> fetch_pcs_;
+    bool fetch_all_ = false;
+    int64_t frame_ = -1;
+    int line_no_ = 0;
+    bool prev_vs_ = false, prev_wcs_ = false, prev_intack_ = false;
+    bool prev_fetch_ = false, prev_in_trap_ = false, ack_pending_fill_ = false;
+    unsigned w_hcc_ = 0, w_addr_ = 0, w_data_ = 0, fetch_pc_ = 0;
+    uint8_t cpu_vec_ = 0;
+    bool cpu_vec_valid_ = false;
+    bool trap_seen_ = false;
+    int64_t trap_frame_ = -1;
+    uint64_t ack_count_ = 0, trap_entries_ = 0;
+    std::vector<PendingAck> pending_;
+    LineState line_;
+};
+#endif
+
 void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
                      const std::string &binary_identity) {
     const std::vector<uint8_t> image = read_cpr_file(options.cpr_path);
-    reject_existing_capture_output(options.cpr_path, options.output_path);
+    if (!options.no_capture)
+        reject_existing_capture_output(options.cpr_path, options.output_path);
+    if (options.no_capture || !options.ack_log_path.empty() || !options.line_trace_path.empty() ||
+        !options.event_log_path.empty()) {
+#ifndef P10_SNA_UPLOAD
+        throw TestFailure("diagnostics require the production-T80 d5_boot build");
+#endif
+        for (const std::string &side : {options.ack_log_path, options.line_trace_path,
+                                        options.event_log_path})
+            if (!side.empty() && std::filesystem::exists(side))
+                throw TestFailure("diagnostic output already exists; choose a fresh path: " + side);
+    }
+    std::vector<uint8_t> sna_image;
+    if (options.have_sna_path) {
+#ifndef P10_SNA_UPLOAD
+        throw TestFailure("--sna requires the production-T80 d5_boot build");
+#endif
+        std::ifstream sna(options.sna_path, std::ios::binary | std::ios::ate);
+        if (!sna) throw TestFailure("cannot open SNA file " + options.sna_path);
+        const std::streamoff size = sna.tellg();
+        if (size <= 0 || static_cast<uint64_t>(size) > kCaptureMaxSnaBytes)
+            throw TestFailure("SNA file is empty or exceeds the bounded size limit");
+        sna.seekg(0, std::ios::beg);
+        sna_image.resize(static_cast<size_t>(size));
+        sna.read(reinterpret_cast<char *>(sna_image.data()), size);
+        if (sna.gcount() != size)
+            throw TestFailure("could not read complete SNA file " + options.sna_path);
+        if (!options.no_capture)
+            reject_existing_capture_output(options.sna_path, options.output_path);
+    }
 
     if (options.plus_model)
         h.dut.plus_model_i = *options.plus_model;
@@ -1921,6 +2457,56 @@ void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
     wait_for_cpr_apply(h);
     for (uint64_t ticks = options.settle_ms * (kCaptureClockHz / 1000); ticks; --ticks)
         h.tick();
+#ifdef P10_SNA_UPLOAD
+    if (options.have_sna_path) {
+        h.track_pc = true;
+        const auto started = std::chrono::steady_clock::now();
+        const Harness::SnaStats stats = h.download_sna(sna_image);
+        const double seconds = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - started).count();
+        std::cout << "SNA loaded: bytes=" << stats.bytes
+                  << " wait_ticks=" << stats.wait_ticks
+                  << " cpc_plus_chunk_starts=" << stats.cpc_plus_starts
+                  << " sna_load_pulses=" << stats.load_pulses
+                  << " asic_sna_active_ticks=" << stats.asic_active_ticks
+                  << " final_sna_model=" << stats.model_seen
+                  << " wall_s=" << seconds << std::endl;
+        h.pc_seen.reset();
+        h.pc_ticks = 0;
+        h.pc_min = 0xffff;
+        h.pc_max = 0;
+    }
+    std::unique_ptr<CaptureDiagnostics> diagnostics;
+    if (!options.ack_log_path.empty() || !options.line_trace_path.empty() ||
+        !options.event_log_path.empty() || options.no_capture)
+        diagnostics = std::make_unique<CaptureDiagnostics>(h, options);
+    if (options.no_capture) {
+        // Run without serialising samples: stop at --max-frames complete
+        // frames, or three frames after the CPU first fetches in &A110-&A115.
+        const uint64_t tick_limit = (options.max_frames + 4) * 2'000'000ULL;
+        bool stopped_on_trap = false;
+        uint64_t ticks = 0;
+        while (ticks < tick_limit) {
+            h.tick();
+            ++ticks;
+            if (diagnostics->frame() >= static_cast<int64_t>(options.max_frames)) break;
+            if (diagnostics->trap_seen() &&
+                diagnostics->frame() >= diagnostics->trap_frame() + 3) {
+                stopped_on_trap = true;
+                break;
+            }
+        }
+        diagnostics->finish();
+        std::cout << "RUN complete: frames_started=" << diagnostics->frame() + 1
+                  << " acks=" << diagnostics->acks()
+                  << " trap_entries=" << diagnostics->trap_entries()
+                  << " trap_first_frame=" << (diagnostics->trap_seen()
+                         ? std::to_string(diagnostics->trap_frame()) : std::string("none"))
+                  << " stopped_on_trap=" << stopped_on_trap
+                  << " final_pc=0x" << std::hex << h.dut.dbg_pc << std::dec << std::endl;
+        return;
+    }
+#endif
 
     ExclusiveFileBuf output_buffer;
     if (!output_buffer.open(options.output_path)) {
@@ -1947,13 +2533,36 @@ void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
     provenance.simulator_binary_identity = binary_identity;
     provenance.cpu = cpu;
     provenance.settle_ms = options.settle_ms;
+    uint64_t warmup = kCaptureWarmupFrames;
+    if (options.have_sna_path) {
+        // After a snapshot the first frame is the first post-apply frame;
+        // warm-up is only what --skip-frames asks for.
+        provenance.sna_size_bytes = sna_image.size();
+        provenance.sna_content_hash = hash_bytes(sna_image);
+        provenance.skip_frames = options.skip_frames;
+        warmup = options.skip_frames;
+    }
+    const auto capture_started = std::chrono::steady_clock::now();
     const CaptureResult capture = capture_video_frames(
-        h, options.frame_count, output, provenance, kCaptureWarmupFrames);
+        h, options.frame_count, output, provenance, warmup);
+    if (options.have_sna_path) {
+        const double seconds = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - capture_started).count();
+        std::cout << "CAPTURE wall_s=" << seconds << " frames_incl_skipped="
+                  << (options.frame_count + warmup) << std::endl;
+    }
     require(capture.frames.size() == options.frame_count,
             "capture result count differs from requested frame count");
     if (!output_buffer.close())
         throw TestFailure("failed to close capture output " + options.output_path +
                           ": " + output_buffer.error());
+#ifdef P10_SNA_UPLOAD
+    if (diagnostics) {
+        diagnostics->finish();
+        std::cout << "DIAG acks=" << diagnostics->acks() << " trap_entries="
+                  << diagnostics->trap_entries() << std::endl;
+    }
+#endif
     std::cout << "CAPTURE complete: frames=" << capture.frames.size()
               << " filter_selector="
               << static_cast<unsigned>(capture.filter_selector)

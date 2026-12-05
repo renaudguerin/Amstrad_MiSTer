@@ -132,7 +132,8 @@ struct TestBench {
 	// or the post-edge PSG activity is observed.
 	void run_scanline(std::vector<std::pair<uint8_t, uint8_t>>* psg_writes = nullptr,
 	                  std::vector<int>* dma_fetch_cycles = nullptr,
-	                  std::vector<int>* psg_active_cycles = nullptr) {
+	                  std::vector<int>* psg_active_cycles = nullptr,
+	                  int enable_at_cclk = -1, uint8_t enable_mask = 0) {
 		last_ena_clr = 0;
 		last_int_set = 0;
 		if (dma_fetch_cycles) dma_fetch_cycles->clear();
@@ -149,6 +150,7 @@ struct TestBench {
 		for (int cyc = 0; cyc < 64; ++cyc) {
 			// Lower HSYNC after 4us
 			if (cyc == 4) dut->hsync = 0;
+			if (cyc == enable_at_cclk) set_dcsr_ena(enable_mask);
 
 			for (int clk_phase = 0; clk_phase < 16; ++clk_phase) {
 				dut->cclk_en_p = (clk_phase == 0);
@@ -181,8 +183,8 @@ struct TestBench {
 				step_clock();
 
 				// Capture the state produced by this CCLK's rising edge.  This
-				// makes the first execute edge unambiguous: one dead cycle and one
-				// fetch cycle for a single active channel means CCLK 2.
+				// makes the first execute edge unambiguous. The dead cycle
+				// starts at CCLK 0 and a single-channel fetch spans CCLKs 1–2.
 				if (clk_phase == 0 && psg_active_cycles && dut->psg_active)
 					psg_active_cycles->push_back(cyc);
 			}
@@ -482,7 +484,6 @@ void test_d11_load_timing_and_ay_restore(TestBench& tb) {
 	tb.dut->hsync = 1;
 	tb.step_clock();
 
-	// Dead cycle (cyc 0)
 	auto advance_cclk = [&]() {
 		for (int clk_phase = 0; clk_phase < 16; ++clk_phase) {
 			tb.dut->cclk_en_p = (clk_phase == 0);
@@ -493,10 +494,10 @@ void test_d11_load_timing_and_ay_restore(TestBench& tb) {
 		tb.dut->cclk_en_n = 0;
 	};
 
-	// Cycle 0: Dead cycle
+	// CCLK 0 starts the dead cycle and CCLK 1 starts the fetch.
 	advance_cclk();
-	// Cycle 1: Fetch the sole active channel 0.  Inactive channel slots are
-	// not present in the documented per-active-channel cadence.
+	advance_cclk();
+	// CCLK 2 consumes the sole channel's word.
 	advance_cclk();
 
 	// Now Channel 0 executes LOAD R7, 0x3F (8 cycles total: ST_EXEC0_A..ST_EXEC0_H)
@@ -569,15 +570,15 @@ void test_d12_active_channel_fetch_timing(TestBench& tb) {
 			     " fetch cycles, got " + std::to_string(fetch_cycles.size()));
 		}
 
-		// HSYNC's CCLK edge is cycle 0 (the one dead cycle).  Every active
-		// channel must then occupy one consecutive fetch cycle, with no holes
-		// for inactive lower-numbered channels.
+		// CCLK 0 starts the dead cycle and CCLK 1 launches the first
+		// fetch. The logger samples requests before each edge, so the
+		// first request is observed at CCLK 2. There are no inactive slots.
 		for (unsigned i = 0; i < expected_count; ++i) {
-			if (fetch_cycles[i] != static_cast<int>(i + 1)) {
+			if (fetch_cycles[i] != static_cast<int>(i + 2)) {
 				fail("d12: mask 0x" + std::to_string(mask) +
 				     " fetch " + std::to_string(i) +
 				     " occurred at CCLK " + std::to_string(fetch_cycles[i]) +
-				     ", expected " + std::to_string(i + 1));
+				     ", expected " + std::to_string(i + 2));
 			}
 		}
 	}
@@ -630,10 +631,10 @@ void test_d13_active_channel_execute_timing(TestBench& tb) {
 			     "; active CCLKs:" + observed);
 		}
 
-		// One dead CCLK (0), then one fetch CCLK per active channel.  The
-		// first active LOAD therefore starts at 1 + popcount(mask), and each
+		// The dead cycle starts at CCLK 0 and the first fetch starts
+		// at CCLK 1. The first LOAD starts at 2 + popcount(mask), and each
 		// following LOAD starts after its fixed eight CCLK execute sequence.
-		const int expected_first = 1 + static_cast<int>(active_count);
+		const int expected_first = 2 + static_cast<int>(active_count);
 		if (execute_starts[0] != expected_first)
 			fail("d13: mask 0x" + std::to_string(mask) +
 			     " first LOAD execute started at CCLK " + std::to_string(execute_starts[0]) +
@@ -847,11 +848,37 @@ void test_d16_combined_context(TestBench& tb) {
     std::printf("PASS d16: all-channel combined operations, loop contexts and bit15 aliases\n");
 }
 
+// Arnold V §2.6 puts the fetch after the dead CCLK. Sonic's E21C write
+// enables two idle channels during that interval. Check the line on which
+// their first commands execute, with an enable after the fetch as a control.
+void test_d17_enable_before_fetch(TestBench& tb) {
+	for (int enable_at_cclk : {1, 2}) {
+		tb.pulse_reset();
+		tb.set_sar(1, 0x7000);
+		tb.set_sar(2, 0x8000);
+		tb.write_instruction(0x7000, 0x4030); // INT | STOP
+		tb.write_instruction(0x8000, 0x4030);
+
+		tb.run_scanline(nullptr, nullptr, nullptr, enable_at_cclk, 6);
+		const uint8_t expected = enable_at_cclk == 1 ? 6 : 0;
+		if (tb.last_int_set != expected || tb.last_ena_clr != expected)
+			fail("d17: enable at CCLK " + std::to_string(enable_at_cclk) +
+			     " produced same-line IRQ mask " + std::to_string(tb.last_int_set) +
+			     ", expected " + std::to_string(expected));
+
+		tb.run_scanline();
+		if (tb.last_int_set != (6 ^ expected) || tb.last_ena_clr != (6 ^ expected))
+			fail("d17: wrong next-line IRQ or STOP after the enable write");
+	}
+	std::printf("PASS d17: DCSR enable before the first fetch starts both lists on the current line\n");
+}
+
 } // namespace
 
 int main() {
 	try {
 		TestBench tb;
+		test_d17_enable_before_fetch(tb);
 		test_d01_reset_and_defaults(tb);
 		test_d02_load_instruction(tb);
 		test_d03_pause_and_prescaler(tb);
@@ -868,7 +895,7 @@ int main() {
 		test_d14_all_channel_collision_extensions(tb);
 		test_d15_repeated_pause_int_cadence(tb);
 		test_d16_combined_context(tb);
-		std::printf("All 16 asic_dma unit tests PASSED.\n");
+		std::printf("All 17 asic_dma unit tests PASSED.\n");
 		return 0;
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "FAIL: %s\n", e.what());
