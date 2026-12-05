@@ -11,6 +11,7 @@ module p0_boot_test_top
 	input             init,
 
 	input             reset,
+	input             plus_mode,
 
 	input             ioctl_download,
 	input      [7:0]  ioctl_index,
@@ -115,6 +116,7 @@ plus_cartridge_loader loader
 (
 	.clk(clk),
 	.reset(reset),
+	.plus_mode(plus_mode),
 
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),

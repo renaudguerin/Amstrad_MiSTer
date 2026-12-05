@@ -60,7 +60,7 @@ localparam CONF_STR = {
 	"h4S0,DSK,Mount A:;",
 	"h4S1,DSK,Mount B:;",
 	"h5F4,CDT,Load tape;",
-	"F8,CPRCRO,Load cartridge;",
+	"F8,CPR,Load Plus cartridge;",
 	"H6F6,SNA,Load snapshot;",
 	"-;",
 	"P1,Hardware;",
@@ -114,7 +114,7 @@ localparam CONF_STR = {
 	"P5-;",
 	"h3P5O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
 	"h3P5F9,ROME??,Load into selected slot;",
-	"h3P5FC2,CRO,Load ROM set;",
+	"P5FC2,CRO,Load ROM set;",
 
 	"P6-;",
 `ifdef V1_CRT_RESPONSE_PRIVATE
@@ -128,7 +128,7 @@ localparam CONF_STR = {
 	"-;",
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
-	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped);",
+	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped);",
 	"V,v",`BUILD_ID
 };
 
@@ -502,6 +502,7 @@ wire  [8:0] cpu_mem_page;
 wire  [1:0] cpu_mem_bank;
 // Upper ROMs supplied by the committed ROM set (.cro) to the running model.
 wire [15:0] rom_set_upper;
+wire        rom_set_skipped;
 wire [13:0] rom_route_dest_a_lo;
 wire        rom_route_valid;
 wire  [1:0] rom_route_initial_bank;
@@ -520,6 +521,7 @@ classic_rom_loader classic_rom_loader
 	.ioctl_wr(ioctl_wr),
 	.ioctl_dout(ioctl_dout),
 	.cold_boot_hold(status[0]),
+	.plus_mode(plus_mode),
 	.menu_model(menu_model),
 	.menu_slot(status[55:51]),
 	.write_done(rom_write_done),
@@ -538,6 +540,7 @@ classic_rom_loader classic_rom_loader
 	.map_enable(!plus_mode),
 	.rom_set_upper(rom_set_upper),
 	.rom_set_ignored(),
+	.rom_set_skipped(rom_set_skipped),
 	.rom_download(rom_download),
 	.addr_valid(rom_route_valid),
 	.initial_bank(rom_route_initial_bank),
@@ -1476,8 +1479,9 @@ wire       plus_asic_rd;
 wire plus_aspage_sel = plus_mode & plus_aspage_on &
                        (mem_rd | mem_wr) & (cpu_addr[15:14] == 2'b01);
 
-// The cartridge loader routes CPR and CRO into the same SDRAM service.
-// ioctl_wait paces the stream while a cartridge write is outstanding.
+// CPR (index 0x08) and a Plus-mode ROM set (index 2, latched at the start
+// of the download) share this SDRAM service. ioctl_wait paces the stream
+// while a cartridge write is outstanding.
 wire        cart_load_begin;
 wire        cart_load_preserve;
 wire        cart_load_commit;
@@ -1494,6 +1498,7 @@ plus_cartridge_loader cartridge_loader
 (
 	.clk(clk_sys),
 	.reset(reset_base),
+	.plus_mode(plus_mode),
 
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
@@ -2132,9 +2137,10 @@ sna_ddr_mux save_ddr_mux
 
 // OSD feedback, 1-based into the CONF_STR "I," entry: snapshot saved,
 // refused, cancelled; cartridge refused (a refused CRO keeps the previous
-// cartridge, a refused CPR leaves none), or loaded without ROMs it cannot
-// hold. CONF_STR text must not contain ';' or ','. hps_io latches `info` on the rising
-// edge of `info_req`.
+// cartridge, a refused CPR leaves none), cartridge loaded with ROMs it
+// cannot hold, or a classic ROM set loaded with ROMs it did not place.
+// CONF_STR text must not contain ';' or ','. hps_io latches `info` on the
+// rising edge of `info_req`.
 always @(posedge clk_sys) begin
 	save_info_req <= 1'b0;
 	if (save_done) begin
@@ -2155,6 +2161,10 @@ always @(posedge clk_sys) begin
 	end
 	else if (cart_load_commit && cart_load_skipped) begin
 		save_info     <= 8'd5;
+		save_info_req <= 1'b1;
+	end
+	else if (rom_set_skipped) begin
+		save_info     <= 8'd6;
 		save_info_req <= 1'b1;
 	end
 end

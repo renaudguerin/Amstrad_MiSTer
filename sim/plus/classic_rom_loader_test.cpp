@@ -348,6 +348,7 @@ void test_rom_set() {
     download(0, "OM", tagged_bundle(28));
     apply_reset(kFrench);
     load_set(full_set(), k464);
+    expect("unplaced ROMs pulse the skip notice", dut.rom_set_skipped, 1);
 
     expect("464 set lower replaces French OS", cpu_rom_read(k464, 0x0000), 0xa0);
     expect("464 set upper 0", cpu_rom_read(k464, 0xc000, 0), 0xa1);
@@ -408,6 +409,7 @@ void test_rom_set_rejected() {
         load_set(full_set(), k6128);
         expect(std::string(b.name) + ": previous set active", cpu_rom_read(k6128, 0x0000), 0xa0);
         load_set(b.file, k6128);
+        expect(std::string(b.name) + ": no skip notice on refusal", dut.rom_set_skipped, 0);
         expect(std::string(b.name) + ": lower OS back to boot firmware",
                cpu_rom_read(k6128, 0x0000), bundle_chunk(kEnglish, k6128, false) + 1);
         expect(std::string(b.name) + ": upper 9 not visible", cpu_rom_read(k6128, 0xc000, 9),
@@ -460,6 +462,71 @@ void test_rom_set_sizes() {
     expect("missing RLOG and odd size counted", dut.rom_set_ignored, 2);
 }
 
+// Bytes the classic loader accepted from an index-2 download. Production
+// writes those bytes; counting them catches a Plus-mode download that stages
+// without committing.
+unsigned feed_rom_set(const std::vector<uint8_t>& file, bool plus_at_start,
+                      bool drop_plus_after_start) {
+    dut.plus_mode = plus_at_start;
+    dut.ioctl_index = 2;
+    dut.ioctl_file_ext = (static_cast<uint8_t>('R') << 8) | static_cast<uint8_t>('O');
+    dut.menu_model = k464;
+    dut.ioctl_download = 1;
+    tick();
+    if (drop_plus_after_start) dut.plus_mode = 0;
+    unsigned accepted = 0;
+    for (uint32_t addr = 0; addr < file.size(); ++addr) {
+        dut.ioctl_addr = addr;
+        dut.ioctl_dout = file[addr];
+        dut.ioctl_wr = 1;
+        dut.eval();
+        const bool write = dut.rom_download && dut.addr_valid;
+        const unsigned bank = dut.initial_bank;
+        const unsigned page = dut.dest_a_hi;
+        const uint32_t offset = dut.dest_a_lo;
+        tick();
+        dut.ioctl_wr = 0;
+        if (!write) continue;
+        ++accepted;
+        sdram_write(bank, page, offset, file[addr]);
+        commit(bank, page, offset, true);
+    }
+    dut.ioctl_download = 0;
+    tick();
+    return accepted;
+}
+
+// Index 2 in Plus mode is a cartridge download. The classic loader must not
+// stage it, commit it, or touch the ROM set already bound to a classic model,
+// including when Plus mode drops after the transfer has started.
+void test_rom_set_plus_download_ignored() {
+    sdram.clear();
+    dut.plus_mode = 0;
+    download(0, "OM", tagged_bundle(28));
+    apply_reset(kEnglish);
+    load_set(full_set(), k464);
+    expect("fixture set lower OS", cpu_rom_read(k464, 0x0000), 0xa0);
+    expect("fixture set upper 7", cpu_rom_read(k464, 0xc000, 7), 0xa7);
+
+    const auto replacement = cro({group(0, "REPL", {rom("OS", LOW, 0, 0xee),
+                                                     rom("B", HIGH, 7, 0xef)})});
+    unsigned accepted = feed_rom_set(replacement, true, false);
+    expect("Plus-mode index 2 staged no classic bytes", static_cast<int>(accepted), 0);
+    expect("Plus-mode index 2 left the lower OS", cpu_rom_read(k464, 0x0000), 0xa0);
+    expect("Plus-mode index 2 left upper 7", cpu_rom_read(k464, 0xc000, 7), 0xa7);
+    expect("6128 still on boot firmware", cpu_rom_read(k6128, 0x0000), 1);
+
+    accepted = feed_rom_set(replacement, true, true);
+    expect("mode drop after start staged no classic bytes", static_cast<int>(accepted), 0);
+    expect("mode drop after start left the lower OS", cpu_rom_read(k464, 0x0000), 0xa0);
+    expect("mode drop after start left upper 7", cpu_rom_read(k464, 0xc000, 7), 0xa7);
+
+    dut.plus_mode = 0;
+    load_set(replacement, k464);
+    expect("classic index 2 still replaces the set", cpu_rom_read(k464, 0x0000), 0xee);
+    expect("classic index 2 still places upper 7", cpu_rom_read(k464, 0xc000, 7), 0xef);
+}
+
 // Main reloads a remembered set before it sends the saved options, with
 // status[0] held: the set binds to the model selected when the hold ends.
 void test_rom_set_cold_boot() {
@@ -498,6 +565,7 @@ int main() {
     test_manual_lower_override();
     test_extension_slot();
     test_rom_set();
+    test_rom_set_plus_download_ignored();
     test_rom_set_rejected();
     test_rom_set_sizes();
     test_rom_set_cold_boot();

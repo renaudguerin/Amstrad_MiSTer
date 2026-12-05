@@ -37,7 +37,8 @@ module classic_rom_loader_test_top (
     output  [1:0] firmware_language,
     output  [8:0] read_page_mapped,
     output  [1:0] read_bank_mapped,
-    output  [7:0] rom_set_ignored
+    output  [7:0] rom_set_ignored,
+    output        rom_set_skipped
 );
 wire [255:0] rom_map_loaded;
 wire  [15:0] rom_set_upper;
@@ -49,6 +50,7 @@ classic_rom_loader loader (
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
     .ioctl_file_ext(ioctl_file_ext), .ioctl_addr(ioctl_addr),
     .ioctl_wr(ioctl_wr), .ioctl_dout(ioctl_dout), .cold_boot_hold(cold_boot_hold),
+    .plus_mode(plus_mode),
     .menu_model(menu_model), .menu_slot(menu_slot),
     .write_done(write_done), .write_last_byte(write_last_byte),
     .write_commit(write_commit), .write_bank(write_bank), .write_page(write_page),
@@ -58,6 +60,7 @@ classic_rom_loader loader (
     .read_page(mf2_read ? 9'h0ff : mem_addr[22:14]),
     .read_page_mapped(read_page_mapped), .read_bank_mapped(read_bank_mapped),
     .map_enable(!plus_mode), .rom_set_upper(rom_set_upper), .rom_set_ignored(rom_set_ignored),
+    .rom_set_skipped(rom_set_skipped),
     .rom_download(rom_download), .addr_valid(addr_valid),
     .initial_bank(initial_bank), .dest_a_hi(dest_a_hi), .dest_a_lo(dest_a_lo),
     .promote(promote)
