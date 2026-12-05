@@ -4,8 +4,9 @@
 //
 // Owns the download-time state of ROM-like ioctl transfers (the .eXX page
 // parsed from the file extension, the .eZ0 combined-image flag and the
-// numbered-slot selection latched for "Load into selected slot") and decodes
-// each streamed byte into an SDRAM destination through rom_loader_route.
+// model and slot latched for "Load into selected slot", which accepts .ROM
+// and .E?? files) and decodes each streamed byte into an SDRAM destination
+// through rom_loader_route.
 // The write executor in Amstrad.sv performs the SDRAM write and reports each
 // completed write back through write_done.
 //
@@ -139,13 +140,14 @@ always @(posedge clk) begin
 
 	old_download <= ioctl_download;
 	if (~old_download & ioctl_download & rom_download) begin
-		if (ioctl_index == 8'd9) begin
+		if (ioctl_index[5:0] == 6'd9) begin
 			// ROM downloads reset and apply the requested classic model.
 			selected_bank <= menu_model;
 			selected_slot <= menu_slot;
 			selected_full <= 0;
 			combo <= 0;
-		end else if (ioctl_index != 8'd0) begin
+		end
+		if (ioctl_index != 8'd0 && ioctl_index != 8'd9) begin
 			page <= 9'h1EE; // some unused page for malformed file extension
 			combo <= 0;
 			if (ioctl_file_ext[15:8] >= "0" && ioctl_file_ext[15:8] <= "9") page[7:4] <= ioctl_file_ext[11:8];

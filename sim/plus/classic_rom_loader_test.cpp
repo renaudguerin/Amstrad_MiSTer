@@ -206,6 +206,57 @@ void test_manual_lower_override() {
            bundle_chunk(kFrench, k664, false) + 1);
 }
 
+std::vector<uint8_t> filled(unsigned pages, uint8_t tag) {
+    return std::vector<uint8_t>(pages * kPage, tag);
+}
+
+// "Load into selected slot" with a .E?? file: the extension names the slot,
+// the selected classic model names the bank (index 0x49: F9, extension 1).
+void test_extension_slot() {
+    sdram.clear();
+    download(0, "OM", tagged_bundle(28));
+    apply_reset(kEnglish);
+
+    download(0x49, "05", filled(1, 0x55), k664);
+    expect("664 .e05 -> upper 5", cpu_rom_read(k664, 0xc000, 5), 0x55);
+    expect("6128 does not see the 664 .e05", cpu_rom_read(k6128, 0xc000, 5),
+           bundle_chunk(kEnglish, k6128, true) + 1);
+    expect("464 does not see the 664 .e05", cpu_rom_read(k464, 0xc000, 5),
+           bundle_chunk(kEnglish, k464, true) + 1);
+
+    download(0x49, "0F", filled(1, 0x5f), k464);
+    expect("464 .e0F -> upper 15", cpu_rom_read(k464, 0xc000, 15), 0x5f);
+
+    download(0x49, "ZZ", filled(1, 0x77), k464);
+    expect("464 .eZZ -> lower OS", cpu_rom_read(k464, 0x0000), 0x77);
+    expect(".eZZ leaves 664 lower OS", cpu_rom_read(k664, 0x0000),
+           bundle_chunk(kEnglish, k664, false) + 1);
+
+    // Combined image: lower ROM, then upper 0 and 1, into the 6128 only;
+    // it also takes precedence over the selected firmware language.
+    std::vector<uint8_t> combo = filled(3, 0x80);
+    for (uint32_t i = 0; i < kPage; ++i) combo[kPage + i] = 0x81, combo[2 * kPage + i] = 0x82;
+    download(0x49, "Z0", combo, k6128);
+    apply_reset(kSpanish);
+    expect("6128 .eZ0 lower", cpu_rom_read(k6128, 0x0000), 0x80);
+    expect("6128 .eZ0 upper 0", cpu_rom_read(k6128, 0xc000, 0), 0x81);
+    expect("6128 .eZ0 upper 1", cpu_rom_read(k6128, 0xc000, 1), 0x82);
+    expect("664 keeps Spanish OS", cpu_rom_read(k664, 0x0000),
+           bundle_chunk(kSpanish, k664, false) + 1);
+    expect("664 has no upper 1", cpu_rom_read(k664, 0xc000, 1),
+           bundle_chunk(kSpanish, k664, true) + 1);
+
+    // Main's startup overrides keep their banks: boot0.eXX is the 6128 only
+    // (index 0x80), boot.eXX both disk models (0x40).
+    download(0x80, "03", filled(1, 0x33));
+    expect("boot0.e03 -> 6128 upper 3", cpu_rom_read(k6128, 0xc000, 3), 0x33);
+    expect("boot0.e03 not on 664", cpu_rom_read(k664, 0xc000, 3),
+           bundle_chunk(kSpanish, k664, true) + 1);
+    download(0x40, "04", filled(1, 0x44));
+    expect("boot.e04 -> 6128 upper 4", cpu_rom_read(k6128, 0xc000, 4), 0x44);
+    expect("boot.e04 -> 664 upper 4", cpu_rom_read(k664, 0xc000, 4), 0x44);
+}
+
 }  // namespace
 
 int main() {
@@ -217,6 +268,7 @@ int main() {
     test_language_selection();
     test_old_bundle_fallback();
     test_manual_lower_override();
+    test_extension_slot();
 
     if (failures) {
         std::cerr << failures << " classic ROM loader check(s) failed\n";

@@ -59,43 +59,44 @@ three OS/BASIC pairs and retains AMSDOS and Multiface 2 from the base
 bundle. Copy a single-language bundle to `boot.rom` to make it the
 English (default) firmware.
 
-### Load an expansion ROM
+### Load a ROM into a slot
 
-For a headerless 16 KiB `.rom` file, select the classic machine under
-**Hardware → Model**, then use **ROM slots → ROM slot** to pick **Lower OS** or
-**Upper 0** through **Upper 15**. Select the file with **Load into selected
-slot**. That load writes the chosen model's bank and resets into that model.
-The override survives a core reset and is cleared when you reload the FPGA
-core. Use the startup filenames below for persistent overrides.
+Select the classic machine under **Hardware → Model**, then use
+**ROM slots → Load into selected slot**. The load writes that model's bank
+only and resets into the model. It survives a core reset and is cleared
+when you reload the FPGA core; use the startup filenames below for
+persistent overrides.
 
-For a raw 16 KiB upper ROM, give the file an `.eNN` extension where `NN` is
-the two-digit slot number in hexadecimal. For example, rename a ROM for
-slot 10 to `myrom.e0A` and select it using **Load expansion**. This writes the
-slot in both the CPC 6128 and 664 banks. Use **Load CPC464 ROM** to write the
-same slot in the CPC 464 bank. Slot 0 is normally BASIC, and slot 7 is
-normally AMSDOS on the disk models.
+- A headerless 16 KiB `.rom` file goes to the slot chosen under
+  **ROM slots → ROM slot**: **Lower OS** or **Upper 0** through **Upper 15**.
+- A `.eNN` file names its upper slot in the extension, where `NN` is the
+  two-digit slot number in hexadecimal: rename a ROM for slot 10 to
+  `myrom.e0A`. The extension also reaches slots above 15. Slot 0 is
+  normally BASIC, and slot 7 is normally AMSDOS on the disk models.
+- `.eZZ` selects the lower OS ROM. `.eZ0` is a combined image: the lower
+  ROM followed by upper slots starting at 0. The included
+  `cpc464nd.eZ0` uses that format; select CPC 464 and load it to install
+  its bank. Its OS and BASIC are identical to the 464 pair in `boot.rom`,
+  and its upper slots 1–7 contain filler.
 
-The `.eZZ` extension selects the lower OS ROM. For a combined image with
-the lower ROM followed by upper slots starting at 0, use `.eZ0`. The
-included `cpc464nd.eZ0` uses that format. Copy it into the Amstrad games
-directory and select it through **Load CPC464 ROM** to load its CPC 464 bank.
-Its OS and BASIC are identical to the 464 pair in `boot.rom`, and its
-upper slots 1–7 contain filler.
+A lower ROM or upper 0 loaded this way takes precedence over the
+**Firmware language** pages for that model.
 
-That picker is a legacy file route. The core keeps separate firmware banks in
-SDRAM for its three classic models. The picker directs the file to the 464's
-bank regardless of the selected model. A standard `boot.rom` already supplies
-the 464 OS and BASIC. For a single raw 16 KiB image, select CPC 464 and use
-**ROM slots**. The old picker also accepts `.eZ0` bundles and `.eNN` upper
-slots above 15, and provides the `F7` route for MGL launchers.
+Earlier builds had separate **Load Main ROM**, **Load expansion** and
+**Load CPC464 ROM** entries. They are gone: the selected-slot loader covers
+all three, and a different firmware bundle is installed by copying it to
+`boot.rom`. MiSTer no longer reloads a bundle remembered by the old
+**Load Main ROM** entry. The core still accepts the old ioctl indexes, so
+MGL launchers that use them keep working.
 
 ### Load ROM overrides at startup
 
 Place overrides in `/media/fat/Games/Amstrad/` alongside `boot.rom`. For
 example, Main loads `boot.e0A` into upper slot 10 on both disk models,
 `boot0.e0A` into the 6128 bank, and `boot1.e0A` into the 664 bank. The same
-prefixes work with `.eZZ` and `.eZ0`. Use the manual CPC 464 picker for its
-overrides.
+prefixes work with `.eZZ` and `.eZ0`. Main has no startup name for the
+CPC 464 bank; load its overrides with the selected-slot loader, or use a
+ROM set (below).
 
 The **Distributor** setting changes the PPI jumpers read by the firmware.
 The installed OS/BASIC pair supplies the CPC's keyboard layout. **Right

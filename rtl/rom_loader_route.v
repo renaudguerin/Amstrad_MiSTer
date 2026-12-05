@@ -17,12 +17,17 @@ module rom_loader_route
 	output             promote_bank0_to_bank1
 );
 
+	// "Load into selected slot" (F9): a .ROM file (extension index 0) goes to
+	// the selected slot; a .E?? file (extension index 1) takes its slot from
+	// the extension, both in the selected classic model's bank.
 	wire numbered_slot = ioctl_index == 8'd9;
-	assign rom_active = (ioctl_index[4:0] < 5'd4) || (ioctl_index == 8'd7) || numbered_slot;
+	wire extension_slot = ioctl_index == 8'h49;
+	assign rom_active = (ioctl_index[4:0] < 5'd4) || (ioctl_index == 8'd7) ||
+	                    numbered_slot || extension_slot;
 
 	// Second-write promotion: expansion ROMs loaded to bank 0 are promoted
 	// to bank 1 on the second write cycle if index[7:6] == 1 or index[5:0] != 0.
-	assign promote_bank0_to_bank1 = !numbered_slot &&
+	assign promote_bank0_to_bank1 = !numbered_slot && !extension_slot &&
 		((ioctl_index[7:6] == 2'b01) || (ioctl_index[5:0] != 6'd0));
 
 	reg       valid;
@@ -44,6 +49,11 @@ module rom_loader_route
 			valid = !selected_full && ioctl_addr == 0 && selected_bank < 2'd3 && selected_slot <= 5'd16;
 			bank = selected_bank;
 			a_hi = selected_slot == 0 ? 9'd0 : {1'b1, 3'd0, upper_slot};
+		end else if (extension_slot) begin
+			// Same page arithmetic as the legacy .eXX routes below.
+			valid = selected_bank < 2'd3;
+			bank  = selected_bank;
+			a_hi  = {page[8], page[7:0] + ioctl_addr[21:14]};
 		end else if (ioctl_index != 8'd0) begin
 			valid = 1'b1;
 			bank  = (ioctl_index == 8'd7) ? 2'd2 : {1'b0, &ioctl_index[7:6]};

@@ -114,7 +114,7 @@ bool check_exhaustive_equivalence(Vrom_loader_route& dut) {
     constexpr std::array<uint16_t, 6> pages = {0x000, 0x001, 0x0ff, 0x100, 0x1ee, 0x1ff};
     dut.selected_full = true; // retained from a previous direct transfer
     for (unsigned index = 0; index < 256; ++index) {
-        if (index == 9) continue; // new picker, checked below
+        if (index == 9 || index == 0x49) continue; // selected-slot picker, checked below
         for (unsigned chunk = 0; chunk < 2048; ++chunk) {
             if (index == 0 && chunk >= 10 && chunk < 28) continue; // country blocks, checked above
             for (uint16_t page : pages) {
