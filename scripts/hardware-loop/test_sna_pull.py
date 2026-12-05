@@ -196,6 +196,25 @@ class TestSlotParsingAndValidation(unittest.TestCase):
 
 
 class TestSnapshotPull(unittest.TestCase):
+    def test_plus_slot_requires_matching_model_crtc_and_chunk(self):
+        for length, kb, model in ((0x4280, 64, 5), (0x4280, 64, 6), (0x8280, 128, 4)):
+            image = bytearray(make_slot_image(len_words=length, mem_size_kb=kb))
+            chunk = 16 + 0x100 + kb * 1024
+            image[16 + 0x6D] = model
+            image[16 + 0xA4] = 3
+            image[chunk:chunk + 8] = b"CPC+\xf8\x08\x00\x00"
+            with self.subTest(length=length, model=model):
+                _, payload = pull_snapshot(FakeTransport(slot_image=bytes(image)), retry_delay=0)
+                self.assertEqual(payload, image[16:])
+                corrupt_fields = {16 + 0x6D: 5 if kb == 128 else 4, 16 + 0xA4: 1,
+                                  chunk: ord("X"), chunk + 4: 0}
+                for offset, value in corrupt_fields.items():
+                    with self.subTest(bad_offset=offset):
+                        corrupt = image.copy()
+                        corrupt[offset] = value
+                        with self.assertRaises(NoSnapshotError):
+                            pull_snapshot(FakeTransport(slot_image=bytes(corrupt)), retry_delay=0)
+
     def test_valid_128k_pull_produces_exact_file_bytes(self):
         img = make_slot_image(generation=10, len_words=LEN_WORDS_128K, fill_byte=0x42)
         fake = FakeTransport(slot_image=img)
