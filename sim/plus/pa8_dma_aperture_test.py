@@ -10,6 +10,11 @@ page 2 IMG_4390, private capture folder
 local/captures/pa8-dma-aperture-probe/hardware-6128plus-2026-12-05/.
 Every row showed DF=00 RP=08 FL=00 (eight identical repetitions).
 The expectations below are those photographed records, not simulator output.
+
+Page 1 also runs with --contend: once DCSR changes during the DMA first fetch
+cycle, tape reads take every SDRAM slot until that cycle closes. The same
+hardware records must result, so SDRAM latency cannot change which DMA word
+executes.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -96,7 +101,7 @@ def page2_fields(records):
               h(r[6]), h(r[7]), h(r[8])), stability(r)) for r in records[:len(PAGE2)]]
 
 
-def check(path, page):
+def check(path, page, tag=''):
     data = json.loads(path.read_text())
     expected = PAGE1 if page == 0 else PAGE2
     if data['page'] != page or data['status'] != 0x80 or len(data['records']) < len(expected):
@@ -107,8 +112,8 @@ def check(path, page):
         want = (*want, ('00', '08', '00'))
         if tuple(got) != want:
             failures += 1
-            print(f'FAIL page={page + 1} {label}: hardware={want} rtl={tuple(got)}', flush=True)
-    print(f'page {page + 1}: {len(expected) - failures}/{len(expected)} hardware records match', flush=True)
+            print(f'FAIL page={page + 1}{tag} {label}: hardware={want} rtl={tuple(got)}', flush=True)
+    print(f'page {page + 1}{tag}: {len(expected) - failures}/{len(expected)} hardware records match', flush=True)
     return failures
 
 
@@ -129,14 +134,17 @@ def main():
             raise RuntimeError('cartridge differs from the original-Plus hardware input')
         cartridges.append(cpr)
 
-    def run(page):
-        prefix = args.out / f'{page:02d}'
-        subprocess.run([str(binary), str(cartridges[page]), str(prefix), '400', '--overlap'], check=True)
-        return check(args.out / f'{page:02d}-overlap-results.json', page)
+    def run(job):
+        page, contend = job
+        prefix = args.out / (f'{page:02d}' + ('-contend' if contend else ''))
+        subprocess.run([str(binary), str(cartridges[page]), str(prefix), '400', '--overlap',
+                        *(['--contend'] if contend else [])], check=True)
+        return check(Path(f'{prefix}-overlap-results.json'), page, ' contend' if contend else '')
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        failures = sum(pool.map(run, range(2)))
-    total = len(PAGE1) + len(PAGE2)
+    jobs = [(0, False), (1, False), (0, True)]
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        failures = sum(pool.map(run, jobs))
+    total = 2 * len(PAGE1) + len(PAGE2)
     print(f'pa8-dma-aperture: {total - failures} passed, {failures} failed', flush=True)
     return int(failures != 0)
 

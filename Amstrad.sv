@@ -855,6 +855,7 @@ wire [12:0] snap_plus_mapping;
 wire  [7:0] snap_plus_romsel;
 
 wire [15:0] vram_dout;
+wire        vram_ready;
 wire [14:0] vram_addr;
 
 // Plus model decode outputs are declared before the SDRAM bank select (HF-3).
@@ -913,6 +914,7 @@ sdram sdram
 	.vram_bank(mem_bank),
 	.vram_addr({2'b10,vram_addr,1'b0}),
 	.vram_dout(vram_dout),
+	.vram_ready(vram_ready),
 
 	.tape_addr(tape_sdram_addr),
 	.tape_din(tape_din),
@@ -1695,6 +1697,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.full_phase_rgb(full_phase_rgb),
 
 	.vram_din(vram_dout),
+	.vram_ready(vram_ready),
 	.vram_addr(vram_addr),
 
 	.rom_map(rom_map),

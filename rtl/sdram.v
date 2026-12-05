@@ -69,6 +69,10 @@ module sdram
 	output reg [15:0] vram_dout,
 	input      [22:0] vram_addr,
 	input       [1:0] vram_bank,
+	// vram_dout holds the current {vram_bank, vram_addr} word: the last
+	// admitted video read was for it, has completed, and no write has
+	// invalidated it since. Plus DMA waits on this for a late-selected word.
+	output            vram_ready,
 
 	input      [22:0] tape_addr,
 	input       [7:0] tape_din,
@@ -115,6 +119,11 @@ reg  [1:0] active_bank;
 reg [22:1] vram_cached_addr;
 reg  [1:0] vram_cached_bank;
 reg        vram_cached_valid = 0;
+// vram_req stays set from admission until the IDLE after READY, so a clear
+// vram_req means the cached address's read has landed in vram_dout.
+assign vram_ready = vram_cached_valid && !vram_req &&
+                    (vram_cached_bank == vram_bank) &&
+                    (vram_cached_addr == vram_addr[22:1]);
 reg  [7:0] cart_write_data;
 reg  [7:0] tape_write_data;
 reg  [5:0] cart_grants_since_refresh=0;

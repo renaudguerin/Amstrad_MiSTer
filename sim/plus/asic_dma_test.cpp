@@ -28,6 +28,11 @@ public:
 struct TestBench {
 	std::unique_ptr<Vasic_dma> dut;
 	uint64_t ticks = 0;
+	// RAM model: ram_data and ram_ready follow a changed ram_addr after
+	// ram_latency clocks (0 = same clock, the former combinational model).
+	int ram_latency = 0;
+	uint16_t lat_addr = 0xffff;
+	int lat_age = 0;
 	std::vector<uint16_t> ram; // 64K words
 
 	TestBench() : dut(std::make_unique<Vasic_dma>("asic_dma")), ram(65536, 0) {
@@ -45,6 +50,7 @@ struct TestBench {
 		dut->ppr2_wr = 0;
 		dut->dcsr_ena = 0;
 		dut->ram_data = 0;
+		dut->ram_ready = 0;
 		dut->cpu_ppi_access = 0;
 		dut->cpu_psg_write = 0;
 		// B20-1 leaf bench drives no live PPR events: set_ppr() below only
@@ -58,9 +64,15 @@ struct TestBench {
 
 		// Drive RAM read data based on ram_req and ram_addr
 		if (dut->ram_req) {
-			uint16_t word_idx = (dut->ram_addr >> 1);
-			dut->ram_data = ram[word_idx];
+			if (dut->ram_addr != lat_addr) {
+				lat_addr = dut->ram_addr;
+				lat_age = 0;
+			}
+			else if (lat_age < 1000) ++lat_age;
+			dut->ram_ready = lat_age >= ram_latency;
+			if (dut->ram_ready) dut->ram_data = ram[lat_addr >> 1];
 		}
+		else dut->ram_ready = 0;
 
 		dut->clk = 1;
 		dut->eval();
@@ -856,27 +868,38 @@ void test_d16_combined_context(TestBench& tb) {
 // fixture the C52 write lands in the dead cycle and the C53 write lands 21 of
 // 64 master ticks into the first fetch cycle. Phase 5 of 16 is that instant
 // here. CCLK 0 starts the dead cycle and CCLK 1 the first fetch.
+//
+// The channels run different words (ch1 INT|STOP, ch2 STOP), so a channel
+// executing the other's word or a stale one changes the IRQ mask. Latency 12
+// returns the late-selected word after the first fetch closes; enabling at
+// CCLK 2 phase 0 changes the selection on the closing edge itself.
 void test_d17_enable_aperture(TestBench& tb) {
-	struct Case { int cclk, phase; uint8_t same_line; };
-	for (const Case& k : {Case{1, 0, 6}, Case{1, 5, 6}, Case{2, 5, 0}}) {
+	struct Case { int cclk, phase, latency; bool same_line; };
+	for (const Case& k : {Case{1, 0, 0, true}, Case{1, 5, 0, true}, Case{2, 5, 0, false},
+	                      Case{1, 5, 12, true}, Case{2, 0, 0, true}, Case{2, 0, 12, true},
+	                      Case{0, 0, 15, true}}) {
 		tb.pulse_reset();
+		tb.ram_latency = k.latency;
 		tb.set_sar(1, 0x7000);
 		tb.set_sar(2, 0x8000);
 		tb.write_instruction(0x7000, 0x4030); // INT | STOP
-		tb.write_instruction(0x8000, 0x4030);
+		tb.write_instruction(0x8000, 0x4020); // STOP
 
 		tb.run_scanline(nullptr, nullptr, nullptr, k.cclk, 6, k.phase);
-		const std::string at = std::to_string(k.cclk) + "." + std::to_string(k.phase);
-		if (tb.last_int_set != k.same_line || tb.last_ena_clr != k.same_line)
-			fail("d17: enable at CCLK " + at +
-			     " produced same-line IRQ mask " + std::to_string(tb.last_int_set) +
-			     ", expected " + std::to_string(k.same_line));
+		const std::string at = std::to_string(k.cclk) + "." + std::to_string(k.phase) +
+		                       " latency " + std::to_string(k.latency);
+		const uint8_t irq = k.same_line ? 2 : 0, stop = k.same_line ? 6 : 0;
+		if (tb.last_int_set != irq || tb.last_ena_clr != stop)
+			fail("d17: enable at CCLK " + at + " produced same-line IRQ mask " +
+			     std::to_string(tb.last_int_set) + " STOP mask " + std::to_string(tb.last_ena_clr) +
+			     ", expected " + std::to_string(irq) + "/" + std::to_string(stop));
 
 		tb.run_scanline();
-		if (tb.last_int_set != (6 ^ k.same_line) || tb.last_ena_clr != (6 ^ k.same_line))
+		if (tb.last_int_set != (2 ^ irq) || tb.last_ena_clr != (6 ^ stop))
 			fail("d17: wrong next-line IRQ or STOP after the enable at CCLK " + at);
 	}
-	std::printf("PASS d17: DCSR enable in the dead or first fetch cycle starts both lists on the current line\n");
+	tb.ram_latency = 0;
+	std::printf("PASS d17: DCSR enable in the dead or first fetch cycle starts both lists on the current line with their own words\n");
 }
 
 } // namespace

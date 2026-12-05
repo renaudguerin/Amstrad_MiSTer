@@ -9,11 +9,21 @@
 int main(int argc, char **argv) {
 	try {
 		Verilated::commandArgs(argc, argv);
-		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--overlap] [tap_frame...]");
+		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--overlap] [--contend] [tap_frame...]");
 		const unsigned frames = std::stoul(argv[3]);
 		const bool overlap = argc > 4 && std::string(argv[4]) == "--overlap";
+		bool contend = false;
 		std::vector<unsigned> taps;
-		for (int i = overlap ? 5 : 4; i < argc; ++i) taps.push_back(std::stoul(argv[i]));
+		for (int i = overlap ? 5 : 4; i < argc; ++i) {
+			if (std::string(argv[i]) == "--contend") contend = true;
+			else taps.push_back(std::stoul(argv[i]));
+		}
+		// --contend: once DCSR changes during the DMA first fetch cycle
+		// (asic_dma ST_FETCH_FIRST), occupy every SDRAM slot with tape reads
+		// until that cycle closes. Forced worst-case contention for the
+		// word of a newly selected channel.
+		unsigned fetch_first_ena = 0;
+		bool in_fetch_first = false;
 		Harness h;
 		h.dut.d5_key = 0;
 		h.dut.production_clocking = 1;
@@ -159,6 +169,12 @@ int main(int argc, char **argv) {
 					            << " mapped=" << unsigned(d.dbg_asic_page_on) << ' ' << where(d) << '\n';
 			}
 			old_latch = latch;
+			if (contend) {
+				const bool ff = d.g_dmast == 2;
+				if (ff && !in_fetch_first) fetch_first_ena = d.g_dmaena;
+				in_fetch_first = ff;
+				d.g_tape_rd = ff && d.g_dmaena != fetch_first_ena;
+			}
 			h.tick();
 			h.bank0_writes.clear();
 			const unsigned test = byte(0xbf00);

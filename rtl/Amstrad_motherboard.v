@@ -175,6 +175,7 @@ module Amstrad_motherboard #(
 	output        native_cadence,
 
 	input  [15:0] vram_din,
+	input         vram_ready,  // vram_din is the word at vram_addr (sdram.v)
 	output reg [14:0] vram_addr,
 
 	input [255:0] rom_map,
@@ -920,6 +921,7 @@ wire [2:0] dma_dcsr_ena_clr;
 wire [2:0] dma_int_set;
 wire [15:0] dma_ram_addr;
 wire        dma_ram_req;
+wire        dma_ram_ready;
 wire        psg_dma_bdir;
 wire        psg_dma_bc1;
 wire [7:0]  psg_dma_dout;
@@ -1120,6 +1122,7 @@ asic_dma dma_sound
 	.ram_req(dma_ram_req),
 	.ram_addr(dma_ram_addr),
 	.ram_data(vram_din),
+	.ram_ready(dma_ram_ready),
 
 	.cpu_psg_addr(cpu_psg_addr),
 	.cpu_ppi_access(cpu_ppi_access),
@@ -1214,6 +1217,12 @@ wire full_vram_shift = (sync_filter_applied == 2'd0) & crtc_shift;
 wire retained_byte_de = plus_mode ? plus_display_sample : de_sel;
 reg [15:0] vram_first_half_word;
 initial vram_first_half_word = 16'd0;
+// The DMA word is valid once the video port holds the DMA address and SDRAM
+// has returned that word. The DMA address still waits for CPU_N high like
+// the CRTC address, so the video port and classic timing are unchanged;
+// asic_dma owns the wait (see ST_FETCH_FIRST).
+assign dma_ram_ready = vram_ready &&
+                       (vram_addr == {dma_ram_addr[15:14], dma_ram_addr[13:1]});
 wire [15:0] vram_pair_word = vram_bs ? vram_first_half_word : vram_din;
 always @(posedge clk) begin
 	// simulate two 8-bit fetches in the vram cycle

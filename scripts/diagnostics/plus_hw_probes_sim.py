@@ -45,6 +45,9 @@ PORTS = {
     'g_vector': (8, 'mb.plus_vec_byte'),
     'g_dcsr': (8, 'mb.asic_page.dcsr'),
     'g_dma_set': (3, 'mb.dma_int_set'),
+    # PA8 contention control: DMA line state and channel enables.
+    'g_dmast': (5, 'mb.dma_sound.state'),
+    'g_dmaena': (3, 'mb.dma_dcsr_ena'),
 }
 
 
@@ -56,6 +59,10 @@ def build_model(obj, cxx, rtl_overrides=None):
     assert s.count(anchor) == 1, 'fixture port list changed'
     s = s.replace(anchor, anchor + '\n' + '\n'.join(f'output [{w - 1}:0] {n},' for n, (w, _) in PORTS.items()))
     s = s.replace('endmodule', '\n'.join(f'assign {n} = {e};' for n, (_, e) in PORTS.items()) + '\nendmodule', 1)
+    # --contend drives the otherwise idle SDRAM tape-read client (priority
+    # above video/DMA reads); zero by default, so ordinary runs are unchanged.
+    assert s.count(".tape_rd(1'b0),") == 1, 'fixture tape port changed'
+    s = s.replace(".tape_rd(1'b0),", '.tape_rd(g_tape_rd),').replace(anchor, anchor + '\ninput g_tape_rd,', 1)
     probe_top = obj / 'p10_boot_test_top.v'
     obj.mkdir(parents=True, exist_ok=True)
     probe_top.write_text(s)
