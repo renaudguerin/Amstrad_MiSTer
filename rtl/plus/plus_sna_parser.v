@@ -183,9 +183,14 @@ module plus_sna_parser
 					fifo_wr_ptr <= fifo_wr_ptr + 4'd2;
 				end
 				else if (chunk_byte_cnt >= 16'h0800 && chunk_byte_cnt < 16'h0880) begin
-					// Sprite Attributes (0x800-0x87F): 16 sprites × 8 bytes at &6000-&607F
-					fifo_mem[fifo_wr_idx0] <= {14'h2000 | {7'd0, chunk_byte_cnt[6:0]}, cpc_plus_byte_data};
-					fifo_wr_ptr <= fifo_wr_ptr + 4'd1;
+					// Sprite Attributes (0x800-0x87F): 16 sprites × 8 bytes at &6000-&607F.
+					// Bytes +5..+7 are unused in the chunk, but &6005-&6007 mirror the
+					// magnification register (asic_regs), so writing them would replace
+					// the magnification with their zeros and hide every sprite.
+					if (chunk_byte_cnt[2:0] <= 3'd4) begin
+						fifo_mem[fifo_wr_idx0] <= {14'h2000 | {7'd0, chunk_byte_cnt[6:0]}, cpc_plus_byte_data};
+						fifo_wr_ptr <= fifo_wr_ptr + 4'd1;
+					end
 				end
 				else if (chunk_byte_cnt >= 16'h0880 && chunk_byte_cnt < 16'h08C0) begin
 					// Palette (0x880-0x8BF): 32 entries × 2 bytes at &6400-&643F

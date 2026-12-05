@@ -765,6 +765,10 @@ void test_p8_sna_integration_seam(Vplus_p8_test_top& dut) {
 	if (dut.aregs_ssa_lo != 0x40) fail("P8 seam: SSA_LO mismatch (expected 0x40, got " + std::to_string(dut.aregs_ssa_lo) + ")");
 	if (dut.aregs_sscr != 0x03) fail("P8 seam: SSCR mismatch (expected 0x03, got " + std::to_string(dut.aregs_sscr) + ")");
 	if (dut.aregs_ivr != 0xFE) fail("P8 seam: IVR mismatch (expected 0xFE, got " + std::to_string(dut.aregs_ivr) + ")");
+	// Chunk bytes +5..+7 of each sprite are unused, but &6005-&6007 mirror the
+	// magnification register on the ASIC: writing their zeros would hide the sprite.
+	if ((dut.aregs_spr_mag_view & 0xFF) != 0xA5)
+		fail("P8 seam: sprite magnification lost after the unused attribute bytes");
 
 	// Sound DMA registers:
 	if (dut.aregs_sar0_lo != 0x11 || dut.aregs_sar0_hi != 0x22 || dut.aregs_ppr0 != 0x33) {
