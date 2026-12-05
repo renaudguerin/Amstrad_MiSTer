@@ -11,7 +11,7 @@ The core is in active development. Many games run, but compatibility is incomple
 1. Download the latest `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases).
 2. Copy it to `/media/fat/_Computer/` on the MiSTer SD card.
 3. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. The core needs this file to boot.
-4. Put disk images (`.DSK`) or Plus cartridges (`.CPR`) in `/media/fat/Games/Amstrad/` and mount them from the core menu. For a classic CPC, open **Hardware**, set **Plus model** to **Off**, select **CPC 6128**, **CPC 664** or **CPC 464** under **Model**, and choose **Reset & apply model**. For a Plus cartridge, select the intended **Plus model** before loading it.
+4. Put disk images (`.DSK`) or Plus cartridges (`.CPR`) in `/media/fat/Games/Amstrad/` and mount them from the core menu. For a classic CPC, open **Hardware**, set **Plus model** to **Off**, select **CPC 6128**, **CPC 664** or **CPC 464** under **Model**, and choose **Reset & apply changes**. For a Plus cartridge, set the intended **Plus model** and reset before loading it; with **Plus model** at **Off**, a cartridge or Plus snapshot load selects a model itself (6128+ for a cartridge).
 
 For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports `.CDT` files with `|TAPE` and `RUN"`; tape seek and rewind are not supported.
 
@@ -33,18 +33,36 @@ launch through the generic MGL option setter. [Upstream Main change](https://git
 
 For Main builds that predate the change, including `MiSTer_20261010`, open
 the shortcut, select
-**Hardware → Plus model → GX4000**, choose **Reset & apply model**, and
+**Hardware → Plus model → GX4000**, choose **Reset & apply changes**, and
 save settings once from the MiSTer system menu. Launching Amstrad from
 `_Computer` uses its usual configuration.
 
+### Menu
+
+The main menu holds the media loaders (drive, tape and snapshot entries
+appear only when the selected machine has them) and these pages:
+
+- **Hardware**: Plus model, Model, CRTC, Distributor, FDC and CPU timings.
+- **Expansions**: Playcity, Multiface 2 (off by default), mice, and the
+  Dandanator loader.
+- **Audio & Video**: picture, display and stereo settings.
+- **Input**: joystick swap, SNAC and keyboard mapping.
+- **ROMs**: ROM slots and firmware loaders.
+- **Developer**: sync filter, SSM markers and snapshot saving, which are
+  development aids.
+
+Plus model, Model, CRTC and Distributor take effect only at a reset. After
+changing one, the Hardware page offers **Reset & apply changes** instead of
+**Reset**; browsing the options never changes the running machine. Saved
+settings apply at the next core launch. Model and CRTC are classic-only and
+are hidden while a Plus model is running. **Reset & detach Dandanator**
+appears under Expansions while a Dandanator ROM is loaded.
+
 ### Classic CRTC selection
 
-**Audio & Video → CRTC** offers Type 1 (the default), Type 0, experimental
+**Hardware → CRTC** offers Type 1 (the default), Type 0, experimental
 Type 2 (Motorola MC6845) and experimental Type 4 (cost-reduced 40226 ASIC).
-Type 0 and Type 1 can be switched while the machine is running. Use **Reset &
-apply model** to switch into, out of or between the experimental types, and
-after changing the machine model. Saved settings apply at the next core
-launch. Type 2 covers progressive timing and parts of interlaced timing.
+Type 2 covers progressive timing and parts of interlaced timing.
 Type 4 models the 40226's integrated video and Gate Array. Both have limited
 title coverage, and snapshot loading and saving are unavailable while either
 is running. Plus and GX4000 use their built-in Type 3.
@@ -69,7 +87,7 @@ window, the standard 640×200 firmware picture with a small margin; 216 lines
 fill a 1080p screen at exactly 5× vertically. **None** crops to the 640×200
 firmware picture itself. Overscan software loses its edges in both Narrow and
 None, so use **Full** for titles that draw in the border or move the picture.
-Both crops take precedence over Vertical Crop. Direct Video and Raw CRT keep
+Both crops take precedence over Vertical crop. Direct Video and Raw CRT keep
 the full raster. An unscaled analog output blanks the cropped area without
 enlarging the picture.
 
@@ -78,7 +96,7 @@ enlarging the picture.
 - CPC 464, 664 and 6128 modes, two disk drives, expansion ROMs, joystick and mouse support, Multiface 2, and basic CDT tape input.
 - Plus and GX4000 cartridge loading, ASIC palette and sprites, split screen and scrolling, raster interrupts, and three channel audio DMA.
 - Selectable classic CRTC profiles and sync filtering.
-- CPC+ snapshot loading. The OSD can save a classic CPC snapshot as a development aid, but saving it directly to the SD card is not yet available.
+- CPC+ snapshot loading. **Developer → Save snapshot (dev)** saves a classic CPC snapshot as a development aid, but saving it directly to the SD card is not yet available.
 
 Compatibility and hardware accuracy vary by title and feature. Please include the core release or commit, machine model, media, reproduction steps and a photograph or capture in [bug reports](https://github.com/renaudguerin/Amstrad_MiSTer/issues).
 
