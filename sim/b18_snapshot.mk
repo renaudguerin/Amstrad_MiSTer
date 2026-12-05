@@ -104,7 +104,7 @@ asic-r0-terminal-test: $(ASIC_R0_TERMINAL_BIN)
 
 $(ASIC_R0_TERMINAL_BIN): $(B18_SNAPSHOT_RTL) asic_r0_terminal_test.cpp b18_snapshot.mk Makefile
 	mkdir -p $(OBJ_DIR)/asic_r0_terminal
-	$(VERILATOR) --cc --exe --build --top-module b18_snapshot_top -GPLUS_MODE=1 -UVERILATOR \
+	$(VERILATOR) --cc --exe --build --top-module b18_snapshot_top -GPLUS_MODE=1 -UVERILATOR --savable \
 		+1364-2001ext+.v +1800-2017ext+.sv \
 		--Mdir $(OBJ_DIR)/asic_r0_terminal -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
 		-o asic_r0_terminal_tests $(B18_SNAPSHOT_RTL) asic_r0_terminal_test.cpp
