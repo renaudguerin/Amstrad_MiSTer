@@ -10,6 +10,8 @@ For behaviour changes, create a deterministic test that fails before the fix and
 
 For a timing rule established on original hardware, mark the observed behaviour at the owning RTL or regression with `HARDWARE VERIFIED`. Name the machine or chip, test case, measured result, and evidence location. Mark an inferred implementation separately as `MODEL LIMIT` when the observation leaves the internal mechanism open. Keep the observable check when replacing the implementation.
 
+Every original-hardware result also gets a deterministic regression that replays its test case (same program and inputs) and asserts each measured value, with the same citation in its source comment. This test belongs in the suite: hardware runs are costly to repeat, and later changes routinely touch the timing they pin. When a result settles a `MODEL LIMIT`, remove the marker and keep it only for the part the observation cannot resolve, such as phase below the test's resolution.
+
 Use the decap-derived 40010 circuit as the topology and phase reference for the classic Gate Array. See [CREDITS.md](CREDITS.md) and upstream commit `489f340`. Before changing its mode latch, shifter or sync, locate the first divergence with the same accepted inputs. Check motherboard timing and presentation at their own boundaries. The current video serializer includes a behavioural adaptation introduced in `d2fceca`.
 
 ## Consolidate shared decisions
