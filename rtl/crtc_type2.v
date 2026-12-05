@@ -122,6 +122,8 @@ reg [13:0] video_addr;
 reg last_line, previous_last_line, last_line_enabled;
 reg at_line_opening, opening_raster_match;
 reg [3:0] hsc, vsc;
+// Internal HSYNC state, updated at the character edge like the counters.
+reg hsync;
 reg hsync_released;
 reg vsync_counting, vsync_matched;
 reg vsync_mid_pending;
@@ -178,8 +180,29 @@ wire [13:0] next_video_addr = video_addr + 14'd1;
 wire hsync_start = next_hcc == h_sync_pos;
 // FR §15.3.1–2 p.150: an R2 match on the end edge keeps the
 // same pulse active while the width counter rolls over.
-wire hsync_end = HSYNC && hsc + 4'd1 == h_sync_width && !hsync_start;
-wire hsync_next = hsync_end ? 1'b0 : HSYNC || hsync_start;
+wire hsync_end = hsync && hsc + 4'd1 == h_sync_width && !hsync_start;
+wire hsync_next = hsync_end ? 1'b0 : hsync || hsync_start;
+
+// R2.JIT, FR §14.7.1 pp.143–144: an OUT(C),r8 that makes R2 equal to the
+// current C0 still starts HSYNC, 4 Pixel-M2 later than when R2 was written
+// before C0 reached it (also FR §9.3.4.1 p.54). R3 is then counted as usual
+// from C0=R2, so the release character is unchanged. The strobe is a level:
+// only its first clock compares, and the chance expires with that C0.
+// MODEL LIMIT (B26): the production OUT(C),r strobe begins 9 of 64 clocks
+// into the character (crtc2-board-test fixture), so seven clocks place the
+// pin 16 clocks (4 Pixel-M2) after this module's ordinary onset, which
+// follows the character edge by one clock (crtc2-mode-split-test). Neither
+// onset is optically qualified on CRTC2. FR p.143
+// says OUTI on C0=R2 behaves like an early write. This model does not
+// distinguish OUTI, which the board's I/O strobe phase would have to show.
+reg r2_write_held;
+wire r2_write_level = write_selected && selected == 5'd2;
+wire r2_jit_write = r2_write_level && !r2_write_held && !CLKEN && !hsync &&
+                    DI == hcc && DI != h_sync_pos;
+reg r2_jit_pending;
+reg [2:0] r2_jit_count;
+always @(posedge CLOCK)
+	r2_write_held <= nRESET && r2_write_level;
 
 // FR §12.4.1 pp.97–99: both vertical matches arm the current last line.
 // The last HSYNC character supplies the previous-match memory.
@@ -218,8 +241,8 @@ wire vsync_event = (vsync_admit && !vsync_arm_mid) || vsync_mid_event;
 wire vsync_end = vsync_line_tick && vsc == 4'd15;
 // FR §15.6 p.157: the natural row-entry compare sees the outgoing
 // character. HSYNC starting at C0=0 can still blank DE on that line.
-wire vsync_hidden = vsync_line_tick ? HSYNC :
-                    CLKEN ? hsync_next || hsync_end : HSYNC || hsync_released;
+wire vsync_hidden = vsync_line_tick ? hsync :
+                    CLKEN ? hsync_next || hsync_end : hsync || hsync_released;
 
 assign MA = video_addr;
 assign RA = ivm_mode ? {ivm_raster, frame_odd} : raster;
@@ -249,7 +272,9 @@ always @(posedge CLOCK) begin
 		hsc <= 0;
 		vsc <= 0;
 		hsync_released <= 0;
-		HSYNC <= 0;
+		r2_jit_pending <= 0;
+		r2_jit_count <= 0;
+		hsync <= 0;
 		VSYNC <= 0;
 		vsync_counting <= 0;
 		vsync_matched <= 0;
@@ -279,20 +304,34 @@ always @(posedge CLOCK) begin
 			// a write uses the new R4 and the opening R9.
 			if (at_line_opening) begin
 				if (selected == 5'd4)
-					last_line <= !HSYNC && !previous_last_line &&
+					last_line <= !hsync && !previous_last_line &&
 					             row == compare_r4 && opening_raster_match;
 			end else if (last_line_enabled && !previous_last_line &&
-			             !HSYNC && last_line_match) begin
+			             !hsync && last_line_match) begin
 				last_line <= 1;
 			end
+		end
+
+		if (CLKEN) r2_jit_pending <= 0;
+		else if (r2_jit_write) begin
+			r2_jit_pending <= 1;
+			r2_jit_count <= 3'd6;
+		end else if (r2_jit_pending) begin
+			if (r2_jit_count == 0) begin
+				hsync <= 1;
+				r2_jit_pending <= 0;
+			end else r2_jit_count <= r2_jit_count - 3'd1;
 		end
 
 		if (CLKEN) begin
 			hcc <= next_hcc;
 			at_line_opening <= line_end;
 			video_addr <= line_end ? line_addr_on_wrap : next_video_addr;
-			HSYNC <= hsync_next;
-			hsc <= HSYNC ? hsc + 4'd1 : 4'd0;
+			hsync <= hsync_next;
+			// Clear C3 on the release edge too: an R2.JIT start inside the
+			// release character counts R3 from zero (FR §14.7.1 pp.143–144).
+			// hsync_end excludes the §15.3.1–2 p.150 rollover, which still counts.
+			hsc <= hsync && !hsync_end ? hsc + 4'd1 : 4'd0;
 			hsync_released <= hsync_end;
 			if (hsync_end && !last_line_match) last_line_enabled <= 1;
 			if (hsync_end) previous_last_line <= last_line_match;
@@ -342,5 +381,18 @@ always @(posedge CLOCK) begin
 		end
 	end
 end
+
+// The HSYNC pin follows the character-edge state one master clock later,
+// as rtl/CRTC.v does. FR ACCC v1.11 §9.3.1 p.52: an R3=2 HSYNC makes
+// GA40010 take a mode change and emit a 1-2 Pixel-M2 C-HSYNC on CRTC2;
+// §9.3.4.1 p.54 lands that change after display resumes on CRTC 0, 1 and 2.
+// The decap-derived syncgen_sync advances its delay chain on the same CCLK
+// edge, so a pin released on that edge cleared the chain before C-HSYNC
+// and its mode strobe (crtc2-mode-split-test). Both edges move together,
+// so widths and the R2.JIT gap are unchanged.
+// MODEL LIMIT (B26): the release must stay high past the GA's CCLK sample.
+// One 64 MHz clock is the minimum; the MC6845 output delay is unmeasured.
+always @(posedge CLOCK)
+	HSYNC <= nRESET && hsync;
 
 endmodule

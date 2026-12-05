@@ -13,10 +13,17 @@ module crtc_type2_test;
 		.nCS(cs_n), .R_nW(read_port), .RS(rs), .DI(di), .DO(dout),
 		.HSYNC(hs), .VSYNC(vs), .DE(de), .MA(ma), .RA(ra));
 
+	// The HSYNC pin follows the character edge by one master clock, so a
+	// character step also clocks once more before callers sample outputs.
 	task automatic step(input bit character);
 		clken = character;
 		#5 clock = 1;
 		#5 clock = 0;
+		if (character) begin
+			clken = 0;
+			#5 clock = 1;
+			#5 clock = 0;
+		end
 	endtask
 
 	task automatic bus_write(input bit data_port, input logic [7:0] value);
@@ -376,6 +383,49 @@ module crtc_type2_test;
 			       position, width, hs, vs, de);
 	endtask
 
+	// FR §14.7.1 pp.143–144: an OUT(C),r8 that sets R2 to the current
+	// C0 still starts HSYNC, later than an earlier R2 write. R3 is counted
+	// as usual, and FR §9.3.4.1 p.54 keeps the release character. DSC4's
+	// CRTC2 credits split each line this way (R2=22 with R3=2).
+	// Each character here has 16 clocks; the held strobe models OUT(C),r8.
+	// position=14 writes during the release character of the ordinary
+	// R2=12, R3=2 pulse, whose width counter must not carry into the new one.
+	task automatic verify_r2_jit(input int position);
+		int onset = -1, release_char = -1;
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(8'h02);
+		find_origin();
+		repeat (position) step(1);
+		bus_write(0, 2);
+		if (hs) $fatal(1, "R2.JIT setup: HSYNC already active at C0=%0d", position);
+		enable = 1;
+		rs = 1;
+		di = 8'(position);
+		for (int clk = 0; clk < 14; clk++) begin
+			if (clk == 4) enable = 0;
+			step(0);
+			if (hs && onset < 0) onset = clk;
+		end
+		if (onset < 0)
+			$fatal(1, "R2.JIT: R2=C0=%0d written within the character produced no HSYNC", position);
+		if (onset == 0)
+			$fatal(1, "R2.JIT: HSYNC rose on the write edge, before the CRTC delay");
+		for (int c = position + 1; c < position + 12 && release_char < 0; c++) begin
+			step(1);
+			if (!hs) release_char = c;
+			repeat (14) begin
+				step(0);
+				if (!hs && release_char < 0)
+					$fatal(1, "R2.JIT: HSYNC fell within C0=%0d", c);
+			end
+		end
+		if (release_char != position + 2)
+			$fatal(1, "R2.JIT at C0=%0d with R3=2 released HSYNC at C0=%0d, expected %0d",
+			       position, release_char, position + 2);
+	endtask
+
 	task automatic verify_zero_r1_pointer;
 		nreset = 0;
 		step(0);
@@ -556,6 +606,8 @@ module crtc_type2_test;
 		verify_line_start_sync(0, 6, 1, 1, 0);
 		verify_line_start_sync(18, 14, 0, 0, 1);
 		verify_line_start_sync(18, 15, 1, 0, 0);
+		verify_r2_jit(20);
+		verify_r2_jit(14);
 		verify_zero_r1_pointer();
 		verify_zero_r1_row_advance();
 		verify_hcc_overflow_address();
@@ -579,7 +631,7 @@ module crtc_type2_test;
 		verify_ivm_entry_on_origin(10, 1, 0, 1);
 		verify_ivm_entry_keeps_origin_address();
 
-		$display("PASS CRTC2 progressive timing, I/O, IVM addressing, MID-VSYNC and extra line");
+		$display("PASS CRTC2 progressive timing, R2.JIT, I/O, IVM addressing, MID-VSYNC and extra line");
 		$finish;
 	end
 endmodule

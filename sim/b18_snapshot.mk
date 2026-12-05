@@ -54,6 +54,19 @@ $(CRTC2_BOARD_BIN): $(B18_SNAPSHOT_RTL) crtc2_board_test.cpp b18_snapshot.mk Mak
 		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
 		-o crtc2_board_tests $(B18_SNAPSHOT_RTL) crtc2_board_test.cpp
 
+# R3=2 mode splitting on CRTC 0/1/2 through the production T80 and GA40010.
+CRTC2_MODE_SPLIT_BIN := $(OBJ_DIR)/crtc2_mode_split/crtc2_mode_split_tests
+.PHONY: crtc2-mode-split-test
+crtc2-mode-split-test: $(CRTC2_MODE_SPLIT_BIN)
+	$<
+
+$(CRTC2_MODE_SPLIT_BIN): $(B18_SNAPSHOT_RTL) crtc2_mode_split_test.cpp b18_snapshot.mk Makefile
+	mkdir -p $(@D)
+	$(VERILATOR) --cc --exe --build --top-module b18_snapshot_top -UVERILATOR \
+		-GVIDEO_RAM=1 +1364-2001ext+.v +1800-2017ext+.sv \
+		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		-o crtc2_mode_split_tests $(B18_SNAPSHOT_RTL) crtc2_mode_split_test.cpp
+
 # Experimental CRTC4 through the production T80 and motherboard.
 CRTC4_BOARD_BIN := $(OBJ_DIR)/crtc4_board/crtc4_board_tests
 .PHONY: crtc4-board-test
