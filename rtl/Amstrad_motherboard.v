@@ -312,6 +312,15 @@ assign {crt_hs_aligned,crt_vs_aligned,crt_hbl_aligned,crt_vbl_aligned,
 // https://oldwiki.cpcwiki.eu/imgs/8/84/CPC_Plus_CPU_Schematic.jpg
 // G3 senses the physical READY net, not the synthesized CPU WAIT workaround.
 // Keep raw IORQ at the CPU; Plus board-side decoders see the shaped signal.
+// HARDWARE VERIFIED: original CPC 6128 Plus, PA8-B IC116 acknowledge split
+// (page 2), PRI=FF pending under DI, IVR=0, I=&B8. Sonic's EI; LD A,&97;
+// LD (&B803),A acknowledged at &9831 (A13=0) takes empty vector 04 at each
+// of five 1 µs steps across L255/C63-L256/C0. At &A831 (A13=1) it takes
+// raster vector 06. An LD (DE),A control splits at A13=0; A13=1, HALT and
+// NOP take 06. DCSR reads 80 in every handler. Eight identical repetitions
+// per row. Evidence: photograph IMG_4390 of 2026-12-05 in the private
+// capture folder local/captures/pa8-dma-aperture-probe/hardware-6128plus-2026-12-05/;
+// regression sim/plus pa8-dma-aperture.
 wire board_iorq_n = IORQ_n | (plus_mode & ((~plus_ready & ~A[13]) | reset));
 wire io_rd = ~(RD_n | board_iorq_n);
 wire io_wr = ~(WR_n | board_iorq_n);
