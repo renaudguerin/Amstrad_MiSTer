@@ -1783,6 +1783,9 @@ struct CaptureOptions {
     std::string sna_path;
     std::string ack_log_path;
     std::string line_trace_path;
+    std::string event_log_path;
+    std::vector<unsigned> event_fetch_pcs;
+    bool event_fetch_all = false;
     uint64_t line_trace_lo = 0, line_trace_hi = UINT64_MAX;
     uint64_t max_frames = 0;
     bool have_max_frames = false;
@@ -1803,6 +1806,7 @@ void print_capture_usage(std::ostream &output) {
               "[--settle-ms <n>] [--build-id <text>] "
               "[--sna <path> [--skip-frames <n>]] [--ack-log <path>] "
               "[--line-trace <path> [--line-trace-frames a:b]] "
+              "[--event-log <path> [--event-fetch-pcs <hex,hex,...|all>]] "
               "[--no-capture --max-frames <n>]]\n"
            << "       p10_boot_tests --help\n"
            << "Default mode runs the P10 regression suite. Capture mode uploads "
@@ -1916,6 +1920,39 @@ CaptureOptions parse_capture_options(int argc, char **argv) {
             target = argv[i];
             options.capture_requested = true;
         }
+        else if (argument == "--event-log") {
+            if (!options.event_log_path.empty())
+                throw TestFailure("--event-log specified more than once");
+            if (++i >= argc || !argv[i] || argv[i][0] == '\0' || argv[i][0] == '-')
+                throw TestFailure("--event-log requires a file path");
+            options.event_log_path = argv[i];
+            options.capture_requested = true;
+        }
+        else if (argument == "--event-fetch-pcs") {
+            if (++i >= argc || !argv[i])
+                throw TestFailure("--event-fetch-pcs requires hex addresses");
+            std::string list = argv[i];
+            if (list == "all") {
+                options.event_fetch_all = true;
+                continue;
+            }
+            size_t start = 0;
+            while (start <= list.size()) {
+                size_t comma = list.find(',', start);
+                if (comma == std::string::npos) comma = list.size();
+                std::string item = list.substr(start, comma - start);
+                if (item.rfind("0x", 0) == 0) item = item.substr(2);
+                unsigned value = 0;
+                const auto parsed = std::from_chars(item.data(), item.data() + item.size(),
+                                                    value, 16);
+                if (item.empty() || parsed.ec != std::errc() ||
+                    parsed.ptr != item.data() + item.size() || value > 0xffff)
+                    throw TestFailure("--event-fetch-pcs requires comma-separated hex addresses");
+                options.event_fetch_pcs.push_back(value);
+                start = comma + 1;
+            }
+            options.capture_requested = true;
+        }
         else if (argument == "--line-trace-frames") {
             if (++i >= argc || !argv[i])
                 throw TestFailure("--line-trace-frames requires a:b");
@@ -1997,8 +2034,12 @@ CaptureOptions parse_capture_options(int argc, char **argv) {
         throw TestFailure("capture mode requires --capture-cpr, --frames, and --output");
     if (options.have_max_frames && !options.no_capture)
         throw TestFailure("--max-frames requires --no-capture");
-    if (!options.line_trace_path.empty() == false && options.line_trace_hi != UINT64_MAX)
-        throw TestFailure("--line-trace-frames requires --line-trace");
+    if (options.line_trace_path.empty() && options.event_log_path.empty() &&
+        options.line_trace_hi != UINT64_MAX)
+        throw TestFailure("--line-trace-frames requires --line-trace or --event-log");
+    if ((!options.event_fetch_pcs.empty() || options.event_fetch_all) &&
+        options.event_log_path.empty())
+        throw TestFailure("--event-fetch-pcs requires --event-log");
     if (options.have_skip_frames && !options.have_sna_path)
         throw TestFailure("--skip-frames requires --sna");
     return options;
@@ -2130,8 +2171,27 @@ public:
                       "splt_at_r1,ssa_at_r1,sscr_at_r1,split_latch_event_hcc,"
                       "row_latch_event_hcc,writes(addr=data@hcc)\n";
         }
+        if (!options.event_log_path.empty()) {
+            event_.open(options.event_log_path, std::ios::out | std::ios::trunc);
+            if (!event_) throw TestFailure("cannot create " + options.event_log_path);
+            event_ << "# time_us = simulated time (64 MHz ticks / 64) since the process started;"
+                      " pc = address of the last M1 fetch (for ED-prefixed IN/OUT, the second byte)\n"
+                      "# W,time_us,frame,line,hcc,addr,data,pc          CPU write to &6C00-&6C0F\n"
+                      "# P,time_us,frame,line,hcc,value,pc              PPI port B read\n"
+                      "# F,time_us,frame,line,hcc,pc                    M1 fetch at an --event-fetch-pcs address\n"
+                      "# L,time_us,frame,line,tstates,stall,stall_ready,stall_cart,stall_dmappi,"
+                      "m1,m1_cart,dma_owner_slots,sprq_slots   per scanline; stall = T-states in which the T80 "
+                      "held at T2 (WAIT_n low at the CEN_n sample, 0.25 us each); the three stall_* "
+                      "counts are the wait_n terms active in those slots (they can overlap); "
+                      "m1_cart = fetches while plus_cart_own; dma_owner_slots/sprq_slots = T-states with "
+                      "dma_load_owner / sprite fetch request high (context, not wait sources)\n";
+            fetch_pcs_ = options.event_fetch_pcs;
+            fetch_all_ = options.event_fetch_all;
+        }
         ack_on_ = ack_.is_open();
         trace_on_ = trace_.is_open();
+        event_on_ = event_.is_open();
+        // The frame window applies to the per-line files, not the ack log.
         h_.observer = [this]() { sample(); };
     }
     ~CaptureDiagnostics() { h_.observer = nullptr; }
@@ -2146,6 +2206,7 @@ public:
         flush_acks(true);
         if (ack_on_) ack_.flush();
         if (trace_on_) trace_.flush();
+        if (event_on_) event_.flush();
     }
 
 private:
@@ -2158,7 +2219,14 @@ private:
                  ssa = 0, sscr = 0;
         int split_hcc = -1, row_hcc = -1;
         std::string writes;
+        unsigned ts = 0, stall = 0, st_rdy = 0, st_cart = 0, st_ppi = 0, m1 = 0,
+                 m1_cart = 0, dmaown = 0, sprq = 0;
     };
+    double time_us() const { return static_cast<double>(h_.cycles) / 64.0; }
+    bool in_frame_window() const {
+        return frame_ >= 0 && static_cast<uint64_t>(frame_) >= lo_ &&
+               static_cast<uint64_t>(frame_) <= hi_;
+    }
 
     static std::string hex(unsigned value, int width) {
         std::ostringstream text;
@@ -2193,6 +2261,12 @@ private:
             trace_ << ',' << line_.split_hcc << ',' << line_.row_hcc << ','
                    << line_.writes << '\n';
         }
+        if (event_on_ && in_frame_window() && line_.started)
+            event_ << std::fixed << std::setprecision(3) << "L," << time_us() << ','
+                   << frame_ << ',' << line_no_ << ',' << line_.ts << ',' << line_.stall
+                   << ',' << line_.st_rdy << ',' << line_.st_cart << ',' << line_.st_ppi
+                   << ',' << line_.m1 << ',' << line_.m1_cart << ',' << line_.dmaown
+                   << ',' << line_.sprq << '\n';
         line_ = LineState{};
     }
 
@@ -2209,12 +2283,47 @@ private:
         const unsigned waddr = d.d5_w_addr;
         if (wcs && !prev_wcs_) { w_hcc_ = hcc; w_addr_ = waddr; }
         if (wcs) w_data_ = d.d5_w_data;
+        if (!wcs && prev_wcs_ && event_on_ && in_frame_window() &&
+            w_addr_ >= 0x2c00 && w_addr_ <= 0x2c0f)
+            event_ << std::fixed << std::setprecision(3) << "W," << time_us() << ',' << frame_
+                   << ',' << line_no_ << ',' << w_hcc_ << ",0x" << hex(0x4000 | w_addr_, 4)
+                   << ",0x" << hex(w_data_, 2) << ",0x" << hex(d.dbg_pc, 4) << '\n';
         if (!wcs && prev_wcs_ && ((w_addr_ >= 0x2800 && w_addr_ <= 0x2805) || w_addr_ == 0x2401)) {
             if (!line_.writes.empty()) line_.writes += ';';
             line_.writes += hex(0x4000 | w_addr_, 4) + "=" + hex(w_data_, 2) + "@" +
                             std::to_string(w_hcc_);
         }
         prev_wcs_ = wcs;
+
+        // PPI port B read (A11 low, A9:8 = 01) as an I/O read, not an interrupt acknowledge.
+        const bool ppib = !d.dbg_iorq_n && !d.dbg_rd_n && d.dbg_m1_n &&
+                          !(d.dbg_addr & 0x0800) && ((d.dbg_addr >> 8) & 3) == 1;
+        if (ppib && !prev_ppib_) p_hcc_ = hcc;
+        if (ppib) p_value_ = d.dbg_din;
+        if (!ppib && prev_ppib_ && event_on_ && in_frame_window())
+            event_ << std::fixed << std::setprecision(3) << "P," << time_us() << ',' << frame_
+                   << ',' << line_no_ << ',' << p_hcc_ << ",0x" << hex(p_value_, 2)
+                   << ",0x" << hex(d.dbg_pc, 4) << '\n';
+        prev_ppib_ = ppib;
+        // With --event-fetch-pcs all, also log every non-acknowledge I/O read.
+        const bool ior = !d.dbg_iorq_n && !d.dbg_rd_n && d.dbg_m1_n;
+        if (ior && !prev_ior_ && fetch_all_ && event_on_ && in_frame_window())
+            event_ << std::fixed << std::setprecision(3) << "R," << time_us() << ',' << frame_
+                   << ',' << line_no_ << ',' << hcc << ",0x" << hex(d.dbg_addr, 4) << ",0x"
+                   << hex(d.dbg_pc, 4) << '\n';
+        prev_ior_ = ior;
+
+        if (d.d5_s_tick) {
+            ++line_.ts;
+            if (d.d5_s_dmaown) ++line_.dmaown;
+            if (d.d5_s_sprq) ++line_.sprq;
+        }
+        if (d.d5_s_stall) {
+            ++line_.stall;
+            if (d.d5_s_rdy) ++line_.st_rdy;
+            if (d.d5_s_cart) ++line_.st_cart;
+            if (d.d5_s_ppi) ++line_.st_ppi;
+        }
 
         if (d.d5_v_clken) {
             if (!line_.started && hcc == 0) {
@@ -2262,6 +2371,14 @@ private:
         const bool fetch = !d.dbg_m1_n && !d.dbg_mreq_n && !d.dbg_rd_n && d.dbg_wait_n;
         if (fetch && !prev_fetch_) {
             fetch_pc_ = d.dbg_addr;
+            ++line_.m1;
+            if (d.dbg_cart_own) ++line_.m1_cart;
+            if (event_on_ && in_frame_window() &&
+                (fetch_all_ || std::find(fetch_pcs_.begin(), fetch_pcs_.end(),
+                                         fetch_pc_) != fetch_pcs_.end()))
+                event_ << std::fixed << std::setprecision(3) << "F," << time_us() << ','
+                       << frame_ << ',' << line_no_ << ',' << hcc << ",0x"
+                       << hex(fetch_pc_, 4) << '\n';
             if (ack_on_ && !pending_.empty() && !ack_pending_fill_) flush_acks(false);
             const bool in_trap = fetch_pc_ >= 0xa110 && fetch_pc_ <= 0xa115;
             if (in_trap && !prev_in_trap_) {
@@ -2278,8 +2395,12 @@ private:
 
     Harness &h_;
     uint64_t lo_, hi_;
-    std::ofstream ack_, trace_;
-    bool ack_on_ = false, trace_on_ = false;
+    std::ofstream ack_, trace_, event_;
+    bool ack_on_ = false, trace_on_ = false, event_on_ = false;
+    bool prev_ppib_ = false, prev_ior_ = false;
+    unsigned p_hcc_ = 0, p_value_ = 0;
+    std::vector<unsigned> fetch_pcs_;
+    bool fetch_all_ = false;
     int64_t frame_ = -1;
     int line_no_ = 0;
     bool prev_vs_ = false, prev_wcs_ = false, prev_intack_ = false;
@@ -2300,11 +2421,13 @@ void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
     const std::vector<uint8_t> image = read_cpr_file(options.cpr_path);
     if (!options.no_capture)
         reject_existing_capture_output(options.cpr_path, options.output_path);
-    if (options.no_capture || !options.ack_log_path.empty() || !options.line_trace_path.empty()) {
+    if (options.no_capture || !options.ack_log_path.empty() || !options.line_trace_path.empty() ||
+        !options.event_log_path.empty()) {
 #ifndef P10_SNA_UPLOAD
         throw TestFailure("diagnostics require the production-T80 d5_boot build");
 #endif
-        for (const std::string &side : {options.ack_log_path, options.line_trace_path})
+        for (const std::string &side : {options.ack_log_path, options.line_trace_path,
+                                        options.event_log_path})
             if (!side.empty() && std::filesystem::exists(side))
                 throw TestFailure("diagnostic output already exists; choose a fresh path: " + side);
     }
@@ -2355,7 +2478,7 @@ void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
     }
     std::unique_ptr<CaptureDiagnostics> diagnostics;
     if (!options.ack_log_path.empty() || !options.line_trace_path.empty() ||
-        options.no_capture)
+        !options.event_log_path.empty() || options.no_capture)
         diagnostics = std::make_unique<CaptureDiagnostics>(h, options);
     if (options.no_capture) {
         // Run without serialising samples: stop at --max-frames complete
