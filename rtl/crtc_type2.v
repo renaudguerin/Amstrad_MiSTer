@@ -325,7 +325,10 @@ always @(posedge CLOCK) begin
 			at_line_opening <= line_end;
 			video_addr <= line_end ? line_addr_on_wrap : next_video_addr;
 			HSYNC <= hsync_next;
-			hsc <= HSYNC ? hsc + 4'd1 : 4'd0;
+			// Clear C3 on the release edge too: an R2.JIT start inside the
+			// release character counts R3 from zero (FR §14.7.1 pp.142–143).
+			// hsync_end excludes the §15.3.1–2 p.150 rollover, which still counts.
+			hsc <= HSYNC && !hsync_end ? hsc + 4'd1 : 4'd0;
 			hsync_released <= hsync_end;
 			if (hsync_end && !last_line_match) last_line_enabled <= 1;
 			if (hsync_end) previous_last_line <= last_line_match;

@@ -381,29 +381,31 @@ module crtc_type2_test;
 	// as usual, and FR §9.3.4.1 p.54 keeps the release character. DSC4's
 	// CRTC2 credits split each line this way (R2=22 with R3=2).
 	// Each character here has 16 clocks; the held strobe models OUT(C),r8.
-	task automatic verify_r2_jit;
+	// position=14 writes during the release character of the ordinary
+	// R2=12, R3=2 pulse, whose width counter must not carry into the new one.
+	task automatic verify_r2_jit(input int position);
 		int onset = -1, release_char = -1;
 		nreset = 0;
 		step(0);
 		nreset = 1;
 		set_timing(8'h02);
 		find_origin();
-		repeat (20) step(1); // C0=20 on the origin raster.
+		repeat (position) step(1);
 		bus_write(0, 2);
-		if (hs) $fatal(1, "R2.JIT setup: HSYNC already active at C0=20");
+		if (hs) $fatal(1, "R2.JIT setup: HSYNC already active at C0=%0d", position);
 		enable = 1;
 		rs = 1;
-		di = 20;
+		di = 8'(position);
 		for (int clk = 0; clk < 14; clk++) begin
 			if (clk == 4) enable = 0;
 			step(0);
 			if (hs && onset < 0) onset = clk;
 		end
 		if (onset < 0)
-			$fatal(1, "R2.JIT: R2=C0=20 written within the character produced no HSYNC");
+			$fatal(1, "R2.JIT: R2=C0=%0d written within the character produced no HSYNC", position);
 		if (onset == 0)
 			$fatal(1, "R2.JIT: HSYNC rose on the write edge, before the CRTC delay");
-		for (int c = 21; c < 31 && release_char < 0; c++) begin
+		for (int c = position + 1; c < position + 12 && release_char < 0; c++) begin
 			step(1);
 			if (!hs) release_char = c;
 			repeat (15) begin
@@ -412,8 +414,9 @@ module crtc_type2_test;
 					$fatal(1, "R2.JIT: HSYNC fell within C0=%0d", c);
 			end
 		end
-		if (release_char != 22)
-			$fatal(1, "R2.JIT with R3=2 released HSYNC at C0=%0d, expected 22", release_char);
+		if (release_char != position + 2)
+			$fatal(1, "R2.JIT at C0=%0d with R3=2 released HSYNC at C0=%0d, expected %0d",
+			       position, release_char, position + 2);
 	endtask
 
 	task automatic verify_zero_r1_pointer;
@@ -596,7 +599,8 @@ module crtc_type2_test;
 		verify_line_start_sync(0, 6, 1, 1, 0);
 		verify_line_start_sync(18, 14, 0, 0, 1);
 		verify_line_start_sync(18, 15, 1, 0, 0);
-		verify_r2_jit();
+		verify_r2_jit(20);
+		verify_r2_jit(14);
 		verify_zero_r1_pointer();
 		verify_zero_r1_row_advance();
 		verify_hcc_overflow_address();
