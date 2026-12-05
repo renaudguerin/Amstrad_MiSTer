@@ -123,7 +123,7 @@ saved in the core's options.
 
 ### Load a Plus cartridge (.cro)
 
-Use **Load Plus cartridge** for a CRO cartridge. Only the first group supplies
+Use **Load cartridge** on the main menu for a CRO cartridge. Only the first group supplies
 pages, and it must contain a BANKABLE ROM. LOW, BANKABLE and HIGH ROMs use their
 physical number (RPHY) for pages 0–31. A ROM without RTYP counts as BANKABLE.
 HIGH ROMs above page 31 and Multiface 2 ROMs are skipped, and the core shows

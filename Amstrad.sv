@@ -60,8 +60,7 @@ localparam CONF_STR = {
 	"h4S0,DSK,Mount A:;",
 	"h4S1,DSK,Mount B:;",
 	"h5F4,CDT,Load tape;",
-	"h5OK,Tape sound,Disabled,Enabled;",
-	"F8,CPRCRO,Load Plus cartridge;",
+	"F8,CPRCRO,Load cartridge;",
 	"H6F6,SNA,Load snapshot;",
 	"-;",
 	"P1,Hardware;",
@@ -104,6 +103,7 @@ localparam CONF_STR = {
 	"P3OV,Tape progressbar,Off,On;",
 	"P3-;",
 	"P3O78,Stereo mix,none,25%,50%,100%;",
+	"h5P3OK,Tape sound,Disabled,Enabled;",
 
 	"P4-;",
 	"P4OI,Joysticks swap,No,Yes;",
@@ -122,8 +122,8 @@ localparam CONF_STR = {
 `else
 	"P6O[36:35],Sync filter,Full,Raw pixels,Raw CRT;",
 `endif
-	"P6O[37],SSM markers (dev),Off,On;",
-	"H6P6T[38],Save snapshot (dev);",
+	"P6O[37],SSM markers,Off,On;",
+	"H6P6T[38],Save snapshot;",
 
 	"-;",
 	"R0,Reset;",

@@ -13,13 +13,13 @@ The core is in active development. Many games run, but compatibility is incomple
 3. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. The core needs this file to boot. It holds English, French, Spanish and Danish firmware for the classic models, chosen under **Hardware → Firmware language** (applied by **Reset & apply changes**); an older 160 KiB `boot.rom` still works with English only.
 4. Put disk images (`.DSK`) or Plus cartridges (`.CPR` or `.CRO`) in `/media/fat/Games/Amstrad/` and mount them from the core menu. For a classic CPC, open **Hardware**, set **Plus model** to **Off**, select **CPC 6128**, **CPC 664** or **CPC 464** under **Model**, and choose **Reset & apply changes**. For a Plus cartridge, set the intended **Plus model** and reset before loading it; with **Plus model** at **Off**, a cartridge or Plus snapshot load selects a model itself (6128+ for a cartridge).
 
-For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports `.CDT` files with `|TAPE` and `RUN"`; tape seek and rewind are not supported. **Tape sound** plays the tape signal, loading and saving, through the audio output; it is off by default.
+For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports `.CDT` files with `|TAPE` and `RUN"`; tape seek and rewind are not supported. **Audio & Video → Tape sound** plays the tape signal, loading and saving, through the audio output; it is off by default.
 
 See [ROM setup and expansion slots](roms/README.md) for firmware overrides, loading a `.rom` or `.eNN` file into a slot, and CRO ROM sets (`.cro`).
 
 ### Plus cartridges
 
-**Load Plus cartridge** accepts `.CPR` and `.CRO`. A CRO uses its first group,
+**Load cartridge** accepts `.CPR` and `.CRO`. A CRO uses its first group,
 which must contain a BANKABLE ROM. A refused file shows **Cartridge refused**.
 A refused CRO leaves the previous cartridge available. See [CRO cartridge rules](roms/README.md#load-a-plus-cartridge-cro) for placement and file requirements.
 
@@ -27,8 +27,8 @@ A refused CRO leaves the previous cartridge available. See [CRO cartridge rules]
 
 Copy [GX4000.mgl](docs/GX4000.mgl) into `/media/fat/_Console/`. It uses the
 Amstrad bitstream in `_Computer`, shares the Amstrad games directory, and
-has its own saved settings. Open the shortcut, then use **Load Plus cartridge**
-to select a `.CPR` or `.CRO`.
+has its own saved settings. Open the shortcut, then use **Load cartridge** to
+select a `.CPR` or `.CRO`.
 
 Each release also attaches `GX4000.mgl`. MiSTer resolves its
 `<rbf>_Computer/Amstrad</rbf>` to the alphabetically last file in
@@ -109,7 +109,7 @@ enlarging the picture.
 - CPC 464, 664 and 6128 modes, two disk drives, expansion ROMs, joystick and mouse support, Multiface 2, and basic CDT tape input.
 - Plus and GX4000 cartridge loading, ASIC palette and sprites, split screen and scrolling, raster interrupts, and three channel audio DMA.
 - Selectable classic CRTC profiles and sync filtering.
-- CPC+ snapshot loading. **Developer → Save snapshot (dev)** saves a classic CPC snapshot as a development aid, but saving it directly to the SD card is not yet available.
+- CPC+ snapshot loading. **Developer → Save snapshot** saves a classic CPC snapshot as a development aid, but saving it directly to the SD card is not yet available.
 
 Compatibility and hardware accuracy vary by title and feature. Please include the core release or commit, machine model, media, reproduction steps and a photograph or capture in [bug reports](https://github.com/renaudguerin/Amstrad_MiSTer/issues).
 

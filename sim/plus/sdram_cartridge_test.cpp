@@ -1497,7 +1497,7 @@ void test_top_level_wiring(TestState &test) {
     // B16 selects 6128+ when a cartridge is loaded with Plus Off. Main disables a
     // d<n>-gated item and stalls an MGL on it, so a Plus-only gate makes that
     // path unreachable on hardware (device run 2026-09-22, cdcb3c3).
-    test.check(source.find("\"F8,CPRCRO,Load Plus cartridge;\"") != std::string::npos,
+    test.check(source.find("\"F8,CPRCRO,Load cartridge;\"") != std::string::npos,
                "the OSD must offer CPR and CRO in every model so B16 can select Plus from Off");
 }
 
