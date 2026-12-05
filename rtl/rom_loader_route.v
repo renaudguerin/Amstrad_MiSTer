@@ -30,6 +30,14 @@ module rom_loader_route
 	reg [8:0] a_hi;
 	wire [4:0] upper_slot = selected_slot - 5'd1;
 
+	// Chunks 10..27 of the boot bundle: six chunks per extra language.
+	wire [4:0] lang_offset = ioctl_addr[18:14] - 5'd10;
+	wire [1:0] lang_index  = lang_offset < 5'd6  ? 2'd1 :
+	                         lang_offset < 5'd12 ? 2'd2 : 2'd3;
+	wire [4:0] lang_chunk  = lang_offset - (lang_offset < 5'd6  ? 5'd0 :
+	                                        lang_offset < 5'd12 ? 5'd6 : 5'd12);
+	wire [1:0] lang_model  = lang_chunk[2:1];
+
 	always @(*) begin
 		if (numbered_slot) begin
 			// One raw 16 KiB image, isolated from the adjacent slots and banks.
@@ -51,6 +59,14 @@ module rom_loader_route
 				2'd3:    a_hi = 9'h0ff; // MF2
 				default: a_hi = 9'h000; // OS
 			endcase
+		end else if (ioctl_addr < 11'd28) begin
+			// Country firmware: French, Spanish then Danish, each as OS and
+			// BASIC for the 6128, 664 and 464. Language L (1..3) is stored in
+			// the model bank at page 2L (OS) and 2L+1 (BASIC), which no RAM
+			// configuration reaches (RAM starts at page 8).
+			valid = 1'b1;
+			bank = lang_model;
+			a_hi = {6'd0, lang_index, lang_chunk[0]};
 		end else begin
 			valid = 1'b0;
 			bank = 2'd0;

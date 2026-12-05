@@ -2,8 +2,9 @@
 
 This directory contains the firmware and system ROM files required to run the Amstrad CPC core on MiSTer FPGA.
 
-The supplied `boot.rom` and `cpc464nd.eZ0` are byte-identical to the
-files in upstream MiSTer's release directory.
+The supplied `cpc464nd.eZ0` is byte-identical to the file in upstream
+MiSTer's release directory, and the first 160 KiB of `boot.rom` are
+byte-identical to upstream's `boot.rom`.
 [Upstream boot bundle](https://github.com/MiSTer-devel/Amstrad_MiSTer/blob/6c2c39b6607f/releases/boot.rom) ·
 [Upstream 464 override](https://github.com/MiSTer-devel/Amstrad_MiSTer/blob/6c2c39b6607f/releases/cpc464nd.eZ0)
 
@@ -12,32 +13,51 @@ files in upstream MiSTer's release directory.
 ### 1. `boot.rom` (Required)
 The multi-machine system ROM bundle. The core **will not boot without this file**.
 
-- **Structure**: 160 KiB containing ten 16 KiB chunks:
-  - OS6128 + BASIC 1.1 + AMSDOS + Multiface 2
-  - OS664 + BASIC 664 + AMSDOS + Multiface 2
-  - OS464 + BASIC 464
+- **Structure**: 448 KiB containing twenty-eight 16 KiB chunks:
+  - OS6128 + BASIC 1.1 + AMSDOS + Multiface 2 (English)
+  - OS664 + BASIC 664 + AMSDOS + Multiface 2 (English)
+  - OS464 + BASIC 464 (English)
+  - French, then Spanish, then Danish: OS and BASIC for the 6128, 664
+    and 464 (six chunks per language)
 - **Installation**: Copy this file to your MiSTer SD card at:
   ```
   /media/fat/Games/Amstrad/boot.rom
   ```
 
-You can also select a bundle using **Load Main ROM**. Use this to
-switch to a bundle with a different country firmware. MiSTer Main's CPC
-startup looks for `boot.rom`. Its separate `boot0.rom` through `boot3.rom`
-search applies to other cores. If your CPC system bundle is named `boot0.rom`,
-select it manually or copy it to `boot.rom` for automatic loading.
+The OS and BASIC pages come from the firmware set distributed with
+AmSpirit. AMSDOS and Multiface 2 are stored once and shared by every
+language.
 
-To build a country bundle from a directory of per-model ROMs, such as the
-ROM directory from your AmSpirit installation, run from the checkout:
+### Firmware language
+
+**ROM slots → Firmware language** selects the English, French, Spanish or
+Danish OS and BASIC for the classic CPC 6128, 664 and 464. The firmware
+supplies the keyboard layout and character set, so keys follow that
+country's CPC keyboard (AZERTY for French). The choice takes effect at the next reset,
+like the model. Plus models use their cartridge firmware and ignore it.
+
+An older 160 KiB `boot.rom` still works: it contains English only, and
+every language setting then runs the English firmware. A lower ROM or
+BASIC slot that you load yourself takes precedence over the language
+until the next core load.
+
+To rebuild `boot.rom` from four single-language 160 KiB bundles:
+
+```sh
+python3 roms/build_bundle.py multi boot-en.rom boot-fr.rom boot-es.rom boot-da.rom boot.rom
+```
+
+To build a single-language 160 KiB bundle from a directory of per-model
+ROMs, such as the ROM directory from your AmSpirit installation:
 
 ```sh
 python3 roms/build_bundle.py /path/to/ROMs fr boot-fr.rom
 ```
 
 The supported codes are `en`, `fr`, `es` and `da`. The tool replaces the
-three OS/BASIC pairs and retains AMSDOS and Multiface 2 from the base bundle.
-Copy the output to the Amstrad games directory and select it via
-**Load Main ROM**. MiSTer remembers the file for that core profile.
+three OS/BASIC pairs and retains AMSDOS and Multiface 2 from the base
+bundle. Copy a single-language bundle to `boot.rom` to make it the
+English (default) firmware.
 
 ### Load an expansion ROM
 

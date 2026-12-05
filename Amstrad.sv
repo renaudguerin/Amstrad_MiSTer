@@ -116,6 +116,7 @@ localparam CONF_STR = {
 	"P3-;",
 	"d3P3O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
 	"d3P3F9,ROM,Load into selected slot;",
+	"d3P3O[40:39],Firmware language,English,French,Spanish,Danish;",
 
 	"-;",
 	"R0,Reset & apply model;",
@@ -476,6 +477,12 @@ reg   [7:0] boot_dout;
 wire [255:0] rom_map;
 
 wire        rom_download;
+// Firmware language applied at the last reset_apply (0 English, 1 French,
+// 2 Spanish, 3 Danish); the OSD request is status[40:39].
+wire  [1:0] firmware_language;
+// CPU SDRAM address before and after the firmware-language page remap.
+wire [22:0] cpu_mem_a = mf2_rom_en ? {9'h0ff, cpu_addr[13:0]} : ram_a;
+wire  [8:0] cpu_mem_page;
 wire        rom_route_valid;
 wire  [1:0] rom_route_initial_bank;
 wire  [8:0] rom_route_dest_a_hi;
@@ -494,6 +501,16 @@ classic_rom_loader classic_rom_loader
 	.menu_slot(status[55:51]),
 	.write_done(rom_write_done),
 	.write_last_byte(&boot_a[13:0]),
+	.write_commit(ce_ref && boot_wr && romdl_wait),
+	.write_bank(boot_bank),
+	.write_page(boot_a[22:14]),
+	.reset_apply(reset_apply),
+	.language_request(status[40:39]),
+	.firmware_language(firmware_language),
+	.read_enable(!plus_mode && !dan_ena),
+	.read_bank(mem_bank),
+	.read_page(cpu_mem_a[22:14]),
+	.read_page_mapped(cpu_mem_page),
 	.rom_download(rom_download),
 	.addr_valid(rom_route_valid),
 	.initial_bank(rom_route_initial_bank),
@@ -837,7 +854,7 @@ sdram sdram
 
 	.oe  (reset ? 1'b0      : mem_rd & ~mf2_ram_en & ~plus_cart_own & ~plus_aspage_sel),
 	.we  (reset ? boot_wr   : mem_wr & ~mf2_ram_en & ~mf2_rom_en & ~plus_aspage_sel),
-	.addr(reset ? boot_a    : mf2_rom_en ? {9'h0ff, cpu_addr[13:0]} : dan_ena ? {4'd0, dan_bank, cpu_addr[13:0]} : ram_a),
+	.addr(reset ? boot_a    : (dan_ena && !mf2_rom_en) ? {4'd0, dan_bank, cpu_addr[13:0]} : {cpu_mem_page, cpu_mem_a[13:0]}),
 	.bank(reset ? boot_bank : dan_ena ? 2'b11 : mem_bank),
 	.din (reset ? boot_dout : cpu_dout),
 	.dout(ram_dout),
