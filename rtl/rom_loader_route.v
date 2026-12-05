@@ -85,7 +85,14 @@ module rom_loader_route
 		end
 	end
 
-	assign addr_valid   = valid;
+	// Legacy lower-ROM routes can advance the destination past its first
+	// page on a large upload. Protect CRO slots from both initial and
+	// promoted writes; regular upper-ROM routes keep page bit 8 set.
+	wire writes_bank1 = bank == 2'd1 || (bank == 2'd0 && promote_bank0_to_bank1);
+	wire cartridge_region = (bank == 2'd0 && a_hi >= 9'h0A0 && a_hi < 9'h0E0) ||
+	                        ((writes_bank1 || bank == 2'd2) && a_hi >= 9'h080 && a_hi < 9'h0E0);
+
+	assign addr_valid   = valid && !(rom_active && cartridge_region);
 	assign initial_bank = bank;
 	assign dest_a_hi    = a_hi;
 

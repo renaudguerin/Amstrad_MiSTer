@@ -122,6 +122,10 @@ wire        rom_set_data;
 wire  [4:0] rom_set_slot;
 wire [13:0] rom_set_offset;
 wire        rom_set_ok;
+wire        rom_set_groups_skipped;
+wire [3:0]   unused_group_count;
+wire [255:0] unused_group_numbers;
+wire [151:0] unused_group_masks;
 wire [17:0] rom_set_placed;
 
 classic_cro_parser classic_cro_parser
@@ -137,7 +141,11 @@ classic_cro_parser classic_cro_parser
 	.data_offset(rom_set_offset),
 	.ok(rom_set_ok),
 	.placed_mask(rom_set_placed),
-	.ignored_roms(rom_set_ignored)
+	.ignored_roms(rom_set_ignored),
+	.groups_skipped(rom_set_groups_skipped),
+	.group_count(unused_group_count),
+	.group_numbers(unused_group_numbers),
+	.group_masks(unused_group_masks)
 );
 
 assign rom_download = ioctl_download && (route_active || ioctl_index == ROM_SET_INDEX);
@@ -228,7 +236,7 @@ always @(posedge clk) begin
 		rom_set_model <= menu_model;
 		rom_set_follow <= cold_boot_hold;
 		// Silent during the cold-boot replay, which Main sends at every start.
-		rom_set_skipped <= rom_set_ok && (rom_set_ignored != 8'd0) && !cold_boot_hold;
+		rom_set_skipped <= rom_set_ok && (rom_set_groups_skipped || rom_set_ignored != 8'd0) && !cold_boot_hold;
 	end
 
 	if (~old_download & ioctl_download & bundle_download) begin

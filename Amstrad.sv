@@ -1011,7 +1011,7 @@ tape_write_queue tape_queue
 	.tape_download(tape_download),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_dout(ioctl_dout),
-	.ioctl_addr(ioctl_addr[22:0]),
+	.ioctl_addr(ioctl_addr),
 	.tape_wr_ack(tape_wr_ack),
 	.tape_play_addr(tape_play_addr),
 	.tape_wr(tape_wr),
@@ -1500,6 +1500,9 @@ wire [7:0]  cart_load_data;
 wire        cart_load_ready;
 wire        cart_load_error;
 wire        cart_load_skipped;
+wire [3:0]   cart_load_group_count;
+wire [255:0] cart_load_group_numbers;
+wire [151:0] cart_load_group_masks;
 
 plus_cartridge_loader cartridge_loader
 (
@@ -1516,6 +1519,9 @@ plus_cartridge_loader cartridge_loader
 
 	.load_begin(cart_load_begin),
 	.load_preserve(cart_load_preserve),
+	.load_group_count(cart_load_group_count),
+	.load_group_numbers(cart_load_group_numbers),
+	.load_group_masks(cart_load_group_masks),
 	.load_commit(cart_load_commit),
 	.load_abort(cart_load_abort),
 	.load_valid(cart_load_valid),
@@ -1538,6 +1544,9 @@ plus_cartridge_memory cartridge_memory
 
 	.load_begin(cart_load_begin),
 	.load_preserve(cart_load_preserve),
+	.load_group_count(cart_load_group_count),
+	.load_group_numbers(cart_load_group_numbers),
+	.load_group_masks(cart_load_group_masks),
 	.load_commit(cart_load_commit),
 	.load_abort(cart_load_abort),
 	.load_valid(cart_load_valid),
@@ -1548,7 +1557,7 @@ plus_cartridge_memory cartridge_memory
 	.load_error(cart_load_error),
 
 	.cpu_valid(plus_cart_valid),
-	.cpu_page({1'b0, plus_cart_page}),
+	.cpu_page(plus_cart_page),
 	.cpu_offset(plus_cart_offset),
 	.cpu_ready(plus_cart_ready),
 	.cpu_granted(plus_cart_granted),

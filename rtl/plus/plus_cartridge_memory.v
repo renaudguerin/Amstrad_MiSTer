@@ -2,6 +2,10 @@
 //
 // The primary 512 KiB slot starts at bank 3, 0x080000. The alternate starts
 // at bank 0, 0x280000, above classic CRO staging and below the upper ROMs.
+// Each has seven associated extension slots for CRO (see group_location).
+// load_preserve at begin identifies a CRO. Its parser supplies the live
+// group count (including the most recently opened group), and the final
+// GNUM/GMSK tables at commit. A held payload belongs to count - 1.
 // A preserving load writes the inactive slot while an image is published.
 // Commit switches the published slot; abort and reset discard staged data.
 // A legacy CPR load invalidates and replaces the current slot in place.
@@ -31,7 +35,10 @@ module plus_cartridge_memory #(
 	input             detach,
 
 	input             load_begin,
-	input             load_preserve, // sampled with load_begin
+	input             load_preserve,
+	input       [3:0] load_group_count,
+	input     [255:0] load_group_numbers,
+	input     [151:0] load_group_masks, // sampled with load_begin
 	input             load_commit,
 	input             load_abort,
 	input             load_valid,
@@ -65,7 +72,6 @@ module plus_cartridge_memory #(
 );
 
 localparam [3:0] PRIMARY_REGION   = 4'h1; // 0x080000 >> 19
-localparam [3:0] ALTERNATE_REGION = 4'h5; // 0x280000 >> 19
 localparam [19:0] CLEAR_LAST_EXT = CLEAR_BYTES - 20'd1;
 
 localparam [1:0] REQUEST_CLEAR = 2'd0;
@@ -75,10 +81,37 @@ localparam [1:0] REQUEST_CPU   = 2'd2;
 reg        load_active;
 reg        image_slot;
 reg        load_slot;
-wire [1:0] load_bank = load_slot ? 2'b00 : 2'b11;
-wire [3:0] load_region = load_slot ? ALTERNATE_REGION : PRIMARY_REGION;
-wire [3:0] image_region = image_slot ? ALTERNATE_REGION : PRIMARY_REGION;
-reg        clear_active;
+reg        load_cro;
+reg        image_cro;
+reg  [3:0] image_group_count;
+reg [255:0] image_group_numbers;
+reg [151:0] image_group_masks;
+
+// Physical bank and 512 KiB region number. Group 0 shares the legacy CPR
+// slot. Bank 3 follows tape; alternate slots follow the RAM address space.
+function [5:0] group_location;
+	input alternate;
+	input [2:0] group;
+	begin
+		if (group == 0)
+			group_location = alternate ? {2'd0, 4'h5} : {2'd3, PRIMARY_REGION};
+		else if (!alternate)
+			group_location = {2'd3, 1'b1, group}; // 0x480000 through 0x7FFFFF
+		else if (group < 3'd4)
+			group_location = {2'd1, 4'd3 + {1'b0, group}};
+		else if (group == 3'd4)
+			group_location = {2'd0, 4'h6}; // bank 1 at 0x3FC000 holds MF2
+		else
+			group_location = {2'd2, {1'b0, group} - 4'd1};
+	end
+endfunction
+
+wire [3:0] groups_to_clear = (load_cro && load_group_count != 0) ?
+                            load_group_count : 4'd1;
+reg  [3:0] groups_cleared;
+wire [5:0] clear_location = group_location(load_slot, groups_cleared[2:0]);
+wire [5:0] write_location = group_location(load_slot, load_cro ?
+                                           load_group_count[2:0] - 3'd1 : 3'd0);
 reg [18:0] clear_index;
 reg        commit_pending;
 
@@ -91,6 +124,44 @@ reg begin_consumed;
 reg commit_consumed;
 reg abort_consumed;
 reg detach_consumed;
+
+// CRO integration guide §5.3 and CPCSyntaxError memory.cpp:276-291.
+// Use the raw address for the protocol and apply GMSK only to SDRAM reads.
+localparam [2:0] CRO_IDLE   = 3'd0;
+localparam [2:0] CRO_ARMED  = 3'd1;
+localparam [2:0] CRO_CMD    = 3'd2;
+localparam [2:0] CRO_SELECT = 3'd3;
+localparam [2:0] CRO_ID     = 3'd4;
+localparam [2:0] CRO_STATUS = 3'd5;
+
+reg  [2:0] cro_state;
+reg        cro_unknown_id;
+reg  [7:0] active_id;
+reg  [5:0] active_location;
+reg [18:0] active_mask;
+reg [18:0] request_cpu_addr;
+wire [18:0] cpu_addr = {cpu_page, cpu_offset};
+
+reg        select_prepared;
+reg        select_found;
+reg  [5:0] select_location;
+reg [18:0] select_mask;
+reg        group_found;
+reg  [2:0] group_match;
+integer entry;
+always @(*) begin
+	group_found = 1'b0;
+	group_match = 3'd0;
+	for (entry = 0; entry < 8; entry = entry + 1)
+		if (entry < image_group_count &&
+		    image_group_numbers[32*entry +: 32] == {24'd0, cpu_offset[7:0]}) begin
+			group_found = 1'b1;
+			group_match = entry[2:0];
+		end
+end
+
+wire [5:0] read_location = select_prepared ? select_location : active_location;
+wire [18:0] read_mask = select_prepared ? select_mask : active_mask;
 
 wire detach_event = detach && !detach_consumed;
 wire abort_event  = load_abort && !abort_consumed && !detach;
@@ -119,7 +190,7 @@ initial begin
 	load_active     = 1'b0;
 	image_slot      = 1'b0;
 	load_slot       = 1'b0;
-	clear_active    = 1'b0;
+	groups_cleared  = 4'd0;
 	clear_index     = 19'd0;
 	commit_pending  = 1'b0;
 	request_kind    = REQUEST_CLEAR;
@@ -130,6 +201,21 @@ initial begin
 	commit_consumed = 1'b0;
 	abort_consumed  = 1'b0;
 	detach_consumed = 1'b0;
+	load_cro            = 1'b0;
+	image_cro           = 1'b0;
+	image_group_count   = 4'd0;
+	image_group_numbers = 256'd0;
+	image_group_masks   = 152'd0;
+	cro_state           = CRO_IDLE;
+	cro_unknown_id      = 1'b0;
+	active_id           = 8'd0;
+	active_location     = {2'd3, PRIMARY_REGION};
+	active_mask         = 19'h7FFFF;
+	request_cpu_addr    = 19'd0;
+	select_prepared     = 1'b0;
+	select_found        = 1'b0;
+	select_location     = 6'd0;
+	select_mask         = 19'd0;
 end
 
 // synthesis translate_off
@@ -150,6 +236,8 @@ always @(posedge clk) begin
 
 	if (!load_valid)
 		load_consumed <= 1'b0;
+	if (!cpu_valid || detach_event || abort_event || cold_reset || begin_event)
+		select_prepared <= 1'b0;
 	if (!cpu_valid)
 		cpu_consumed <= 1'b0;
 	// Consume every asserted control, including controls hidden by a
@@ -165,7 +253,6 @@ always @(posedge clk) begin
 	if (detach_event) begin
 		image_valid     <= 1'b0;
 		load_active     <= 1'b0;
-		clear_active    <= 1'b0;
 		clear_index     <= 19'd0;
 		commit_pending  <= 1'b0;
 		load_error      <= 1'b0;
@@ -182,7 +269,6 @@ always @(posedge clk) begin
 		// An inactive-slot load has no effect on the published cartridge.
 		if (!load_active || load_slot == image_slot) image_valid <= 1'b0;
 		load_active    <= 1'b0;
-		clear_active   <= 1'b0;
 		clear_index    <= 19'd0;
 		commit_pending <= 1'b0;
 		load_error     <= 1'b0;
@@ -196,8 +282,12 @@ always @(posedge clk) begin
 		end
 	end
 	else if (cold_reset) begin
+		// CPCSyntaxError emulator.cpp:1880 calls GXMemory::reset
+		// (memory.cpp:38-47), which clears contact/transfer/status but
+		// preserves the selected CRO mapping. A new commit starts at group 0.
+		cro_state       <= CRO_IDLE;
+		cro_unknown_id  <= 1'b0;
 		load_active     <= 1'b0;
-		clear_active    <= 1'b0;
 		clear_index     <= 19'd0;
 		commit_pending  <= 1'b0;
 		load_error      <= 1'b0;
@@ -214,7 +304,8 @@ always @(posedge clk) begin
 		load_slot      <= image_slot ^ (load_preserve && image_valid);
 		if (!load_preserve) image_valid <= 1'b0;
 		load_active    <= 1'b1;
-		clear_active   <= 1'b1;
+		load_cro       <= load_preserve;
+		groups_cleared <= 4'd0;
 		clear_index    <= 19'd0;
 		commit_pending <= 1'b0;
 		load_error     <= 1'b0;
@@ -246,14 +337,15 @@ always @(posedge clk) begin
 					case (request_kind)
 						REQUEST_CLEAR: begin
 							if (clear_index == CLEAR_LAST_EXT[18:0]) begin
-								clear_active <= 1'b0;
+								groups_cleared <= groups_cleared + 4'd1;
+								clear_index <= 19'd0;
 							end
 							else begin
 								clear_index <= clear_index + 19'd1;
 								mem_req   <= 1'b1;
 								mem_write <= 1'b1;
-								mem_bank  <= load_bank;
-								mem_addr  <= {load_region, clear_index + 19'd1};
+								mem_bank  <= clear_location[5:4];
+								mem_addr  <= {clear_location[3:0], clear_index + 19'd1};
 								mem_wdata <= 8'h00;
 							end
 						end
@@ -265,6 +357,36 @@ always @(posedge clk) begin
 						REQUEST_CPU: begin
 							cpu_ready <= 1'b1;
 							cpu_data  <= mem_rdata;
+							// Only completed logical reads advance the protocol.
+							if (image_cro) begin
+								case (cro_state)
+									CRO_IDLE, CRO_ARMED: begin
+										if (request_cpu_addr == 19'h0133C)
+											cro_state <= CRO_ARMED;
+										else if (cro_state == CRO_ARMED && request_cpu_addr == 19'h025C4)
+											cro_state <= CRO_CMD;
+										else cro_state <= CRO_IDLE;
+									end
+									CRO_CMD: begin
+										case (request_cpu_addr)
+											19'h00010: cro_state <= CRO_SELECT;
+											19'h00011: cro_state <= CRO_ID;
+											default:   cro_state <= CRO_IDLE;
+										endcase
+									end
+									CRO_SELECT: begin
+										cro_state <= CRO_IDLE;
+										cro_unknown_id <= !select_found;
+										select_prepared <= 1'b0;
+										if (select_found) begin
+											active_id       <= request_cpu_addr[7:0];
+											active_location <= select_location;
+											active_mask     <= select_mask;
+										end
+									end
+									default: ;
+								endcase
+							end
 						end
 
 						default: begin
@@ -280,12 +402,12 @@ always @(posedge clk) begin
 			end
 		end
 		else if (load_active) begin
-			if (clear_active) begin
+			if (groups_cleared < groups_to_clear) begin
 				request_kind <= REQUEST_CLEAR;
 				mem_req      <= 1'b1;
 				mem_write    <= 1'b1;
-				mem_bank     <= load_bank;
-				mem_addr     <= {load_region, clear_index};
+				mem_bank     <= clear_location[5:4];
+				mem_addr     <= {clear_location[3:0], clear_index};
 				mem_wdata    <= 8'h00;
 			end
 			else if (load_valid && !load_consumed) begin
@@ -300,8 +422,8 @@ always @(posedge clk) begin
 					request_kind <= REQUEST_LOAD;
 					mem_req      <= 1'b1;
 					mem_write    <= 1'b1;
-					mem_bank     <= load_bank;
-					mem_addr     <= {load_region, load_page[4:0],
+					mem_bank     <= write_location[5:4];
+					mem_addr     <= {write_location[3:0], load_page[4:0],
 					                 load_offset[13:0]};
 					mem_wdata    <= load_data;
 				end
@@ -309,24 +431,50 @@ always @(posedge clk) begin
 			else if (commit_pending && !load_error) begin
 				image_valid    <= 1'b1;
 				image_slot     <= load_slot;
+				image_cro           <= load_cro;
+				image_group_count   <= load_group_count;
+				image_group_numbers <= load_group_numbers;
+				image_group_masks   <= load_group_masks;
+				cro_state           <= CRO_IDLE;
+				cro_unknown_id      <= 1'b0;
+				active_id           <= load_group_numbers[7:0];
+				active_location     <= group_location(load_slot, 3'd0);
+				active_mask         <= load_cro ? load_group_masks[18:0] : 19'h7FFFF;
 				load_published <= 1'b1;
 				load_active    <= 1'b0;
 				commit_pending <= 1'b0;
 			end
 		end
 		else if (cpu_valid && !cpu_consumed) begin
-			cpu_consumed <= 1'b1;
-			if (image_valid) begin
-				request_kind <= REQUEST_CPU;
-				mem_req      <= 1'b1;
-				mem_write    <= 1'b0;
-				mem_bank     <= image_slot ? 2'b00 : 2'b11;
-				mem_addr     <= {image_region, cpu_page, cpu_offset};
-				mem_wdata    <= 8'h00;
-			end
-			else begin
+			if (!image_valid) begin
+				cpu_consumed <= 1'b1;
 				cpu_ready <= 1'b1;
 				cpu_data  <= 8'hFF;
+			end
+			else if (image_cro && (cro_state == CRO_ID || cro_state == CRO_STATUS)) begin
+				cpu_consumed <= 1'b1;
+				cpu_ready <= 1'b1;
+				cpu_data  <= (cro_state == CRO_ID) ? active_id : {7'd0, cro_unknown_id};
+				cro_state <= (cro_state == CRO_ID) ? CRO_STATUS : CRO_IDLE;
+			end
+			else if (image_cro && cro_state == CRO_SELECT && !select_prepared) begin
+				// Resolve the GNUM one cycle before launching the read. The
+				// parameter returns a byte from the prospective group, but the
+				// mapping changes only if that logical read completes.
+				select_prepared <= 1'b1;
+				select_found    <= group_found;
+				select_location <= group_found ? group_location(image_slot, group_match) : active_location;
+				select_mask     <= group_found ? image_group_masks[19*group_match +: 19] : active_mask;
+			end
+			else begin
+				cpu_consumed    <= 1'b1;
+				request_cpu_addr <= cpu_addr;
+				request_kind    <= REQUEST_CPU;
+				mem_req         <= 1'b1;
+				mem_write       <= 1'b0;
+				mem_bank        <= read_location[5:4];
+				mem_addr        <= {read_location[3:0], cpu_addr & read_mask};
+				mem_wdata       <= 8'h00;
 			end
 		end
 	end

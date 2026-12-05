@@ -4,8 +4,7 @@
 // (0x08) or CRO (0x48). The CRO walker requires RTYP and RPHY before RDT in
 // each ROM. A single held byte bridges its stream to the SDRAM handshake;
 // the memory service stages CRO writes until the entire RIFF is accepted.
-// load_skipped accompanies a CRO commit whose first group had ROMs that the
-// cartridge cannot hold, so the user can be told the load was partial.
+// load_skipped accompanies a CRO commit with omitted ROMs or groups.
 
 module plus_cartridge_loader
 (
@@ -21,6 +20,9 @@ module plus_cartridge_loader
 
 	output            load_begin,
 	output            load_preserve,
+	output      [3:0] load_group_count,
+	output    [255:0] load_group_numbers,
+	output    [151:0] load_group_masks,
 	output            load_commit,
 	output            load_abort,
 	output            load_valid,
@@ -86,7 +88,7 @@ plus_cpr_parser cpr
 	.load_error(load_error && !cro_selected)
 );
 
-wire walk_data, walk_ok;
+wire walk_data, walk_ok, groups_skipped;
 wire [4:0] walk_page;
 wire [13:0] walk_offset;
 wire walk_wr = ioctl_wr && !cro_wait && !cro_failed && !load_error && !reset;
@@ -104,7 +106,11 @@ classic_cro_parser #(.PLUS_CARTRIDGE(1'b1)) cro
 	.data_offset(walk_offset),
 	.ok(walk_ok),
 	.placed_mask(),
-	.ignored_roms(ignored_roms)
+	.ignored_roms(ignored_roms),
+	.groups_skipped(groups_skipped),
+	.group_count(load_group_count),
+	.group_numbers(load_group_numbers),
+	.group_masks(load_group_masks)
 );
 
 initial begin
@@ -138,7 +144,7 @@ always @(posedge clk) begin
 			cro_valid <= 1'b0;
 			if (walk_ok && !cro_valid && !cro_failed && !load_error) begin
 				cro_commit <= 1'b1;
-				load_skipped <= ignored_roms != 8'd0;
+				load_skipped <= groups_skipped || ignored_roms != 8'd0;
 			end
 			else cro_abort <= 1'b1;
 		end

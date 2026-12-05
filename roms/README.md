@@ -108,7 +108,7 @@ Each ROM's data must be 16 KiB; a Multiface 2 ROM may also be 8 KiB.
 Other ROMs in the first group (Plus `BANKABLE` ROMs, upper numbers above
 15, a `HIGH` ROM without a logical number, other sizes, a second ROM for a
 slot already filled) are skipped, and the core shows **ROM set loaded (ROMs
-skipped)**. Later groups are skipped without a notice. A ROM's type and
+skipped)**. Later groups also trigger this notice. A ROM's type and
 logical number must come before its data, as in every published CRO file.
 
 The set applies to the selected model only and replaces the previous set;
@@ -124,17 +124,28 @@ model saved in the core's options.
 
 ### Load a Plus cartridge (.cro)
 
-Use **Load Plus cartridge** on the main menu for a CRO cartridge. Only the first group supplies
-pages, and it must contain a BANKABLE ROM. LOW, BANKABLE and HIGH ROMs use their
-physical number (RPHY) for pages 0–31. A ROM without RTYP counts as BANKABLE.
-HIGH ROMs above page 31 and Multiface 2 ROMs are skipped, and the core shows
-**Cartridge loaded (ROMs skipped)**. Each ROM's RTYP and RPHY must precede RDT so
-the core can stream the data. Short pages are zero-filled. Duplicate pages,
-payloads larger than 16 KiB, LOW or BANKABLE pages above 31, unknown ROM types,
-ROMs without data, and malformed or incomplete files are refused: the core shows
-**Cartridge refused** and the previous cartridge stays loaded. Bytes after the
-end of the file's RIFF data are ignored. Cartridges are not remembered: load
-the file again after each core start.
+Use **Load Plus cartridge** on the main menu for a CRO cartridge. The core
+loads up to eight 512 KiB groups and starts with the first group in the file,
+which must contain a BANKABLE ROM. The cartridge program can switch groups
+using the cartridge-read protocol proposed in §5.3 of the CRO emulator
+integration guide. GNUM defaults to the group's zero-based position in the
+file. GMSK masks the 19-bit cartridge address and defaults to `0x7FFFF`.
+Machine reset keeps the selected group and clears the switching protocol's
+state and status.
+
+LOW, BANKABLE and HIGH ROMs use their physical number (RPHY) for pages 0–31
+within each group. A ROM without RTYP counts as BANKABLE. HIGH ROMs above
+page 31, Multiface 2 ROMs, and groups beyond the eighth are skipped with
+**Cartridge loaded (ROMs skipped)**. Each ROM's RTYP and RPHY must precede
+RDT so the core can stream the data. Missing pages and short page tails read
+as zero.
+
+Duplicate group numbers among the loaded groups, duplicate pages within a
+group, payloads larger than 16 KiB, LOW or BANKABLE pages above 31, unknown
+ROM types, ROMs without data, and malformed or incomplete files trigger
+**Cartridge refused**. All groups of the previous cartridge stay available.
+The core ignores bytes beyond the declared RIFF end. Load the file again
+after each core start.
 
 ### Load ROM overrides at startup
 

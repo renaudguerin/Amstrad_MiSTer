@@ -112,6 +112,9 @@ plus_mmu mmu
 		.snap_romsel(), .snap_mapping()
 	);
 
+wire [3:0] load_group_count;
+wire [255:0] load_group_numbers;
+wire [151:0] load_group_masks;
 plus_cartridge_loader loader
 (
 	.clk(clk),
@@ -127,6 +130,9 @@ plus_cartridge_loader loader
 
 	.load_begin(load_begin),
 	.load_preserve(load_preserve),
+	.load_group_count(load_group_count),
+	.load_group_numbers(load_group_numbers),
+	.load_group_masks(load_group_masks),
 	.load_commit(load_commit),
 	.load_abort(load_abort),
 	.load_valid(load_valid),
@@ -147,6 +153,9 @@ plus_cartridge_memory service
 
 	.load_begin(load_begin),
 	.load_preserve(load_preserve),
+	.load_group_count(load_group_count),
+	.load_group_numbers(load_group_numbers),
+	.load_group_masks(load_group_masks),
 	.load_commit(load_commit),
 	.load_abort(load_abort),
 	.load_valid(load_valid),

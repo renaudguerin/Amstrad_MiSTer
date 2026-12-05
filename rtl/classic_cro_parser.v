@@ -13,7 +13,7 @@
 // Any other ROM of the first group (BANKABLE, HIGH above 15, HIGH without
 // RLOG, an RDT that is not 16 KiB (8 or 16 KiB for MF2), an empty ROM
 // chunk, a second ROM for a slot already placed) is skipped and counted in
-// ignored_roms. In classic mode later groups are skipped whole. Unknown
+// ignored_roms. In classic mode later groups are skipped and reported. Unknown
 // chunks are skipped at every level, and numeric chunks whose
 // size is not 4 are ignored, as the CRO integration guide's robustness
 // rules require.
@@ -38,12 +38,13 @@
 // ignored. RTYP and RPHY must precede RDT in each ROM, because the payload is
 // streamed without buffering; RPHY is required only for a ROM that is
 // placed. A duplicate page, oversized RDT, LOW/BANKABLE RPHY above 31, an
-// unknown RTYP, a first-group ROM without RDT, or a malformed RIFF refuses
+// unknown RTYP, a ROM without RDT, duplicate group IDs, or a malformed RIFF refuses
 // the image, as CPCSyntaxError does. An MF2 ROM or a HIGH ROM above page 31
 // is skipped and counted. Both modes share the RIFF envelope rules: bytes
 // after the declared RIFF end are ignored, and a pad byte is consumed only
-// when its container has room for it (guide §2.3). Later groups are walked
-// for chunk bounds only; their ROMs neither provide pages nor count as ignored.
+// when its container has room for it (guide §2.3). Plus retains up to eight
+// groups. The first must contain a BANKABLE ROM. Later groups beyond the
+// supported limit are skipped at the RIFF level.
 
 module classic_cro_parser #(
 	parameter PLUS_CARTRIDGE = 1'b0
@@ -62,12 +63,16 @@ module classic_cro_parser #(
 
 	output            ok,
 	output reg [17:0] placed_mask,
-	output reg  [7:0] ignored_roms
+	output reg  [7:0] ignored_roms,
+	output reg        groups_skipped,
+	output reg  [3:0] group_count,
+	output reg [255:0] group_numbers,
+	output reg [151:0] group_masks
 );
 
 localparam [2:0] M_HEADER = 3'd0; // RIFF header (12 bytes) or a chunk header (8 bytes)
 localparam [2:0] M_SKIP   = 3'd1;
-localparam [2:0] M_VALUE  = 3'd2; // 4-byte RTYP or RLOG
+localparam [2:0] M_VALUE  = 3'd2; // 4-byte numeric chunk
 localparam [2:0] M_DATA   = 3'd3; // RDT bytes written to a slot
 localparam [2:0] M_DONE   = 3'd4; // at the RIFF end
 localparam [2:0] M_ERROR  = 3'd5;
@@ -75,6 +80,8 @@ localparam [2:0] M_ERROR  = 3'd5;
 localparam [31:0] ID_RIFF = "RIFF";
 localparam [31:0] ID_CRO  = "CRO ";
 localparam [31:0] ID_GRRO = "GRRO";
+localparam [31:0] ID_GNUM = "GNUM";
+localparam [31:0] ID_GMSK = "GMSK";
 localparam [31:0] ID_ROM  = "ROM ";
 localparam [31:0] ID_RTYP = "RTYP";
 localparam [31:0] ID_RLOG = "RLOG";
@@ -93,7 +100,6 @@ reg [13:0] offset;
 reg  [1:0] level;          // 0 RIFF body, 1 GRRO body, 2 ROM body
 reg [24:0] end0, end1, end2; // declared ends, excluding the container's pad
 reg        pad1, pad2;     // a pad byte follows the GRRO / ROM body
-reg        group_seen;     // the first GRRO has been entered
 reg        group_done;     // ... and closed
 reg [31:8] value;        // first three bytes of a 4-byte value
 
@@ -128,7 +134,10 @@ initial begin
 	end2 = 0;
 	pad1 = 0;
 	pad2 = 0;
-	group_seen = 0;
+	group_count = 0;
+	group_numbers = 0;
+	group_masks = 0;
+	groups_skipped = 0;
 	group_done = 0;
 	value = 0;
 	rom_type_seen = 0;
@@ -149,7 +158,19 @@ assign data_valid  = download && mode == M_DATA;
 assign data_offset = offset;
 // Valid only when the stream reached the RIFF end: a file cut at a
 // top-level chunk boundary while the RIFF size says more follows is rejected.
-assign ok = group_done && mode == M_DONE && (!PLUS_CARTRIDGE || bankable_seen);
+assign ok = group_done && mode == M_DONE &&
+            (!PLUS_CARTRIDGE || (bankable_seen && !duplicate_group));
+
+reg duplicate_group;
+integer first, later;
+always @(*) begin
+	duplicate_group = 1'b0;
+	for (first = 0; first < 8; first = first + 1)
+		for (later = first + 1; later < 8; later = later + 1)
+			if (later < group_count &&
+			    group_numbers[32*first +: 32] == group_numbers[32*later +: 32])
+				duplicate_group = 1'b1;
+end
 
 wire [24:0] np = pos + 25'd1;  // position after the current byte
 wire [24:0] level_end = level == 2'd2 ? end2 : level == 2'd1 ? end1 : end0;
@@ -166,7 +187,8 @@ wire        skip_empty = full_len == 32'd0; // even, so no pad byte either
 reg        slot_ok;
 reg  [4:0] slot;
 wire lower_cart_rom = rom_type_valid && (rom_type == 2'd0 || rom_type == 2'd2);
-wire current_group = !PLUS_CARTRIDGE || !group_done;
+// Count includes the group currently being parsed.
+wire [2:0] group_slot = group_count[2:0] - 3'd1;
 wire rom_field = hdr_id == ID_RTYP || hdr_id == ID_RPHY;
 wire rom_field_seen = hdr_id == ID_RTYP ? rom_type_seen : rom_phy_seen;
 wire type_fits = {ioctl_dout, value[31:10]} == 30'd0;
@@ -209,7 +231,7 @@ task finish_chunk;
 		if (l == 2'd2 && np == end2) begin
 			l = 2'd1;
 			pad = pad2;
-			no_data = current_group && !rom_has_data && !last_is_rdt;
+			no_data = !rom_has_data && !last_is_rdt;
 			if (no_data && !PLUS_CARTRIDGE) ignore_rom;
 		end
 		if (!pad && l == 2'd1 && np == end1) begin
@@ -240,7 +262,8 @@ always @(posedge clk) begin
 		end0 <= 0;
 		end1 <= 0;
 		end2 <= 0;
-		group_seen <= 0;
+		group_count <= 0;
+		groups_skipped <= 0;
 		group_done <= 0;
 		placed_mask <= 0;
 		ignored_roms <= 0;
@@ -286,26 +309,41 @@ always @(posedge clk) begin
 				else begin
 					remaining <= full_len[24:0] + {24'd0, chunk_pad};
 					offset <= 14'd0;
-					if (level == 2'd0 && hdr_id == ID_GRRO && !group_seen && skip_empty) begin
-						// An empty first group is still the first group.
-						group_seen <= 1'b1;
-						group_done <= 1'b1;
-						finish_chunk(1'b0);
+					if (level == 2'd0 && hdr_id == ID_GRRO) begin
+						if (group_count == (PLUS_CARTRIDGE ? 4'd8 : 4'd1)) begin
+							groups_skipped <= 1'b1;
+							if (skip_empty) finish_chunk(1'b0);
+							else mode <= M_SKIP;
+						end
+						else begin
+							group_count <= group_count + 4'd1;
+							if (PLUS_CARTRIDGE) begin
+								pages_seen <= 32'd0;
+								group_numbers[32*group_count[2:0] +: 32] <= {28'd0, group_count};
+								group_masks[19*group_count[2:0] +: 19] <= 19'h7FFFF;
+							end
+							if (skip_empty) begin
+								group_done <= 1'b1;
+								finish_chunk(1'b0);
+							end
+							else begin
+								level <= 2'd1;
+								end1 <= chunk_end[24:0];
+								pad1 <= chunk_pad;
+								hdr_idx <= 4'd0;
+								mode <= M_HEADER;
+							end
+						end
 					end
-					else if (level == 2'd0 && hdr_id == ID_GRRO && !skip_empty &&
-					         (!group_seen || PLUS_CARTRIDGE)) begin
-						level <= 2'd1;
-						end1 <= chunk_end[24:0];
-						pad1 <= chunk_pad;
-						group_seen <= 1'b1;
-						hdr_idx <= 4'd0;
-						mode <= M_HEADER;
+					else if (level == 2'd1 && PLUS_CARTRIDGE && full_len == 32'd4 &&
+					         (hdr_id == ID_GNUM || hdr_id == ID_GMSK)) begin
+						mode <= M_VALUE;
 					end
 					else if (level == 2'd1 && hdr_id == ID_ROM && skip_empty) begin
 						// Like a ROM chunk without RDT.
-						if (current_group && !PLUS_CARTRIDGE) ignore_rom;
+						if (!PLUS_CARTRIDGE) ignore_rom;
 						finish_chunk(1'b0);
-						if (current_group && PLUS_CARTRIDGE) mode <= M_ERROR;
+						if (PLUS_CARTRIDGE) mode <= M_ERROR;
 					end
 					else if (level == 2'd1 && hdr_id == ID_ROM) begin
 						level <= 2'd2;
@@ -321,7 +359,7 @@ always @(posedge clk) begin
 						hdr_idx <= 4'd0;
 						mode <= M_HEADER;
 					end
-					else if (level == 2'd2 && current_group && PLUS_CARTRIDGE && rom_field &&
+					else if (level == 2'd2 && PLUS_CARTRIDGE && rom_field &&
 					         full_len == 32'd4) begin
 						mode <= rom_field_seen || rom_has_data ? M_ERROR : M_VALUE;
 					end
@@ -329,7 +367,7 @@ always @(posedge clk) begin
 					         (hdr_id == ID_RTYP || hdr_id == ID_RLOG) && full_len == 32'd4) begin
 						mode <= M_VALUE;
 					end
-					else if (level == 2'd2 && current_group && PLUS_CARTRIDGE && hdr_id == ID_RDT) begin
+					else if (level == 2'd2 && PLUS_CARTRIDGE && hdr_id == ID_RDT) begin
 						rom_has_data <= 1'b1;
 						if (rom_has_data || full_len > 32'd16384 ||
 						    (rom_type_valid && rom_type != 2'd3 && !rom_phy_seen) ||
@@ -340,7 +378,7 @@ always @(posedge clk) begin
 						else begin
 							if (slot_ok) begin
 								pages_seen[slot] <= 1'b1;
-								if (rom_type == 2'd2) bankable_seen <= 1'b1;
+								if (group_count == 4'd1 && rom_type == 2'd2) bankable_seen <= 1'b1;
 								data_slot <= slot;
 								data_pad <= chunk_pad;
 							end
@@ -371,7 +409,13 @@ always @(posedge clk) begin
 			remaining <= remaining - 25'd1;
 			if (remaining == 25'd1) begin
 				finish_chunk(1'b0);
-				if (hdr_id == ID_RTYP) begin
+				if (hdr_id == ID_GNUM) begin
+					group_numbers[32*group_slot +: 32] <= {ioctl_dout, value};
+				end
+				else if (hdr_id == ID_GMSK) begin
+					group_masks[19*group_slot +: 19] <= value[26:8];
+				end
+				else if (hdr_id == ID_RTYP) begin
 					rom_type_seen <= 1'b1;
 					rom_type_valid <= type_fits;
 					rom_type <= value[9:8];
