@@ -118,6 +118,14 @@ int main(int argc,char**argv) {
         b.d.distributor==(f.bits>>42 & 7) && b.d.crtc_type==(f.bits==(1ULL<<2)?0:1),f.name);
   check(b.reset_menu(),"reset applies the change");
  }
+ // Plus -> classic in one menu visit: Model and CRTC (hC) follow the machine
+ // the next reset starts, while FDC/tape entries follow the running one.
+ { Bench b; b.d.status=2ULL<<33; b.ticks(); b.reset();
+   check(b.d.plus_model==2 && !(b.d.status_menumask>>12 & 1),"running Plus hides classic hardware entries");
+   b.d.status=0; b.ticks();
+   check(b.d.plus_model==2 && (b.d.status_menumask>>12 & 1) && !(b.d.status_menumask>>3 & 1),"Plus model Off shows Model and CRTC before reset");
+   b.d.status=1ULL<<33; b.ticks();
+   check(!(b.d.status_menumask>>12 & 1),"choosing another Plus model hides them again"); }
  // F1 publishes the whole status word; a pending Plus choice must survive it.
  { Bench b; b.reset(); b.d.status=3ULL<<33; b.ticks();
    b.d.fn_toggle=1; b.tick(); b.d.fn_toggle=0; b.ticks();

@@ -55,7 +55,7 @@ Plus model, Model, CRTC and Distributor take effect only at a reset. After
 changing one, the Hardware page offers **Reset & apply changes** instead of
 **Reset**; browsing the options never changes the running machine. Saved
 settings apply at the next core launch. Model and CRTC are classic-only and
-are hidden while a Plus model is running. **Reset & detach Dandanator**
+are hidden while Plus model is set to anything but Off. **Reset & detach Dandanator**
 appears under Expansions while a Dandanator ROM is loaded.
 
 ### Classic CRTC selection

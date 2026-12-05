@@ -22,8 +22,9 @@ constexpr std::array<ModelCase, 4> kModels = {{
 // the 6128+ is 128K, and Off fails closed. The mask contract does not
 // cover ram_128k, so this fixture pins it directly; it is the only
 // consumer-side check of that output alongside the production RAM gates.
-    // Classic keeps both media controls and the classic-only options.
-    {0, 0, 0x0138, 0x013a, "classic"},
+    // Classic keeps both media controls and the classic-only options; bit 12
+    // (classic requested) shows Model and CRTC.
+    {0, 0, 0x1138, 0x113a, "classic"},
     // Plus-only visibility is independent of the selected media capability.
     {1, 0, 0x0104, 0x0106, "GX4000"},
     {2, 1, 0x0114, 0x0116, "6128+"},
@@ -110,7 +111,7 @@ int main(int argc, char** argv) {
     dut.crtc_request = 2;
     tick();
     passed &= check("pending Type 2 keeps Type 0 running", dut.crtc_type, 0);
-    passed &= check("pending Type 2 keeps snapshot menu", dut.status_menumask, 0x0138);
+    passed &= check("pending Type 2 keeps snapshot menu", dut.status_menumask, 0x1138);
     dut.sna_download_request = 1;
     tick();
     passed &= check("pending Type 2 admits classic F6", dut.sna_download, 1);
@@ -120,13 +121,13 @@ int main(int argc, char** argv) {
 
     apply();
     passed &= check("applied Type 2", dut.crtc_type, 2);
-    passed &= check("Type 2 hides snapshots only", dut.status_menumask, 0x0178);
+    passed &= check("Type 2 hides snapshots only", dut.status_menumask, 0x1178);
     dut.crtc_request = 3;
     tick();
     passed &= check("pending Type 4 keeps Type 2 running", dut.crtc_type, 2);
     apply();
     passed &= check("applied Type 4", dut.crtc_type, 3);
-    passed &= check("Type 4 hides snapshots only", dut.status_menumask, 0x0178);
+    passed &= check("Type 4 hides snapshots only", dut.status_menumask, 0x1178);
     dut.sna_download_request = 1;
     tick();
     passed &= check("active Type 4 rejects external F6", dut.sna_download, 0);
@@ -147,10 +148,10 @@ int main(int argc, char** argv) {
     dut.crtc_request = 1;
     tick();
     passed &= check("pending Type 0 keeps Type 4 running", dut.crtc_type, 3);
-    passed &= check("pending exit keeps snapshots hidden", dut.status_menumask, 0x0178);
+    passed &= check("pending exit keeps snapshots hidden", dut.status_menumask, 0x1178);
     apply();
     passed &= check("explicit reset exits Type 4", dut.crtc_type, 0);
-    passed &= check("Type 0 restores snapshot menu", dut.status_menumask, 0x0138);
+    passed &= check("Type 0 restores snapshot menu", dut.status_menumask, 0x1138);
     dut.crtc_request = 0;
     tick();
     passed &= check("Type 1 waits for reset", dut.crtc_type, 0);

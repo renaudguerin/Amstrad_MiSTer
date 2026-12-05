@@ -73,8 +73,8 @@ localparam CONF_STR = {
 
 	"P1-;",
 	"P1O[34:33],Plus model,Off,GX4000,6128+,464+;",
-	"h3P1O[5:4],Model,CPC 6128,CPC 664,CPC 464;",
-	"h3P1O[3:2],CRTC,Type 1,Type 0,Type 2 (experimental),Type 4 (experimental);",
+	"hCP1O[5:4],Model,CPC 6128,CPC 664,CPC 464;",
+	"hCP1O[3:2],CRTC,Type 1,Type 0,Type 2 (experimental),Type 4 (experimental);",
 	"P1oAC,Distributor,Amstrad,Orion,Schneider,Awa,Solavox,Saisho,Triumph,Isp;",
 	"h7P1R0,Reset & apply changes;",
 	"h8P1R0,Reset;",
@@ -1377,6 +1377,7 @@ plus_menu_capability_mask menu_capability_mask
 	.sna_unavailable(sna_unavailable),
 	.apply_pending(apply_pending),
 	.dandanator_attached(dan_eeprom_loaded),
+	.classic_requested(plus_model_requested == 2'd0),
 	.status_menumask(status_menumask)
 );
 

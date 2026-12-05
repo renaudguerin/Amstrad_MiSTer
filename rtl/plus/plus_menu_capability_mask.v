@@ -1,6 +1,8 @@
 // MiSTer disables d<n> items on clear bits and hides H<n> items on set bits
 // (h<n> hides on clear bits). Keep the machine capability mask separate from
-// the HPS transport. Bits 10-11 are reserved for the ROM page.
+// the HPS transport. Bits 10-11 are reserved for the ROM page. Bit 12
+// follows the machine the next reset will start, so Model and CRTC appear
+// as soon as Plus model is set to Off, in the same menu visit.
 
 module plus_menu_capability_mask
 (
@@ -11,10 +13,13 @@ module plus_menu_capability_mask
 	input  sna_unavailable,
 	input  apply_pending,
 	input  dandanator_attached,
+	input  classic_requested,
 	output [15:0] status_menumask
 );
 
-assign status_menumask = {6'b0,
+assign status_menumask = {3'b0,
+	classic_requested,
+	2'b0,
 	dandanator_attached,
 	!apply_pending,
 	apply_pending,

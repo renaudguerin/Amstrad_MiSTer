@@ -70,6 +70,7 @@ plus_menu_capability_mask menu_decode
 	.sna_unavailable(sna_unavailable),
 	.apply_pending(1'b0),
 	.dandanator_attached(1'b0),
+	.classic_requested(plus_model == 2'd0),
 	.status_menumask(status_menumask)
 );
 
