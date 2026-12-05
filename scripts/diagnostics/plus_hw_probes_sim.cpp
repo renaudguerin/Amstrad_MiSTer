@@ -200,7 +200,8 @@ int main(int argc, char **argv) {
 			overlap_events << ev_cur.str();
 			std::ofstream table(std::string(argv[2]) + "-overlap-results.json");
 			table << "{\"page\":" << byte(0xbf00) << ",\"status\":" << byte(0xbf01) << ",\"records\":[";
-			for (unsigned row=0; row<17; ++row) {
+			// B000-B13F: PA7 publishes 17 rows, PA8 up to 20.
+			for (unsigned row=0; row<20; ++row) {
 				if (row) table << ',';
 				table << '[';
 				for (unsigned col=0; col<16; ++col) { if (col) table << ','; table << byte(0xb000+row*16+col); }

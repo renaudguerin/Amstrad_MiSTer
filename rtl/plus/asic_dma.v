@@ -119,7 +119,7 @@ module asic_dma (
 	localparam [4:0]
 		ST_IDLE      = 5'd0,
 		ST_DEAD      = 5'd1,
-		ST_FETCH0    = 5'd2,
+		ST_FETCH_FIRST = 5'd2,
 		ST_FETCH1    = 5'd3,
 		ST_FETCH2    = 5'd4,
 		ST_EXEC0_A   = 5'd5,
@@ -183,6 +183,10 @@ module asic_dma (
 	wire [2:0] fetch_ch = dcsr_ena & {pause_cnt[2] == 12'd0,
 	                                 pause_cnt[1] == 12'd0,
 	                                 pause_cnt[0] == 12'd0};
+	// Word address of the lowest channel that is eligible now.
+	wire [15:0] fetch_first_addr = fetch_ch[0] ? {sar_cur[0][15:1], 1'b0} :
+	                               fetch_ch[1] ? {sar_cur[1][15:1], 1'b0} :
+	                                             {sar_cur[2][15:1], 1'b0};
 
 	integer c;
 
@@ -314,6 +318,12 @@ module asic_dma (
 					prescaler_cnt[1] <= 8'd0;
 				if (ppr2_wr && dcsr_ena[2] && (pause_cnt[2] > 12'd0))
 					prescaler_cnt[2] <= 8'd0;
+				// The first fetch follows live enables until its closing CCLK
+				// (see ST_FETCH_FIRST). A CCLK edge below overrides this.
+				if (state == ST_FETCH_FIRST) begin
+					ram_req  <= |fetch_ch;
+					ram_addr <= fetch_first_addr;
+				end
 				if (cclk_en_p) begin
 				case (state)
 				ST_IDLE: begin
@@ -329,60 +339,69 @@ module asic_dma (
 					state   <= ST_DEAD;
 				end
 
-				// MODEL LIMIT (B26): the first CCLK after raw HSYNC starts
-				// the dead cycle. Qualify enables at its end. This admits
-				// Sonic GX's DCSR write at C52 on the current line and
-				// preserves the original-Plus PA7 overlap records. See the
-				// 2026-12-05 Sonic investigation in the development companion
-				// for the unmeasured silicon aperture and the probe.
+				// Arnold V §2.6: one dead 1 µs cycle after HSYNC, then one
+				// fetch cycle per active channel, in channel order.
 				ST_DEAD: begin
-					ram_req <= 1'b0;
-					active_ch <= fetch_ch;
-					if (|fetch_ch) begin
-						if (fetch_ch[0]) begin
-							// The Arnold V timing rule provides one fetch cycle for
-							// each active channel, in channel order.  Select the
-							// first active channel here so an inactive lower-numbered
-							// channel does not consume a fetch slot.
-							state    <= ST_FETCH0;
-							ram_req  <= 1'b1;
-							ram_addr <= {sar_cur[0][15:1], 1'b0};
-						end
-						else if (fetch_ch[1]) begin
-							state    <= ST_FETCH1;
-							ram_req  <= 1'b1;
-							ram_addr <= {sar_cur[1][15:1], 1'b0};
-						end
-						else begin
-							state    <= ST_FETCH2;
-							ram_req  <= 1'b1;
-							ram_addr <= {sar_cur[2][15:1], 1'b0};
-						end
-					end
-					else begin
-						state <= ST_IDLE;
-					end
+					ram_req  <= |fetch_ch;
+					ram_addr <= fetch_first_addr;
+					state    <= ST_FETCH_FIRST;
 				end
 
-				// Channel 0 fetch
-				ST_FETCH0: begin
-					if (active_ch[0]) begin
+				// HARDWARE VERIFIED: original CPC 6128 Plus, PA8-A DMA enable
+				// aperture (page 1), R0=63 R2=51 R3=&8C, eight identical
+				// repetitions per row. A DCSR enable written by LD (&6C0F),A
+				// at C50..C53 starts its lists on the current line and one
+				// written at C54 on the next. Steady enables give DMA1 or DMA2
+				// +3 µs and both channels +4 µs after the PRI=10 reference, and
+				// PAUSE 1 adds exactly one line (+68 µs). Evidence: photographs
+				// IMG_4389/IMG_4390 of 2026-12-05 in the private capture folder
+				// local/captures/pa8-dma-aperture-probe/hardware-6128plus-2026-12-05/;
+				// regression sim/plus pa8-dma-aperture. The C53 write cycle
+				// starts after the end of the dead cycle, and the INT|STOP
+				// cadence leaves no room to move fetch or execute. Channels are
+				// therefore qualified during the first fetch cycle, not when it
+				// begins.
+				//
+				// MODEL LIMIT (B26): the 1 µs probe cannot place the qualifying
+				// instant within this cycle. A CPU write in its bus slot
+				// (CCLK+20..+52 master ticks here) is caught and one in the next
+				// slot is not. Silicon may select the channel when it drives the
+				// DMA address at that cycle's video RAS, before its closing CCLK.
+				// The model keeps the request on the lowest live channel and
+				// latches enables and the word at the closing CCLK. A probe that
+				// moves the write in sub-µs steps, e.g. by READY-stretched I/O
+				// before it, would separate the two.
+				ST_FETCH_FIRST: begin
+					active_ch <= fetch_ch;
+					if (fetch_ch[0]) begin
 						instr[0]   <= ram_data;
 						sar_cur[0] <= sar_cur[0] + 16'd2;
 					end
-					if (active_ch[1]) begin
+					else if (fetch_ch[1]) begin
+						instr[1]   <= ram_data;
+						sar_cur[1] <= sar_cur[1] + 16'd2;
+					end
+					else if (fetch_ch[2]) begin
+						instr[2]   <= ram_data;
+						sar_cur[2] <= sar_cur[2] + 16'd2;
+					end
+					// Each remaining channel takes the next fetch slot, with no
+					// slot for an inactive lower-numbered channel.
+					if (fetch_ch[0] && fetch_ch[1]) begin
 						ram_req  <= 1'b1;
 						ram_addr <= {sar_cur[1][15:1], 1'b0};
 						state    <= ST_FETCH1;
 					end
-					else if (active_ch[2]) begin
+					else if ((fetch_ch[0] || fetch_ch[1]) && fetch_ch[2]) begin
 						ram_req  <= 1'b1;
 						ram_addr <= {sar_cur[2][15:1], 1'b0};
 						state    <= ST_FETCH2;
 					end
 					else begin
-						ram_req  <= 1'b0;
-						state    <= exec_first_state;
+						ram_req <= 1'b0;
+						state   <= fetch_ch[0] ? ST_EXEC0_A :
+						           fetch_ch[1] ? ST_EXEC1_A :
+						           fetch_ch[2] ? ST_EXEC2_A : ST_IDLE;
 					end
 				end
 
