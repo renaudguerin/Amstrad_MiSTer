@@ -89,6 +89,19 @@ struct Program {
         emit({0xc3, 0x00, 0xc1});
         boot.swap(code); // Identical prefix in cartridge pages 0 and 1.
 
+        // Fast sprite fill reached from the 12-byte stubs below. It lives in
+        // the boot page so the main program keeps exactly the layout of the
+        // inline DJNZ loop it replaces, leaving the captured PC and every
+        // saved byte unchanged. DE=destination, A=first byte, HL=return.
+        const unsigned fill_entry = boot.size();
+        auto fill = [&](std::initializer_list<uint8_t> bytes) {
+            boot.insert(boot.end(), bytes);
+        };
+        fill({0x06, 16}); // LD B,16
+        for (unsigned i = 0; i < 16; ++i)
+            fill({0x12, 0x13, 0x3c}); // LD (DE),A; INC DE; INC A
+        fill({0x10, uint8_t(-(16 * 3 + 2)), 0xe9}); // DJNZ fill; JP (HL)
+
         // R0=63, R2=20, four-character HSYNC. R7 is unreachable after
         // the first write. Any initial VSYNC expires at the default width
         // of 16 lines, leaving the four-bit elapsed count at zero.
@@ -115,8 +128,12 @@ struct Program {
         for (unsigned sprite = 0; sprite < 16; ++sprite) {
             const unsigned first = sprite * 3 + 1;
             const unsigned addr = 0x4000 + sprite * 256;
-            emit({0x21, uint8_t(addr), uint8_t(addr >> 8), 0x06, 0, 0x3e, uint8_t(first),
-                  0x77, 0x23, 0x3c, 0x10, 0xfb}); // 256 (HL++) writes using DJNZ
+            // 256 (DE++) writes through the unrolled boot-page routine,
+            // padded to the 12 bytes of the loop it replaces.
+            const unsigned ret = pc() + 11;
+            emit({0x11, uint8_t(addr), uint8_t(addr >> 8), 0x3e, uint8_t(first),
+                  0x21, uint8_t(ret), uint8_t(ret >> 8), 0xc3,
+                  uint8_t(fill_entry), uint8_t(fill_entry >> 8), 0x00});
             for (unsigned pixel = 0; pixel < 256; pixel += 2)
                 chunk[sprite * 128 + pixel / 2] =
                     (((first + pixel) & 15) << 4) | ((first + pixel + 1) & 15);
@@ -288,12 +305,13 @@ public:
         dut.cart_ack = 0;
         dut.cart_grant = 0;
 
-        // A held request is granted on a slot edge and acknowledged later,
-        // with the byte stable before the acknowledge. Consecutive clear
-        // writes can keep the request high. Production SDRAM timing itself
-        // is covered by the stream test.
+        // A held request is granted as soon as the previous transaction
+        // completes and acknowledged six cycles later, with the byte stable
+        // before the acknowledge. Consecutive clear writes can keep the
+        // request high. Production SDRAM timing itself is covered by the
+        // stream test.
         if (!dut.cart_req) latency = 0;
-        if (dut.cart_req && latency == 0 && cycles % 8 == 0) {
+        if (dut.cart_req && latency == 0) {
             dut.cart_grant = 1;
             latency = 6;
         } else if (latency != 0 && --latency == 0) {

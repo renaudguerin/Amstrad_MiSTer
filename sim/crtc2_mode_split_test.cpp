@@ -146,12 +146,14 @@ bool run(unsigned type, Write write, Result& r) {
     for (unsigned i = 0; i < 1024; ++i) tick();
     d.reset_btn = 0;
 
-    // Find the patched R2 strobe while it still holds FF.
+    // Find the patched R2 strobe while it still holds FF. The program reaches
+    // its loop well inside the first line, so one line suffices to skip the
+    // reset/setup phase; a whole frame only repeats the same strobe.
     bool found = false;
     for (unsigned i = 0; i < 2 * clocks_per_frame; ++i) {
         tick();
         const bool io = d.cpu_iorq && d.cpu_wr;
-        if (io && !io_d && i > clocks_per_frame && (d.cpu_addr >> 8) == 0xbd && d.mem_dout == 0xff) {
+        if (io && !io_d && i > clocks_per_line && (d.cpu_addr >> 8) == 0xbd && d.mem_dout == 0xff) {
             r.write_char = d.classic_hcc;
             r.strobe_phase = since_edge;
             found = true;
@@ -182,7 +184,10 @@ bool run(unsigned type, Write write, Result& r) {
     const unsigned position = write == Write::early ? r.write_char + 2 : r.write_char;
     if (outi) std::fill_n(memory.begin() + ram_base + outi_table, 0x4000, uint8_t(position));
     else memory.at(operand) = uint8_t(position);
-    for (unsigned i = 0; i < clocks_per_frame; ++i) tick();
+    // One line is enough for the patched operand to reach the loop write. The
+    // measurement window that follows is still a complete frame, so every
+    // phase and per-line count is the same as after a one-frame settle.
+    for (unsigned i = 0; i < clocks_per_line; ++i) tick();
 
     bool hs = d.video_hs, blank = d.ga_blank_sample;
     for (unsigned clock = 0; clock < clocks_per_frame; ++clock) {

@@ -92,7 +92,7 @@ struct Bench {
         bool left_origin = false, observing = false;
         std::vector<Sample> samples;
         for (unsigned n = 0; n < 5000000; ++n) {
-            if (!observing && frames >= 2 && d.row == 6 && d.raster == 0 && d.hcc == 18)
+            if (!observing && frames >= 1 && d.row == 6 && d.raster == 0 && d.hcc == 18)
                 observing = true;
             if (observing) {
                 if (d.hcc >= 30) {

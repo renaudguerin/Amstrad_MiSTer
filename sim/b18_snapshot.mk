@@ -43,19 +43,52 @@ $(B18_PLUS_BIN): $(B18_PLUS_RTL) b18_plus_snapshot_test.cpp b18_snapshot.mk Make
 		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
 		-CFLAGS "$(CXXFLAGS)" -o b18_plus_snapshot_tests $(B18_PLUS_RTL) b18_plus_snapshot_test.cpp
 
+# Five classic benches elaborate the same wrapper, parameters and RTL. Build
+# that model once and link each bench's own test translation unit into its
+# existing binary path.
+CLASSIC_BOUNDARY_MDIR := $(OBJ_DIR)/classic_boundary_model
+CLASSIC_BOUNDARY_MODEL := $(CLASSIC_BOUNDARY_MDIR)/Vclassic_mode_boundary_top__ALL.a
+CLASSIC_BOUNDARY_RTL := $(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv
+$(CLASSIC_BOUNDARY_MODEL): $(CLASSIC_BOUNDARY_RTL) b18_snapshot.mk Makefile verilator_link.mk
+	mkdir -p $(@D)
+	$(VERILATOR) --cc --build --top-module classic_mode_boundary_top -UVERILATOR \
+		+1364-2001ext+.v +1800-2017ext+.sv \
+		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
+		-CFLAGS "$(CXXFLAGS)" $(CLASSIC_BOUNDARY_RTL)
+
+# $(1) binary, $(2) test source.
+define classic_boundary_bench
+$(1): $(CLASSIC_BOUNDARY_MODEL) $(2) verilator_link.mk Makefile
+	"$$(MAKE)" -C $(CLASSIC_BOUNDARY_MDIR) -f $(abspath verilator_link.mk) \
+		MODEL=Vclassic_mode_boundary_top EXE=$(abspath $(1)) TEST_SRC=$(abspath $(2)) \
+		$(abspath $(1))
+endef
+
 # Classic CPU/R4 write aperture measured at the next PPI VSYNC read.
 CLASSIC_R4_APERTURE_BIN := $(OBJ_DIR)/classic_r4_aperture/classic_r4_aperture_tests
 .PHONY: classic-r4-aperture-test
 classic-r4-aperture-test: $(CLASSIC_R4_APERTURE_BIN)
 	$<
 
-$(CLASSIC_R4_APERTURE_BIN): $(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_r4_aperture_test.cpp b18_snapshot.mk Makefile
+$(eval $(call classic_boundary_bench,$(CLASSIC_R4_APERTURE_BIN),classic_r4_aperture_test.cpp))
+
+# Three CRTC2/4 benches share the same VIDEO_RAM model tuple.
+B18_VIDEO_RAM_MDIR := $(OBJ_DIR)/b18_video_ram_model
+B18_VIDEO_RAM_MODEL := $(B18_VIDEO_RAM_MDIR)/Vb18_snapshot_top__ALL.a
+$(B18_VIDEO_RAM_MODEL): $(B18_SNAPSHOT_RTL) b18_snapshot.mk Makefile verilator_link.mk
 	mkdir -p $(@D)
-	$(VERILATOR) --cc --exe --build --top-module classic_mode_boundary_top -UVERILATOR \
-		+1364-2001ext+.v +1800-2017ext+.sv \
+	$(VERILATOR) --cc --build --top-module b18_snapshot_top -UVERILATOR \
+		-GVIDEO_RAM=1 +1364-2001ext+.v +1800-2017ext+.sv \
 		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
-		-CFLAGS "$(CXXFLAGS)" -o classic_r4_aperture_tests \
-		$(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_r4_aperture_test.cpp
+		-CFLAGS "$(CXXFLAGS)" $(B18_SNAPSHOT_RTL)
+
+# $(1) binary, $(2) test source.
+define b18_video_ram_bench
+$(1): $(B18_VIDEO_RAM_MODEL) $(2) verilator_link.mk Makefile
+	"$$(MAKE)" -C $(B18_VIDEO_RAM_MDIR) -f $(abspath verilator_link.mk) \
+		MODEL=Vb18_snapshot_top EXE=$(abspath $(1)) TEST_SRC=$(abspath $(2)) \
+		$(abspath $(1))
+endef
 
 # Experimental CRTC2 through the production T80, motherboard and GA40010.
 CRTC2_BOARD_BIN := $(OBJ_DIR)/crtc2_board/crtc2_board_tests
@@ -63,12 +96,7 @@ CRTC2_BOARD_BIN := $(OBJ_DIR)/crtc2_board/crtc2_board_tests
 crtc2-board-test: $(CRTC2_BOARD_BIN)
 	$<
 
-$(CRTC2_BOARD_BIN): $(B18_SNAPSHOT_RTL) crtc2_board_test.cpp b18_snapshot.mk Makefile
-	mkdir -p $(@D)
-	$(VERILATOR) --cc --exe --build --top-module b18_snapshot_top -UVERILATOR \
-		-GVIDEO_RAM=1 +1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
-		-o crtc2_board_tests $(B18_SNAPSHOT_RTL) crtc2_board_test.cpp
+$(eval $(call b18_video_ram_bench,$(CRTC2_BOARD_BIN),crtc2_board_test.cpp))
 
 # R3=2 mode splitting on CRTC 0/1/2 through the production T80 and GA40010.
 CRTC2_MODE_SPLIT_BIN := $(OBJ_DIR)/crtc2_mode_split/crtc2_mode_split_tests
@@ -76,12 +104,7 @@ CRTC2_MODE_SPLIT_BIN := $(OBJ_DIR)/crtc2_mode_split/crtc2_mode_split_tests
 crtc2-mode-split-test: $(CRTC2_MODE_SPLIT_BIN)
 	$<
 
-$(CRTC2_MODE_SPLIT_BIN): $(B18_SNAPSHOT_RTL) crtc2_mode_split_test.cpp b18_snapshot.mk Makefile
-	mkdir -p $(@D)
-	$(VERILATOR) --cc --exe --build --top-module b18_snapshot_top -UVERILATOR \
-		-GVIDEO_RAM=1 +1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
-		-o crtc2_mode_split_tests $(B18_SNAPSHOT_RTL) crtc2_mode_split_test.cpp
+$(eval $(call b18_video_ram_bench,$(CRTC2_MODE_SPLIT_BIN),crtc2_mode_split_test.cpp))
 
 # Experimental CRTC4 through the production T80 and motherboard.
 CRTC4_BOARD_BIN := $(OBJ_DIR)/crtc4_board/crtc4_board_tests
@@ -89,12 +112,7 @@ CRTC4_BOARD_BIN := $(OBJ_DIR)/crtc4_board/crtc4_board_tests
 crtc4-board-test: $(CRTC4_BOARD_BIN)
 	$<
 
-$(CRTC4_BOARD_BIN): $(B18_SNAPSHOT_RTL) crtc4_board_test.cpp b18_snapshot.mk Makefile
-	mkdir -p $(@D)
-	$(VERILATOR) --cc --exe --build --top-module b18_snapshot_top -UVERILATOR \
-		-GVIDEO_RAM=1 +1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
-		-o crtc4_board_tests $(B18_SNAPSHOT_RTL) crtc4_board_test.cpp
+$(eval $(call b18_video_ram_bench,$(CRTC4_BOARD_BIN),crtc4_board_test.cpp))
 
 # Same real CPU/motherboard/SNA owners, with Plus selected at elaboration.
 # This fixture parameter leaves all classic B18 runs unchanged by default.
@@ -128,13 +146,7 @@ CLASSIC_MODE_BOUNDARY_BIN := $(OBJ_DIR)/classic_mode_boundary/classic_mode_bound
 classic-mode-boundary-test: $(CLASSIC_MODE_BOUNDARY_BIN)
 	$<
 
-$(CLASSIC_MODE_BOUNDARY_BIN): $(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_mode_boundary_test.cpp b18_snapshot.mk Makefile
-	mkdir -p $(@D)
-	$(VERILATOR) --cc --exe --build --top-module classic_mode_boundary_top -UVERILATOR \
-		+1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(OBJ_DIR)/classic_mode_boundary -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
-		-CFLAGS "$(CXXFLAGS)" -o classic_mode_boundary_tests \
-		$(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_mode_boundary_test.cpp
+$(eval $(call classic_boundary_bench,$(CLASSIC_MODE_BOUNDARY_BIN),classic_mode_boundary_test.cpp))
 
 # Public classic Full rendered-line positioning and context boundaries.
 CLASSIC_R3_POSITION_BIN := $(OBJ_DIR)/classic_r3_position/classic_r3_position_tests
@@ -142,13 +154,7 @@ CLASSIC_R3_POSITION_BIN := $(OBJ_DIR)/classic_r3_position/classic_r3_position_te
 classic-r3-position-test: $(CLASSIC_R3_POSITION_BIN)
 	$<
 
-$(CLASSIC_R3_POSITION_BIN): $(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_r3_position_test.cpp b18_snapshot.mk Makefile
-	mkdir -p $(@D)
-	$(VERILATOR) --cc --exe --build --top-module classic_mode_boundary_top -UVERILATOR \
-		+1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(OBJ_DIR)/classic_r3_position -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
-		-CFLAGS "$(CXXFLAGS)" -o classic_r3_position_tests \
-		$(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_r3_position_test.cpp
+$(eval $(call classic_boundary_bench,$(CLASSIC_R3_POSITION_BIN),classic_r3_position_test.cpp))
 
 # Public classic Full rendered-line phase synchronization and boundary spans.
 CLASSIC_R2_PHASE_BIN := $(OBJ_DIR)/classic_r2_phase/classic_r2_phase_tests
@@ -156,13 +162,7 @@ CLASSIC_R2_PHASE_BIN := $(OBJ_DIR)/classic_r2_phase/classic_r2_phase_tests
 classic-r2-phase-test: $(CLASSIC_R2_PHASE_BIN)
 	$<
 
-$(CLASSIC_R2_PHASE_BIN): $(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_r2_phase_test.cpp b18_snapshot.mk Makefile
-	mkdir -p $(@D)
-	$(VERILATOR) --cc --exe --build --top-module classic_mode_boundary_top -UVERILATOR \
-		+1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(OBJ_DIR)/classic_r2_phase -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
-		-CFLAGS "$(CXXFLAGS)" -o classic_r2_phase_tests \
-		$(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_r2_phase_test.cpp
+$(eval $(call classic_boundary_bench,$(CLASSIC_R2_PHASE_BIN),classic_r2_phase_test.cpp))
 
 # Plus/ASIC public Full rendered-line position after palette/sprite composition.
 ASIC_R3_POSITION_BIN := $(OBJ_DIR)/asic_r3_position/asic_r3_position_tests
@@ -184,10 +184,4 @@ CLASSIC_IVM_ADDRESS_BIN := $(OBJ_DIR)/classic_ivm_address/classic_ivm_address_te
 classic-ivm-address-test: $(CLASSIC_IVM_ADDRESS_BIN)
 	$<
 
-$(CLASSIC_IVM_ADDRESS_BIN): $(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_ivm_address_test.cpp b18_snapshot.mk Makefile
-	mkdir -p $(@D)
-	$(VERILATOR) --cc --exe --build --top-module classic_mode_boundary_top -UVERILATOR \
-		+1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
-		-CFLAGS "$(CXXFLAGS)" -o classic_ivm_address_tests \
-		$(B18_SNAPSHOT_RTL) classic_mode_boundary_top.sv classic_ivm_address_test.cpp
+$(eval $(call classic_boundary_bench,$(CLASSIC_IVM_ADDRESS_BIN),classic_ivm_address_test.cpp))
