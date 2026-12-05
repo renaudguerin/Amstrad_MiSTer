@@ -19,7 +19,7 @@ struct Bench {
     Bench() {
         d.ce_16=0; d.native_cadence=0; d.raw_crt=0; d.pixel_vblank=0; d.plus_mode=1;
         d.plus_full_pixel=0; d.plus_full_vblank=0;
-        d.mode=0; d.scale=0; d.ar=0; d.integer_scale=0; d.mix=0;
+        d.mode=0; d.scale=0; d.ar=0; d.integer_scale=0; d.mix=0; d.plus_display=0;
         d.r4=13; d.g4=7; d.b4=2; d.hs=0; d.vs=0; d.hbl=1; d.vbl=1;
         d.pixel_rate_select=0; d.forced_scandoubler=0; d.field_in=0;
         d.vcrop_en=1; d.narrow_border=0; d.HDMI_WIDTH=1920; d.HDMI_HEIGHT=1080;
@@ -155,6 +155,40 @@ int main(int argc,char**argv) {
         b.d.ce_16=1;
         b.d.CLK_VIDEO=0; b.d.eval(); b.d.CLK_VIDEO=1; b.d.eval();
         b.require(b.d.obs_field==1,"obs_field did not register on ce_pix");
+
+        // Display has one OSD field per machine family. The converter's
+        // Plus/classic selection must also choose which field reaches the
+        // colour path and the capture tap; the other field must not leak.
+        {
+            Bench disp;
+            auto settle = [&]() { for (unsigned y = 100; y < 102; ++y) disp.line(y); };
+            auto applied_mix = [&]() { return unsigned(disp.d.obs_applied_config >> 4) & 7u; };
+            disp.d.mix = 2;           // classic Green
+            disp.d.plus_display = 0;  // Plus Color
+            settle();
+            disp.require(applied_mix() == 0, "Plus applied the classic Display field");
+            disp.require(disp.d.obs_r == 0xdd && disp.d.obs_g == 0x77 && disp.d.obs_b == 0x22,
+                         "classic Display field changed the Plus colour picture");
+            disp.d.mix = 0;           // classic Color (GA)
+            disp.d.plus_display = 1;  // Plus Green
+            settle();
+            disp.require(applied_mix() == 2, "Plus Green did not select the green monitor");
+            disp.require(disp.d.obs_r == 0 && disp.d.obs_g == 0x87 && disp.d.obs_b == 0,
+                         "Plus Green did not reach the converter");
+            disp.d.plus_display = 4;  // Plus White (MM-12)
+            disp.d.eval();
+            disp.require(applied_mix() == 5, "Plus White did not select the grey monitor");
+            disp.d.plus_mode = 0;     // classic machine, Plus field still Green
+            disp.d.mix = 0;
+            settle();
+            disp.require(applied_mix() == 0, "classic applied the Plus Display field");
+            disp.require(!(disp.d.obs_r == 0 && disp.d.obs_b == 0),
+                         "Plus Display field turned the classic picture monochrome");
+            disp.d.mix = 2;
+            settle();
+            disp.require(applied_mix() == 2 && disp.d.obs_r == 0 && disp.d.obs_b == 0 &&
+                         disp.d.obs_g != 0, "classic Green lost its own Display field");
+        }
 
         Bench full;
         full.d.vcrop_en = 0;

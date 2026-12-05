@@ -10,7 +10,10 @@ module amstrad_video_output (
     input CLK_VIDEO, ce_16, raw_crt, native_cadence, pixel_vblank, plus_mode,
     input plus_full_pixel, plus_full_vblank,
     input [1:0] mode, scale, ar, integer_scale,
-    input [2:0] mix,
+    // Display has one OSD field per machine family. mix is the classic
+    // field in color_mix encoding; plus_display is the Plus field's index
+    // (Color, Green, Amber, Cyan, White), which has no GA/ASIC palette pair.
+    input [2:0] mix, plus_display,
     input [3:0] r4, g4, b4,
     input hs, vs, hbl, vbl,
     input pixel_rate_select, forced_scandoubler, field_in, vcrop_en, narrow_border,
@@ -56,12 +59,16 @@ wire HSync, VSync, HBlank, VBlank;
 // V1 retains the existing downstream scanline/scandoubler/crop policy.
 wire       hq2x = (scale == 1) & ~(raw_crt | native_cadence);
 
+// The converter's Plus/classic selection also chooses which Display field
+// applies, so the colour path and the capture tap always agree on it.
+wire [2:0] display_mix = plus_mode ? ((plus_display == 3'd0) ? 3'd0 : plus_display + 3'd1) : mix;
+
 amstrad_video_color video_color (
     .CLK_VIDEO(CLK_VIDEO), .ce_16(ce_16),
     .hq2x(hq2x), .pixel_rate_select(pixel_rate_select & ~(raw_crt | native_cadence)),
     .pixel_vblank(pixel_vblank), .plus_full_pixel(plus_full_pixel),
     .plus_full_vblank(plus_full_vblank), .plus_mode(plus_mode),
-    .mode(mode), .mix(mix), .r4(r4), .g4(g4), .b4(b4),
+    .mode(mode), .mix(display_mix), .r4(r4), .g4(g4), .b4(b4),
     .hs(hs), .vs(vs), .hbl(hbl), .vbl(vbl), .ce_pix(ce_pix),
     .R_out(R), .G_out(G), .B_out(B),
     .HSync(HSync), .VSync(VSync), .HBlank(HBlank), .VBlank(VBlank)
@@ -86,7 +93,7 @@ always @(posedge CLK_VIDEO) begin
 end
 assign obs_field  = obs_field_r;
 assign obs_native_cadence = ~raw_crt & (native_cadence | ~(pixel_rate_select | (scale == 2'd1)));
-assign obs_applied_config = {plus_mode, mix, hq2x, pixel_rate_select, raw_crt, obs_native_cadence};
+assign obs_applied_config = {plus_mode, display_mix, hq2x, pixel_rate_select, raw_crt, obs_native_cadence};
 
 // The normal filtered raster is 768 dots by about 273 lines. Keep a
 // 672-by-216 window, with a margin around the nominal 640-by-200 picture.

@@ -49,6 +49,18 @@ Type 4 models the 40226's integrated video and Gate Array. Both have limited
 title coverage, and snapshot loading and saving are unavailable while either
 is running. Plus and GX4000 use their built-in Type 3.
 
+### Display
+
+**Audio & Video → Display** shows one list per machine family. Classic
+models offer **Color (GA)**, **Color (ASIC)**, **Green (GT-65)**, **Amber**,
+**Cyan** and **White**. **Color (ASIC)** shows a classic machine with the Plus
+ASIC's palette levels; it affects classic models only, because Plus models
+always use the ASIC palette. Plus models offer **Color**, **Green**,
+**Amber**, **Cyan** and **White (MM-12)**, saved separately from the classic
+choice. **Green (GT-65)** and **White (MM-12)** name the Amstrad monitors they
+model. Classic monochrome shades follow firmware ink order, as on a green
+screen.
+
 ### Narrow border
 
 Set **Audio & Video → Border → Narrow** to zoom into a 672×216 window around

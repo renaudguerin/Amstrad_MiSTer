@@ -89,7 +89,8 @@ localparam CONF_STR = {
 `else
 	"P1O[36:35],Sync filter,Full,Raw pixels,Raw CRT;",
 `endif
-	"P1OBD,Display,Color(GA),Color(ASIC),Green,Amber,Cyan,White;",
+	"H2P1OBD,Display,Color (GA),Color (ASIC),Green (GT-65),Amber,Cyan,White;",
+	"H3P1O[58:56],Display,Color,Green,Amber,Cyan,White (MM-12);",
 	"P1-;",
 	"P1O78,Stereo mix,none,25%,50%,100%;",
 	"P1OO,Playcity,Disabled,Enabled;",
@@ -1803,7 +1804,7 @@ amstrad_video_output video_output (
     .raw_crt(view_raw_crt), .native_cadence(view_native_cadence), .pixel_vblank(view_pixel_vblank), .plus_mode(view_plus_mode),
     .plus_full_pixel(view_plus_full), .plus_full_vblank(plus_full_vblank),
     .mode(view_mode), .scale(status[10:9]), .ar(status[26:25]),
-    .integer_scale(status[29:28]), .mix(status[13:11]),
+    .integer_scale(status[29:28]), .mix(status[13:11]), .plus_display(status[58:56]),
     .r4(view_r4), .g4(view_g4), .b4(view_b4), .hs(view_hs), .vs(view_vs), .hbl(view_hbl), .vbl(view_vbl),
     .pixel_rate_select(status[30]), .forced_scandoubler(forced_scandoubler),
     .field_in(view_field), .vcrop_en(status[27]), .narrow_border(status[50]),

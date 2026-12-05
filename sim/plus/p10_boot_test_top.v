@@ -880,7 +880,7 @@ module p10_boot_test_top #(
         .pixel_vblank(b6_pixel_vblank), .plus_full_pixel(mb_plus_full_video),
         .plus_full_vblank(mb_plus_full_vblank),
         .plus_mode(plus_mode), .mode(mb_mode),
-        .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0),
+        .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0), .plus_display(3'd0),
         .r4(mb_red), .g4(mb_green), .b4(mb_blue),
         .hs(mb_hsync), .vs(mb_vsync), .hbl(mb_hblank), .vbl(mb_vblank),
 `ifdef B6_RESPONSE_CONSUMER
