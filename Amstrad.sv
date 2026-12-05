@@ -60,7 +60,7 @@ localparam CONF_STR = {
 	"h4S0,DSK,Mount A:;",
 	"h4S1,DSK,Mount B:;",
 	"h5F4,CDT,Load tape;",
-	"F8,CPR,Load Plus cartridge;",
+	"F8,CPRCRO,Load Plus cartridge;",
 	"H6F6,SNA,Load snapshot;",
 	"-;",
 	"P1,Hardware;",
@@ -114,7 +114,7 @@ localparam CONF_STR = {
 	"P5-;",
 	"h3P5O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
 	"h3P5F9,ROME??,Load into selected slot;",
-	"P5FC2,CRO,Load ROM set;",
+	"h3P5FC2,CRO,Load ROM set;",
 
 	"P6-;",
 `ifdef V1_CRT_RESPONSE_PRIVATE
@@ -521,7 +521,6 @@ classic_rom_loader classic_rom_loader
 	.ioctl_wr(ioctl_wr),
 	.ioctl_dout(ioctl_dout),
 	.cold_boot_hold(status[0]),
-	.plus_mode(plus_mode),
 	.menu_model(menu_model),
 	.menu_slot(status[55:51]),
 	.write_done(rom_write_done),
@@ -1488,9 +1487,8 @@ wire       plus_asic_rd;
 wire plus_aspage_sel = plus_mode & plus_aspage_on &
                        (mem_rd | mem_wr) & (cpu_addr[15:14] == 2'b01);
 
-// CPR (index 0x08) and a Plus-mode ROM set (index 2, latched at the start
-// of the download) share this SDRAM service. ioctl_wait paces the stream
-// while a cartridge write is outstanding.
+// The cartridge loader routes CPR and CRO into the same SDRAM service.
+// ioctl_wait paces the stream while a cartridge write is outstanding.
 wire        cart_load_begin;
 wire        cart_load_preserve;
 wire        cart_load_commit;
@@ -1507,7 +1505,6 @@ plus_cartridge_loader cartridge_loader
 (
 	.clk(clk_sys),
 	.reset(reset_base),
-	.plus_mode(plus_mode),
 
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),

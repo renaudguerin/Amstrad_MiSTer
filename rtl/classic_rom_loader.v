@@ -27,12 +27,8 @@
 // start before it sends the saved options; while status[0] holds that cold
 // boot, the bound model follows the menu model until the hold ends.
 //
-// The same index is a Plus cartridge download when plus_mode is high on the
-// rising edge of ioctl_download. That sample is held for the transfer. While
-// it is set, this loader leaves the classic ROM set and its slot map as they
-// are, and rom_set_skipped stays low. A classic commit that placed the set
-// and skipped some ROMs pulses rom_set_skipped for one cycle, except during
-// the cold-boot replay.
+// A commit that placed the set and skipped some ROMs pulses rom_set_skipped
+// for one cycle, except during the cold-boot replay.
 
 module classic_rom_loader
 (
@@ -45,7 +41,6 @@ module classic_rom_loader
 	input             ioctl_wr,
 	input       [7:0] ioctl_dout,
 	input             cold_boot_hold,  // status[0]
-	input             plus_mode,       // sampled when an index-2 download starts
 
 	input       [1:0] menu_model,
 	input       [4:0] menu_slot,       // 0 lower OS, 1..16 upper 0..15
@@ -77,7 +72,7 @@ module classic_rom_loader
 	input             map_enable,
 	output     [15:0] rom_set_upper,
 	output      [7:0] rom_set_ignored, // ROMs of the last set's first group not placed
-	output reg        rom_set_skipped, // classic commit that left some ROMs unplaced
+	output reg        rom_set_skipped, // commit that left some ROMs unplaced
 
 	output            rom_download,
 	output            addr_valid,
@@ -121,12 +116,7 @@ rom_loader_route rom_loader_route
 	.promote_bank0_to_bank1(route_promote)
 );
 
-// Live plus_mode on the rising cycle, the registered sample afterwards.
-// A stale rom_set_plus must not decide the cycle the download starts.
-reg         rom_set_plus;
-wire        rom_set_rise = ~old_download & ioctl_download & (ioctl_index == ROM_SET_INDEX);
-wire        rom_set_as_cart = rom_set_rise ? plus_mode : rom_set_plus;
-wire        rom_set_download = ioctl_download && (ioctl_index == ROM_SET_INDEX) && !rom_set_as_cart;
+wire        rom_set_download = ioctl_download && ioctl_index == ROM_SET_INDEX;
 wire        rom_set_start = ~old_download & rom_set_download;
 wire        rom_set_data;
 wire  [4:0] rom_set_slot;
@@ -150,7 +140,7 @@ classic_cro_parser classic_cro_parser
 	.ignored_roms(rom_set_ignored)
 );
 
-assign rom_download = (ioctl_download && route_active) || rom_set_download;
+assign rom_download = ioctl_download && (route_active || ioctl_index == ROM_SET_INDEX);
 assign addr_valid   = rom_set_download ? rom_set_data : route_valid;
 assign initial_bank = rom_set_download ? 2'd0 : route_bank;
 assign dest_a_hi    = rom_set_download ? ROM_SET_PAGE + {4'd0, rom_set_slot} : route_a_hi;
@@ -186,7 +176,6 @@ initial begin
 	rom_set_mask = 0;
 	rom_set_model = 0;
 	rom_set_follow = 0;
-	rom_set_plus = 0;
 	rom_set_skipped = 0;
 end
 
@@ -207,7 +196,6 @@ wire  [5:0] read_slot  = page_slot(read_page);
 always @(posedge clk) begin
 	if (reset_apply) firmware_language <= language_request;
 	rom_set_skipped <= 1'b0;
-	if (rom_set_rise) rom_set_plus <= plus_mode;
 
 	if (write_commit && write_bank != 2'd3) begin
 		if (bundle_download) begin
@@ -235,13 +223,11 @@ always @(posedge clk) begin
 	// The staging pages are rewritten from the start of a ROM set download,
 	// so the previous set is withdrawn then; only a clean parse commits.
 	if (rom_set_start) rom_set_mask <= 0;
-	if (old_download & ~ioctl_download & (ioctl_index == ROM_SET_INDEX) & ~rom_set_plus) begin
+	if (old_download & ~ioctl_download & (ioctl_index == ROM_SET_INDEX)) begin
 		rom_set_mask <= rom_set_ok ? rom_set_placed : 18'd0;
 		rom_set_model <= menu_model;
 		rom_set_follow <= cold_boot_hold;
-		// Silent during the cold-boot replay: Main sends it before the saved
-		// model, so a remembered Plus CRO would report its cartridge ROMs as
-		// skipped at every start.
+		// Silent during the cold-boot replay, which Main sends at every start.
 		rom_set_skipped <= rom_set_ok && (rom_set_ignored != 8'd0) && !cold_boot_hold;
 	end
 

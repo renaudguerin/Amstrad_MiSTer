@@ -45,12 +45,11 @@ public:
 
     Load send(const std::vector<uint8_t> &image) {
         Load result;
-        dut.plus_mode = 1;
-        dut.ioctl_index = 2;
+        dut.ioctl_index = 0x48;
         dut.ioctl_download = 1;
         tick();
         require(dut.download && dut.load_begin && dut.load_preserve,
-                "index 2 in Plus mode did not start a preserving cartridge load");
+                "0x48 did not start a preserving cartridge load");
         for (unsigned addr = 0; addr < image.size(); ++addr) {
             require(!dut.ioctl_wait, "decoder stalled with no write pending");
             dut.ioctl_addr = addr;

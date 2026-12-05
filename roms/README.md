@@ -91,18 +91,14 @@ all three, and a different firmware bundle is installed by copying it to
 
 The core still accepts the old ioctl indexes 0, 1 and 3, so MGL launchers
 that use them keep working; index 7 (Load CPC464 ROM) is retired. Index 2 now carries a ROM set, so an
-old MGL that sent a `.eXX` file on index 2 no longer works. With a Plus
-model already running, index 2 loads that `.CRO` as the cartridge. Main's own
+old MGL that sent a `.eXX` file on index 2 no longer works. Main's own
 startup loads use indexes 0 and 0x40/0x80/0xC0 and are unaffected.
 
 ### Load a ROM set (.cro)
 
 A [CRO file](https://github.com/Logon-System/CRO-Format) bundles several
-ROMs with their slots. **ROMs → Load ROM set** is available on a classic
-CPC and on a Plus model. The core uses the model that is running when the
-download starts.
-
-On a classic CPC the core reads the file's first group:
+ROMs with their slots. Select and apply the classic machine, then use
+**ROMs → Load ROM set**. The core reads the file's first group:
 
 - `LOW` replaces the lower OS ROM;
 - `HIGH` with logical number 0–15 replaces that upper ROM;
@@ -126,18 +122,9 @@ model on its boot firmware, without the previous set. MiSTer
 remembers the file and reloads it when the core starts, for the classic
 model saved in the core's options.
 
-With a Plus model already running, the same menu item loads the CRO as the
-Plus cartridge and does not change the model. Placement follows the
-cartridge rules below. A refused file leaves the previous cartridge.
-MiSTer's reload at core start runs before the core knows which machine the
-saved options select, so it always goes to the classic ROM set: load a CRO
-cartridge again after each start in Plus mode.
-
 ### Load a Plus cartridge (.cro)
 
-With a Plus model already running, **ROMs → Load ROM set** loads a CRO as
-the Plus cartridge and does not change the model. **Load Plus cartridge**
-is `.CPR` only; with Plus model at Off it selects 6128+. Only the first group supplies
+Use **Load Plus cartridge** on the main menu for a CRO cartridge. Only the first group supplies
 pages, and it must contain a BANKABLE ROM. LOW, BANKABLE and HIGH ROMs use their
 physical number (RPHY) for pages 0–31. A ROM without RTYP counts as BANKABLE.
 HIGH ROMs above page 31 and Multiface 2 ROMs are skipped, and the core shows

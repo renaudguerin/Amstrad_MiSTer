@@ -41,7 +41,6 @@ public:
         dut.clkref = 0;
         dut.init = 1;
         dut.reset = 0;
-        dut.plus_mode = 0;
         dut.ioctl_download = 0;
         dut.ioctl_index = 0x08;
         dut.ioctl_wr = 0;
@@ -125,16 +124,12 @@ public:
 
     // Feed a whole image through the ioctl protocol: one write strobe per
     // byte, holding off while the parser asserts ioctl_wait.
-    // clear_plus_at drops Plus mode once that many payload bytes have been
-    // accepted, after the download's rising edge has already been latched.
-    void download(const std::vector<uint8_t> &image, uint8_t index = 0x08,
-                  int clear_plus_at = -1) {
+    void download(const std::vector<uint8_t> &image, uint8_t index = 0x08) {
         dut.ioctl_index = index;
         dut.ioctl_download = 1;
         tick();
         while (dut.ioctl_wait) tick();
         for (size_t i = 0; i < image.size(); ++i) {
-            if (static_cast<int>(i) == clear_plus_at) dut.plus_mode = 0;
             dut.ioctl_addr = static_cast<uint32_t>(i);
             dut.ioctl_dout = image[i];
             dut.ioctl_wr = 1;
@@ -490,18 +485,9 @@ void test_cro_boot() {
     require(h.dut.image_valid && h.cpu_read(0, 0) == 0x11,
             "fixture CPR did not publish page 0");
 
-    h.dut.plus_mode = 0;
-    h.download(cro_boot_image(0x3e), 2);
-    require(h.publications == 1 && h.dut.image_valid && h.cpu_read(0, 0) == 0x11,
-            "index 2 with Plus mode off must leave the CPR cartridge");
-
-    // The mode is latched on the rising edge. Dropping it after the transfer
-    // has started still publishes through the cartridge path.
-    h.dut.plus_mode = 1;
-    h.download(cro_boot_image(0x3e), 2, 4);
+    h.download(cro_boot_image(0x3e), 0x48);
     require(h.dut.image_valid && h.publications == 2,
-            "CRO download at index 2 did not publish a replacement");
-    h.dut.plus_mode = 1;
+            "CRO download at index 0x48 did not publish a replacement");
     h.dut.use_mmu = 1;
     h.dut.mmu_A = 0;
     h.dut.mmu_mem_rd = 1;
@@ -520,7 +506,7 @@ void test_cro_boot() {
     // before the missing trailing chunk byte could be detected.
     auto truncated = cro_boot_image(0x5a);
     truncated.pop_back();
-    h.download(truncated, 2);
+    h.download(truncated, 0x48);
     require(h.publications == 2, "truncated CRO raised the cartridge publication pulse");
     require(h.dut.image_valid && h.cpu_read(0, 0) == 0x3e,
             "truncated CRO did not preserve the previous boot page");
@@ -528,7 +514,7 @@ void test_cro_boot() {
     h.machine_reset();
     require(h.dut.image_valid && h.cpu_read(0, 2) == 0x76,
             "machine reset lost the committed CRO image");
-    h.download(cro_boot_image(0xa5), 2);
+    h.download(cro_boot_image(0xa5), 0x48);
     require(h.dut.image_valid && h.publications == 3 && h.cpu_read(0, 0) == 0xa5,
             "valid CRO could not replace a previous CRO after refusal");
 }

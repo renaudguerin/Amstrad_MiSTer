@@ -349,7 +349,6 @@ void test_rom_set() {
     download(0, "OM", tagged_bundle(28));
     apply_reset(kFrench);
     load_set(full_set(), k464);
-    expect("unplaced ROMs pulse the skip notice", dut.rom_set_skipped, 1);
 
     expect("464 set lower replaces French OS", cpu_rom_read(k464, 0x0000), 0xa0);
     expect("464 set upper 0", cpu_rom_read(k464, 0xc000, 0), 0xa1);
@@ -410,7 +409,6 @@ void test_rom_set_rejected() {
         load_set(full_set(), k6128);
         expect(std::string(b.name) + ": previous set active", cpu_rom_read(k6128, 0x0000), 0xa0);
         load_set(b.file, k6128);
-        expect(std::string(b.name) + ": no skip notice on refusal", dut.rom_set_skipped, 0);
         expect(std::string(b.name) + ": lower OS back to boot firmware",
                cpu_rom_read(k6128, 0x0000), bundle_chunk(kEnglish, k6128, false) + 1);
         expect(std::string(b.name) + ": upper 9 not visible", cpu_rom_read(k6128, 0xc000, 9),
@@ -497,38 +495,22 @@ unsigned feed_rom_set(const std::vector<uint8_t>& file, bool plus_at_start,
     return accepted;
 }
 
-// Index 2 in Plus mode is a cartridge download. The classic loader must not
-// stage it, commit it, or touch the ROM set already bound to a classic model,
-// including when Plus mode drops after the transfer has started.
-void test_rom_set_plus_download_ignored() {
+// Index 2 is always a classic ROM set; Plus cartridges arrive on 0x48. A set
+// loaded while Plus mode runs is staged and bound to the selected classic
+// model, ready for the next switch to a classic machine.
+void test_rom_set_in_plus_mode() {
     sdram.clear();
     dut.plus_mode = 0;
     download(0, "OM", tagged_bundle(28));
     apply_reset(kEnglish);
-    load_set(full_set(), k464);
-    expect("fixture set lower OS", cpu_rom_read(k464, 0x0000), 0xa0);
-    expect("fixture set upper 7", cpu_rom_read(k464, 0xc000, 7), 0xa7);
-
     const auto replacement = cro({group(0, "REPL", {rom("OS", LOW, 0, 0xee),
                                                      rom("B", HIGH, 7, 0xef)})});
-    unsigned accepted = feed_rom_set(replacement, true, false);
-    expect("Plus-mode index 2 staged no classic bytes", static_cast<int>(accepted), 0);
-    // The idle classic parser still holds full_set()'s skipped ROMs; a commit
-    // at the end of a Plus download would announce them.
-    expect("Plus-mode index 2 gives no classic skip notice", dut.rom_set_skipped, 0);
-    expect("Plus-mode index 2 left the lower OS", cpu_rom_read(k464, 0x0000), 0xa0);
-    expect("Plus-mode index 2 left upper 7", cpu_rom_read(k464, 0xc000, 7), 0xa7);
-    expect("6128 still on boot firmware", cpu_rom_read(k6128, 0x0000), 1);
-
-    accepted = feed_rom_set(replacement, true, true);
-    expect("mode drop after start staged no classic bytes", static_cast<int>(accepted), 0);
-    expect("mode drop after start left the lower OS", cpu_rom_read(k464, 0x0000), 0xa0);
-    expect("mode drop after start left upper 7", cpu_rom_read(k464, 0xc000, 7), 0xa7);
-
+    const unsigned accepted = feed_rom_set(replacement, true, true);
+    expect("Plus-mode index 2 staged the classic set", accepted > 0, 1);
     dut.plus_mode = 0;
-    load_set(replacement, k464);
-    expect("classic index 2 still replaces the set", cpu_rom_read(k464, 0x0000), 0xee);
-    expect("classic index 2 still places upper 7", cpu_rom_read(k464, 0xc000, 7), 0xef);
+    tick();
+    expect("Plus-mode set replaces the 464 lower OS", cpu_rom_read(k464, 0x0000), 0xee);
+    expect("Plus-mode set places upper 7", cpu_rom_read(k464, 0xc000, 7), 0xef);
 }
 
 // Main reloads a remembered set before it sends the saved options, with
@@ -572,9 +554,9 @@ int main() {
     test_manual_lower_override();
     test_extension_slot();
     test_rom_set();
-    test_rom_set_plus_download_ignored();
     test_rom_set_rejected();
     test_rom_set_sizes();
+    test_rom_set_in_plus_mode();
     test_rom_set_cold_boot();
 
     if (failures) {

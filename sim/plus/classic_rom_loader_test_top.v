@@ -50,7 +50,6 @@ classic_rom_loader loader (
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
     .ioctl_file_ext(ioctl_file_ext), .ioctl_addr(ioctl_addr),
     .ioctl_wr(ioctl_wr), .ioctl_dout(ioctl_dout), .cold_boot_hold(cold_boot_hold),
-    .plus_mode(plus_mode),
     .menu_model(menu_model), .menu_slot(menu_slot),
     .write_done(write_done), .write_last_byte(write_last_byte),
     .write_commit(write_commit), .write_bank(write_bank), .write_page(write_page),

@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Plus cartridge download front end. CPR is ioctl index 0x08 (Load Plus
-// cartridge). A .CRO arrives on ioctl index 2 (Load ROM set) when Plus mode
-// was high at the rising edge of that download; classic_rom_loader owns the
-// same index otherwise. The latched mode is what both loaders use for the
-// rest of the transfer, so a menu change in the middle cannot split it.
-// The CRO walker requires RTYP and RPHY before RDT in each ROM. A single
-// held byte bridges its stream to the SDRAM handshake; the memory service
-// stages CRO writes until the entire RIFF is accepted. load_skipped
-// accompanies a CRO commit whose first group had ROMs that the cartridge
-// cannot hold, so the user can be told the load was partial.
+// Plus cartridge download front end. The F8 extension index chooses CPR
+// (0x08) or CRO (0x48). The CRO walker requires RTYP and RPHY before RDT in
+// each ROM. A single held byte bridges its stream to the SDRAM handshake;
+// the memory service stages CRO writes until the entire RIFF is accepted.
+// load_skipped accompanies a CRO commit whose first group had ROMs that the
+// cartridge cannot hold, so the user can be told the load was partial.
 
 module plus_cartridge_loader
 (
 	input             clk,
 	input             reset,
-	input             plus_mode,
 	input             ioctl_download,
 	input      [7:0]  ioctl_index,
 	input             ioctl_wr,
@@ -38,15 +33,8 @@ module plus_cartridge_loader
 	output reg        load_skipped
 );
 
-// Sample Plus mode on the cycle ioctl_download rises. Later cycles, including
-// a reset that re-arms cro_start, keep that sample. ioctl_download_d tracks
-// through reset so the rise is the download's rise, not the reset's end.
-reg        ioctl_download_d;
-reg        rom_set_plus;
-wire       rom_set_rise = ioctl_download && !ioctl_download_d && (ioctl_index == 8'd2);
-wire       rom_set_as_cart = rom_set_rise ? plus_mode : rom_set_plus;
-wire       cpr_download = ioctl_download && ioctl_index == 8'h08;
-wire       cro_download = ioctl_download && (ioctl_index == 8'd2) && rom_set_as_cart;
+wire cpr_download = ioctl_download && ioctl_index == 8'h08;
+wire cro_download = ioctl_download && ioctl_index == 8'h48;
 assign download = cpr_download || cro_download;
 
 reg cro_download_d;
@@ -120,8 +108,6 @@ classic_cro_parser #(.PLUS_CARTRIDGE(1'b1)) cro
 );
 
 initial begin
-	ioctl_download_d = 1'b0;
-	rom_set_plus = 1'b0;
 	cro_download_d = 1'b0;
 	cro_begin = 1'b0;
 	cro_commit = 1'b0;
@@ -139,8 +125,6 @@ always @(posedge clk) begin
 	cro_commit <= 1'b0;
 	cro_abort <= 1'b0;
 	load_skipped <= 1'b0;
-	ioctl_download_d <= ioctl_download;
-	if (rom_set_rise) rom_set_plus <= plus_mode;
 	if (reset) begin
 		cro_download_d <= 1'b0;
 		cro_valid <= 1'b0;
