@@ -84,3 +84,26 @@ version and the page-1 prediction (sha256 `88f7392a…f6b44e`). The confirmed
 rules are marked `HARDWARE VERIFIED` in `rtl/plus/asic_dma.v` and at the IC116
 acknowledge shaping in `rtl/Amstrad_motherboard.v`. The sub-character instant
 at which channels are qualified remains a MODEL LIMIT.
+
+## PA9 DMA enable write-phase probe
+
+```sh
+python3 scripts/diagnostics/pa9_write_phase.py
+```
+
+PA9 is PA8 with a different first page; page 2 repeats PA8 page 2. PA8 page 1
+established on an original 6128 Plus that `LD (&6C0F),A` enabling DMA at C53
+starts the lists on the current line and at C54 on the next. That instruction
+writes early in its 1 µs bus slot. PA9 page 1 enables DCSR=&06 with three write
+shapes and sweeps each across the boundary:
+
+- `NN`: `LD (&6C0F),A`, the PA8 baseline (C53, C54).
+- `HL`: `LD (HL),A`, a mid-slot write (C51–C55).
+- `IX`: `LD (IX+0),&06`, whose write follows a 5-T cycle and lands late in
+  the slot, like `PUSH` (C50–C56). `PUSH` itself would need SP inside the
+  ASIC page while interrupts are live.
+
+Row labels give the character of the write M-cycle by CPC NOP counting, on the
+PA8 scale. `LN` +0 means the lists started on the enable line. The three REF
+rows calibrate `DT`: an `IX` row reads one microsecond lower in `C0` and `DT`
+because the 4-byte instruction takes 6 µs.
