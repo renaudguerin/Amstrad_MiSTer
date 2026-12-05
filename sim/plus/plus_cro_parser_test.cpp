@@ -1,0 +1,203 @@
+#include "Vplus_cartridge_loader.h"
+#include "cartridge_test_image.h"
+#include "verilated.h"
+
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace {
+
+using namespace cartridge_test;
+using ByteWrite = std::tuple<unsigned, unsigned, unsigned>;
+
+void require(bool condition, const std::string &message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+struct Load {
+    std::vector<ByteWrite> writes;
+    unsigned begins = 0;
+    unsigned commits = 0;
+    unsigned aborts = 0;
+    unsigned ignored = 0;
+};
+
+class Harness {
+public:
+    Harness() {
+        dut.clk = 0;
+        dut.reset = 1;
+        dut.ioctl_download = 0;
+        dut.ioctl_index = 0;
+        dut.ioctl_wr = 0;
+        dut.ioctl_addr = 0;
+        dut.ioctl_dout = 0;
+        dut.load_ready = 0;
+        dut.load_error = 0;
+        tick();
+        dut.reset = 0;
+    }
+
+    Load send(const std::vector<uint8_t> &image) {
+        Load result;
+        dut.ioctl_index = 0x48;
+        dut.ioctl_download = 1;
+        tick();
+        require(dut.download && dut.load_begin && dut.load_preserve,
+                "0x48 did not start a preserving cartridge load");
+        for (unsigned addr = 0; addr < image.size(); ++addr) {
+            require(!dut.ioctl_wait, "decoder stalled with no write pending");
+            dut.ioctl_addr = addr;
+            dut.ioctl_dout = image[addr];
+            dut.ioctl_wr = 1;
+            sample(result);
+            dut.ioctl_wr = 0;
+            if (dut.load_valid) {
+                const auto write = pending_write();
+                for (unsigned delay = 0; delay < 3; ++delay) {
+                    require(dut.ioctl_wait && dut.load_valid && pending_write() == write,
+                            "pending payload changed under backpressure");
+                    sample(result);
+                }
+                result.writes.push_back(write);
+                dut.load_ready = 1;
+                sample(result);
+                dut.load_ready = 0;
+                require(!dut.load_valid && !dut.ioctl_wait, "write acknowledgement did not release the stream");
+            }
+        }
+        // Main's live index is no longer a reliable selector for the result.
+        dut.ioctl_download = 0;
+        dut.ioctl_index = 0;
+        sample(result);
+        sample(result);
+        result.ignored = dut.ignored_roms;
+        require(result.begins == 1 && result.commits + result.aborts == 1,
+                "download did not produce exactly one begin and terminal pulse");
+        return result;
+    }
+
+private:
+    Vplus_cartridge_loader dut;
+
+    ByteWrite pending_write() const {
+        return {dut.load_page, dut.load_offset, dut.load_data};
+    }
+
+    void tick() {
+        dut.clk = 0;
+        dut.eval();
+        dut.clk = 1;
+        dut.eval();
+    }
+
+    // Sample controls as the memory service sees them on the rising edge.
+    void sample(Load &result) {
+        result.begins += dut.load_begin;
+        result.commits += dut.load_commit;
+        result.aborts += dut.load_abort;
+        tick();
+    }
+};
+
+std::vector<uint8_t> cartridge(const std::vector<Chunk> &roms) {
+    return build_riff_image({cro_group(roms)}, "CRO ");
+}
+
+void test_placement(Harness &h) {
+    const Chunk bankable = cro_rom(2, 0, {0x9f, 0xc1, 0x72});
+    const Chunk low{"ROM ", pack_chunks({number("RPHY", 4), {"RID ", {'L'}},
+                                         number("RLOG", 27), number("RTYP", 0),
+                                         {"RDT ", {0x12}}})};
+    std::vector<uint8_t> high(16384);
+    for (unsigned i = 0; i < high.size(); ++i)
+        high[i] = (i * 3 + (i >> 8)) & 0xff;
+
+    const auto image = build_riff_image({
+        {"NOTE", {1, 2, 3}},
+        cro_group({number("GNUM", 9), low, bankable, cro_rom(1, 31, high),
+                   cro_rom(1, 0x0100001f, {0xea}), cro_rom(3, 0, {0xeb}),
+                   cro_rom(0x10000002, 0, {0xec}), {"ROM ", {}}}),
+        cro_group({number("GNUM", 0), cro_rom(2, 0, {0xde}), cro_rom(2, 5, {0xad})})
+    }, "CRO ");
+    const auto result = h.send(image);
+
+    std::vector<ByteWrite> expected{{4, 0, 0x12}, {0, 0, 0x9f}, {0, 1, 0xc1}, {0, 2, 0x72}};
+    for (unsigned i = 0; i < high.size(); ++i)
+        expected.emplace_back(31, i, high[i]);
+    require(result.commits == 1, "valid first group was refused");
+    require(result.writes == expected, "page/offset/data mismatch, skipped ROM write, or RIFF pad write");
+    require(result.ignored == 4, "wrong ignored ROM count for the first group");
+}
+
+void test_refusals(Harness &h) {
+    const Chunk bankable = cro_rom(2, 3, {0x12});
+    auto refused = [&h](const std::string &label, const std::vector<uint8_t> &image) {
+        require(h.send(image).aborts == 1, label + " was accepted");
+    };
+
+    refused("duplicate LOW/BANKABLE page", cartridge({bankable, cro_rom(0, 3, {0x34})}));
+    refused("duplicate page with empty first payload", cartridge({cro_rom(2, 3, {}), bankable}));
+    refused("oversized RDT in a skipped HIGH", cartridge({bankable, cro_rom(1, 32, std::vector<uint8_t>(16385))}));
+    refused("LOW page 32", cartridge({bankable, cro_rom(0, 32, {0x34})}));
+    refused("BANKABLE RPHY with nonzero upper bytes", cartridge({bankable, cro_rom(2, 0x01000003, {0x34})}));
+    refused("no BANKABLE in the first group",
+            build_riff_image({cro_group({cro_rom(0, 0, {0x34})}), cro_group({bankable})}, "CRO "));
+    refused("empty first group",
+            build_riff_image({cro_group({}), cro_group({bankable})}, "CRO "));
+    refused("RDT before RPHY", cartridge({bankable, {"ROM ", pack_chunks({
+        number("RTYP", 1), {"RDT ", {1}}, number("RPHY", 2)})}}));
+    refused("RDT before RTYP", cartridge({bankable, {"ROM ", pack_chunks({
+        number("RPHY", 2), {"RDT ", {1}}, number("RTYP", 1)})}}));
+
+    auto truncated = build_riff_image({cro_group({bankable}), {"NOTE", {0x01}}}, "CRO ");
+    truncated.pop_back(); // only the trailing chunk's pad is missing
+    refused("truncated after the first group", truncated);
+
+    auto malformed = bankable;
+    // The final RDT consists of its header, one data byte and one pad.
+    malformed.data[malformed.data.size() - 6] = 4;
+    refused("RDT extent beyond parent", cartridge({malformed}));
+    auto overlong = cartridge({bankable});
+    overlong.push_back(0);
+    refused("bytes past the RIFF extent", overlong);
+
+    const auto empty = h.send(cartridge({cro_rom(2, 3, {})}));
+    require(empty.commits == 1 && empty.writes.empty() && empty.ignored == 0,
+            "empty BANKABLE payload did not describe a zero-filled page");
+}
+
+
+// CRO integration guide §2.1 and §2.2 rule 7: RTYP is optional (BANKABLE),
+// numeric chunks of another size are ignored, and RPHY matters only for a
+// placed ROM.
+void test_optional_fields(Harness &h) {
+    const auto result = h.send(cartridge({
+        {"ROM ", pack_chunks({number("RPHY", 6), {"RDT ", {0x55}}})},
+        {"ROM ", pack_chunks({{"RTYP", {0, 0}}, number("RPHY", 7), {"RDT ", {0x66}}})},
+        {"ROM ", pack_chunks({number("RTYP", 3), {"RDT ", {0x77}}})}}));
+    require(result.commits == 1, "CRO without RTYP, with a 2-byte RTYP, or an MF2 without RPHY was refused");
+    require(result.writes == std::vector<ByteWrite>({{6, 0, 0x55}, {7, 0, 0x66}}),
+            "ROM without a 4-byte RTYP was not placed as BANKABLE by RPHY");
+    require(result.ignored == 1, "MF2 without RPHY was not skipped and counted");
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    Verilated::commandArgs(argc, argv);
+    try {
+        Harness harness;
+        test_placement(harness);
+        test_refusals(harness);
+        test_optional_fields(harness);
+        std::cout << "PASS: CRO first-group placement, write backpressure, skip count, and RIFF refusals, optional RTYP/RPHY\n";
+    } catch (const std::exception &error) {
+        std::cerr << "FAIL: " << error.what() << '\n';
+        return 1;
+    }
+}

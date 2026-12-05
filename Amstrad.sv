@@ -61,7 +61,7 @@ localparam CONF_STR = {
 	"h4S1,DSK,Mount B:;",
 	"h5F4,CDT,Load tape;",
 	"h5OK,Tape sound,Disabled,Enabled;",
-	"F8,CPR,Load Plus cartridge;",
+	"F8,CPRCRO,Load Plus cartridge;",
 	"H6F6,SNA,Load snapshot;",
 	"-;",
 	"P1,Hardware;",
@@ -278,8 +278,9 @@ wire        sna_download_request = ioctl_download && (ioctl_index == 6);
 wire        sna_download;
 wire        sna_unavailable;
 wire  [1:0] classic_crtc_type;
-wire        cpr_download = ioctl_download && (ioctl_index == 8);
-wire        cpr_ioctl_wait;
+wire        cart_download;
+wire        cart_load_published;
+wire        cart_ioctl_wait;
 
 dandanator_loader_bounds dandanator_loader_bounds
 (
@@ -329,10 +330,10 @@ wire        sna_load;
 wire        sna_hold;
 wire        sna_owner_reset_hold;
 reg         old_sna_download_reset = 1'b0;
-reg   [2:0] cpr_apply_cnt = 3'd0;
-reg         cpr_finish_pending = 1'b0;
-reg         old_cpr_download = 1'b0;
-reg         old_cpr_download_reset = 1'b0;
+reg   [2:0] cart_apply_cnt = 3'd0;
+reg         cart_finish_pending = 1'b0;
+reg         old_cart_download = 1'b0;
+reg         old_cart_download_reset = 1'b0;
 
 wire        sna_hsync;
 wire        sna_crtc_vs;
@@ -476,7 +477,7 @@ wire        plus_sna_unlock;
 wire        plus_sna_ioctl_wait;
 wire        plus_sna_busy;
 
-assign ioctl_wait = romdl_wait | (sna_download && ((|sna_rle_count && (sna_rle_state == 2'd0)) || plus_sna_ioctl_wait)) | cpr_ioctl_wait | tape_queue_wait;
+assign ioctl_wait = romdl_wait | (sna_download && ((|sna_rle_count && (sna_rle_state == 2'd0)) || plus_sna_ioctl_wait)) | cart_ioctl_wait | tape_queue_wait;
 
 // A 8MB bank is split to 2 halves
 // Fist 4 MB is OS ROM + RAM pages + MF2 ROM
@@ -734,13 +735,13 @@ always @(posedge clk_sys) begin
 			end
 		end
 	end
-	old_cpr_download <= cpr_download;
-	if(old_cpr_download & ~cpr_download) cpr_finish_pending <= 1'b1;
-	if(cpr_finish_pending && !cart_service_busy) begin
-		cpr_finish_pending <= 1'b0;
-		cpr_apply_cnt <= 3'd7;
+	old_cart_download <= cart_download;
+	if(old_cart_download & ~cart_download) cart_finish_pending <= 1'b1;
+	if(cart_finish_pending && !cart_service_busy) begin
+		cart_finish_pending <= 1'b0;
+		cart_apply_cnt <= 3'd7;
 	end
-	else if(cpr_apply_cnt) cpr_apply_cnt <= cpr_apply_cnt - 1'd1;
+	else if(cart_apply_cnt) cart_apply_cnt <= cart_apply_cnt - 1'd1;
 end
 
 plus_sna_apply sna_apply
@@ -767,7 +768,7 @@ plus_load_model load_model
  .status(status),
  .reset_apply(reset_apply),
  .fn_toggle(Fn[1]),
- .cpr_apply(cpr_finish_pending && !cart_service_busy),
+ .cpr_apply(cart_load_published),
  .cpr_image_valid(cart_image_valid),
  .sna_download(sna_download),
  .sna_header_wr(sna_download && ioctl_wr && (ioctl_addr < 25'h100)),
@@ -849,7 +850,7 @@ wire [14:0] vram_addr;
 
 // Plus model decode outputs are declared before the SDRAM bank select (HF-3).
 // plus_model comes from load_model: the menu value applied at reset_apply, or
-// a CPR/SNA load selection made while the applied model was Off.
+// a cartridge/SNA load selection made while the applied model was Off.
 wire       plus_mode;
 wire       plus_ram_128k;
 wire       plus_has_fdc;
@@ -890,7 +891,7 @@ sdram sdram
 	.dout(ram_dout),
 	// Cartridge memory service (P-1 contract, production-connected at P0).
 	// The service owns all cartridge region policy; the controller sees a
-	// generic held request on bank 3. The SNA save borrows the same port
+	// generic held request. The SNA save borrows the same port
 	// through sna_cart_mux; cart_dout is shared, the acknowledge is not.
 	.cart_req(sdram_cart_req),
 	.cart_wr(sdram_cart_wr),
@@ -958,8 +959,8 @@ classic_crtc_select classic_crtc_selector
 // through sna_finish_pending/sna_apply_cnt until the delayed sna_load pulse.
 // Other reset/download sources still discard an incomplete or retained SNA.
 wire sna_parser_reset = reset_apply | rom_download | dan_download |
-                        cpr_download | cpr_finish_pending | (old_cpr_download_reset & ~cpr_download) |
-                        (cpr_apply_cnt != 3'd0);
+                        cart_download | cart_finish_pending | (old_cart_download_reset & ~cart_download) |
+                        (cart_apply_cnt != 3'd0);
 
 wire plus_asic_reset = sna_parser_reset | (sna_download & ~old_sna_download_reset);
 
@@ -967,9 +968,9 @@ always @(posedge clk_sys) begin
 	if(sna_load) model <= sna_model;
 	else if(reset) model <= menu_model;
 	old_sna_download_reset <= sna_download;
-	old_cpr_download_reset <= cpr_download;
-	reset <= reset_base | cpr_download | cpr_finish_pending |
-	         (old_cpr_download_reset & ~cpr_download) | (cpr_apply_cnt != 3'd0);
+	old_cart_download_reset <= cart_download;
+	reset <= reset_base | cart_download | cart_finish_pending |
+	         (old_cart_download_reset & ~cart_download) | (cart_apply_cnt != 3'd0);
 end
 
 ////////////////////// CDT playback ///////////////////////////////
@@ -1475,11 +1476,10 @@ wire       plus_asic_rd;
 wire plus_aspage_sel = plus_mode & plus_aspage_on &
                        (mem_rd | mem_wr) & (cpu_addr[15:14] == 2'b01);
 
-// CPR loader stream (P0): the parser validates the RIFF envelope and cbNN
-// chunks and streams page bytes into the cartridge memory service. Its
-// ioctl_wait output joins the download throttle above so the HPS paces the
-// byte stream while writes are outstanding.
+// The cartridge loader routes CPR and CRO into the same SDRAM service.
+// ioctl_wait paces the stream while a cartridge write is outstanding.
 wire        cart_load_begin;
+wire        cart_load_preserve;
 wire        cart_load_commit;
 wire        cart_load_abort;
 wire        cart_load_valid;
@@ -1489,18 +1489,21 @@ wire [7:0]  cart_load_data;
 wire        cart_load_ready;
 wire        cart_load_error;
 
-plus_cpr_parser cpr_parser
+plus_cartridge_loader cartridge_loader
 (
 	.clk(clk_sys),
 	.reset(reset_base),
 
-	.cpr_download(cpr_download),
+	.ioctl_download(ioctl_download),
+	.ioctl_index(ioctl_index),
+	.download(cart_download),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
-	.ioctl_wait(cpr_ioctl_wait),
+	.ioctl_wait(cart_ioctl_wait),
 
 	.load_begin(cart_load_begin),
+	.load_preserve(cart_load_preserve),
 	.load_commit(cart_load_commit),
 	.load_abort(cart_load_abort),
 	.load_valid(cart_load_valid),
@@ -1508,7 +1511,8 @@ plus_cpr_parser cpr_parser
 	.load_offset(cart_load_offset),
 	.load_data(cart_load_data),
 	.load_ready(cart_load_ready),
-	.load_error(cart_load_error)
+	.load_error(cart_load_error),
+	.ignored_roms()
 );
 
 plus_cartridge_memory cartridge_memory
@@ -1516,12 +1520,11 @@ plus_cartridge_memory cartridge_memory
 	.clk(clk_sys),
 	.cold_reset(reset_base),
 	// B6: Reset & Detach Dandanator (R[32]) resets the machine and detaches
-	// the Dandanator only.  The Plus image is replaced atomically by CPR
-	// loads and keeps its module-level detach API for standalone users
-	// without exposing it here.
+	// the Dandanator only. The Plus cartridge persists through that reset.
 	.detach(1'b0),
 
 	.load_begin(cart_load_begin),
+	.load_preserve(cart_load_preserve),
 	.load_commit(cart_load_commit),
 	.load_abort(cart_load_abort),
 	.load_valid(cart_load_valid),
@@ -1538,6 +1541,7 @@ plus_cartridge_memory cartridge_memory
 	.cpu_granted(plus_cart_granted),
 	.cpu_data(plus_cart_data),
 
+	.load_published(cart_load_published),
 	.image_valid(cart_image_valid),
 	.busy(cart_service_busy),
 

@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 
-// P0 boot integration: the production CPR parser feeds the production
+// P0 boot integration: the production CPR/CRO loader feeds the production
 // cartridge memory service on a real SDRAM controller. The C++ model
 // observes physical SDRAM commands and supplies CAS-latency read data,
 // exactly like sdram_cartridge_test_top.
@@ -12,7 +12,8 @@ module p0_boot_test_top
 
 	input             reset,
 
-	input             cpr_download,
+	input             ioctl_download,
+	input      [7:0]  ioctl_index,
 	input             ioctl_wr,
 	input      [24:0] ioctl_addr,
 	input      [7:0]  ioctl_dout,
@@ -32,6 +33,7 @@ module p0_boot_test_top
 	output      [7:0] mmu_cart_dout,
 
 	output            image_valid,
+	output            load_published,
 	output            service_busy,
 
 	input      [15:0] memory_dq,
@@ -47,7 +49,7 @@ module p0_boot_test_top
 	output      [2:0] debug_q
 );
 
-wire        load_begin, load_commit, load_abort;
+wire        load_begin, load_preserve, load_commit, load_abort;
 wire        load_valid, load_ready, load_error;
 wire  [5:0] load_page;
 wire [14:0] load_offset;
@@ -109,18 +111,21 @@ plus_mmu mmu
 		.sna_seq_state(5'd0)
 	);
 
-plus_cpr_parser parser
+plus_cartridge_loader loader
 (
 	.clk(clk),
 	.reset(reset),
 
-	.cpr_download(cpr_download),
+	.ioctl_download(ioctl_download),
+	.ioctl_index(ioctl_index),
+	.download(),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
 	.ioctl_wait(ioctl_wait),
 
 	.load_begin(load_begin),
+	.load_preserve(load_preserve),
 	.load_commit(load_commit),
 	.load_abort(load_abort),
 	.load_valid(load_valid),
@@ -128,7 +133,8 @@ plus_cpr_parser parser
 	.load_offset(load_offset),
 	.load_data(load_data),
 	.load_ready(load_ready),
-	.load_error(load_error)
+	.load_error(load_error),
+	.ignored_roms()
 );
 
 plus_cartridge_memory service
@@ -138,6 +144,7 @@ plus_cartridge_memory service
 	.detach(1'b0),
 
 	.load_begin(load_begin),
+	.load_preserve(load_preserve),
 	.load_commit(load_commit),
 	.load_abort(load_abort),
 	.load_valid(load_valid),
@@ -154,6 +161,7 @@ plus_cartridge_memory service
 	.cpu_granted(mmu_cart_granted),
 	.cpu_data(mmu_cart_data),
 
+	.load_published(load_published),
 	.image_valid(image_valid),
 	.busy(service_busy),
 

@@ -1,5 +1,5 @@
-// B16: the running Plus model is the menu value latched at reset_apply. A CPR
-// or Plus SNA load selects a model only while the applied model is Off; it
+// B16: the running Plus model is the menu value latched at reset_apply. A
+// cartridge or Plus SNA load selects a model only while the applied model is Off. It
 // takes effect before the load's reset/apply releases and is published to
 // Main so the menu shows the running model. hps_io only latches a request on a rising
 // status_set; status itself changes later when Main echoes that request.

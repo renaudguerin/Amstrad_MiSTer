@@ -1,4 +1,5 @@
 #include "Vp0_boot_test_top.h"
+#include "cartridge_test_image.h"
 #include "verilated.h"
 
 #include <cstdint>
@@ -24,35 +25,10 @@ void require(bool condition, const std::string &message) {
     if (!condition) throw TestFailure(message);
 }
 
-struct Chunk {
-    std::string id;
-    std::vector<uint8_t> data;
-};
-
-// Minimal CPR RIFF image builder (same envelope rules as the parser bench).
-std::vector<uint8_t> build_cpr_image(const std::vector<Chunk> &chunks, const std::string &form_type = "AMS!") {
-    std::vector<uint8_t> image{'R', 'I', 'F', 'F'};
-    uint32_t riff_len = 4;
-    for (const auto &chunk : chunks) {
-        riff_len += 8 + static_cast<uint32_t>(chunk.data.size());
-        if (chunk.data.size() % 2 != 0) ++riff_len;
-    }
-    for (int i = 0; i < 4; ++i)
-        image.push_back(static_cast<uint8_t>((riff_len >> (8 * i)) & 0xff));
-    for (size_t i = 0; i < 4; ++i) {
-        image.push_back(i < form_type.size() ? static_cast<uint8_t>(form_type[i]) : 0x20);
-    }
-    for (const auto &chunk : chunks) {
-        for (size_t i = 0; i < 4; ++i)
-            image.push_back(i < chunk.id.size() ? static_cast<uint8_t>(chunk.id[i]) : 0x20);
-        const uint32_t len = static_cast<uint32_t>(chunk.data.size());
-        for (int i = 0; i < 4; ++i)
-            image.push_back(static_cast<uint8_t>((len >> (8 * i)) & 0xff));
-        image.insert(image.end(), chunk.data.begin(), chunk.data.end());
-        if (chunk.data.size() % 2 != 0) image.push_back(0x00);
-    }
-    return image;
-}
+using cartridge_test::Chunk;
+using cartridge_test::build_riff_image;
+using cartridge_test::cro_group;
+using cartridge_test::cro_rom;
 
 class Harness {
 public:
@@ -65,7 +41,8 @@ public:
         dut.clkref = 0;
         dut.init = 1;
         dut.reset = 0;
-        dut.cpr_download = 0;
+        dut.ioctl_download = 0;
+        dut.ioctl_index = 0x08;
         dut.ioctl_wr = 0;
         dut.ioctl_addr = 0;
         dut.ioctl_dout = 0;
@@ -103,7 +80,8 @@ public:
                         (static_cast<uint16_t>(load(active_bank, address + 1)) << 8);
             read_drive_cycles = 4;
             started_read = true;
-            if (active_bank == 3) ++physical_cart_reads;
+            // This fixture has no enabled main CPU SDRAM port.
+            if (active_bank == 3 || address >= 0x280000) ++physical_cart_reads;
         } else if (cmd == CMD_WRITE) {
             const uint32_t address = command_address();
             const uint16_t data = dut.observed_dq;
@@ -115,6 +93,7 @@ public:
         dut.clk = 0;
         dut.eval();
         ++cycles;
+        publications += dut.load_published;
     }
 
     void initialize() {
@@ -136,18 +115,18 @@ public:
     void machine_reset(unsigned cycles_high = 3) {
         dut.reset = 1;
         for (unsigned i = 0; i < cycles_high; ++i) tick();
-        dut.cpr_download = 0;
+        dut.ioctl_download = 0;
         dut.ioctl_wr = 0;
         for (unsigned i = 0; i < 2; ++i) tick();
         dut.reset = 0;
         for (unsigned i = 0; i < 4; ++i) tick();
     }
 
-    // Feed a whole CPR through the ioctl protocol: one write strobe per
+    // Feed a whole image through the ioctl protocol: one write strobe per
     // byte, holding off while the parser asserts ioctl_wait.
-    void download(const std::vector<uint8_t> &image) {
-        require(!dut.image_valid, "download precondition: no published image");
-        dut.cpr_download = 1;
+    void download(const std::vector<uint8_t> &image, uint8_t index = 0x08) {
+        dut.ioctl_index = index;
+        dut.ioctl_download = 1;
         tick();
         while (dut.ioctl_wait) tick();
         for (size_t i = 0; i < image.size(); ++i) {
@@ -162,10 +141,12 @@ public:
                 require(++guard < kIoctlWaitLimit, "ioctl backpressure never released");
             }
         }
-        dut.cpr_download = 0;
+        dut.ioctl_download = 0;
+        // Main may change the index when the download ends.
+        dut.ioctl_index = 0x08;
         tick();
         unsigned guard = 0;
-        while (dut.service_busy && guard < 200000) {
+        while (dut.service_busy && guard < kIoctlWaitLimit) {
             tick();
             ++guard;
         }
@@ -202,6 +183,7 @@ public:
     }
 
     size_t physical_cart_reads = 0;
+    unsigned publications = 0;
 
 private:
     uint32_t key(uint8_t bank, uint32_t byte_address) const {
@@ -236,7 +218,7 @@ std::vector<uint8_t> nominal_two_page_image() {
     for (size_t i = 0; i < page0.size(); ++i) page0[i] = static_cast<uint8_t>((i * 7 + 13) & 0xff);
     chunks.push_back({"cb00", page0});
     chunks.push_back({"cb01", std::vector<uint8_t>(100, 0x42)});
-    return build_cpr_image(chunks);
+    return build_riff_image(chunks);
 }
 
 // Reset state of the whole path: no image published, CPU reads fail open
@@ -284,7 +266,7 @@ void test_malformed_images_abort() {
     {
         Harness h;
         h.initialize();
-        auto image = build_cpr_image({{"cb00", std::vector<uint8_t>(64, 0x01)}});
+        auto image = build_riff_image({{"cb00", std::vector<uint8_t>(64, 0x01)}});
         image[0] = 'X';
         h.download(image);
         require(!h.dut.image_valid, "bad magic must not publish");
@@ -296,7 +278,7 @@ void test_malformed_images_abort() {
         Harness h;
         h.initialize();
         const auto image =
-            build_cpr_image({{"cb05", std::vector<uint8_t>(20000, 0x5a)}});
+            build_riff_image({{"cb05", std::vector<uint8_t>(20000, 0x5a)}});
         h.download(image);
         require(!h.dut.image_valid, "oversized cbNN chunk must not publish");
         require(h.cpu_read(5, 0) == 0xff, "oversized-chunk abort must leave the bridge open-bus");
@@ -314,7 +296,7 @@ void test_reset_during_load_cleans_up() {
     const auto image = nominal_two_page_image();
 
     // Start a real download, get part-way into the stream, then reset.
-    h.dut.cpr_download = 1;
+    h.dut.ioctl_download = 1;
     h.tick();
     while (h.dut.ioctl_wait) h.tick();
     for (size_t i = 0; i < 40; ++i) {
@@ -368,7 +350,7 @@ void test_cpu_read_during_active_load() {
         }
     };
 
-    h.dut.cpr_download = 1;
+    h.dut.ioctl_download = 1;
     h.tick();
     while (h.dut.ioctl_wait) h.tick();
     for (size_t i = 0; i < 30; ++i) feed_one(i);
@@ -387,7 +369,7 @@ void test_cpu_read_during_active_load() {
 
     // Finish the stream; publication must go ahead untouched.
     for (size_t i = 30; i < image.size(); ++i) feed_one(i);
-    h.dut.cpr_download = 0;
+    h.dut.ioctl_download = 0;
     h.tick();
     unsigned guard = 0;
     while (h.dut.service_busy && guard < 200000) {
@@ -430,7 +412,7 @@ void test_mmu_read_waits_out_production_sized_load() {
 
     const auto image = nominal_two_page_image();
     h.dut.use_mmu = 1;
-    h.dut.cpr_download = 1;
+    h.dut.ioctl_download = 1;
     h.tick();
     for (unsigned guard = 0; !h.dut.service_busy && guard < 8; ++guard) h.tick();
     require(h.dut.service_busy, "production clear did not start");
@@ -464,7 +446,7 @@ void test_mmu_read_waits_out_production_sized_load() {
         }
     }
 
-    h.dut.cpr_download = 0;
+    h.dut.ioctl_download = 0;
     h.tick();
     unsigned completion_guard = 0;
     while (h.dut.mmu_cart_stall) {
@@ -489,6 +471,54 @@ void test_mmu_read_waits_out_production_sized_load() {
     require(!h.dut.mmu_cart_own, "MMU ownership survived the bus-cycle end");
 }
 
+std::vector<uint8_t> cro_boot_image(uint8_t byte) {
+    return build_riff_image({cro_group({cro_rom(2, 0, {byte, 0x47, 0x76})}),
+                             {"NOTE", {0x40, 0x41}}}, "CRO ");
+}
+
+void test_cro_boot() {
+    Harness h;
+    h.initialize();
+    h.machine_reset();
+
+    h.download(build_riff_image({{"cb00", {0x11, 0x22, 0x33, 0x44}}}));
+    require(h.dut.image_valid && h.cpu_read(0, 0) == 0x11,
+            "fixture CPR did not publish page 0");
+
+    h.download(cro_boot_image(0x3e), 0x48);
+    require(h.dut.image_valid && h.publications == 2,
+            "CRO download at index 0x48 did not publish a replacement");
+    h.dut.use_mmu = 1;
+    h.dut.mmu_A = 0;
+    h.dut.mmu_mem_rd = 1;
+    h.tick();
+    require(h.dut.mmu_cart_own, "MMU did not claim the boot fetch");
+    for (unsigned i = 0; i < 500 && h.dut.mmu_cart_stall; ++i) h.tick();
+    require(!h.dut.mmu_cart_stall, "CRO boot fetch did not release CPU stall");
+    for (unsigned i = 0; i < 8; ++i) h.tick();
+    require(h.dut.mmu_cart_dout == 0x3e, "MMU returned the wrong CRO boot byte");
+    h.dut.mmu_mem_rd = 0;
+    h.tick();
+    h.dut.use_mmu = 0;
+    require(h.cpu_read(0, 3) == 0, "short CRO did not clear the old page tail");
+
+    // The truncation is after all ROM data: writes already reached SDRAM
+    // before the missing trailing chunk byte could be detected.
+    auto truncated = cro_boot_image(0x5a);
+    truncated.pop_back();
+    h.download(truncated, 0x48);
+    require(h.publications == 2, "truncated CRO raised the cartridge publication pulse");
+    require(h.dut.image_valid && h.cpu_read(0, 0) == 0x3e,
+            "truncated CRO did not preserve the previous boot page");
+
+    h.machine_reset();
+    require(h.dut.image_valid && h.cpu_read(0, 2) == 0x76,
+            "machine reset lost the committed CRO image");
+    h.download(cro_boot_image(0xa5), 0x48);
+    require(h.dut.image_valid && h.publications == 3 && h.cpu_read(0, 0) == 0xa5,
+            "valid CRO could not replace a previous CRO after refusal");
+}
+
 void test_ams_and_ams_case_boot() {
     // Test uppercase "AMS!" form-type with uppercase "CB00" chunk prefix
     {
@@ -499,7 +529,7 @@ void test_ams_and_ams_case_boot() {
         std::vector<Chunk> chunks;
         std::vector<uint8_t> p0(16384, 0x12);
         chunks.push_back({"CB00", p0});
-        auto image = build_cpr_image(chunks, "AMS!");
+        auto image = build_riff_image(chunks, "AMS!");
         h.download(image);
         require(h.dut.image_valid, "AMS! / CB00 download did not publish");
         require(h.cpu_read(0, 0x0000) == 0x12, "AMS! / CB00 page 0 read mismatch");
@@ -514,7 +544,7 @@ void test_ams_and_ams_case_boot() {
         std::vector<Chunk> chunks;
         std::vector<uint8_t> p0(16384, 0x34);
         chunks.push_back({"cb00", p0});
-        auto image = build_cpr_image(chunks, "Ams!");
+        auto image = build_riff_image(chunks, "Ams!");
         h.download(image);
         require(h.dut.image_valid, "Ams! / cb00 download did not publish");
         require(h.cpu_read(0, 0x0000) == 0x34, "Ams! / cb00 page 0 read mismatch");
@@ -526,6 +556,8 @@ void test_ams_and_ams_case_boot() {
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     try {
+        test_cro_boot();
+        std::cout << "PASS: CRO boot, rollback after payload writes, and replacement\n";
         test_no_image_reads_fail_open();
         std::cout << "PASS: unpublished image fails open without SDRAM traffic\n";
         test_nominal_load_and_readback();

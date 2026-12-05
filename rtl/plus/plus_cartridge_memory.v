@@ -1,14 +1,15 @@
 // Amstrad Plus cartridge image memory service.
 //
-// Cartridge bytes occupy bank 3 addresses 0x080000 through 0x0fffff.  A new
-// load invalidates the published image before clearing that region, so the CPU
-// can never observe a partly replaced image.  CLEAR_BYTES is exposed only to
-// make the clear sequence practical in deterministic simulations; production
-// builds use the complete 512 KiB region.
+// The primary 512 KiB slot starts at bank 3, 0x080000. The alternate starts
+// at bank 0, 0x280000, above classic CRO staging and below the upper ROMs.
+// A preserving load writes the inactive slot while an image is published.
+// Commit switches the published slot; abort and reset discard staged data.
+// A legacy CPR load invalidates and replaces the current slot in place.
+// CLEAR_BYTES shortens the clear sequence in deterministic simulations.
 //
 // cold_reset is deliberately a machine reset, not a power-on reset: it cancels
 // transient loader/CPU activity but preserves image_valid and SDRAM contents.
-// detach and load_abort invalidate the image without scrubbing SDRAM.
+// detach invalidates either slot without scrubbing SDRAM.
 // load_ready is a one-cycle completion pulse for both accepted writes and
 // consumed address rejections.  A rejection produces no backend request and
 // makes load_error sticky until load_begin, load_abort, detach, or cold_reset;
@@ -30,6 +31,7 @@ module plus_cartridge_memory #(
 	input             detach,
 
 	input             load_begin,
+	input             load_preserve, // sampled with load_begin
 	input             load_commit,
 	input             load_abort,
 	input             load_valid,
@@ -38,6 +40,7 @@ module plus_cartridge_memory #(
 	input      [7:0]  load_data,
 	output reg        load_ready,
 	output reg        load_error,
+	output reg        load_published, // one-cycle pulse on publication
 
 	input             cpu_valid,
 	input      [4:0]  cpu_page,
@@ -61,7 +64,8 @@ module plus_cartridge_memory #(
 	input      [7:0]  mem_rdata
 );
 
-localparam [22:0] CARTRIDGE_BASE = 23'h080000;
+localparam [3:0] PRIMARY_REGION   = 4'h1; // 0x080000 >> 19
+localparam [3:0] ALTERNATE_REGION = 4'h5; // 0x280000 >> 19
 localparam [19:0] CLEAR_LAST_EXT = CLEAR_BYTES - 20'd1;
 
 localparam [1:0] REQUEST_CLEAR = 2'd0;
@@ -69,6 +73,11 @@ localparam [1:0] REQUEST_LOAD  = 2'd1;
 localparam [1:0] REQUEST_CPU   = 2'd2;
 
 reg        load_active;
+reg        image_slot;
+reg        load_slot;
+wire [1:0] load_bank = load_slot ? 2'b00 : 2'b11;
+wire [3:0] load_region = load_slot ? ALTERNATE_REGION : PRIMARY_REGION;
+wire [3:0] image_region = image_slot ? ALTERNATE_REGION : PRIMARY_REGION;
 reg        clear_active;
 reg [18:0] clear_index;
 reg        commit_pending;
@@ -97,6 +106,7 @@ assign busy = load_active;
 initial begin
 	load_ready      = 1'b0;
 	load_error      = 1'b0;
+	load_published  = 1'b0;
 	cpu_ready       = 1'b0;
 	cpu_granted     = 1'b0;
 	cpu_data        = 8'hFF;
@@ -104,9 +114,11 @@ initial begin
 	mem_req         = 1'b0;
 	mem_write       = 1'b0;
 	mem_bank        = 2'b11;
-	mem_addr        = CARTRIDGE_BASE;
+	mem_addr        = {PRIMARY_REGION, 19'd0};
 	mem_wdata       = 8'h00;
 	load_active     = 1'b0;
+	image_slot      = 1'b0;
+	load_slot       = 1'b0;
 	clear_active    = 1'b0;
 	clear_index     = 19'd0;
 	commit_pending  = 1'b0;
@@ -133,6 +145,7 @@ always @(posedge clk) begin
 	// Completion signals are single-cycle pulses.  A valid held high is
 	// consumed only once and must be released before another request.
 	load_ready <= 1'b0;
+	load_published <= 1'b0;
 	cpu_ready  <= 1'b0;
 
 	if (!load_valid)
@@ -166,7 +179,8 @@ always @(posedge clk) begin
 		end
 	end
 	else if (abort_event) begin
-		image_valid    <= 1'b0;
+		// An inactive-slot load has no effect on the published cartridge.
+		if (!load_active || load_slot == image_slot) image_valid <= 1'b0;
 		load_active    <= 1'b0;
 		clear_active   <= 1'b0;
 		clear_index    <= 19'd0;
@@ -197,7 +211,8 @@ always @(posedge clk) begin
 		end
 	end
 	else if (begin_event) begin
-		image_valid    <= 1'b0;
+		load_slot      <= image_slot ^ (load_preserve && image_valid);
+		if (!load_preserve) image_valid <= 1'b0;
 		load_active    <= 1'b1;
 		clear_active   <= 1'b1;
 		clear_index    <= 19'd0;
@@ -237,9 +252,8 @@ always @(posedge clk) begin
 								clear_index <= clear_index + 19'd1;
 								mem_req   <= 1'b1;
 								mem_write <= 1'b1;
-								mem_bank  <= 2'b11;
-								mem_addr  <= CARTRIDGE_BASE +
-								             {4'b0000, clear_index} + 23'd1;
+								mem_bank  <= load_bank;
+								mem_addr  <= {load_region, clear_index + 19'd1};
 								mem_wdata <= 8'h00;
 							end
 						end
@@ -270,9 +284,8 @@ always @(posedge clk) begin
 				request_kind <= REQUEST_CLEAR;
 				mem_req      <= 1'b1;
 				mem_write    <= 1'b1;
-				mem_bank     <= 2'b11;
-				mem_addr     <= CARTRIDGE_BASE +
-				                {4'b0000, clear_index};
+				mem_bank     <= load_bank;
+				mem_addr     <= {load_region, clear_index};
 				mem_wdata    <= 8'h00;
 			end
 			else if (load_valid && !load_consumed) begin
@@ -287,14 +300,16 @@ always @(posedge clk) begin
 					request_kind <= REQUEST_LOAD;
 					mem_req      <= 1'b1;
 					mem_write    <= 1'b1;
-					mem_bank     <= 2'b11;
-					mem_addr     <= {4'b0001, load_page[4:0],
+					mem_bank     <= load_bank;
+					mem_addr     <= {load_region, load_page[4:0],
 					                 load_offset[13:0]};
 					mem_wdata    <= load_data;
 				end
 			end
 			else if (commit_pending && !load_error) begin
 				image_valid    <= 1'b1;
+				image_slot     <= load_slot;
+				load_published <= 1'b1;
 				load_active    <= 1'b0;
 				commit_pending <= 1'b0;
 			end
@@ -305,8 +320,8 @@ always @(posedge clk) begin
 				request_kind <= REQUEST_CPU;
 				mem_req      <= 1'b1;
 				mem_write    <= 1'b0;
-				mem_bank     <= 2'b11;
-				mem_addr     <= {4'b0001, cpu_page, cpu_offset};
+				mem_bank     <= image_slot ? 2'b00 : 2'b11;
+				mem_addr     <= {image_region, cpu_page, cpu_offset};
 				mem_wdata    <= 8'h00;
 			end
 			else begin
