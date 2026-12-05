@@ -184,8 +184,12 @@ wire [13:0] next_video_addr = video_addr + 14'd1;
 // begins before CLKEN and is held to the following clock (FR §4.4.4
 // Diagram B p.31), so its data already takes part in this edge's compare.
 // The started pulse then excludes the R2.JIT path (crtc2-mode-split-test).
-// MODEL LIMIT (B26): "began before CLKEN" stands for the 5th-us OUTI phase.
-// Any held write is treated alike; the silicon aperture is unmeasured.
+// MODEL LIMIT (B26): every write whose strobe starts before CLKEN is held:
+// OUTI/OUTD/OTIR/OTDR and OUT (n),A share that strobe phase (FR §4.4.4
+// Diagrams A p.30 and B p.31); OUT (C),r is held only with the no_wait
+// speed option. The ACCC states the rule for OUTI only. A held write that
+// moves R2 away from the incoming C0 cancels that pulse, an inferred
+// consequence the ACCC does not state. The silicon aperture is unmeasured.
 wire held_r2_write = WRITE_HELD && !nCS && !R_nW && RS && selected == 5'd2;
 wire [7:0] r2_compare = held_r2_write ? DI : h_sync_pos;
 // FR §14.6 p.142: counting from zero wraps back to zero after 16

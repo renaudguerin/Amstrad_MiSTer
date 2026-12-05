@@ -1229,6 +1229,10 @@ assign cclk_en_n = integrated_timing ? plus_cclk_en_n : ga_cclk_en_n;
 // CLKEN are hidden until the clock after CLKEN. The CRTCs see the held
 // strobe as WRITE_HELD: an OUTI R2 write equal to C0 then counts as an
 // early write rather than R2.JIT (French ACCC v1.11 §14.7.1 p.143).
+// OUTI/OUTD/OTIR/OTDR and OUT (n),A share this strobe phase (§4.4.4
+// Diagrams A p.30 and B p.31); OUT (C),r is held only with no_wait. The
+// ACCC states the R2 rule for OUTI only; that a held write moving R2 away
+// from the incoming C0 cancels its pulse is an inferred consequence.
 // The Plus ASIC path retains its own B31 strobe-end store.
 reg  crtc_wr_late_phase, crtc_wr_d, crtc_wr_hold;
 wire crtc_wr = io_wr & ~A[14];

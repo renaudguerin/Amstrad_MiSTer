@@ -213,6 +213,14 @@ always @(posedge CLOCK) begin
 			endcase
 		end
 	end
+	// FR ACCC v1.11 §14.7.1 p.143: an OUTI R2 update that makes R2 equal to
+	// C0 behaves as if R2 had been programmed before C0=R2. Its strobe began
+	// before CLKEN and is held off ENABLE (WRITE_HELD), so store R2 on this
+	// edge: every comparison of the new character then reads the new value.
+	// The ENABLE write on the next clock stores the same data.
+	else if (CLKEN & WRITE_HELD & RS & ~nCS & ~R_nW & (addr == 5'd02)) begin
+		R2_h_sync_pos <= DI;
+	end
 end
 
 wire [4:0] interlace = &R8_interlace[1:0];
@@ -548,28 +556,30 @@ reg        type0_short_r3_jit;
 // FR ACCC v1.11 §14.7.1 p.143: an R2 update by OUTI (in its 5th us) that
 // makes R2 equal to C0 sends HSYNC 0.25 us sooner than OUT(C),r8, as if R2
 // had been programmed before C0=R2; §14.9 p.146 draws it on the R2-NJIT
-// timeline for CRTC 0 and 1. The OUTI strobe begins before CLKEN and is held
-// to the following clock (FR §4.4.4 Diagram B p.31). On that first enabled
-// clock compare against the bus data, as an earlier store would have been
-// compared, and keep the write off the R2.JIT path (crtc2-mode-split-test).
-// MODEL LIMIT (B26): "began before CLKEN" stands for the 5th-us OUTI phase.
-// Any held write is treated alike; the silicon aperture is unmeasured.
+// timeline for CRTC 0 and 1. The register file stores such a held write at
+// CLKEN (above), so hsync_on and the §15.3.4 p.152 end-character test see it
+// like an early write; r2_jit_write excludes it (crtc2-mode-split-test,
+// t09p_type1_held_r2_end_character).
+// MODEL LIMIT (B26): every write whose strobe starts before CLKEN is held:
+// OUTI/OUTD/OTIR/OTDR and OUT (n),A share that strobe phase (FR §4.4.4
+// Diagrams A p.30 and B p.31); OUT (C),r is held only with the no_wait
+// speed option. The ACCC states the rule for OUTI only. A held write that
+// moves R2 away from the incoming C0 cancels that pulse, an inferred
+// consequence the ACCC does not state. The silicon aperture is unmeasured.
 reg write_held_d;
-wire held_r2_write = write_held_d && ENABLE && RS && !nCS && !R_nW && addr == 5'd02;
-wire [7:0] r2_compare = held_r2_write ? DI : R2_h_sync_pos;
-wire hsync_on = hcc == r2_compare && R3_h_sync_width != 0;
+wire hsync_on = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
 
 // MODEL LIMIT (B26): original SHAKER D3 left apertures qualify an
 // ordinary HS pulse that reaches the next enabled display line.
 // Predict only interior progressive wraps using register values
 // at the actual HS launch. Exclude JIT, restart and pulses at
 // least a full line wide. The DAC owns this choice through the fall.
-wire [8:0] hsync_end_char = {1'b0, r2_compare} + {5'd0, R3_h_sync_width};
+wire [8:0] hsync_end_char = {1'b0, R2_h_sync_pos} + {5'd0, R3_h_sync_width};
 wire [7:0] following_row = {1'b0, row} + 8'd1;
 wire ordinary_hs_crosses_display_wrap = !SNA_LOAD && (CRTC_TYPE == hsync_type_d) &&
-                          (hcc == r2_compare) && (hsc == 0) &&
+                          (hcc == R2_h_sync_pos) && (hsc == 0) &&
                           ({4'd0, R3_h_sync_width} <= R0_h_total) &&
-                          (r2_compare <= R0_h_total) &&
+                          (R2_h_sync_pos <= R0_h_total) &&
                           (hsync_end_char > {1'b0, R0_h_total}) &&
                           (R1_h_displayed != 0) && (R8_skew == 0) &&
                           !R8_interlace[0] && !in_adj && vde && vde_r &&
