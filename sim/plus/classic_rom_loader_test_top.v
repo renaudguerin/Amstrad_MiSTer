@@ -20,6 +20,7 @@ module classic_rom_loader_test_top (
     input         reset_apply,
     input   [1:0] language_request,
     input         plus_mode,
+    input         dan_ena,        // Dandanator paged in: production disables the remap
     input         mmu_reset,
     input         io_write,
     input  [15:0] cpu_a,
@@ -53,7 +54,7 @@ classic_rom_loader loader (
     .write_commit(write_commit), .write_bank(write_bank), .write_page(write_page),
     .reset_apply(reset_apply), .language_request(language_request),
     .firmware_language(firmware_language),
-    .read_enable(!plus_mode), .read_bank(read_bank),
+    .read_enable(!plus_mode && !dan_ena), .read_bank(read_bank),
     .read_page(mf2_read ? 9'h0ff : mem_addr[22:14]),
     .read_page_mapped(read_page_mapped), .read_bank_mapped(read_bank_mapped),
     .map_enable(!plus_mode), .rom_set_upper(rom_set_upper), .rom_set_ignored(rom_set_ignored),

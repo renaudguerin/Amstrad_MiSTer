@@ -393,6 +393,13 @@ void test_rom_set_rejected() {
     overrun[first_rom + 5] = 0xff;
     bad.push_back({"ROM chunk exceeds its group", overrun});
     bad.push_back({"no group", cro({chunk("INFO", text("x"))})});
+    // Cut exactly at a top-level chunk boundary after the first group, while
+    // the RIFF size says more follows.
+    const std::vector<uint8_t> longer = cro({group(0, "G", {rom("OS", LOW, 0, 0xd0),
+                                                             rom("B", HIGH, 9, 0xd9)}),
+                                             chunk("INFO", text("more"))});
+    bad.push_back({"truncated at a top-level boundary",
+                   std::vector<uint8_t>(longer.begin(), longer.end() - 12)});
 
     for (const auto& b : bad) {
         sdram.clear();
@@ -420,6 +427,37 @@ void test_rom_set_rejected() {
     expect("late RTYP not loaded", cpu_rom_read(k6128, 0x0000), 1);
     expect("following ROM still loaded", cpu_rom_read(k6128, 0xc000, 2), 0xe2);
     expect("late RTYP counted", dut.rom_set_ignored, 1);
+
+    // An empty first group is still the first group: the second is skipped.
+    sdram.clear();
+    download(0, "OM", tagged_bundle(28));
+    load_set(cro({chunk("GRRO", {}), group(1, "G", {rom("OS", LOW, 0, 0xf0)})}), k6128);
+    expect("empty first group: later group skipped", cpu_rom_read(k6128, 0x0000), 1);
+
+    // An empty ROM chunk is counted like a ROM without data.
+    load_set(cro({group(0, "G", {chunk("ROM ", {}), rom("OS", LOW, 0, 0xf1)})}), k6128);
+    expect("ROM after an empty ROM chunk loaded", cpu_rom_read(k6128, 0x0000), 0xf1);
+    expect("empty ROM chunk counted", dut.rom_set_ignored, 1);
+}
+
+// The Multiface 2 ROM is 8 KiB (the MF2 window is 0x0000-0x1FFF); a CRO may
+// carry it as 8 or 16 KiB. ROMs without RLOG or with another size are skipped.
+void test_rom_set_sizes() {
+    sdram.clear();
+    download(0, "OM", tagged_bundle(28));
+    apply_reset(kEnglish);
+    load_set(cro({group(0, "SIZES", {
+                 rom("MF2-8K", MF2, 0, 0x8f, kPage / 2),
+                 rom("NOLOG", HIGH, -1, 0x90),
+                 rom("ODD", HIGH, 6, 0x91, 12 * 1024),
+                 rom("EXT9", HIGH, 9, 0x99)})}),
+             k6128);
+    expect("8 KiB MF2 first byte", cpu_rom_read(k6128, 0x0000, 0, false, true), 0x8f);
+    expect("8 KiB MF2 last byte", cpu_rom_read(k6128, 0x1fff, 0, false, true), 0x8f);
+    expect("upper 6 of a 12 KiB RDT not loaded", cpu_rom_read(k6128, 0xc000, 6),
+           bundle_chunk(kEnglish, k6128, true) + 1);
+    expect("ROM after the skipped ones loaded", cpu_rom_read(k6128, 0xc000, 9), 0x99);
+    expect("missing RLOG and odd size counted", dut.rom_set_ignored, 2);
 }
 
 // Main reloads a remembered set before it sends the saved options, with
@@ -432,6 +470,9 @@ void test_rom_set_cold_boot() {
     download(0, "OM", tagged_bundle(28), k6128);
     dut.menu_model = k464;  // saved options arrive
     tick();
+    // Main then loads boot.e05 into both disk models; the set's upper 5,
+    // bound to the 464, must survive.
+    download(0x40, "05", filled(1, 0x50), k464);
     dut.cold_boot_hold = 0;
     tick();
     dut.menu_model = k664;  // a later menu change does not move the set
@@ -439,6 +480,9 @@ void test_rom_set_cold_boot() {
     expect("cold boot set bound to the saved model", cpu_rom_read(k464, 0x0000), 0xa0);
     expect("default model untouched", cpu_rom_read(k6128, 0x0000), 1);
     expect("later menu model untouched", cpu_rom_read(k664, 0x0000), 5);
+    expect("boot.e05 on the disk models leaves the 464 set's upper 5",
+           cpu_rom_read(k464, 0xc000, 5), 0xa5);
+    expect("boot.e05 reaches the 6128", cpu_rom_read(k6128, 0xc000, 5), 0x50);
 }
 
 }  // namespace
@@ -455,6 +499,7 @@ int main() {
     test_extension_slot();
     test_rom_set();
     test_rom_set_rejected();
+    test_rom_set_sizes();
     test_rom_set_cold_boot();
 
     if (failures) {
