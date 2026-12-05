@@ -377,6 +377,13 @@ void test_rom_set() {
     expect("set survives a later bundle load", cpu_rom_read(k464, 0x0000), 0xa0);
 }
 
+void test_later_rom_set_group_notice() {
+    load_set(cro({group(0, "FIRST", {rom("OS", LOW, 0, 0x30)}),
+                  group(1, "SECOND", {rom("OS", LOW, 0, 0x31)})}), k464);
+    expect("later group alone triggers skip notice", dut.rom_set_skipped, 1);
+    expect("classic set uses the first group", cpu_rom_read(k464, 0x0000), 0x30);
+}
+
 void test_rom_set_rejected() {
     const std::vector<uint8_t> good = cro({group(0, "G", {rom("OS", LOW, 0, 0xd0),
                                                            rom("B", HIGH, 9, 0xd9)})});
@@ -555,6 +562,7 @@ int main() {
     test_manual_lower_override();
     test_extension_slot();
     test_rom_set();
+    test_later_rom_set_group_notice();
     test_rom_set_rejected();
     test_rom_set_sizes();
     test_rom_set_in_plus_mode();

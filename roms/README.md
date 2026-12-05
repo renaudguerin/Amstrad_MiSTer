@@ -97,8 +97,15 @@ startup loads use indexes 0 and 0x40/0x80/0xC0 and are unaffected.
 ### Load a ROM set (.cro)
 
 A [CRO file](https://github.com/Logon-System/CRO-Format) bundles several
-ROMs with their slots. Select and apply the classic machine, then use
-**ROMs → Load ROM set**. The core reads the file's first group:
+ROMs with their slots. Select and apply a classic machine, then use
+**Load cartridge or ROM set** from the main menu. The core routes the CRO at
+the end of the download. The first group's four-byte little-endian `GTGT`
+hint selects the classic or Plus path when its known bits name one family.
+If it names both families, the running machine decides. If there is no usable
+hint, a BANKABLE ROM in the first group selects the Plus path. A ROM without
+`RTYP` counts as BANKABLE. Otherwise the classic path applies.
+
+The classic path places ROMs from the first group:
 
 - `LOW` replaces the lower OS ROM;
 - `HIGH` with logical number 0–15 replaces that upper ROM;
@@ -108,7 +115,7 @@ Each ROM's data must be 16 KiB; a Multiface 2 ROM may also be 8 KiB.
 Other ROMs in the first group (Plus `BANKABLE` ROMs, upper numbers above
 15, a `HIGH` ROM without a logical number, other sizes, a second ROM for a
 slot already filled) are skipped, and the core shows **ROM set loaded (ROMs
-skipped)**. Later groups are skipped without a notice. A ROM's type and
+skipped)**. Later groups also trigger this notice. A ROM's type and
 logical number must come before its data, as in every published CRO file.
 
 The set applies to the selected model only and replaces the previous set;
@@ -117,24 +124,43 @@ BASIC ROMs take precedence over **Firmware language**. A ROM loaded into a
 slot afterwards replaces the set's ROM for that slot. The set becomes
 visible only when the file's RIFF structure is intact up to its declared
 end and its first group parsed completely; later groups are skipped
-without checking their contents. A truncated or malformed file leaves the
-model on its boot firmware, without the previous set. MiSTer
-remembers the file and reloads it when the core starts, for the classic
-model saved in the core's options.
+without checking their contents. A truncated or malformed file shows
+**Cartridge refused** and the previous set stays applied. (An old MGL
+launcher that loads a set through index 2 keeps the earlier rule: a broken
+file leaves the model on its boot firmware without the previous set.) A CRO
+routed to the
+cartridge loader preserves the applied classic set. If a Plus machine is
+running, a CRO routed to the classic path shows **Cartridge refused** and
+keeps the previous cartridge. Load the file again after each core start.
+Old MGL launchers can still use index 2 to load a classic set directly.
 
 ### Load a Plus cartridge (.cro)
 
-Use **Load Plus cartridge** on the main menu for a CRO cartridge. Only the first group supplies
-pages, and it must contain a BANKABLE ROM. LOW, BANKABLE and HIGH ROMs use their
-physical number (RPHY) for pages 0–31. A ROM without RTYP counts as BANKABLE.
-HIGH ROMs above page 31 and Multiface 2 ROMs are skipped, and the core shows
-**Cartridge loaded (ROMs skipped)**. Each ROM's RTYP and RPHY must precede RDT so
-the core can stream the data. Short pages are zero-filled. Duplicate pages,
-payloads larger than 16 KiB, LOW or BANKABLE pages above 31, unknown ROM types,
-ROMs without data, and malformed or incomplete files are refused: the core shows
-**Cartridge refused** and the previous cartridge stays loaded. Bytes after the
-end of the file's RIFF data are ignored. Cartridges are not remembered: load
-the file again after each core start.
+Use **Load cartridge or ROM set** on the main menu. The first group's
+`GTGT` hint or BANKABLE ROMs select the cartridge path under the rules
+above. A successful cartridge load selects 6128+ when **Plus model** is Off
+and keeps the running Plus model otherwise. The core loads up to eight
+512 KiB groups and starts with the first group in the file,
+which must contain a BANKABLE ROM. The cartridge program can switch groups
+using the cartridge-read protocol proposed in §5.3 of the CRO emulator
+integration guide. GNUM defaults to the group's zero-based position in the
+file. GMSK masks the 19-bit cartridge address and defaults to `0x7FFFF`.
+Machine reset keeps the selected group and clears the switching protocol's
+state and status.
+
+LOW, BANKABLE and HIGH ROMs use their physical number (RPHY) for pages 0–31
+within each group. A ROM without RTYP counts as BANKABLE. HIGH ROMs above
+page 31, Multiface 2 ROMs, and groups beyond the eighth are skipped with
+**Cartridge loaded (ROMs skipped)**. Each ROM's RTYP and RPHY must precede
+RDT so the core can stream the data. Missing pages and short page tails read
+as zero.
+
+Duplicate group numbers among the loaded groups, duplicate pages within a
+group, payloads larger than 16 KiB, LOW or BANKABLE pages above 31, unknown
+ROM types, ROMs without data, and malformed or incomplete files trigger
+**Cartridge refused**. All groups of the previous cartridge stay available.
+The core ignores bytes beyond the declared RIFF end. Load the file again
+after each core start.
 
 ### Load ROM overrides at startup
 
@@ -142,8 +168,7 @@ Place overrides in `/media/fat/Games/Amstrad/` alongside `boot.rom`. For
 example, Main loads `boot.e0A` into upper slot 10 on both disk models,
 `boot0.e0A` into the 6128 bank, and `boot1.e0A` into the 664 bank. The same
 prefixes work with `.eZZ` and `.eZ0`. Main has no startup name for the
-CPC 464 bank; use a remembered ROM set instead, or the selected-slot
-loader.
+CPC 464 bank. Use the ROM-set or selected-slot loader after startup.
 
 The **Distributor** setting changes the PPI jumpers read by the firmware.
 The installed OS/BASIC pair supplies the CPC's keyboard layout. **Right

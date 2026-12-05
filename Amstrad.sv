@@ -60,7 +60,7 @@ localparam CONF_STR = {
 	"h4S0,DSK,Mount A:;",
 	"h4S1,DSK,Mount B:;",
 	"h5F4,CDT,Load tape;",
-	"F8,CPRCRO,Load Plus cartridge;",
+	"F8,CPRCRO,Load cartridge or ROM set;",
 	"H6F6,SNA,Load snapshot;",
 	"-;",
 	"P1,Hardware;",
@@ -114,7 +114,6 @@ localparam CONF_STR = {
 	"P5-;",
 	"h3P5O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
 	"h3P5F9,ROME??,Load into selected slot;",
-	"h3P5FC2,CRO,Load ROM set;",
 
 	"P6-;",
 `ifdef V1_CRT_RESPONSE_PRIVATE
@@ -503,6 +502,8 @@ wire  [1:0] cpu_mem_bank;
 // Upper ROMs supplied by the committed ROM set (.cro) to the running model.
 wire [15:0] rom_set_upper;
 wire        rom_set_skipped;
+wire        cro_use_cart;
+wire        cro_use_rom_set;
 wire [13:0] rom_route_dest_a_lo;
 wire        rom_route_valid;
 wire  [1:0] rom_route_initial_bank;
@@ -536,10 +537,12 @@ classic_rom_loader classic_rom_loader
 	.read_page(cpu_mem_a[22:14]),
 	.read_page_mapped(cpu_mem_page),
 	.read_bank_mapped(cpu_mem_bank),
-	.map_enable(!plus_mode),
+	.classic_mode(!plus_mode),
 	.rom_set_upper(rom_set_upper),
 	.rom_set_ignored(),
 	.rom_set_skipped(rom_set_skipped),
+	.cro_use_cart(cro_use_cart),
+	.cro_use_rom_set(cro_use_rom_set),
 	.rom_download(rom_download),
 	.addr_valid(rom_route_valid),
 	.initial_bank(rom_route_initial_bank),
@@ -928,7 +931,9 @@ reg reset;
 
 // MiSTer Main holds status[0] while sending the saved options at cold boot.
 assign reset_apply = RESET | status[0] | status[32] | buttons[1] | key_reset;
-wire reset_base = reset_apply | rom_download | dan_download | sna_owner_reset_hold;
+// The shared CRO stream uses the boot writer under cart_download reset.
+// Exclude it from reset_base, which also resets the cartridge parser/service.
+wire reset_base = reset_apply | (rom_download && !cart_download) | dan_download | sna_owner_reset_hold;
 wire [1:0] classic_crtc_applied;
 wire apply_pending;
 
@@ -1011,7 +1016,7 @@ tape_write_queue tape_queue
 	.tape_download(tape_download),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_dout(ioctl_dout),
-	.ioctl_addr(ioctl_addr[22:0]),
+	.ioctl_addr(ioctl_addr),
 	.tape_wr_ack(tape_wr_ack),
 	.tape_play_addr(tape_play_addr),
 	.tape_wr(tape_wr),
@@ -1493,6 +1498,7 @@ wire        cart_load_begin;
 wire        cart_load_preserve;
 wire        cart_load_commit;
 wire        cart_load_abort;
+wire        cart_load_refused;
 wire        cart_load_valid;
 wire [5:0]  cart_load_page;
 wire [14:0] cart_load_offset;
@@ -1500,6 +1506,9 @@ wire [7:0]  cart_load_data;
 wire        cart_load_ready;
 wire        cart_load_error;
 wire        cart_load_skipped;
+wire [3:0]   cart_load_group_count;
+wire [255:0] cart_load_group_numbers;
+wire [151:0] cart_load_group_masks;
 
 plus_cartridge_loader cartridge_loader
 (
@@ -1512,12 +1521,18 @@ plus_cartridge_loader cartridge_loader
 	.ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
+	.cro_use_cart(cro_use_cart),
+	.cro_use_rom_set(cro_use_rom_set),
 	.ioctl_wait(cart_ioctl_wait),
 
 	.load_begin(cart_load_begin),
 	.load_preserve(cart_load_preserve),
+	.load_group_count(cart_load_group_count),
+	.load_group_numbers(cart_load_group_numbers),
+	.load_group_masks(cart_load_group_masks),
 	.load_commit(cart_load_commit),
 	.load_abort(cart_load_abort),
+	.load_refused(cart_load_refused),
 	.load_valid(cart_load_valid),
 	.load_page(cart_load_page),
 	.load_offset(cart_load_offset),
@@ -1538,6 +1553,9 @@ plus_cartridge_memory cartridge_memory
 
 	.load_begin(cart_load_begin),
 	.load_preserve(cart_load_preserve),
+	.load_group_count(cart_load_group_count),
+	.load_group_numbers(cart_load_group_numbers),
+	.load_group_masks(cart_load_group_masks),
 	.load_commit(cart_load_commit),
 	.load_abort(cart_load_abort),
 	.load_valid(cart_load_valid),
@@ -1548,7 +1566,7 @@ plus_cartridge_memory cartridge_memory
 	.load_error(cart_load_error),
 
 	.cpu_valid(plus_cart_valid),
-	.cpu_page({1'b0, plus_cart_page}),
+	.cpu_page(plus_cart_page),
 	.cpu_offset(plus_cart_offset),
 	.cpu_ready(plus_cart_ready),
 	.cpu_granted(plus_cart_granted),
@@ -2191,7 +2209,7 @@ always @(posedge clk_sys) begin
 		save_info     <= 8'd3;
 		save_info_req <= 1'b1;
 	end
-	else if (cart_load_abort) begin
+	else if (cart_load_refused) begin
 		save_info     <= 8'd4;
 		save_info_req <= 1'b1;
 	end

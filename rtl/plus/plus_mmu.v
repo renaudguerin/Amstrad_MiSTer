@@ -91,7 +91,7 @@ module plus_mmu
 	input             exp_n,
 
 	// cartridge memory service CPU port (held request/acknowledge)
-	output reg        cart_valid,
+	output            cart_valid,
 	output reg  [4:0] cart_page,
 	output reg [13:0] cart_offset,
 	input             cart_ready,
@@ -199,6 +199,9 @@ wire low_hit    = plus_mode & ~lromen & (A[15:14] == rmr2_pos);
 wire high_hit   = plus_mode & ~hromen & (A[15:14] == 2'b11);
 // A cartridge-owned bus cycle: a read inside one of the two windows.
 wire window_hit = mem_rd & (low_hit | high_hit);
+// End the logical request on the same edge the bus cycle is abandoned.
+assign cart_valid = (cart_state == CART_WAIT) && window_hit && !reset &&
+                    (cart_busy || stall_count != STALL_TIMEOUT || cart_ready);
 
 // High-window physical page (see header table). Sampled live.
 reg [4:0] high_page;
@@ -265,7 +268,6 @@ end
 always @(posedge clk) begin
 	if (reset) begin
 		cart_state  <= CART_IDLE;
-		cart_valid  <= 1'b0;
 		cart_page   <= 5'd0;
 		cart_offset <= 14'd0;
 		cart_own    <= 1'b0;
@@ -280,7 +282,6 @@ always @(posedge clk) begin
 				cart_stall  <= 1'b0;
 				stall_count <= 16'd0;
 				if (window_hit) begin
-					cart_valid  <= 1'b1;
 					cart_page   <= low_hit ? {2'b00, rmr2_page} : high_page;
 					cart_offset <= A[13:0];
 					cart_own    <= 1'b1;
@@ -294,11 +295,9 @@ always @(posedge clk) begin
 				if (cart_granted)
 					cart_stall <= 1'b0;
 				if (cart_ready) begin
-					cart_valid <= 1'b0;
 					cart_state <= CART_CAPTURE;
 				end
 				else if (!window_hit) begin
-					cart_valid <= 1'b0;
 					cart_stall <= 1'b0;
 					cart_dout  <= 8'hFF;
 					cart_state <= CART_IDLE;
@@ -312,7 +311,6 @@ always @(posedge clk) begin
 					// The bus cycle vanished underneath us, or the backend
 					// never answered: release with open-bus data instead of
 					// hanging the machine.
-					cart_valid <= 1'b0;
 					cart_stall <= 1'b0;
 					cart_dout  <= 8'hFF;
 					cart_state <= window_hit ? CART_DONE : CART_IDLE;
@@ -350,7 +348,6 @@ initial begin
 	lromen       = 1'b0;
 	hromen       = 1'b0;
 	cart_state   = CART_IDLE;
-	cart_valid   = 1'b0;
 	cart_page    = 5'd0;
 	cart_offset  = 14'd0;
 	cart_own     = 1'b0;

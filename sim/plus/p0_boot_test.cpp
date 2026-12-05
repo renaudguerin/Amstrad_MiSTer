@@ -29,6 +29,8 @@ using cartridge_test::Chunk;
 using cartridge_test::build_riff_image;
 using cartridge_test::cro_group;
 using cartridge_test::cro_rom;
+using cartridge_test::number;
+using cartridge_test::pack_chunks;
 
 class Harness {
 public:
@@ -46,6 +48,8 @@ public:
         dut.ioctl_wr = 0;
         dut.ioctl_addr = 0;
         dut.ioctl_dout = 0;
+        dut.menu_plus_model = 0;
+        dut.classic_read_page = 0;
         dut.cpu_valid = 0;
         dut.cpu_page = 0;
         dut.cpu_offset = 0;
@@ -94,6 +98,12 @@ public:
         dut.eval();
         ++cycles;
         publications += dut.load_published;
+        refusals += dut.cartridge_refused;
+        rom_set_notices += dut.rom_set_skipped;
+        if (dut.model_request) {
+            ++model_requests;
+            dut.menu_plus_model = dut.requested_plus_model;
+        }
     }
 
     void initialize() {
@@ -143,10 +153,10 @@ public:
         }
         dut.ioctl_download = 0;
         // Main may change the index when the download ends.
-        dut.ioctl_index = 0x08;
+        if (index != 2) dut.ioctl_index = 0x08;
         tick();
         unsigned guard = 0;
-        while (dut.service_busy && guard < kIoctlWaitLimit) {
+        while ((dut.service_busy || guard < 8) && guard < kIoctlWaitLimit) {
             tick();
             ++guard;
         }
@@ -154,7 +164,7 @@ public:
     }
 
     // One CPU cartridge read through the held request/acknowledge port.
-    uint8_t cpu_read(uint8_t page, uint16_t offset) {
+    uint8_t cpu_read(uint8_t page, uint16_t offset, unsigned hold_ticks = 0) {
         const uint64_t start_cycles = cycles;
         const size_t reads_before = physical_cart_reads;
         dut.cpu_page = page;
@@ -172,6 +182,10 @@ public:
             require(cycles - start_cycles < 500,
                     "CPU cartridge read timed out (page " + std::to_string(page) + ")");
         }
+        for (unsigned i = 0; i < hold_ticks; ++i) {
+            tick();
+            ready_pulses += dut.cpu_ready;
+        }
         dut.cpu_valid = 0;
         tick();
         require(ready_pulses == 1, "cpu_ready must be a single-cycle completion");
@@ -184,6 +198,15 @@ public:
 
     size_t physical_cart_reads = 0;
     unsigned publications = 0;
+    unsigned refusals = 0;
+    unsigned rom_set_notices = 0;
+    unsigned model_requests = 0;
+
+    uint8_t classic_rom_byte(uint16_t page = 0, uint16_t offset = 0) {
+        dut.classic_read_page = page;
+        dut.eval();
+        return load(0, (dut.classic_mapped_page << 14) | offset);
+    }
 
 private:
     uint32_t key(uint8_t bank, uint32_t byte_address) const {
@@ -476,6 +499,91 @@ std::vector<uint8_t> cro_boot_image(uint8_t byte) {
                              {"NOTE", {0x40, 0x41}}}, "CRO ");
 }
 
+// A LOW ROM writes both physical staging paths. Put GTGT last so an
+// entry-point decision cannot classify this stream before the payload.
+std::vector<uint8_t> routed_cro(uint8_t low, bool bankable, uint32_t hint = 0,
+                                bool truncated = false) {
+    std::vector<Chunk> first{
+        cro_rom(0, 1, std::vector<uint8_t>(16384, low)),
+        {"ROM ", pack_chunks({number("RTYP", 1), number("RPHY", 7),
+                             number("RLOG", 7), {"RDT ", std::vector<uint8_t>(16384, low)}})}
+    };
+    if (bankable)
+        first.push_back({"ROM ", pack_chunks({number("RPHY", 0), {"RDT ", {0x3e}}})});
+    if (hint != 0) first.push_back(number("GTGT", hint));
+    if (truncated) {
+        auto image = build_riff_image({cro_group(first)}, "CRO ");
+        image.resize(image.size() - 2);  // Omit the BANKABLE RDT byte and pad.
+        return image;
+    }
+    return build_riff_image({cro_group(first), cro_group({number("GTGT", 0x70)})}, "CRO ");
+}
+
+void test_cro_entry_routing() {
+    struct RouteCase {
+        const char *name;
+        unsigned start_model;
+        bool bankable;
+        uint32_t hint;
+        bool classic_applied;
+        bool cart_published;
+        bool refused;
+        bool truncated = false;
+    };
+    const RouteCase cases[] = {
+        {"classic LOW/HIGH", 0, false, 0, true, false, false},
+        {"classic implicit BANKABLE", 0, true, 0x80000008, false, true, false},
+        {"Plus LOW/HIGH", 1, false, 0, false, false, true},
+        {"mixed GTGT on classic", 0, true, 0x14, true, false, false},
+        {"mixed GTGT on Plus", 1, true, 0x14, false, true, false},
+        {"classic-only GTGT on Plus", 3, true, 0x02, false, false, true},
+        {"Plus-only GTGT on classic", 0, false, 0x20, false, false, true},
+        {"truncated BANKABLE on classic", 0, true, 0, false, false, true, true},
+        // The second staging slot keeps the active set, so a broken ROM-set
+        // file is refused like a broken cartridge instead of wiping it.
+        {"truncated LOW/HIGH on classic", 0, false, 0, false, false, true, true},
+    };
+    bool failed = false;
+    for (const auto &test : cases) {
+        try {
+            Harness h;
+            h.initialize();
+            // Seed both committed images. Set the running model after the CPR
+            // so classic cases start with a previously published cartridge.
+            h.download(build_riff_image({{"cb00", {0x11}}}));
+            h.dut.menu_plus_model = test.start_model;
+            h.machine_reset();
+            h.download(routed_cro(0x42, false), 2);
+            const uint8_t old_cart_tail = h.cpu_read(1, 0x3fff);
+            const unsigned model_requests = h.model_requests;
+            const unsigned rom_set_notices = h.rom_set_notices;
+            h.download(routed_cro(0x79, test.bankable, test.hint, test.truncated), 0x48);
+            const bool selects_plus = test.cart_published && test.start_model == 0;
+            require(h.publications == 1U + test.cart_published &&
+                        h.cpu_read(0, 0) == (test.cart_published ? 0x3e : 0x11) &&
+                        h.cpu_read(1, 0x3fff) == (test.cart_published ? 0x79 : old_cart_tail),
+                    "wrong cartridge publication or SDRAM contents");
+            require(h.refusals == test.refused, "wrong cartridge refusal notice");
+            require(h.rom_set_notices == rom_set_notices + test.classic_applied,
+                    "wrong ROM-set skip notice");
+            require(h.dut.plus_model == (selects_plus ? 2U : test.start_model) &&
+                        h.model_requests == model_requests + selects_plus,
+                    "wrong 6128+ selection request");
+            h.dut.menu_plus_model = 0;
+            h.machine_reset();
+            const uint8_t expected_rom = test.classic_applied ? 0x79 : 0x42;
+            require(h.classic_rom_byte(0, 0x3fff) == expected_rom &&
+                        h.classic_rom_byte(0x107) == expected_rom,
+                    "wrong committed classic ROM set after both writers drained");
+        } catch (const TestFailure &error) {
+            std::cerr << "FAIL: CRO entry " << test.name << ": " << error.what() << '\n';
+            failed = true;
+        }
+    }
+    require(!failed, "CRO entry routing");
+    std::cout << "PASS: CRO entry routes both families, requests 6128+, and preserves the losing image\n";
+}
+
 void test_cro_boot() {
     Harness h;
     h.initialize();
@@ -519,6 +627,125 @@ void test_cro_boot() {
             "valid CRO could not replace a previous CRO after refusal");
 }
 
+// CRO integration guide §5.3. Use the unmasked cartridge address for
+// contact, command and parameter decode, even when one group mirrors ROM.
+void test_cro_group_switch() {
+    Harness h;
+    h.initialize();
+    h.machine_reset();
+    const auto read = [&](unsigned addr) { return h.cpu_read(addr >> 14, addr & 0x3fff); };
+    const auto command = [&](unsigned cmd) { read(0x133c); read(0x25c4); read(cmd); };
+    const auto query = [&](unsigned id, unsigned status) {
+        command(0x11);
+        require(h.cpu_read(0, 0x133c, 5) == id, "GROUPQUERY returned the wrong active GNUM");
+        require(read(0x25c4) == status, "GROUPQUERY returned the wrong status");
+    };
+    const auto select = [&](unsigned id) { command(0x10); return read(id); };
+    const auto make_image = [](unsigned tag, bool empty_group = false) {
+        std::vector<Chunk> groups;
+        for (unsigned i = 0; i < 8; ++i) {
+            std::vector<Chunk> chunks;
+            if (i != 6 || !empty_group)
+                chunks.push_back(cro_rom(2, 0, std::vector<uint8_t>(0x100, tag + i)));
+            // GNUM/GMSK arrive after RDT. Group 7 mirrors the low 256 bytes.
+            if (i == 0) chunks.push_back(cartridge_test::number("GNUM", 0x29));
+            if (i == 7) chunks.push_back(cartridge_test::number("GMSK", 0xff));
+            groups.push_back(cro_group(chunks));
+        }
+        return build_riff_image(groups, "CRO ");
+    };
+    h.download(make_image(0x40), 0x48);
+    h.download(make_image(0x50), 0x48);
+    require(h.publications == 2 && read(0) == 0x50, "second multi-group CRO did not boot first group");
+    query(0x29, 0);
+
+    // A shared addressing error in loader and reader could still read back
+    // successfully. Observe the actual DQ destinations in each slot set.
+    const uint32_t primary[] = {0x080000, 0x480000, 0x500000, 0x580000,
+                                0x600000, 0x680000, 0x700000, 0x780000};
+    const uint32_t alternate[] = {0x280000, 0xa00000, 0xa80000, 0xb00000,
+                                  0x300000, 0x1200000, 0x1280000, 0x1300000};
+    for (unsigned i = 0; i < 8; ++i) {
+        require(h.memory.at((3u << 23) | primary[i]) == 0x40 + i, "primary group in wrong SDRAM slot");
+        require(h.memory.at(alternate[i]) == 0x50 + i, "alternate group in wrong SDRAM slot");
+    }
+
+    // An opcode read at &0038 between contact reads must break contact
+    // through the real MMU even when RD stays asserted for several clocks.
+    read(0x133c);
+    h.dut.use_mmu = 1;
+    h.dut.mmu_A = 0x0038;
+    h.dut.mmu_mem_rd = 1;
+    for (unsigned i = 0; i < 32; ++i) h.tick();
+    h.dut.mmu_mem_rd = 0;
+    h.tick();
+    h.dut.use_mmu = 0;
+    read(0x25c4); read(0x10); read(7);
+    require(read(0) == 0x50, "MMU read at &0038 did not interrupt contact");
+
+    // Drop RD just before the service samples the SDRAM acknowledge.
+    // The MMU's cancellation must beat completion on that same edge.
+    read(0x133c);
+    h.dut.use_mmu = 1;
+    h.dut.mmu_mem_rd = 1;
+    const auto reads_before_cancel = h.physical_cart_reads;
+    const auto deadline = h.cycles + 64;
+    while ((h.physical_cart_reads == reads_before_cancel || h.dut.debug_q != 7) &&
+           h.cycles < deadline)
+        h.tick();
+    require(h.cycles < deadline, "cancelled read never reached the SDRAM acknowledge phase");
+    h.dut.mmu_mem_rd = 0;
+    for (unsigned i = 0; i < 32; ++i) h.tick();
+    h.dut.use_mmu = 0;
+    read(0x25c4); read(0x10);
+    require(read(7) == 0x57, "cancelled MMU read interrupted contact");
+    require(select(0x29) == 0x50, "could not select the nonzero first GNUM");
+
+    read(0x133c); read(0x25c4); read(0x4000 | 0x10); read(7);
+    require(read(0) == 0x50, "command in another cartridge page switched groups");
+    read(0x133c); read(0x133c); read(0x25c4); read(0x10);
+    require(read(7) == 0x57, "select parameter did not read from the new group");
+    require(read(0x7ffff) == 0x57, "GMSK did not mirror both page and offset");
+    require(select(0xee) == 0x57, "unknown GNUM changed the active group");
+    query(7, 1);
+
+    command(0x11);  // leave a pending query reply on reset
+    h.machine_reset();
+    require(read(0) == 0x57, "machine reset changed the active group or retained a pending reply");
+    query(7, 0);
+
+    // A cartridge download holds the machine in reset without pulsing the
+    // service's cold_reset (Amstrad.sv reset_base excludes cart_download).
+    // A refused load must still leave no pending reply and a clear status.
+    require(select(0xee) == 0x57, "unknown GNUM changed the active group");
+    command(0x11);
+    auto truncated = make_image(0x80);
+    truncated.pop_back();
+    h.download(truncated, 0x48);
+    require(h.publications == 2 && read(0) == 0x57,
+            "refusal replaced the active group or kept a pending query reply");
+    query(7, 0);
+    for (unsigned i = 0; i < 8; ++i) {
+        const unsigned id = i == 0 ? 0x29 : i;
+        require(select(id) == 0x50 + i && read(0) == 0x50 + i,
+                "refusal corrupted group " + std::to_string(id));
+        query(id, 0);
+        if (i != 7) require(read(0x4000) == 0, "unpopulated page was not zero-filled");
+    }
+
+    h.download(make_image(0x60, true), 0x48);
+    query(0x29, 0);
+    for (unsigned i = 0; i < 8; ++i) {
+        const unsigned expected = i == 6 ? 0 : 0x60 + i;
+        require(select(i == 0 ? 0x29 : i) == expected,
+                "other slot set lost a group or failed to clear an empty group");
+    }
+
+    h.download(build_riff_image({{"cb00", std::vector<uint8_t>(0x100, 0x93)}}));
+    command(0x11);
+    require(read(0) == 0x93 && read(1) == 0x93, "CPR responded to CRO GROUPQUERY");
+}
+
 void test_ams_and_ams_case_boot() {
     // Test uppercase "AMS!" form-type with uppercase "CB00" chunk prefix
     {
@@ -556,8 +783,11 @@ void test_ams_and_ams_case_boot() {
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     try {
+        test_cro_entry_routing();
         test_cro_boot();
         std::cout << "PASS: CRO boot, rollback after payload writes, and replacement\n";
+        test_cro_group_switch();
+        std::cout << "PASS: CRO group switching, both slot sets, mask, reset, rollback of every group, and CPR isolation\n";
         test_no_image_reads_fail_open();
         std::cout << "PASS: unpublished image fails open without SDRAM traffic\n";
         test_nominal_load_and_readback();

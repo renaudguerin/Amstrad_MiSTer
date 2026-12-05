@@ -318,6 +318,7 @@ module p10_boot_test_top #(
 		.cold_reset(reset_base),
 		.detach(1'b0),
 		.load_preserve(1'b0),
+		.load_group_count(4'd0), .load_group_numbers(256'd0), .load_group_masks(152'd0),
 		.load_begin(cart_load_begin),
 		.load_commit(cart_load_commit),
 		.load_abort(cart_load_abort),

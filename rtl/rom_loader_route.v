@@ -22,7 +22,7 @@ module rom_loader_route
 	// the extension, both in the selected classic model's bank.
 	wire numbered_slot = ioctl_index == 8'd9;
 	wire extension_slot = ioctl_index == 8'h49;
-	// Index 2 is "Load ROM set" (.cro), parsed by classic_cro_parser instead.
+	// Legacy index 2 is a classic ROM set (.cro), parsed by classic_cro_parser instead.
 	assign rom_active = ((ioctl_index[4:0] < 5'd4) && ioctl_index != 8'd2) ||
 	                    numbered_slot || extension_slot;
 
@@ -85,7 +85,14 @@ module rom_loader_route
 		end
 	end
 
-	assign addr_valid   = valid;
+	// Legacy lower-ROM routes can advance the destination past its first
+	// page on a large upload. Protect CRO slots from both initial and
+	// promoted writes; regular upper-ROM routes keep page bit 8 set.
+	wire writes_bank1 = bank == 2'd1 || (bank == 2'd0 && promote_bank0_to_bank1);
+	wire cro_region = (bank == 2'd0 && a_hi >= 9'h060 && a_hi < 9'h0E0) ||
+	                        ((writes_bank1 || bank == 2'd2) && a_hi >= 9'h080 && a_hi < 9'h0E0);
+
+	assign addr_valid   = valid && !(rom_active && cro_region);
 	assign initial_bank = bank;
 	assign dest_a_hi    = a_hi;
 

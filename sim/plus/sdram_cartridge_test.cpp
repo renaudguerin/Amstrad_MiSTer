@@ -20,10 +20,10 @@ constexpr uint8_t CMD_REFRESH = 0b001;
 // Tape image placement, derived from the SDRAM address map (see
 // test_tape_image_placement_outside_model_maps): bank 3 above 0x100000 is
 // the only region no model, the Dandanator or the Plus cartridge uses, so a
-// tape image is 7 MB long at most (0x700000 bytes).
+// The tape window ends at the first CRO extension slot.
 constexpr uint8_t TAPE_BANK = 3;
 constexpr uint32_t TAPE_BASE = 0x100000;
-constexpr uint32_t TAPE_MAX_LEN = 0x700000;
+constexpr uint32_t TAPE_MAX_LEN = 0x380000;
 
 struct Command {
     uint8_t kind;
@@ -1303,9 +1303,8 @@ void test_tape_reset_dominates_strobe(TestState &test) {
 //    dan_ena override) and the Plus cartridge (0x080000-0x0FFFFF,
 //    plus_cartridge_memory CARTRIDGE_BASE); boot writes to bank 3 are the
 //    Dandanator download only.
-// Bank 3 from 0x100000 upward is therefore the one region no model ROM/RAM,
-// Dandanator or Plus cartridge uses: 8 MB - 1 MB = 7 MB (TAPE_MAX_LEN), so
-// the last usable tape byte is logical 0x6FFFFF.
+// The tape window begins above the Dandanator and the primary cartridge
+// slot. The first CRO extension slot begins at physical 0x480000.
 void test_tape_image_placement_outside_model_maps(TestState &test) {
     Harness h;
     h.initialize(test);
@@ -1317,7 +1316,7 @@ void test_tape_image_placement_outside_model_maps(TestState &test) {
 
     // Discriminating download bytes: image byte 0 (464 OS ROM under the old
     // fixed bank-2 mapping), the first base-RAM byte (0x020000), and the
-    // last byte of the 7 MB window.
+    // last byte of the 3.5 MiB window.
     const uint32_t logical[] = {0x000000u, 0x020000u, TAPE_MAX_LEN - 1};
     const uint8_t payload[] = {0x41u, 0x42u, 0x43u};
     h.align_before_idle();
@@ -1329,7 +1328,12 @@ void test_tape_image_placement_outside_model_maps(TestState &test) {
         test.check(b87::wait_for_tape_ack(h, 64, pulses),
                    "tape placement byte must be acknowledged");
     }
+    b87::seam_strobe(h, TAPE_MAX_LEN, 0x44);
+    for (int i = 0; i < 16; ++i) h.tick();
+    b87::seam_strobe(h, 0x800000, 0x45); // must not wrap to logical 0
     for (int i = 0; i < 40; ++i) h.tick();
+    test.check(h.dut.tape_seam_queued == TAPE_MAX_LEN - 1,
+               "oversize tape byte advanced playback into the first CRO extension slot");
     h.dut.tape_seam_download = 0;
     for (int i = 0; i < 16; ++i) h.tick();
 
@@ -1370,8 +1374,8 @@ void test_tape_image_placement_outside_model_maps(TestState &test) {
                "three tape bytes must issue exactly three WRITEs (saw " +
                    std::to_string(writes) + ")");
     test.check(misplaced == 0,
-               "no tape WRITE may land in a model bank or below the reserved "
-               "tape base (saw " +
+               "no tape WRITE may land in a model bank or outside the reserved "
+               "tape window (saw " +
                    std::to_string(misplaced) + ")");
 
     // Playback reads the relocated image: the parked playback address is
@@ -1494,11 +1498,20 @@ void test_top_level_wiring(TestState &test) {
                    source.find("dan_ena ? 2'b11 : cpu_mem_bank") !=
                        std::string::npos,
                "the production Dandanator lifecycle and both SDRAM overrides must pass through the Plus isolation gate");
-    // B16 selects 6128+ when a cartridge is loaded with Plus Off. Main disables a
-    // d<n>-gated item and stalls an MGL on it, so a Plus-only gate makes that
-    // path unreachable on hardware (device run 2026-09-22, cdcb3c3).
-    test.check(source.find("\"F8,CPRCRO,Load Plus cartridge;\"") != std::string::npos,
-               "the OSD must offer CPR and CRO in every model so B16 can select Plus from Off");
+    // The unmasked F entry supports both extensions on every model and
+    // retains index 8 for MGL. A 6128+ has both disk entries and no tape row.
+    const std::string entry = "\"F8,CPRCRO,Load cartridge or ROM set;\"";
+    const auto mount_a = source.find("\"h4S0,DSK,Mount A:;\"");
+    const auto mount_b = source.find("\"h4S1,DSK,Mount B:;\"");
+    const auto tape = source.find("\"h5F4,CDT,Load tape;\"");
+    const auto load = source.find(entry);
+    const auto snapshot = source.find("\"H6F6,SNA,Load snapshot;\"");
+    const auto hardware = source.find("\"P1,Hardware;\"");
+    test.check(mount_a < mount_b && mount_b < tape && tape < load &&
+                   load < snapshot && snapshot < hardware && hardware != std::string::npos,
+               "the OSD must offer an unmasked and unremembered CPR/CRO entry in media order");
+    test.check(source.find("FC2,CRO,") == std::string::npos,
+               "the ROMs page must no longer offer a remembered CRO entry");
 }
 
 } // namespace

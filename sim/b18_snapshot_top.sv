@@ -332,6 +332,7 @@ sna_cpu_header sna_cpu_header
         plus_cartridge_memory #(.CLEAR_BYTES(20'd1)) cartridge (
             .clk(clk), .cold_reset(1'b0), .detach(1'b0),
             .load_begin(cart_load && !cart_load_d), .load_preserve(1'b0),
+            .load_group_count(4'd0), .load_group_numbers(256'd0), .load_group_masks(152'd0),
             .load_commit(!cart_load && cart_load_d), .load_abort(1'b0),
             .load_valid(cart_load && load_wr), .load_page(load_addr[19:14]),
             .load_offset({1'b0, load_addr[13:0]}), .load_data(load_data),

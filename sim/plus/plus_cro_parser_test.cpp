@@ -37,6 +37,8 @@ public:
         dut.ioctl_wr = 0;
         dut.ioctl_addr = 0;
         dut.ioctl_dout = 0;
+        dut.cro_use_cart = 1;
+        dut.cro_use_rom_set = 0;
         dut.load_ready = 0;
         dut.load_error = 0;
         tick();
@@ -143,7 +145,9 @@ void test_placement(Harness &h) {
     std::vector<ByteWrite> expected{{4, 0, 0x12}, {0, 0, 0x9f}, {0, 1, 0xc1}, {0, 2, 0x72}};
     for (unsigned i = 0; i < high.size(); ++i)
         expected.emplace_back(31, i, high[i]);
-    require(result.commits == 1, "valid first group was refused");
+    expected.emplace_back(0, 0, 0xde);
+    expected.emplace_back(5, 0, 0xad);
+    require(result.commits == 1, "valid multi-group file was refused");
     require(result.writes == expected, "page/offset/data mismatch, skipped ROM write, or RIFF pad write");
     require(result.ignored == 2 && result.skipped == 1,
             "a HIGH above page 31 and an MF2 were not skipped, counted and reported");
@@ -151,6 +155,29 @@ void test_placement(Harness &h) {
     const auto complete = h.send(cartridge({bankable}));
     require(complete.commits == 1 && complete.skipped == 0,
             "a cartridge that placed every ROM reported skipped ROMs");
+}
+
+void test_duplicate_group(Harness &h) {
+    const auto rom = cro_rom(2, 0, {0x69});
+    const auto duplicate = h.send(build_riff_image({
+        cro_group({number("GNUM", 1), rom}), cro_group({rom})}, "CRO "));
+    require(duplicate.aborts == 1, "explicit GNUM colliding with a later default rank was accepted");
+}
+
+void test_later_group_rules(Harness &h) {
+    const auto rom = cro_rom(2, 0, {0x69});
+    const auto bad_page = h.send(build_riff_image({
+        cro_group({rom}), cro_group({cro_rom(0, 32, {0x41})})}, "CRO "));
+    require(bad_page.aborts == 1, "a later group's out-of-range LOW page was accepted");
+}
+
+void test_group_limit(Harness &h) {
+    const auto rom = cro_rom(2, 0, {0x69});
+    std::vector<Chunk> groups(8, cro_group({rom}));
+    groups.push_back(cro_group({cro_rom(0, 32, {0x55})}));
+    const auto too_many = h.send(build_riff_image(groups, "CRO "));
+    require(too_many.commits == 1 && too_many.writes.size() == 8 && too_many.skipped == 1,
+            "ninth group did not get skipped and reported");
 }
 
 void test_refusals(Harness &h) {
@@ -261,10 +288,17 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     try {
         Harness harness;
-        test_placement(harness);
-        test_refusals(harness);
-        test_optional_fields(harness);
-        std::cout << "PASS: CRO first-group placement, write backpressure, skip report, RIFF envelope and refusals, optional RTYP/RPHY\n";
+        bool passed = true;
+        for (const auto test : {test_placement, test_duplicate_group, test_later_group_rules,
+                                test_group_limit, test_refusals, test_optional_fields}) {
+            try { test(harness); }
+            catch (const std::exception &error) {
+                std::cerr << "FAIL: " << error.what() << '\n';
+                passed = false;
+            }
+        }
+        if (!passed) return 1;
+        std::cout << "PASS: CRO multi-group placement, write backpressure, skip notices, RIFF envelope and refusals\n";
     } catch (const std::exception &error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;
