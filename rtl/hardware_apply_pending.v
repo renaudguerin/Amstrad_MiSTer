@@ -41,10 +41,15 @@ always @(posedge clk) begin
 	end
 end
 
-assign apply_pending = (model != model_requested) ||
-                       (distributor != distributor_requested) ||
-                       (crtc_applied != crtc_requested) ||
+// Model, CRTC and language are classic-only and hidden (hC) unless the next
+// reset starts a classic machine, so they count only then. A Plus-model change
+// already counts on its own; switching back to Off shows them again.
+wire classic_requested = plus_model_requested == 2'd0;
+assign apply_pending = (distributor != distributor_requested) ||
                        (plus_model_applied != plus_model_requested) ||
-                       (language_applied != language_requested);
+                       (classic_requested &&
+                        ((model != model_requested) ||
+                         (crtc_applied != crtc_requested) ||
+                         (language_applied != language_requested)));
 
 endmodule

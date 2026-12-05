@@ -127,6 +127,13 @@ int main(int argc,char**argv) {
    check(b.d.plus_model==2 && (b.d.status_menumask>>12 & 1) && !(b.d.status_menumask>>3 & 1),"Plus model Off shows Model and CRTC before reset");
    b.d.status=1ULL<<33; b.ticks();
    check(!(b.d.status_menumask>>12 & 1),"choosing another Plus model hides them again"); }
+ // Hidden classic fields don't hold Reset & apply changes: running Plus, a
+ // Model/CRTC change made while Off was shown, then the running Plus model
+ // chosen again, leaves nothing visible to apply.
+ { Bench b; b.d.status=2ULL<<33; b.ticks(); b.reset();
+   b.d.status=(2ULL<<4)|(1ULL<<2); b.ticks(); check(b.pending_menu(),"Off plus classic changes pending");
+   b.d.status=(2ULL<<33)|(2ULL<<4)|(1ULL<<2); b.ticks();
+   check(b.reset_menu(),"back on the running Plus model: hidden classic changes are not pending"); }
  // F1 publishes the whole status word; a pending Plus choice must survive it.
  { Bench b; b.reset(); b.d.status=3ULL<<33; b.ticks();
    b.d.fn_toggle=1; b.tick(); b.d.fn_toggle=0; b.ticks();

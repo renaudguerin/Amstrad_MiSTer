@@ -22,14 +22,18 @@ constexpr std::array<ModelCase, 4> kModels = {{
 // the 6128+ is 128K, and Off fails closed. The mask contract does not
 // cover ram_128k, so this fixture pins it directly; it is the only
 // consumer-side check of that output alongside the production RAM gates.
-    // Classic keeps both media controls and the classic-only options; bit 12
-    // (classic requested) shows Model and CRTC.
-    {0, 0, 0x1138, 0x113a, "classic"},
+    // Classic keeps both media controls and the classic-only options.
+    {0, 0, 0x38, 0x3a, "classic"},
     // Plus-only visibility is independent of the selected media capability.
-    {1, 0, 0x0104, 0x0106, "GX4000"},
-    {2, 1, 0x0114, 0x0116, "6128+"},
-    {3, 0, 0x0124, 0x0126, "464+"},
+    {1, 0, 0x04, 0x06, "GX4000"},
+    {2, 1, 0x14, 0x16, "6128+"},
+    {3, 0, 0x24, 0x26, "464+"},
 }};
+
+// This bench drives the machine-capability bits [6:0] only. The reset-apply
+// and Dandanator bits [7:9] and bit 12 are tied off here and covered with
+// their real sources by b16_load_model_tests.
+std::uint16_t b6_bits(std::uint16_t mask) { return mask & 0x007f; }
 
 bool check(const char* name, std::uint16_t actual, std::uint16_t expected) {
     if (actual == expected) {
@@ -69,12 +73,12 @@ int main(int argc, char** argv) {
 
         dut.en270p = 0;
         dut.eval();
-        passed &= check(model.name, dut.status_menumask, model.mask_without_crop);
+        passed &= check(model.name, b6_bits(dut.status_menumask), model.mask_without_crop);
         passed &= check_ram(model.name, dut.ram_128k, model.ram_128k);
 
         dut.en270p = 1;
         dut.eval();
-        passed &= check(model.name, dut.status_menumask, model.mask_with_crop);
+        passed &= check(model.name, b6_bits(dut.status_menumask), model.mask_with_crop);
         passed &= check_ram(model.name, dut.ram_128k, model.ram_128k);
     }
 
@@ -111,7 +115,7 @@ int main(int argc, char** argv) {
     dut.crtc_request = 2;
     tick();
     passed &= check("pending Type 2 keeps Type 0 running", dut.crtc_type, 0);
-    passed &= check("pending Type 2 keeps snapshot menu", dut.status_menumask, 0x1138);
+    passed &= check("pending Type 2 keeps snapshot menu", b6_bits(dut.status_menumask), 0x38);
     dut.sna_download_request = 1;
     tick();
     passed &= check("pending Type 2 admits classic F6", dut.sna_download, 1);
@@ -121,20 +125,20 @@ int main(int argc, char** argv) {
 
     apply();
     passed &= check("applied Type 2", dut.crtc_type, 2);
-    passed &= check("Type 2 hides snapshots only", dut.status_menumask, 0x1178);
+    passed &= check("Type 2 hides snapshots only", b6_bits(dut.status_menumask), 0x78);
     dut.crtc_request = 3;
     tick();
     passed &= check("pending Type 4 keeps Type 2 running", dut.crtc_type, 2);
     apply();
     passed &= check("applied Type 4", dut.crtc_type, 3);
-    passed &= check("Type 4 hides snapshots only", dut.status_menumask, 0x1178);
+    passed &= check("Type 4 hides snapshots only", b6_bits(dut.status_menumask), 0x78);
     dut.sna_download_request = 1;
     tick();
     passed &= check("active Type 4 rejects external F6", dut.sna_download, 0);
 
     dut.plus_model = 2;
     tick();
-    passed &= check("Plus overrides classic snapshot menu", dut.status_menumask, 0x0114);
+    passed &= check("Plus overrides classic snapshot menu", b6_bits(dut.status_menumask), 0x14);
     passed &= check("rejected F6 cannot start midway", dut.sna_download, 0);
     passed &= check("rejected F6 leaves snapshot hold idle", dut.sna_hold, 0);
     dut.sna_download_request = 0;
@@ -148,10 +152,10 @@ int main(int argc, char** argv) {
     dut.crtc_request = 1;
     tick();
     passed &= check("pending Type 0 keeps Type 4 running", dut.crtc_type, 3);
-    passed &= check("pending exit keeps snapshots hidden", dut.status_menumask, 0x1178);
+    passed &= check("pending exit keeps snapshots hidden", b6_bits(dut.status_menumask), 0x78);
     apply();
     passed &= check("explicit reset exits Type 4", dut.crtc_type, 0);
-    passed &= check("Type 0 restores snapshot menu", dut.status_menumask, 0x1138);
+    passed &= check("Type 0 restores snapshot menu", b6_bits(dut.status_menumask), 0x38);
     dut.crtc_request = 0;
     tick();
     passed &= check("Type 1 waits for reset", dut.crtc_type, 0);
