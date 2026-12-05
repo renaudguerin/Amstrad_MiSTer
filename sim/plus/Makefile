@@ -870,6 +870,9 @@ lint: motherboard-lint
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module $(ROM_ROUTE_TOP) -Wall $(ROM_ROUTE_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 \
+		--top-module classic_rom_loader -Wall $(abspath ../../rtl/classic_rom_loader.v \
+		../../rtl/classic_cro_parser.v ../../rtl/rom_loader_route.v)
+	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module $(LEGACY_CART_TOP) -Wall $(LEGACY_CART_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module $(MEMORY_TOP) -Wall $(MEMORY_RTL)

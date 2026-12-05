@@ -10,9 +10,9 @@
 //   RTYP 1 HIGH, RLOG n   -> slot 1+n for n = 0..15 (upper ROM n)
 //   RTYP 3 MF2            -> slot 17 (Multiface 2)
 // Any other ROM of the first group (BANKABLE, HIGH above 15, HIGH without
-// RLOG, an RDT that is not exactly 16 KiB, a second ROM for a slot already
-// placed) is skipped and counted in ignored_roms; later groups are skipped
-// whole. Unknown chunks are skipped at every level and numeric chunks whose
+// RLOG, an RDT that is not 16 KiB (8 or 16 KiB for MF2), an empty ROM
+// chunk, a second ROM for a slot already placed) is skipped and counted in
+// ignored_roms; later groups are skipped whole, without checking inside. Unknown chunks are skipped at every level and numeric chunks whose
 // size is not 4 are ignored, as the CRO integration guide's robustness
 // rules require.
 //
@@ -38,12 +38,12 @@ module classic_cro_parser
 	input       [7:0] ioctl_dout,
 
 	output            data_valid,
-	output reg  [4:0] data_slot = 0,
+	output reg  [4:0] data_slot,
 	output     [13:0] data_offset,
 
 	output            ok,
-	output reg [17:0] placed_mask = 0,
-	output reg  [7:0] ignored_roms = 0
+	output reg [17:0] placed_mask,
+	output reg  [7:0] ignored_roms
 );
 
 localparam [2:0] M_HEADER = 3'd0; // RIFF header (12 bytes) or a chunk header (8 bytes)
@@ -61,32 +61,60 @@ localparam [31:0] ID_RTYP = "RTYP";
 localparam [31:0] ID_RLOG = "RLOG";
 localparam [31:0] ID_RDT  = "RDT ";
 
-reg  [2:0] mode = M_HEADER;
-reg        riff_header = 1'b1; // the first header is the 12-byte RIFF one
-reg  [3:0] hdr_idx = 0;
-reg [31:0] hdr_id = 0;
-reg [23:0] hdr_len_lo = 0;
-reg [24:0] pos = 0;            // offset of the byte on ioctl_dout
-reg [24:0] remaining = 0;      // bytes left in a SKIP/VALUE/DATA chunk, pad included
-reg [13:0] offset = 0;
+reg  [2:0] mode;
+reg        riff_header; // the first header is the 12-byte RIFF one
+reg  [3:0] hdr_idx;
+reg [31:0] hdr_id;
+reg [23:0] hdr_len_lo;
+reg [24:0] pos;            // offset of the byte on ioctl_dout
+reg [24:0] remaining;      // bytes left in a SKIP/VALUE/DATA chunk, pad included
+reg [13:0] offset;
 
-reg  [1:0] level = 0;          // 0 RIFF body, 1 GRRO body, 2 ROM body
-reg [24:0] end0 = 0, end1 = 0, end2 = 0;
-reg        group_seen = 0;     // the first GRRO has been entered
-reg        group_done = 0;     // ... and closed
-reg        value_is_type = 0;
-reg [31:8] value = 0;        // first three bytes of a 4-byte value
+reg  [1:0] level;          // 0 RIFF body, 1 GRRO body, 2 ROM body
+reg [24:0] end0, end1, end2;
+reg        group_seen;     // the first GRRO has been entered
+reg        group_done;     // ... and closed
+reg        value_is_type;
+reg [31:8] value;        // first three bytes of a 4-byte value
 
-reg        rom_type_valid = 0;
-reg  [1:0] rom_type = 0;
-reg        rom_log_valid = 0;
-reg  [7:0] rom_log = 0;
-reg        rom_has_data = 0;   // an RDT was seen in this ROM chunk
+reg        rom_type_valid;
+reg  [1:0] rom_type;
+reg        rom_log_valid;
+reg  [7:0] rom_log;
+reg        rom_has_data;   // an RDT was seen in this ROM chunk
+
+initial begin
+	data_slot = 0;
+	placed_mask = 0;
+	ignored_roms = 0;
+	mode = M_HEADER;
+	riff_header = 1'b1;
+	hdr_idx = 0;
+	hdr_id = 0;
+	hdr_len_lo = 0;
+	pos = 0;
+	remaining = 0;
+	offset = 0;
+	level = 0;
+	end0 = 0;
+	end1 = 0;
+	end2 = 0;
+	group_seen = 0;
+	group_done = 0;
+	value_is_type = 0;
+	value = 0;
+	rom_type_valid = 0;
+	rom_type = 0;
+	rom_log_valid = 0;
+	rom_log = 0;
+	rom_has_data = 0;
+end
 
 assign data_valid  = download && mode == M_DATA;
 assign data_offset = offset;
-assign ok = !(mode == M_ERROR) && group_done &&
-            (mode == M_DONE || (mode == M_HEADER && hdr_idx == 4'd0 && level == 2'd0));
+// Valid only when the stream reached the RIFF end: a file cut at a
+// top-level chunk boundary while the RIFF size says more follows is rejected.
+assign ok = group_done && mode == M_DONE;
 
 wire [24:0] np = pos + 25'd1;  // position after the current byte
 wire [24:0] level_end = level == 2'd2 ? end2 : level == 2'd1 ? end1 : end0;
@@ -113,6 +141,11 @@ always @(*) begin
 		endcase
 	end
 end
+
+// RDT payload: 16 KiB, or 8 KiB for the Multiface 2 ROM (its window is
+// 0x0000-0x1FFF; the staging page's upper half is never read).
+wire        rdt_size_ok = full_len == 32'd16384 ||
+                          (full_len == 32'd8192 && rom_type_valid && rom_type == 2'd3);
 
 // Pops after a chunk that ends at np. A chunk never ends past its container.
 task finish_chunk;
@@ -169,7 +202,7 @@ always @(posedge clk) begin
 					4'd4, 4'd5, 4'd6: hdr_len_lo <= {ioctl_dout, hdr_len_lo[23:8]};
 					4'd7: begin
 						// The RIFF size counts from offset 8; streamed files stay below 32 MiB.
-						if (full_len > 32'h01FFFFF7) mode <= M_ERROR;
+						if (full_len < 32'd4 || full_len > 32'h01FFFFF7) mode <= M_ERROR;
 						end0 <= full_len[24:0] + 25'd8;
 					end
 					4'd8, 4'd9, 4'd10: if (ioctl_dout != ID_CRO[31 - 8 * (hdr_idx[1:0]) -: 8]) mode <= M_ERROR;
@@ -189,14 +222,24 @@ always @(posedge clk) begin
 				else begin
 					remaining <= full_len[24:0] + {24'd0, chunk_pad};
 					offset <= 14'd0;
-					if (level == 2'd0 && hdr_id == ID_GRRO && !group_seen && full_len != 0) begin
+					if (level == 2'd0 && hdr_id == ID_GRRO && !group_seen && skip_empty) begin
+						// An empty first group is still the first group.
+						group_seen <= 1'b1;
+						group_done <= 1'b1;
+						finish_chunk;
+					end
+					else if (level == 2'd0 && hdr_id == ID_GRRO && !group_seen) begin
 						level <= 2'd1;
 						end1 <= chunk_end[24:0] + {24'd0, chunk_pad};
 						group_seen <= 1'b1;
 						hdr_idx <= 4'd0;
 						mode <= M_HEADER;
 					end
-					else if (level == 2'd1 && hdr_id == ID_ROM && full_len != 0) begin
+					else if (level == 2'd1 && hdr_id == ID_ROM && skip_empty) begin
+						ignore_rom; // like a ROM chunk without RDT
+						finish_chunk;
+					end
+					else if (level == 2'd1 && hdr_id == ID_ROM) begin
 						level <= 2'd2;
 						end2 <= chunk_end[24:0] + {24'd0, chunk_pad};
 						rom_type_valid <= 1'b0;
@@ -211,7 +254,7 @@ always @(posedge clk) begin
 					end
 					else if (level == 2'd2 && hdr_id == ID_RDT) begin
 						rom_has_data <= 1'b1;
-						if (full_len == 32'd16384 && slot_ok && !placed_mask[slot]) begin
+						if (rdt_size_ok && slot_ok && !placed_mask[slot]) begin
 							data_slot <= slot;
 							mode <= M_DATA;
 						end

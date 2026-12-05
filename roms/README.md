@@ -86,8 +86,13 @@ Earlier builds had separate **Load Main ROM**, **Load expansion** and
 **Load CPC464 ROM** entries. They are gone: the selected-slot loader covers
 all three, and a different firmware bundle is installed by copying it to
 `boot.rom`. MiSTer no longer reloads a bundle remembered by the old
-**Load Main ROM** entry. The core still accepts the old ioctl indexes, so
-MGL launchers that use them keep working.
+**Load Main ROM** entry, nor an expansion ROM remembered by the old
+**Load expansion** entry; use a startup filename or a ROM set instead.
+
+The core still accepts the old ioctl indexes 0, 1, 3 and 7, so MGL
+launchers that use them keep working. Index 2 now carries a ROM set, so an
+old MGL that sent a `.eXX` file on index 2 no longer works. Main's own
+startup loads use indexes 0 and 0x40/0x80/0xC0 and are unaffected.
 
 ### Load a ROM set (.cro)
 
@@ -99,16 +104,20 @@ ROMs with their slots. Select the classic machine, then use
 - `HIGH` with logical number 0–15 replaces that upper ROM;
 - `MF2` replaces the Multiface 2 ROM.
 
-Other ROMs (Plus `BANKABLE` ROMs, upper numbers above 15, a second ROM
-for a slot already filled, later groups) are skipped. A ROM's type and
-logical number must come before its data, as in every published CRO file.
+Each ROM's data must be 16 KiB; a Multiface 2 ROM may also be 8 KiB.
+Other ROMs (Plus `BANKABLE` ROMs, upper numbers above 15, a `HIGH` ROM
+without a logical number, other sizes, a second ROM for a slot already
+filled, later groups) are skipped. A ROM's type and logical number must
+come before its data, as in every published CRO file.
 
 The set applies to the selected model only and replaces the previous set;
 the model's other slots keep their firmware, and the set's lower and
 BASIC ROMs take precedence over **Firmware language**. A ROM loaded into a
-slot afterwards replaces the set's ROM for that slot. The core checks the
-whole file before it makes the set visible: a truncated or malformed file
-leaves the model on its boot firmware, without the previous set. MiSTer
+slot afterwards replaces the set's ROM for that slot. The set becomes
+visible only when the file's RIFF structure is intact up to its declared
+end and its first group parsed completely; later groups are skipped
+without checking their contents. A truncated or malformed file leaves the
+model on its boot firmware, without the previous set. MiSTer
 remembers the file and reloads it when the core starts, for the model
 saved in the core's options.
 

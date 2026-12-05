@@ -55,7 +55,7 @@ module classic_rom_loader
 	// Firmware language request (OSD) and the reset that applies it.
 	input             reset_apply,
 	input       [1:0] language_request,
-	output reg  [1:0] firmware_language = 0, // 0 EN, 1 FR, 2 ES, 3 DA
+	output reg  [1:0] firmware_language, // 0 EN, 1 FR, 2 ES, 3 DA
 
 	// CPU read remap. read_enable is low for Plus models and for accesses
 	// that are not classic ROM/RAM reads (Dandanator).
@@ -84,12 +84,12 @@ localparam [8:0] ROM_SET_PAGE  = 9'h080;
 
 // B10-3: page/combo have a single sequential driver (the always block
 // below); rom_loader_route reads page combinationally and never writes it.
-reg   [8:0] page = 0;
-reg         combo = 0;
-reg   [1:0] selected_bank = 0;
-reg   [4:0] selected_slot = 0;
-reg         selected_full = 0;
-reg         old_download = 0;
+reg   [8:0] page;
+reg         combo;
+reg   [1:0] selected_bank;
+reg   [4:0] selected_slot;
+reg         selected_full;
+reg         old_download;
 
 wire        route_active;
 wire        route_valid;
@@ -147,16 +147,32 @@ wire bundle_download = rom_download && ioctl_index == 8'd0;
 
 // Language L arrived complete once the 464 BASIC page of its block (the last
 // chunk of the block) has been written to its final byte.
-reg   [3:0] language_loaded = 0; // bit 0 unused (English is always present)
+reg   [3:0] language_loaded; // bit 0 unused (English is always present)
 // A non-bundle file written over the lower ROM or upper ROM 0 of a model
 // takes precedence over the language pages until the next bundle load.
-reg   [2:0] lower_written = 0;
-reg   [2:0] basic_written = 0;
+reg   [2:0] lower_written;
+reg   [2:0] basic_written;
 
 // Committed ROM set: slots it supplies and the classic model it is bound to.
-reg  [17:0] rom_set_mask = 0;
-reg   [1:0] rom_set_model = 0;
-reg         rom_set_follow = 0;
+reg  [17:0] rom_set_mask;
+reg   [1:0] rom_set_model;
+reg         rom_set_follow;
+
+initial begin
+	firmware_language = 0;
+	page = 0;
+	combo = 0;
+	selected_bank = 0;
+	selected_slot = 0;
+	selected_full = 0;
+	old_download = 0;
+	language_loaded = 0;
+	lower_written = 0;
+	basic_written = 0;
+	rom_set_mask = 0;
+	rom_set_model = 0;
+	rom_set_follow = 0;
+end
 
 // Classic slot of a page: lower ROM, upper 0..15 or Multiface 2.
 function [5:0] page_slot; // {valid, slot}
@@ -185,6 +201,10 @@ always @(posedge clk) begin
 			if (write_page == 9'h000) lower_written[write_bank] <= 1'b1;
 			if (write_page == 9'h100) basic_written[write_bank] <= 1'b1;
 			// A ROM loaded into a slot afterwards replaces the set's ROM.
+			// While the binding follows the cold-boot menu model,
+			// rom_set_model copies menu_model every cycle, so Main's
+			// boot*.eXX loads (sent after the saved options) compare
+			// against the saved model.
 			if (write_bank == rom_set_model && write_slot[5])
 				rom_set_mask[write_slot[4:0]] <= 1'b0;
 		end
