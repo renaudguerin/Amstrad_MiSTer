@@ -971,12 +971,24 @@ pa7-dma-overlap: $(D5_PREPARED)
 # Verilator may reuse a linked binary after preparation-only changes, so
 # successful recipes update its mtime for the outer make dependency graph.
 D5_BUILD_DEPS = $(D5_PREPARED) $(filter-out $(D5_SRC_DIR)/Amstrad_motherboard.v,$(D5_RTL)) $(abspath p10_boot_test.cpp) Makefile
+# d5_boot and d5_fdc_read elaborate the same D5 RTL and parameters. Build the
+# model once, then link each test translation unit separately. The only flag
+# difference is the FDC test's own -DFDC_PRODUCTION_T80, which appears solely
+# in d5_fdc_read_test.cpp.
+D5_MODEL_DIR := $(abspath obj_dir/d5_model)
+D5_MODEL := $(D5_MODEL_DIR)/Vp10_boot_test_top__ALL.a
+$(D5_MODEL): $(D5_BUILD_DEPS) $(D5_SRC_DIR)/p10_boot_test_top.v ../verilator_link.mk
+	mkdir -p $(@D)
+	$(VERILATOR) --cc --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --top-module p10_boot_test_top --Mdir $(@D) -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" $(D5_SRC_DIR)/p10_boot_test_top.v $(D5_RTL)
+
 .PHONY: d5-boot-build d5-boot
 
 d5-boot-build: $(D5_OBJ_DIR)/d5_boot
 
-$(D5_OBJ_DIR)/d5_boot: $(D5_BUILD_DEPS) $(abspath d5_boot_test.cpp)
-	$(VERILATOR) --cc --exe --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --top-module p10_boot_test_top --Mdir $(D5_OBJ_DIR) -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" -o d5_boot $(D5_SRC_DIR)/p10_boot_test_top.v $(D5_RTL) $(abspath d5_boot_test.cpp)
+$(D5_OBJ_DIR)/d5_boot: $(D5_MODEL) $(abspath d5_boot_test.cpp) ../verilator_link.mk
+	"$(MAKE)" -C $(D5_MODEL_DIR) -f $(abspath ../verilator_link.mk) \
+		MODEL=Vp10_boot_test_top EXE=$(abspath $@) TEST_SRC=$(abspath d5_boot_test.cpp) \
+		$(abspath $@)
 	touch $@
 
 d5-boot: d5-boot-build
@@ -1000,8 +1012,10 @@ D5_FDC_OBJ_DIR := $(abspath obj_dir/d5_fdc_read)
 .PHONY: d5-fdc-read-build d5-fdc-read
 d5-fdc-read-build: $(D5_FDC_OBJ_DIR)/d5_fdc_read
 
-$(D5_FDC_OBJ_DIR)/d5_fdc_read: $(D5_BUILD_DEPS) $(abspath d5_fdc_read_test.cpp)
-	$(VERILATOR) --cc --exe --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --top-module p10_boot_test_top --Mdir $(D5_FDC_OBJ_DIR) -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS) -DFDC_PRODUCTION_T80" -o d5_fdc_read $(D5_SRC_DIR)/p10_boot_test_top.v $(D5_RTL) $(abspath d5_fdc_read_test.cpp)
+$(D5_FDC_OBJ_DIR)/d5_fdc_read: $(D5_MODEL) $(abspath d5_fdc_read_test.cpp) ../verilator_link.mk
+	"$(MAKE)" -C $(D5_MODEL_DIR) -f $(abspath ../verilator_link.mk) \
+		MODEL=Vp10_boot_test_top EXE=$(abspath $@) TEST_SRC=$(abspath d5_fdc_read_test.cpp) \
+		TEST_CPPFLAGS=-DFDC_PRODUCTION_T80 $(abspath $@)
 	touch $@
 
 d5-fdc-read: d5-fdc-read-build
