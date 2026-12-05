@@ -66,7 +66,6 @@ localparam CONF_STR = {
 	"F5,ROM,Load Dandanator ROM;",
 	"H6F6,SNA,Load snapshot;",
 	"H6T[38],Save snapshot;",
-	"F7,E??,Load CPC464 ROM;",
 	"-;",
 	"O[62:61],SNAC,Off,Player 1,Player 2;",
 	"-;",

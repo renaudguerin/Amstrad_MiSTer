@@ -18,7 +18,7 @@ module rom_loader_route
 );
 
 	wire numbered_slot = ioctl_index == 8'd9;
-	assign rom_active = (ioctl_index[4:0] < 5'd4) || (ioctl_index == 8'd7) || numbered_slot;
+	assign rom_active = (ioctl_index[4:0] < 5'd4) || numbered_slot;
 
 	// Second-write promotion: expansion ROMs loaded to bank 0 are promoted
 	// to bank 1 on the second write cycle if index[7:6] == 1 or index[5:0] != 0.
@@ -38,7 +38,7 @@ module rom_loader_route
 			a_hi = selected_slot == 0 ? 9'd0 : {1'b1, 3'd0, upper_slot};
 		end else if (ioctl_index != 8'd0) begin
 			valid = 1'b1;
-			bank  = (ioctl_index == 8'd7) ? 2'd2 : {1'b0, &ioctl_index[7:6]};
+			bank  = {1'b0, &ioctl_index[7:6]};
 			a_hi  = {page[8], page[7:0] + ioctl_addr[21:14]};
 		end else if (ioctl_addr < 11'd10) begin
 			// The boot bundle has four chunks each for the 6128 and 664,
