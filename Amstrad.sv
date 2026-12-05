@@ -260,7 +260,6 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 	.info(save_info)
 );
 
-wire        rom_download = ioctl_download && rom_route_active;
 wire        tape_download = ioctl_download && (ioctl_index == 4);
 wire        dan_download = ioctl_download && (ioctl_index == 5);
 wire        dan_write_accepted;
@@ -476,34 +475,30 @@ reg   [7:0] boot_dout;
 
 wire [255:0] rom_map;
 
-// B10-3: page/combo have a single sequential driver (the download
-// always block below, the only page <= / combo <= writer); rom_loader_route
-// reads page combinationally and never writes it.
-reg   [8:0] page = 0;
-reg         combo = 0;
-reg   [1:0] rom_selected_bank = 0;
-reg   [4:0] rom_selected_slot = 0;
-reg         rom_selected_full = 0;
-
-wire        rom_route_active;
+wire        rom_download;
 wire        rom_route_valid;
 wire  [1:0] rom_route_initial_bank;
 wire  [8:0] rom_route_dest_a_hi;
 wire        rom_route_promote;
+wire        rom_write_done = ce_ref && boot_wr && romdl_wait &&
+                             !(rom_download && rom_route_promote && boot_bank == 2'd0);
 
-rom_loader_route rom_loader_route
+classic_rom_loader classic_rom_loader
 (
+	.clk(clk_sys),
+	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
-	.ioctl_addr(ioctl_addr[24:14]),
-	.page(page),
-	.selected_bank(rom_selected_bank),
-	.selected_slot(rom_selected_slot),
-	.selected_full(rom_selected_full),
-	.rom_active(rom_route_active),
+	.ioctl_file_ext(ioctl_file_ext[15:0]),
+	.ioctl_chunk(ioctl_addr[24:14]),
+	.menu_model(menu_model),
+	.menu_slot(status[55:51]),
+	.write_done(rom_write_done),
+	.write_last_byte(&boot_a[13:0]),
+	.rom_download(rom_download),
 	.addr_valid(rom_route_valid),
 	.initial_bank(rom_route_initial_bank),
 	.dest_a_hi(rom_route_dest_a_hi),
-	.promote_bank0_to_bank1(rom_route_promote)
+	.promote(rom_route_promote)
 );
 
 reg         romdl_wait = 0;
@@ -562,37 +557,11 @@ always @(posedge clk_sys) begin
 			boot_wr <= 0;
 			// load expansion ROM into both banks if manually loaded or boot name is boot.eXX
 			if(rom_download && rom_route_promote && !boot_bank) boot_bank <= 1;
-			else begin
-				{boot_wr, romdl_wait} <= 0;
-				if (rom_download && ioctl_index == 8'd9 && (&boot_a[13:0]))
-					rom_selected_full <= 1; // never accept a wrapped address
-				if(combo && &boot_a[13:0]) begin
-					combo <= 0;
-					page  <= 9'h1FF;
-				end
-			end
+			else {boot_wr, romdl_wait} <= 0;
 		end
 	end
 
 	old_download <= ioctl_download;
-	if(~old_download & ioctl_download & rom_download) begin
-		if(ioctl_index == 8'd9) begin
-			// ROM downloads reset and apply the requested classic model.
-			rom_selected_bank <= menu_model;
-			rom_selected_slot <= status[55:51];
-			rom_selected_full <= 0;
-			combo <= 0;
-		end else if(ioctl_index) begin
-			page <= 9'h1EE; // some unused page for malformed file extension
-			combo <= 0;
-			if(ioctl_file_ext[15:8] >= "0" && ioctl_file_ext[15:8] <= "9") page[7:4] <= ioctl_file_ext[11:8];
-			if(ioctl_file_ext[15:8] >= "A" && ioctl_file_ext[15:8] <= "F") page[7:4] <= ioctl_file_ext[11:8]+4'd9;
-			if(ioctl_file_ext[7:0]  >= "0" && ioctl_file_ext[7:0]  <= "9") page[3:0] <= ioctl_file_ext[3:0];
-			if(ioctl_file_ext[7:0]  >= "A" && ioctl_file_ext[7:0]  <= "F") page[3:0] <= ioctl_file_ext[3:0] +4'd9;
-			if(ioctl_file_ext[15:0] == "ZZ") page <= 0;
-			if(ioctl_file_ext[15:0] == "Z0") begin page <= 0; combo <= 1; end
-		end
-	end
 	if(~old_download & ioctl_download & sna_download) begin
 		sna_chunk_force_128k <= 1'b0;
 		sna_chunk_name <= 32'd0;
