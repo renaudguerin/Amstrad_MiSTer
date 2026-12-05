@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include <iostream>
 #include <map>
 #include <string>
@@ -68,14 +69,17 @@ void download(uint8_t index, const char* ext, const std::vector<uint8_t>& file,
     tick();
     for (uint32_t addr = 0; addr < file.size(); ++addr) {
         dut.ioctl_addr = addr;
+        dut.ioctl_dout = file[addr];
+        dut.ioctl_wr = 1;
         dut.eval();
         const bool write = dut.rom_download && dut.addr_valid;
         const unsigned bank = dut.initial_bank;
         const unsigned page = dut.dest_a_hi;
+        const uint32_t offset = dut.dest_a_lo;
         const bool promote = dut.rom_download && dut.promote && bank == 0;
         tick();
+        dut.ioctl_wr = 0;
         if (!write) continue;
-        const uint32_t offset = addr & 0x3fff;
         sdram_write(bank, page, offset, file[addr]);
         if (promote) {
             commit(0, page, offset, false);
@@ -109,15 +113,21 @@ void select_upper(unsigned slot) {
 }
 
 // Byte the CPU reads at the address with ROM enabled.
-int cpu_rom_read(unsigned model, uint16_t address, unsigned upper = 0, bool plus = false) {
+int cpu_rom_read(unsigned model, uint16_t address, unsigned upper = 0, bool plus = false,
+                 bool mf2 = false) {
     dut.read_bank = model;
     dut.plus_mode = plus;
     select_upper(upper);
     dut.cpu_a = address;
     dut.romen_n = 0;
+    dut.mf2_read = mf2;
     dut.eval();
-    return sdram_read(model, dut.read_page_mapped, address & 0x3fff);
+    const int value = sdram_read(dut.read_bank_mapped, dut.read_page_mapped, address & 0x3fff);
+    dut.mf2_read = 0;
+    return value;
 }
+
+int cpu_mf2_read(unsigned model) { return cpu_rom_read(model, 0x0000, 0, false, true); }
 
 void expect(const std::string& label, int got, int want) {
     if (got != want) {
@@ -257,6 +267,180 @@ void test_extension_slot() {
     expect("boot.e04 -> 664 upper 4", cpu_rom_read(k664, 0xc000, 4), 0x44);
 }
 
+// ---- CRO (RIFF "CRO ") ROM sets -------------------------------------------
+
+void put32(std::vector<uint8_t>& out, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<uint8_t>(v >> (8 * i)));
+}
+
+std::vector<uint8_t> chunk(const char* id, const std::vector<uint8_t>& body) {
+    std::vector<uint8_t> out(id, id + 4);
+    put32(out, static_cast<uint32_t>(body.size()));
+    out.insert(out.end(), body.begin(), body.end());
+    if (body.size() & 1) out.push_back(0);  // RIFF pad, not counted in the size
+    return out;
+}
+
+std::vector<uint8_t> u32(uint32_t v) {
+    std::vector<uint8_t> out;
+    put32(out, v);
+    return out;
+}
+
+std::vector<uint8_t> text(const std::string& s) { return {s.begin(), s.end()}; }
+
+std::vector<uint8_t> cat(std::initializer_list<std::vector<uint8_t>> parts) {
+    std::vector<uint8_t> out;
+    for (const auto& p : parts) out.insert(out.end(), p.begin(), p.end());
+    return out;
+}
+
+// A ROM chunk laid out as the published files are (RID, RTYP, RLOG, RPHY,
+// RDT). rlog < 0 omits RLOG.
+std::vector<uint8_t> rom(const std::string& id, uint32_t type, int rlog, uint8_t tag,
+                         uint32_t size = kPage) {
+    std::vector<uint8_t> body = cat({chunk("RID ", text(id)), chunk("RTYP", u32(type))});
+    if (rlog >= 0) body = cat({body, chunk("RLOG", u32(static_cast<uint32_t>(rlog)))});
+    body = cat({body, chunk("RPHY", u32(0)), chunk("RDT ", std::vector<uint8_t>(size, tag))});
+    return chunk("ROM ", body);
+}
+
+std::vector<uint8_t> group(uint32_t number, const std::string& label,
+                           std::initializer_list<std::vector<uint8_t>> roms) {
+    std::vector<uint8_t> body = cat({chunk("GNUM", u32(number)), chunk("GLBL", text(label)),
+                                     chunk("GMSK", u32(0xffffffff))});
+    for (const auto& r : roms) body = cat({body, r});
+    return chunk("GRRO", body);
+}
+
+std::vector<uint8_t> cro(std::initializer_list<std::vector<uint8_t>> chunks) {
+    std::vector<uint8_t> body = text("CRO ");
+    for (const auto& c : chunks) body = cat({body, c});
+    return chunk("RIFF", body);
+}
+
+constexpr uint32_t LOW = 0, HIGH = 1, BANKABLE = 2, MF2 = 3;
+
+// The full set: odd-length labels and IDs exercise the RIFF pad byte.
+std::vector<uint8_t> full_set() {
+    return cro({
+        chunk("INFO", text("ignored top-level chunk")),
+        group(0, "SET", {
+            rom("OSX", LOW, 0, 0xa0),
+            rom("BASICX", HIGH, 0, 0xa1),
+            rom("DOS", HIGH, 7, 0xa7),
+            rom("EXT5", HIGH, 5, 0xa5),
+            rom("MF2", MF2, 0, 0xaf),
+            rom("CART", BANKABLE, 1, 0xb0),     // Plus-only type: ignored
+            rom("HI20", HIGH, 20, 0xb1),        // above upper 15: ignored
+            rom("OS-DUP", LOW, 0, 0xb2),        // second lower ROM: ignored
+        }),
+        group(1, "SECOND", {rom("OS2", LOW, 0, 0xc0)}),  // later group: skipped
+    });
+}
+
+void load_set(const std::vector<uint8_t>& file, unsigned model) {
+    download(2, "RO", file, model);
+}
+
+void test_rom_set() {
+    sdram.clear();
+    download(0, "OM", tagged_bundle(28));
+    apply_reset(kFrench);
+    load_set(full_set(), k464);
+
+    expect("464 set lower replaces French OS", cpu_rom_read(k464, 0x0000), 0xa0);
+    expect("464 set upper 0", cpu_rom_read(k464, 0xc000, 0), 0xa1);
+    expect("464 set upper 7", cpu_rom_read(k464, 0xc000, 7), 0xa7);
+    expect("464 set upper 5", cpu_rom_read(k464, 0xc000, 5), 0xa5);
+    expect("464 set Multiface 2", cpu_mf2_read(k464), 0xaf);
+    expect("464 upper 4 absent -> BASIC", cpu_rom_read(k464, 0xc000, 4), 0xa1);
+    expect("6128 keeps French OS", cpu_rom_read(k6128, 0x0000),
+           bundle_chunk(kFrench, k6128, false) + 1);
+    expect("6128 keeps its AMSDOS", cpu_rom_read(k6128, 0xc000, 7), 3);
+    expect("6128 keeps its MF2", cpu_mf2_read(k6128), 4);
+    expect("6128 upper 5 absent", cpu_rom_read(k6128, 0xc000, 5),
+           bundle_chunk(kFrench, k6128, true) + 1);
+    expect("Plus model ignores the set", cpu_rom_read(k6128, 0x0000, 0, true), 1);
+    expect("ignored ROMs counted", dut.rom_set_ignored, 3);
+
+    // A ROM loaded into a slot afterwards wins over the set's ROM.
+    download(0x49, "05", filled(1, 0x5e), k464);
+    expect("loaded .e05 replaces set upper 5", cpu_rom_read(k464, 0xc000, 5), 0x5e);
+    expect("set upper 7 still visible", cpu_rom_read(k464, 0xc000, 7), 0xa7);
+
+    // Main reloads the bundle at core start after a remembered set: the
+    // set keeps its slots.
+    download(0, "OM", tagged_bundle(28));
+    expect("set survives a later bundle load", cpu_rom_read(k464, 0x0000), 0xa0);
+}
+
+void test_rom_set_rejected() {
+    const std::vector<uint8_t> good = cro({group(0, "G", {rom("OS", LOW, 0, 0xd0),
+                                                           rom("B", HIGH, 9, 0xd9)})});
+    struct Bad { const char* name; std::vector<uint8_t> file; };
+    std::vector<Bad> bad;
+    // Cut inside the second RDT: the first ROM was fully written.
+    bad.push_back({"truncated", std::vector<uint8_t>(good.begin(), good.end() - 100)});
+    // Not RIFF/CRO.
+    std::vector<uint8_t> magic = good;
+    magic[8] = 'X';
+    bad.push_back({"wrong form type", magic});
+    // A ROM chunk whose declared size runs past its group.
+    std::vector<uint8_t> overrun = good;
+    const uint32_t first_rom = 12 + 8 + 12 + 10 + 12;  // RIFF hdr, GRRO hdr, GNUM, GLBL "G"+pad, GMSK
+    overrun[first_rom + 4] = 0xff;
+    overrun[first_rom + 5] = 0xff;
+    bad.push_back({"ROM chunk exceeds its group", overrun});
+    bad.push_back({"no group", cro({chunk("INFO", text("x"))})});
+
+    for (const auto& b : bad) {
+        sdram.clear();
+        download(0, "OM", tagged_bundle(28));
+        apply_reset(kEnglish);
+        load_set(full_set(), k6128);
+        expect(std::string(b.name) + ": previous set active", cpu_rom_read(k6128, 0x0000), 0xa0);
+        load_set(b.file, k6128);
+        expect(std::string(b.name) + ": lower OS back to boot firmware",
+               cpu_rom_read(k6128, 0x0000), bundle_chunk(kEnglish, k6128, false) + 1);
+        expect(std::string(b.name) + ": upper 9 not visible", cpu_rom_read(k6128, 0xc000, 9),
+               bundle_chunk(kEnglish, k6128, true) + 1);
+        expect(std::string(b.name) + ": previous set upper 5 withdrawn",
+               cpu_rom_read(k6128, 0xc000, 5), bundle_chunk(kEnglish, k6128, true) + 1);
+        expect(std::string(b.name) + ": AMSDOS intact", cpu_rom_read(k6128, 0xc000, 7), 3);
+    }
+
+    // RTYP after RDT cannot be placed by a streaming reader: counted, not loaded.
+    std::vector<uint8_t> late = cro({group(0, "G", {
+        chunk("ROM ", cat({chunk("RDT ", std::vector<uint8_t>(kPage, 0xe0)), chunk("RTYP", u32(LOW))})),
+        rom("B", HIGH, 2, 0xe2)})});
+    sdram.clear();
+    download(0, "OM", tagged_bundle(28));
+    load_set(late, k6128);
+    expect("late RTYP not loaded", cpu_rom_read(k6128, 0x0000), 1);
+    expect("following ROM still loaded", cpu_rom_read(k6128, 0xc000, 2), 0xe2);
+    expect("late RTYP counted", dut.rom_set_ignored, 1);
+}
+
+// Main reloads a remembered set before it sends the saved options, with
+// status[0] held: the set binds to the model selected when the hold ends.
+void test_rom_set_cold_boot() {
+    sdram.clear();
+    dut.cold_boot_hold = 1;
+    dut.menu_model = k6128;
+    load_set(full_set(), k6128);
+    download(0, "OM", tagged_bundle(28), k6128);
+    dut.menu_model = k464;  // saved options arrive
+    tick();
+    dut.cold_boot_hold = 0;
+    tick();
+    dut.menu_model = k664;  // a later menu change does not move the set
+    tick();
+    expect("cold boot set bound to the saved model", cpu_rom_read(k464, 0x0000), 0xa0);
+    expect("default model untouched", cpu_rom_read(k6128, 0x0000), 1);
+    expect("later menu model untouched", cpu_rom_read(k664, 0x0000), 5);
+}
+
 }  // namespace
 
 int main() {
@@ -269,6 +453,9 @@ int main() {
     test_old_bundle_fallback();
     test_manual_lower_override();
     test_extension_slot();
+    test_rom_set();
+    test_rom_set_rejected();
+    test_rom_set_cold_boot();
 
     if (failures) {
         std::cerr << failures << " classic ROM loader check(s) failed\n";

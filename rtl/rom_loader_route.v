@@ -22,8 +22,9 @@ module rom_loader_route
 	// the extension, both in the selected classic model's bank.
 	wire numbered_slot = ioctl_index == 8'd9;
 	wire extension_slot = ioctl_index == 8'h49;
-	assign rom_active = (ioctl_index[4:0] < 5'd4) || (ioctl_index == 8'd7) ||
-	                    numbered_slot || extension_slot;
+	// Index 2 is "Load ROM set" (.cro), parsed by classic_cro_parser instead.
+	assign rom_active = ((ioctl_index[4:0] < 5'd4) && ioctl_index != 8'd2) ||
+	                    (ioctl_index == 8'd7) || numbered_slot || extension_slot;
 
 	// Second-write promotion: expansion ROMs loaded to bank 0 are promoted
 	// to bank 1 on the second write cycle if index[7:6] == 1 or index[5:0] != 0.
@@ -39,8 +40,8 @@ module rom_loader_route
 	wire [4:0] lang_offset = ioctl_addr[18:14] - 5'd10;
 	wire [1:0] lang_index  = lang_offset < 5'd6  ? 2'd1 :
 	                         lang_offset < 5'd12 ? 2'd2 : 2'd3;
-	wire [4:0] lang_chunk  = lang_offset - (lang_offset < 5'd6  ? 5'd0 :
-	                                        lang_offset < 5'd12 ? 5'd6 : 5'd12);
+	wire [2:0] lang_chunk  = lang_offset[2:0] - (lang_offset < 5'd6  ? 3'd0 :
+	                                             lang_offset < 5'd12 ? 3'd6 : 3'd4); // 12 mod 8
 	wire [1:0] lang_model  = lang_chunk[2:1];
 
 	always @(*) begin

@@ -44,7 +44,7 @@ ROM_PRESENCE_TEST_BIN := $(ROM_PRESENCE_OBJ_DIR)/rom_presence_tests
 
 CLASSIC_ROM_TOP      := classic_rom_loader_test_top
 CLASSIC_ROM_RTL      := $(abspath classic_rom_loader_test_top.v ../../rtl/classic_rom_loader.v \
-	../../rtl/rom_loader_route.v ../../rtl/rom_presence_map.v ../../rtl/Amstrad_MMU.v)
+	../../rtl/classic_cro_parser.v ../../rtl/rom_loader_route.v ../../rtl/rom_presence_map.v ../../rtl/Amstrad_MMU.v)
 CLASSIC_ROM_OBJ_DIR  := $(OBJ_DIR)/classic_rom_loader
 CLASSIC_ROM_TEST_SRC := $(abspath classic_rom_loader_test.cpp)
 CLASSIC_ROM_TEST_BIN := $(CLASSIC_ROM_OBJ_DIR)/classic_rom_loader_tests

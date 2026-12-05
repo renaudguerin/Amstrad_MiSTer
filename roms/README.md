@@ -89,14 +89,37 @@ all three, and a different firmware bundle is installed by copying it to
 **Load Main ROM** entry. The core still accepts the old ioctl indexes, so
 MGL launchers that use them keep working.
 
+### Load a ROM set (.cro)
+
+A [CRO file](https://github.com/Logon-System/CRO-Format) bundles several
+ROMs with their slots. Select the classic machine, then use
+**ROM slots → Load ROM set**. The core reads the file's first group:
+
+- `LOW` replaces the lower OS ROM;
+- `HIGH` with logical number 0–15 replaces that upper ROM;
+- `MF2` replaces the Multiface 2 ROM.
+
+Other ROMs (Plus `BANKABLE` ROMs, upper numbers above 15, a second ROM
+for a slot already filled, later groups) are skipped. A ROM's type and
+logical number must come before its data, as in every published CRO file.
+
+The set applies to the selected model only and replaces the previous set;
+the model's other slots keep their firmware, and the set's lower and
+BASIC ROMs take precedence over **Firmware language**. A ROM loaded into a
+slot afterwards replaces the set's ROM for that slot. The core checks the
+whole file before it makes the set visible: a truncated or malformed file
+leaves the model on its boot firmware, without the previous set. MiSTer
+remembers the file and reloads it when the core starts, for the model
+saved in the core's options.
+
 ### Load ROM overrides at startup
 
 Place overrides in `/media/fat/Games/Amstrad/` alongside `boot.rom`. For
 example, Main loads `boot.e0A` into upper slot 10 on both disk models,
 `boot0.e0A` into the 6128 bank, and `boot1.e0A` into the 664 bank. The same
 prefixes work with `.eZZ` and `.eZ0`. Main has no startup name for the
-CPC 464 bank; load its overrides with the selected-slot loader, or use a
-ROM set (below).
+CPC 464 bank; use a remembered ROM set instead, or the selected-slot
+loader.
 
 The **Distributor** setting changes the PPI jumpers read by the firmware.
 The installed OS/BASIC pair supplies the CPC's keyboard layout. **Right

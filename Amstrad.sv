@@ -112,6 +112,7 @@ localparam CONF_STR = {
 	"P3-;",
 	"d3P3O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
 	"d3P3F9,ROME??,Load into selected slot;",
+	"d3P3FC2,CRO,Load ROM set;",
 	"d3P3O[40:39],Firmware language,English,French,Spanish,Danish;",
 
 	"-;",
@@ -471,6 +472,8 @@ reg   [1:0] boot_bank;
 reg   [7:0] boot_dout;
 
 wire [255:0] rom_map;
+wire [255:0] rom_map_loaded;
+assign rom_map = rom_map_loaded | {240'd0, rom_set_upper};
 
 wire        rom_download;
 // Firmware language applied at the last reset_apply (0 English, 1 French,
@@ -479,6 +482,10 @@ wire  [1:0] firmware_language;
 // CPU SDRAM address before and after the firmware-language page remap.
 wire [22:0] cpu_mem_a = mf2_rom_en ? {9'h0ff, cpu_addr[13:0]} : ram_a;
 wire  [8:0] cpu_mem_page;
+wire  [1:0] cpu_mem_bank;
+// Upper ROMs supplied by the committed ROM set (.cro) to the running model.
+wire [15:0] rom_set_upper;
+wire [13:0] rom_route_dest_a_lo;
 wire        rom_route_valid;
 wire  [1:0] rom_route_initial_bank;
 wire  [8:0] rom_route_dest_a_hi;
@@ -492,7 +499,10 @@ classic_rom_loader classic_rom_loader
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
 	.ioctl_file_ext(ioctl_file_ext[15:0]),
-	.ioctl_chunk(ioctl_addr[24:14]),
+	.ioctl_addr(ioctl_addr),
+	.ioctl_wr(ioctl_wr),
+	.ioctl_dout(ioctl_dout),
+	.cold_boot_hold(status[0]),
 	.menu_model(menu_model),
 	.menu_slot(status[55:51]),
 	.write_done(rom_write_done),
@@ -507,10 +517,15 @@ classic_rom_loader classic_rom_loader
 	.read_bank(mem_bank),
 	.read_page(cpu_mem_a[22:14]),
 	.read_page_mapped(cpu_mem_page),
+	.read_bank_mapped(cpu_mem_bank),
+	.map_enable(!plus_mode),
+	.rom_set_upper(rom_set_upper),
+	.rom_set_ignored(),
 	.rom_download(rom_download),
 	.addr_valid(rom_route_valid),
 	.initial_bank(rom_route_initial_bank),
 	.dest_a_hi(rom_route_dest_a_hi),
+	.dest_a_lo(rom_route_dest_a_lo),
 	.promote(rom_route_promote)
 );
 
@@ -559,6 +574,7 @@ always @(posedge clk_sys) begin
 			if (rom_route_valid) begin
 				boot_bank     <= rom_route_initial_bank;
 				boot_a[22:14] <= rom_route_dest_a_hi;
+				boot_a[13:0]  <= rom_route_dest_a_lo;
 			end
 			else romdl_wait <= 0;
 		end
@@ -837,7 +853,7 @@ rom_presence_map rom_presence (
 	.write_bank(boot_bank),
 	.write_slot(boot_a[21:14]),
 	.read_bank(classic_bank),
-	.present(rom_map)
+	.present(rom_map_loaded)
 );
 
 sdram sdram
@@ -851,7 +867,7 @@ sdram sdram
 	.oe  (reset ? 1'b0      : mem_rd & ~mf2_ram_en & ~plus_cart_own & ~plus_aspage_sel),
 	.we  (reset ? boot_wr   : mem_wr & ~mf2_ram_en & ~mf2_rom_en & ~plus_aspage_sel),
 	.addr(reset ? boot_a    : (dan_ena && !mf2_rom_en) ? {4'd0, dan_bank, cpu_addr[13:0]} : {cpu_mem_page, cpu_mem_a[13:0]}),
-	.bank(reset ? boot_bank : dan_ena ? 2'b11 : mem_bank),
+	.bank(reset ? boot_bank : dan_ena ? 2'b11 : cpu_mem_bank),
 	.din (reset ? boot_dout : cpu_dout),
 	.dout(ram_dout),
 	// Cartridge memory service (P-1 contract, production-connected at P0).

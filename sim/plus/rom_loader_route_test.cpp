@@ -115,6 +115,7 @@ bool check_exhaustive_equivalence(Vrom_loader_route& dut) {
     dut.selected_full = true; // retained from a previous direct transfer
     for (unsigned index = 0; index < 256; ++index) {
         if (index == 9 || index == 0x49) continue; // selected-slot picker, checked below
+        if (index == 2) continue;                   // ROM set (.cro), checked above
         for (unsigned chunk = 0; chunk < 2048; ++chunk) {
             if (index == 0 && chunk >= 10 && chunk < 28) continue; // country blocks, checked above
             for (uint16_t page : pages) {
@@ -186,7 +187,7 @@ const RouteExpectation kGenericCases[] = {
 
     // Generic slots 1, 2, 3
     {1, 0x00000, 0x000, true, true, 0, 0x000, true, "Index 1: bank 0, promote to bank 1"},
-    {2, 0x00000, 0x100, true, true, 0, 0x100, true, "Index 2: bank 0, promote to bank 1"},
+    {2, 0x00000, 0x100, false, true, 0, 0x100, true, "Index 2 (Load ROM set, parsed separately): rom_active false"},
     {3, 0x04000, 0x107, true, true, 0, 0x108, true, "Index 3: chunk 1, bank 0, promote to bank 1"},
 
     // Non-ROM download indices (must qualify rom_active = false)

@@ -15,7 +15,7 @@ The core is in active development. Many games run, but compatibility is incomple
 
 For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports `.CDT` files with `|TAPE` and `RUN"`; tape seek and rewind are not supported.
 
-See [ROM setup and expansion slots](roms/README.md) for firmware overrides and how to load a ROM into a numbered slot.
+See [ROM setup and expansion slots](roms/README.md) for firmware overrides, loading a `.rom` or `.eNN` file into a slot, and CRO ROM sets (`.cro`).
 
 ### GX4000 shortcut
 
