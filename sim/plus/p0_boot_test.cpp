@@ -146,7 +146,7 @@ public:
         dut.ioctl_index = 0x08;
         tick();
         unsigned guard = 0;
-        while (dut.service_busy && guard < 200000) {
+        while (dut.service_busy && guard < kIoctlWaitLimit) {
             tick();
             ++guard;
         }

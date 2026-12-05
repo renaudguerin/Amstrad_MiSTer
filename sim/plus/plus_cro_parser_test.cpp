@@ -171,6 +171,21 @@ void test_refusals(Harness &h) {
             "empty BANKABLE payload did not describe a zero-filled page");
 }
 
+
+// CRO integration guide §2.1 and §2.2 rule 7: RTYP is optional (BANKABLE),
+// numeric chunks of another size are ignored, and RPHY matters only for a
+// placed ROM.
+void test_optional_fields(Harness &h) {
+    const auto result = h.send(cartridge({
+        {"ROM ", pack_chunks({number("RPHY", 6), {"RDT ", {0x55}}})},
+        {"ROM ", pack_chunks({{"RTYP", {0, 0}}, number("RPHY", 7), {"RDT ", {0x66}}})},
+        {"ROM ", pack_chunks({number("RTYP", 3), {"RDT ", {0x77}}})}}));
+    require(result.commits == 1, "CRO without RTYP, with a 2-byte RTYP, or an MF2 without RPHY was refused");
+    require(result.writes == std::vector<ByteWrite>({{6, 0, 0x55}, {7, 0, 0x66}}),
+            "ROM without a 4-byte RTYP was not placed as BANKABLE by RPHY");
+    require(result.ignored == 1, "MF2 without RPHY was not skipped and counted");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -179,7 +194,8 @@ int main(int argc, char **argv) {
         Harness harness;
         test_placement(harness);
         test_refusals(harness);
-        std::cout << "PASS: CRO first-group placement, write backpressure, skip count, and RIFF refusals\n";
+        test_optional_fields(harness);
+        std::cout << "PASS: CRO first-group placement, write backpressure, skip count, and RIFF refusals, optional RTYP/RPHY\n";
     } catch (const std::exception &error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;

@@ -33,9 +33,11 @@
 // Plus mode follows the CRO specification sections 4–5 and the CPCSyntaxError
 // cartridge interpretation (cpr_loader.cpp, croPage and checkCroGroup). The
 // first group must include a BANKABLE ROM. LOW, BANKABLE and in-range HIGH
-// map by RPHY, with omitted bytes zero-filled by the cartridge service. RTYP
-// and RPHY must precede RDT in each ROM: the payload is streamed without
-// buffering. A duplicate page, oversized RDT, LOW/BANKABLE RPHY above 31,
+// map by RPHY, with omitted bytes zero-filled by the cartridge service. A ROM
+// without RTYP is BANKABLE (guide §2.1). RTYP and RPHY sizes other than 4 are
+// ignored. RTYP and RPHY must precede RDT in each ROM, because the payload is
+// streamed without buffering; RPHY is required only for a ROM that is
+// placed. A duplicate page, oversized RDT, LOW/BANKABLE RPHY above 31,
 // or malformed RIFF refuses the image. Later groups are walked for chunk
 // bounds only; their ROMs neither provide pages nor count as ignored.
 
@@ -296,7 +298,8 @@ always @(posedge clk) begin
 						level <= 2'd2;
 						end2 <= chunk_end[24:0] + {24'd0, chunk_pad};
 						rom_type_seen <= 1'b0;
-						rom_type_valid <= 1'b0;
+						rom_type_valid <= PLUS_CARTRIDGE;
+						if (PLUS_CARTRIDGE) rom_type <= 2'd2;
 						rom_phy_seen <= 1'b0;
 						rom_phy_fits <= 1'b0;
 						rom_log_valid <= 1'b0;
@@ -305,7 +308,10 @@ always @(posedge clk) begin
 						mode <= M_HEADER;
 					end
 					else if (level == 2'd2 && current_group && PLUS_CARTRIDGE && rom_field) begin
-						mode <= full_len == 32'd4 && !rom_field_seen ? M_VALUE : M_ERROR;
+						if (rom_field_seen || rom_has_data) mode <= M_ERROR;
+						else if (full_len == 32'd4) mode <= M_VALUE;
+						else if (skip_empty) finish_chunk(1'b0);
+						else mode <= M_SKIP;
 					end
 					else if (level == 2'd2 && !PLUS_CARTRIDGE &&
 					         (hdr_id == ID_RTYP || hdr_id == ID_RLOG) && full_len == 32'd4) begin
@@ -313,8 +319,10 @@ always @(posedge clk) begin
 					end
 					else if (level == 2'd2 && current_group && PLUS_CARTRIDGE && hdr_id == ID_RDT) begin
 						rom_has_data <= 1'b1;
-						if (!rom_type_seen || !rom_phy_seen || rom_has_data ||
-						    full_len > 32'd16384 || (slot_ok && pages_seen[slot])) begin
+						if (rom_has_data || full_len > 32'd16384 ||
+						    (rom_type_valid && rom_type != 2'd3 && !rom_phy_seen) ||
+						    (lower_cart_rom && !rom_phy_fits) ||
+						    (slot_ok && pages_seen[slot])) begin
 							mode <= M_ERROR;
 						end
 						else begin
@@ -355,15 +363,11 @@ always @(posedge clk) begin
 					rom_type_seen <= 1'b1;
 					rom_type_valid <= type_fits;
 					rom_type <= value[9:8];
-					if (PLUS_CARTRIDGE && rom_phy_seen && !rom_phy_fits &&
-					    type_fits && (value[9:8] == 2'd0 || value[9:8] == 2'd2))
-						mode <= M_ERROR;
 				end
 				else if (PLUS_CARTRIDGE) begin
 					rom_phy_seen <= 1'b1;
 					rom_phy_fits <= phy_fits;
 					rom_phy <= value[12:8];
-					if (lower_cart_rom && !phy_fits) mode <= M_ERROR;
 				end
 				else begin
 					rom_log_valid <= {ioctl_dout, value[31:16]} == 24'd0;
