@@ -1491,9 +1491,9 @@ void test_top_level_wiring(TestState &test) {
                        std::string::npos &&
                    legacy_gate.find(".dandanator_active(dan_ena)") !=
                        std::string::npos &&
-                   source.find("dan_ena ? {4'd0, dan_bank, cpu_addr[13:0]} : ram_a") !=
+                   source.find("(dan_ena && !mf2_rom_en) ? {4'd0, dan_bank, cpu_addr[13:0]} : {cpu_mem_page, cpu_mem_a[13:0]}") !=
                        std::string::npos &&
-                   source.find("dan_ena ? 2'b11 : mem_bank") !=
+                   source.find("dan_ena ? 2'b11 : cpu_mem_bank") !=
                        std::string::npos,
                "the production Dandanator lifecycle and both SDRAM overrides must pass through the Plus isolation gate");
     test.check(source.find("cpr_download = ioctl_download && (ioctl_index == 8)") !=
