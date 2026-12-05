@@ -102,7 +102,7 @@ localparam CONF_STR = {
 	"P2OM,Right Shift,Backslash,Shift;",
 	"P2ON,Keypad,Numbers,Symbols;",
 	"P2-;",
-	"P2OEF,Multiface 2,Enabled,Hidden,Disabled;",
+	"P2OEF,Multiface 2,Disabled,Enabled,Hidden;",
 	"P2O6,CPU timings,Original,Fast;",
 	"d4P2OGH,FDC,Original,Fast,Disabled;",
 	"P2-;",
@@ -1184,6 +1184,10 @@ always @(posedge clk_sys) begin
 	else mf2_ram_out <= mf2_ram[mf2_ram_a];
 end
 
+// status[15:14]: 0 Disabled (default), 1 Enabled, 2 Hidden; 3 is unused.
+wire mf2_disabled = status[15] == status[14];
+wire mf2_start_hidden = status[15:14] != 2'b01;
+
 always @(posedge clk_sys) begin
 	reg old_key_nmi, old_m1, old_io_wr;
 
@@ -1193,11 +1197,11 @@ always @(posedge clk_sys) begin
 
 	if (reset) begin
 		mf2_en <= 0;
-		mf2_hidden <= |status[15:14];
+		mf2_hidden <= mf2_start_hidden;
 		mf2_nmi <= 0;
 	end
 
-	if(~old_key_nmi & key_nmi & ~mf2_en & ~status[15]) mf2_nmi <= 1;
+	if(~old_key_nmi & key_nmi & ~mf2_en & ~mf2_disabled) mf2_nmi <= 1;
 	if (mf2_nmi & ~old_m1 & m1 & (cpu_addr == 'h66)) begin
 		mf2_en <= 1;
 		mf2_hidden <= 0;
@@ -1208,7 +1212,7 @@ always @(posedge clk_sys) begin
 	end
 
 	if (~old_io_wr & io_wr & cpu_addr[15:2] == 14'b11111110111010) begin //fee8/feea
-		mf2_en <= ~cpu_addr[1] & ~mf2_hidden & ~status[15];
+		mf2_en <= ~cpu_addr[1] & ~mf2_hidden & ~mf2_disabled;
 	end else if (~old_io_wr & io_wr & |mf2_store_addr[12:0]) begin //store hw register in MF2 RAM
 		if (cpu_addr[15:8] == 8'h7f & cpu_dout[7:6] == 2'b00) mf2_pen_index <= cpu_dout[4:0];
 		if (cpu_addr[15:8] == 8'hbc) mf2_crtc_register <= cpu_dout[3:0];
