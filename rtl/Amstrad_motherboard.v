@@ -530,6 +530,7 @@ crtc_type2 crtc2 (
 	.CLKEN(cclk_en_n && classic_crtc2),
 	.nRESET(~reset && classic_crtc2),
 	.ENABLE(classic_crtc_enable && classic_crtc2),
+	.WRITE_HELD(crtc_wr_deferred && classic_crtc2),
 	.nCS(A[14]),
 	.R_nW(A[9]),
 	.RS(A[8]),
@@ -1224,8 +1225,10 @@ assign cclk_en_n = integrated_timing ? plus_cclk_en_n : ga_cclk_en_n;
 // ordering. A4 0037 still needs a version-matched original-chip trace.
 // MODEL LIMIT (B26): the ACCC fixes the microsecond, not the sub-character
 // acceptance instant. Other classic writes starting between nCLKEN and
-// CLKEN are hidden until the clock after CLKEN. The Plus ASIC path retains
-// its own B31 strobe-end store.
+// CLKEN are hidden until the clock after CLKEN. CRTC2 sees the held
+// strobe as WRITE_HELD: an OUTI R2 write equal to C0 then counts as an
+// early write rather than R2.JIT (French ACCC v1.11 §14.7.1 p.143).
+// The Plus ASIC path retains its own B31 strobe-end store.
 reg  crtc_wr_late_phase, crtc_wr_d, crtc_wr_hold;
 wire crtc_wr = io_wr & ~A[14];
 wire crtc_type1_r0_write = classic_type1 && A[8] && !A[9] && (snap_crtc_addr == 5'd0);

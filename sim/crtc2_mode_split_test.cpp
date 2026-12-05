@@ -213,7 +213,7 @@ int main(int argc, char** argv) {
     // The GA samples FORCE_BLANK every 4 clocks, so compare those samples.
     constexpr int out_jit_blank_delay[3] = {16, 12, 16};
     // Types whose OUTI R2.JIT write the model places on the early timeline.
-    constexpr bool outi_on_time[3] = {false, false, false};
+    constexpr bool outi_on_time[3] = {false, false, true};
     for (const unsigned type : {0u, 1u, 2u}) {
         const std::string name = "CRTC" + std::to_string(type);
         Result early;

@@ -39,6 +39,9 @@ module crtc_type2 (
 	input            CLKEN,
 	input            nRESET,
 	input            ENABLE,
+	// A CPU write whose strobe began before CLKEN and is held off ENABLE
+	// until the clock after it (rtl/Amstrad_motherboard.v crtc_wr_deferred).
+	input            WRITE_HELD,
 	input            nCS,
 	input            R_nW,
 	input            RS,
@@ -175,9 +178,19 @@ wire [13:0] line_addr_on_wrap =
 // R0 write forces C0 to overflow without starting a new line.
 wire [13:0] next_video_addr = video_addr + 14'd1;
 
+// FR ACCC v1.11 §14.7.1 p.143: an R2 update by OUTI (in its 5th us) that
+// makes R2 equal to C0 behaves as if R2 had been programmed before C0=R2;
+// §14.9 p.146 draws it on the R2-NJIT timeline for CRTC2. The OUTI strobe
+// begins before CLKEN and is held to the following clock (FR §4.4.4
+// Diagram B p.31), so its data already takes part in this edge's compare.
+// The started pulse then excludes the R2.JIT path (crtc2-mode-split-test).
+// MODEL LIMIT (B26): "began before CLKEN" stands for the 5th-us OUTI phase.
+// Any held write is treated alike; the silicon aperture is unmeasured.
+wire held_r2_write = WRITE_HELD && !nCS && !R_nW && RS && selected == 5'd2;
+wire [7:0] r2_compare = held_r2_write ? DI : h_sync_pos;
 // FR §14.6 p.142: counting from zero wraps back to zero after 16
 // characters. The running comparator also sees later R3 writes.
-wire hsync_start = next_hcc == h_sync_pos;
+wire hsync_start = next_hcc == r2_compare;
 // FR §15.3.1–2 p.150: an R2 match on the end edge keeps the
 // same pulse active while the width counter rolls over.
 wire hsync_end = hsync && hsc + 4'd1 == h_sync_width && !hsync_start;
@@ -192,9 +205,8 @@ wire hsync_next = hsync_end ? 1'b0 : hsync || hsync_start;
 // into the character (crtc2-board-test fixture), so seven clocks place the
 // pin 16 clocks (4 Pixel-M2) after this module's ordinary onset, which
 // follows the character edge by one clock (crtc2-mode-split-test). Neither
-// onset is optically qualified on CRTC2. FR p.143
-// says OUTI on C0=R2 behaves like an early write. This model does not
-// distinguish OUTI, which the board's I/O strobe phase would have to show.
+// onset is optically qualified on CRTC2. An OUTI R2 write on C0=R2 never
+// reaches this path: its held strobe starts HSYNC at the edge (above).
 reg r2_write_held;
 wire r2_write_level = write_selected && selected == 5'd2;
 wire r2_jit_write = r2_write_level && !r2_write_held && !CLKEN && !hsync &&
