@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <charconv>
+#include <chrono>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
@@ -41,6 +43,8 @@ constexpr uint64_t kCaptureWarmupFrames = 2;
 constexpr uint64_t kCaptureMaxFrames = 16;
 constexpr uint64_t kCaptureMaxSettleMs = 16'000;
 constexpr uint64_t kCaptureMaxCprBytes = 0x02000000;
+constexpr uint64_t kCaptureMaxSnaBytes = 0x08000000;
+constexpr uint64_t kCaptureMaxSkipFrames = 100000;
 constexpr uint64_t kCaptureMaxOutputBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
 
 class TestFailure : public std::runtime_error {
@@ -187,6 +191,9 @@ struct CaptureProvenance {
     std::string simulator_binary_identity;
     CaptureCpu cpu = CaptureCpu::reduced_tv80;
     uint64_t settle_ms = 0;
+    uint64_t sna_size_bytes = 0;
+    uint64_t sna_content_hash = 0;
+    uint64_t skip_frames = 0;
 };
 
 uint64_t hash_bytes(const std::vector<uint8_t> &bytes);
@@ -323,6 +330,12 @@ public:
 	bool fdc_success = false;
 	bool cpr_load_abort_seen = false;
 	bool cpr_load_error_seen = false;
+	// Optional per-window PC census (capture --sna): which PCs the CPU
+	// presented between two frame boundaries.
+	bool track_pc = false;
+	std::bitset<65536> pc_seen;
+	uint64_t pc_ticks = 0;
+	uint16_t pc_min = 0xffff, pc_max = 0;
 
     Harness() {
         dut.clk = 0;
@@ -390,6 +403,13 @@ public:
 
         dut.clk = 0;
         dut.eval();
+		if (track_pc) {
+			const uint16_t pc = dut.dbg_pc;
+			pc_seen.set(pc);
+			++pc_ticks;
+			pc_min = std::min(pc_min, pc);
+			pc_max = std::max(pc_max, pc);
+		}
 		if (dut.dbg_cpr_load_abort) cpr_load_abort_seen = true;
 		if (dut.dbg_cpr_load_error) cpr_load_error_seen = true;
         if (dut.dbg_cart_own && !dut.dbg_cart_stall && !dut.dbg_mreq_n &&
@@ -489,6 +509,58 @@ public:
         if (cpr_load_abort_seen)
             throw TestFailure("CPR parser aborted while applying download");
     }
+
+#ifdef P10_SNA_UPLOAD
+    // SNA upload as hps_io index 6: the production Amstrad.sv chunk walker,
+    // header decoders and CPC+ parser (sliced into the d5 top) consume the
+    // bytes; this only paces ioctl_wr against ioctl_wait.
+    struct SnaStats {
+        uint64_t bytes = 0;
+        uint64_t cpc_plus_starts = 0;
+        uint64_t load_pulses = 0;
+        uint64_t asic_active_ticks = 0;
+        uint64_t wait_ticks = 0;
+        unsigned model_seen = 0;
+    };
+
+    SnaStats download_sna(const std::vector<uint8_t> &image) {
+        SnaStats stats;
+        auto observe = [&]() {
+            if (dut.d5_sna_cpc_plus_start) ++stats.cpc_plus_starts;
+            if (dut.d5_sna_load) ++stats.load_pulses;
+            if (dut.d5_sna_active) ++stats.asic_active_ticks;
+            stats.model_seen = dut.d5_sna_model;
+        };
+        dut.d5_sna_en = 1;
+        dut.d5_sna_dl = 1;
+        tick();
+        for (size_t i = 0; i < image.size(); ++i) {
+            dut.ioctl_addr = static_cast<uint32_t>(i);
+            dut.ioctl_dout = image[i];
+            dut.ioctl_wr = 1;
+            tick();
+            observe();
+            dut.ioctl_wr = 0;
+            unsigned wait_count = 0;
+            while (dut.ioctl_wait) {
+                tick();
+                observe();
+                ++stats.wait_ticks;
+                if (++wait_count > kIoctlWaitLimit)
+                    throw TestFailure("ioctl_wait stuck during SNA download at byte " +
+                                      std::to_string(i));
+            }
+            ++stats.bytes;
+        }
+        dut.d5_sna_dl = 0;
+        for (uint64_t t = 0; t < kCaptureWaitLimit; ++t) {
+            tick();
+            observe();
+            if (!dut.d5_sna_hold && !dut.dbg_reset) return stats;
+        }
+        throw TestFailure("timed out waiting for SNA apply/reset release");
+    }
+#endif
 
     void run_until_pc(uint16_t target_pc, uint64_t max_cycles = 100000) {
         uint64_t start = cycles;
@@ -679,6 +751,10 @@ void write_capture_header(CaptureWriter &writer, uint8_t filter_selector,
            << "# warmup_frames_discarded=" << warmup_frames << "\n";
     if (provenance.settle_ms)
         header << "# settle_ms=" << provenance.settle_ms << "\n";
+    if (provenance.sna_size_bytes)
+        header << "# sna_size_bytes=" << provenance.sna_size_bytes << "\n"
+               << "# sna_content_hash=" << format_hash(provenance.sna_content_hash) << "\n"
+               << "# skip_frames=" << provenance.skip_frames << "\n";
     header << "frame sample raw_hsync raw_vsync raw_de selected_hsync selected_vsync selected_hblank selected_vblank rgb ma ra vram_addr vram_word vram_byte filter_selector\n";
     writer.write(header.str());
 }
@@ -746,6 +822,18 @@ void append_capture_sample(CaptureWriter &writer, FrameCaptureStats &stats,
     hasher.update(fields);
     ++stats.sample_count;
     update_frame_counts(stats, sample, previous);
+}
+
+void report_pc_window(Harness &h, const std::string &label) {
+    if (!h.track_pc) return;
+    std::cout << "PCWINDOW " << label << " unique_pcs=" << h.pc_seen.count()
+              << " min=0x" << std::hex << h.pc_min << " max=0x" << h.pc_max
+              << " last=0x" << static_cast<unsigned>(h.dut.dbg_pc) << std::dec
+              << " ticks=" << h.pc_ticks << std::endl;
+    h.pc_seen.reset();
+    h.pc_ticks = 0;
+    h.pc_min = 0xffff;
+    h.pc_max = 0;
 }
 
 void wait_for_reset_release(Harness &h, const char *name) {
@@ -829,6 +917,7 @@ CaptureResult capture_video_frames(Harness &h, uint64_t frame_count,
     for (uint64_t warmup = 0; warmup < warmup_frames; ++warmup) {
         boundary = wait_for_selected_vsync_rising(
             h, previous, "warm-up", kCaptureWaitLimit, &boundary_before);
+        report_pc_window(h, "skipped_frame=" + std::to_string(warmup));
     }
 
     FrameCaptureStats current;
@@ -849,6 +938,7 @@ CaptureResult capture_video_frames(Harness &h, uint64_t frame_count,
             current.hash = hasher.value();
             write_frame_summary(writer, current);
             report_frame_summary(current);
+            report_pc_window(h, "captured_frame=" + std::to_string(current.frame_index));
             result.frames.push_back(current);
             if (result.frames.size() == frame_count) {
                 previous = sample;
@@ -1683,6 +1773,10 @@ struct CaptureOptions {
     bool have_frame_count = false;
     bool have_output_path = false;
     bool have_build_id = false;
+    bool have_sna_path = false;
+    std::string sna_path;
+    uint64_t skip_frames = 0;
+    bool have_skip_frames = false;
     std::string cpr_path;
     std::string output_path;
     std::string build_id;
@@ -1694,10 +1788,13 @@ struct CaptureOptions {
 void print_capture_usage(std::ostream &output) {
     output << "Usage: p10_boot_tests [--capture-cpr <path> --frames <n> "
               "--output <path> [--model <6128+|464+|GX4000>] "
-              "[--settle-ms <n>] [--build-id <text>]]\n"
+              "[--settle-ms <n>] [--build-id <text>] "
+              "[--sna <path> [--skip-frames <n>]]]\n"
            << "       p10_boot_tests --help\n"
            << "Default mode runs the P10 regression suite. Capture mode uploads "
-              "a CPR and writes 64-MHz frame samples.\n";
+              "a CPR and writes 64-MHz frame samples. --sna (production-T80 d5_boot "
+              "build only) then loads an SNA through the production loader and "
+              "captures after it applies; --skip-frames discards n frames first.\n";
 }
 
 uint64_t parse_capture_frame_count(const std::string &text) {
@@ -1785,6 +1882,31 @@ CaptureOptions parse_capture_options(int argc, char **argv) {
                 throw TestFailure("--model requires 6128+, 464+ or GX4000");
             options.capture_requested = true;
         }
+        else if (argument == "--sna") {
+            if (options.have_sna_path)
+                throw TestFailure("--sna specified more than once");
+            if (++i >= argc || !argv[i] || argv[i][0] == '\0' ||
+                argv[i][0] == '-')
+                throw TestFailure("--sna requires a file path");
+            options.have_sna_path = true;
+            options.capture_requested = true;
+            options.sna_path = argv[i];
+        }
+        else if (argument == "--skip-frames") {
+            if (options.have_skip_frames)
+                throw TestFailure("--skip-frames specified more than once");
+            if (++i >= argc || !argv[i])
+                throw TestFailure("--skip-frames requires a decimal integer");
+            const std::string_view count = argv[i];
+            const auto parsed = std::from_chars(count.data(), count.data() + count.size(),
+                                                options.skip_frames);
+            if (parsed.ec != std::errc() || parsed.ptr != count.data() + count.size() ||
+                options.skip_frames > kCaptureMaxSkipFrames)
+                throw TestFailure("--skip-frames requires an integer from 0 to " +
+                                  std::to_string(kCaptureMaxSkipFrames));
+            options.have_skip_frames = true;
+            options.capture_requested = true;
+        }
         else if (argument == "--build-id") {
             if (options.have_build_id)
                 throw TestFailure("--build-id specified more than once");
@@ -1806,6 +1928,8 @@ CaptureOptions parse_capture_options(int argc, char **argv) {
         (!options.have_cpr_path || !options.have_frame_count ||
          !options.have_output_path))
         throw TestFailure("capture mode requires --capture-cpr, --frames, and --output");
+    if (options.have_skip_frames && !options.have_sna_path)
+        throw TestFailure("--skip-frames requires --sna");
     return options;
 }
 
@@ -1913,6 +2037,23 @@ void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
                      const std::string &binary_identity) {
     const std::vector<uint8_t> image = read_cpr_file(options.cpr_path);
     reject_existing_capture_output(options.cpr_path, options.output_path);
+    std::vector<uint8_t> sna_image;
+    if (options.have_sna_path) {
+#ifndef P10_SNA_UPLOAD
+        throw TestFailure("--sna requires the production-T80 d5_boot build");
+#endif
+        std::ifstream sna(options.sna_path, std::ios::binary | std::ios::ate);
+        if (!sna) throw TestFailure("cannot open SNA file " + options.sna_path);
+        const std::streamoff size = sna.tellg();
+        if (size <= 0 || static_cast<uint64_t>(size) > kCaptureMaxSnaBytes)
+            throw TestFailure("SNA file is empty or exceeds the bounded size limit");
+        sna.seekg(0, std::ios::beg);
+        sna_image.resize(static_cast<size_t>(size));
+        sna.read(reinterpret_cast<char *>(sna_image.data()), size);
+        if (sna.gcount() != size)
+            throw TestFailure("could not read complete SNA file " + options.sna_path);
+        reject_existing_capture_output(options.sna_path, options.output_path);
+    }
 
     if (options.plus_model)
         h.dut.plus_model_i = *options.plus_model;
@@ -1921,6 +2062,26 @@ void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
     wait_for_cpr_apply(h);
     for (uint64_t ticks = options.settle_ms * (kCaptureClockHz / 1000); ticks; --ticks)
         h.tick();
+#ifdef P10_SNA_UPLOAD
+    if (options.have_sna_path) {
+        h.track_pc = true;
+        const auto started = std::chrono::steady_clock::now();
+        const Harness::SnaStats stats = h.download_sna(sna_image);
+        const double seconds = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - started).count();
+        std::cout << "SNA loaded: bytes=" << stats.bytes
+                  << " wait_ticks=" << stats.wait_ticks
+                  << " cpc_plus_chunk_starts=" << stats.cpc_plus_starts
+                  << " sna_load_pulses=" << stats.load_pulses
+                  << " asic_sna_active_ticks=" << stats.asic_active_ticks
+                  << " final_sna_model=" << stats.model_seen
+                  << " wall_s=" << seconds << std::endl;
+        h.pc_seen.reset();
+        h.pc_ticks = 0;
+        h.pc_min = 0xffff;
+        h.pc_max = 0;
+    }
+#endif
 
     ExclusiveFileBuf output_buffer;
     if (!output_buffer.open(options.output_path)) {
@@ -1947,8 +2108,24 @@ void run_capture_cli(Harness &h, CaptureCpu cpu, const CaptureOptions &options,
     provenance.simulator_binary_identity = binary_identity;
     provenance.cpu = cpu;
     provenance.settle_ms = options.settle_ms;
+    uint64_t warmup = kCaptureWarmupFrames;
+    if (options.have_sna_path) {
+        // After a snapshot the first frame is the first post-apply frame;
+        // warm-up is only what --skip-frames asks for.
+        provenance.sna_size_bytes = sna_image.size();
+        provenance.sna_content_hash = hash_bytes(sna_image);
+        provenance.skip_frames = options.skip_frames;
+        warmup = options.skip_frames;
+    }
+    const auto capture_started = std::chrono::steady_clock::now();
     const CaptureResult capture = capture_video_frames(
-        h, options.frame_count, output, provenance, kCaptureWarmupFrames);
+        h, options.frame_count, output, provenance, warmup);
+    if (options.have_sna_path) {
+        const double seconds = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - capture_started).count();
+        std::cout << "CAPTURE wall_s=" << seconds << " frames_incl_skipped="
+                  << (options.frame_count + warmup) << std::endl;
+    }
     require(capture.frames.size() == options.frame_count,
             "capture result count differs from requested frame count");
     if (!output_buffer.close())
