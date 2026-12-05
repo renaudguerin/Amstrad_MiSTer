@@ -135,7 +135,10 @@ module classic_mode_boundary_top (
         .video_pen(),
         .video_hs(),
         .video_vs(),
-        .video_de()
+        .video_de(),
+        .classic_hcc(),
+        .ga_mode_sync(),
+        .ga_colour_mode()
     );
 
     // Public motherboard RGB is separate from the old GA-source oracle.

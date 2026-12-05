@@ -13,10 +13,17 @@ module crtc_type2_test;
 		.nCS(cs_n), .R_nW(read_port), .RS(rs), .DI(di), .DO(dout),
 		.HSYNC(hs), .VSYNC(vs), .DE(de), .MA(ma), .RA(ra));
 
+	// The HSYNC pin follows the character edge by one master clock, so a
+	// character step also clocks once more before callers sample outputs.
 	task automatic step(input bit character);
 		clken = character;
 		#5 clock = 1;
 		#5 clock = 0;
+		if (character) begin
+			clken = 0;
+			#5 clock = 1;
+			#5 clock = 0;
+		end
 	endtask
 
 	task automatic bus_write(input bit data_port, input logic [7:0] value);
@@ -408,7 +415,7 @@ module crtc_type2_test;
 		for (int c = position + 1; c < position + 12 && release_char < 0; c++) begin
 			step(1);
 			if (!hs) release_char = c;
-			repeat (15) begin
+			repeat (14) begin
 				step(0);
 				if (!hs && release_char < 0)
 					$fatal(1, "R2.JIT: HSYNC fell within C0=%0d", c);
