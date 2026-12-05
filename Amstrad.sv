@@ -128,7 +128,7 @@ localparam CONF_STR = {
 	"-;",
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
-	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded; ROMs skipped;",
+	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped);",
 	"V,v",`BUILD_ID
 };
 
@@ -2131,8 +2131,9 @@ sna_ddr_mux save_ddr_mux
 );
 
 // OSD feedback, 1-based into the CONF_STR "I," entry: snapshot saved,
-// refused, cancelled; cartridge refused (the previous cartridge stays), or
-// loaded without ROMs it cannot hold. hps_io latches `info` on the rising
+// refused, cancelled; cartridge refused (a refused CRO keeps the previous
+// cartridge, a refused CPR leaves none), or loaded without ROMs it cannot
+// hold. CONF_STR text must not contain ';' or ','. hps_io latches `info` on the rising
 // edge of `info_req`.
 always @(posedge clk_sys) begin
 	save_info_req <= 1'b0;

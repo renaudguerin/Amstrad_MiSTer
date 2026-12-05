@@ -101,7 +101,8 @@ private:
         result.begins += dut.load_begin;
         result.commits += dut.load_commit;
         result.aborts += dut.load_abort;
-        result.skipped += dut.load_skipped && dut.load_commit;
+        require(!dut.load_skipped || dut.load_commit, "load_skipped pulsed without load_commit");
+        result.skipped += dut.load_skipped;
         tick();
     }
 };
@@ -204,6 +205,13 @@ void test_refusals(Harness &h) {
                                                              {1, 0, 0xb1}}),
             "odd ROM chunk padded by its group was refused or published the pad");
     const auto body = concat({'C', 'R', 'O', ' '}, unpadded("GRRO", unpadded("ROM ", rdt_odd)));
+    // A container's pad byte belongs to its parent, never to a child.
+    auto overrun = rdt_odd;
+    overrun[overrun.size() - 7] = 4; // the RDT claims the ROM chunk's pad byte
+    refused("RDT running into its ROM chunk's pad", cartridge({{"ROM ", overrun}, cro_rom(2, 1, {0xb1})}));
+    refused("chunk header ending in its group's pad", build_riff_image({
+        cro_group({bankable}),
+        {"GRRO", {'N', 'O', 'T', 'E', 0, 0, 0}}}, "CRO "));
     const auto unpadded_file = h.send(unpadded("RIFF", body));
     require(unpadded_file.commits == 1 &&
                 unpadded_file.writes == std::vector<ByteWrite>({{0, 0, 0xa1}, {0, 1, 0xa2}, {0, 2, 0xa3}}),

@@ -91,7 +91,8 @@ reg [24:0] remaining;      // bytes left in a SKIP/VALUE/DATA chunk, pad include
 reg [13:0] offset;
 
 reg  [1:0] level;          // 0 RIFF body, 1 GRRO body, 2 ROM body
-reg [24:0] end0, end1, end2;
+reg [24:0] end0, end1, end2; // declared ends, excluding the container's pad
+reg        pad1, pad2;     // a pad byte follows the GRRO / ROM body
 reg        group_seen;     // the first GRRO has been entered
 reg        group_done;     // ... and closed
 reg [31:8] value;        // first three bytes of a 4-byte value
@@ -125,6 +126,8 @@ initial begin
 	end0 = 0;
 	end1 = 0;
 	end2 = 0;
+	pad1 = 0;
+	pad2 = 0;
 	group_seen = 0;
 	group_done = 0;
 	value = 0;
@@ -192,25 +195,33 @@ wire        rdt_size_ok = full_len == 32'd16384 ||
                           (full_len == 32'd8192 && rom_type_valid && rom_type == 2'd3);
 
 // Pops after a chunk that ends at np. A chunk never ends past its container.
+// A popped container's pad byte belongs to its parent: it is skipped, and
+// the pop continues when the skip ends here again.
 task finish_chunk;
 	input last_is_rdt;
 	reg [1:0] l;
 	reg       no_data;
+	reg       pad;
 	begin
 		l = level;
 		no_data = 1'b0;
+		pad = 1'b0;
 		if (l == 2'd2 && np == end2) begin
 			l = 2'd1;
+			pad = pad2;
 			no_data = current_group && !rom_has_data && !last_is_rdt;
 			if (no_data && !PLUS_CARTRIDGE) ignore_rom;
 		end
-		if (l == 2'd1 && np == end1) begin
+		if (!pad && l == 2'd1 && np == end1) begin
 			l = 2'd0;
+			pad = pad1;
 			group_done <= 1'b1;
 		end
 		level <= l;
 		hdr_idx <= 4'd0;
+		remaining <= 25'd1;
 		mode <= PLUS_CARTRIDGE && no_data ? M_ERROR :
+		        pad ? M_SKIP :
 		        (l == 2'd0 && np == end0) ? M_DONE : M_HEADER;
 	end
 endtask
@@ -284,7 +295,8 @@ always @(posedge clk) begin
 					else if (level == 2'd0 && hdr_id == ID_GRRO && !skip_empty &&
 					         (!group_seen || PLUS_CARTRIDGE)) begin
 						level <= 2'd1;
-						end1 <= chunk_end[24:0] + {24'd0, chunk_pad};
+						end1 <= chunk_end[24:0];
+						pad1 <= chunk_pad;
 						group_seen <= 1'b1;
 						hdr_idx <= 4'd0;
 						mode <= M_HEADER;
@@ -297,7 +309,8 @@ always @(posedge clk) begin
 					end
 					else if (level == 2'd1 && hdr_id == ID_ROM) begin
 						level <= 2'd2;
-						end2 <= chunk_end[24:0] + {24'd0, chunk_pad};
+						end2 <= chunk_end[24:0];
+						pad2 <= chunk_pad;
 						rom_type_seen <= 1'b0;
 						rom_type_valid <= PLUS_CARTRIDGE;
 						if (PLUS_CARTRIDGE) rom_type <= 2'd2;
