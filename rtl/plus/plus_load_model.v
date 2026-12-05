@@ -1,5 +1,7 @@
-// B16: select the running Plus model before load reset/apply releases and
-// publish the same choice to Main. hps_io only latches a request on a rising
+// B16: the running Plus model is the menu value latched at reset_apply. A CPR
+// or Plus SNA load selects a model only while the applied model is Off; it
+// takes effect before the load's reset/apply releases and is published to
+// Main so the menu shows the running model. hps_io only latches a request on a rising
 // status_set; status itself changes later when Main echoes that request.
 // Keep changed fields locally until that echo, merging unrelated live OSD
 // fields on every publication. F1 shares this publisher so a held key cannot
@@ -7,6 +9,7 @@
 module plus_load_model (
  input clk,
  input [63:0] status,
+ input reset_apply,
  input fn_toggle,
  input cpr_apply,
  input cpr_image_valid,
@@ -15,7 +18,8 @@ module plus_load_model (
  input [7:0] sna_addr,
  input [7:0] sna_data,
  input sna_prepare,
- output [1:0] plus_model,
+ output reg [1:0] plus_model = 2'd0,
+ output [1:0] plus_model_requested,
  output reg [63:0] status_in = 64'd0,
  output reg status_set = 1'b0
 );
@@ -34,13 +38,14 @@ module plus_load_model (
  reg [1:0] sna_plus_model = 2'd0;
  wire fn_edge = fn_toggle && !old_fn;
  wire select_sna = sna_prepare && !sna_download && (sna_version >= 8'd3) &&
-                   (sna_plus_model != 2'd0);
+                   (sna_plus_model != 2'd0) && (plus_model == 2'd0);
  wire select_cpr = cpr_apply && cpr_image_valid && (plus_model == 2'd0);
- assign plus_model = model_pending ? selected : status[34:33];
+ // The menu value, or a load selection that Main has not yet echoed.
+ assign plus_model_requested = model_pending ? selected : status[34:33];
  wire effective_sound = sound_pending ? sound : status[20];
  // Reset/apply, detach and snapshot-save are actions, not persisted settings.
  // Do not replay a momentary high value through a delayed Main echo.
- wire [63:0] effective_status = {status[63:35], plus_model,
+ wire [63:0] effective_status = {status[63:35], plus_model_requested,
                                1'b0,
                                status[31:21], effective_sound, status[19:0]} &
                                ~((64'h1 << 38) | 64'h1);
@@ -87,7 +92,9 @@ module plus_load_model (
    sound_pending <= 1'b1;
    publish_pending <= 1'b1;
   end
+  if (reset_apply) plus_model <= plus_model_requested;
   if (select_sna || select_cpr) begin
+   plus_model <= select_sna ? sna_plus_model : 2'd2;
    selected <= select_sna ? sna_plus_model : 2'd2;
    model_pending <= 1'b1;
    publish_pending <= 1'b1;

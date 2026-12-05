@@ -215,6 +215,10 @@ wire [6:0] joy2     = joydb_2ena ? joy2_db9 : joydb_1ena ? joy1_usb : joy2_usb;
 wire [63:0] load_status_in;
 wire load_status_set;
 wire [1:0] plus_model;
+wire [1:0] plus_model_requested;
+// Declared ahead of the port connections that use them (see valid_model below).
+wire reset_apply;
+wire dan_eeprom_loaded;
 
 hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 (
@@ -381,7 +385,10 @@ function automatic [1:0] valid_model(input [1:0] requested);
 	end
 endfunction
 
-wire [1:0] menu_model = valid_model(status[5:4]);
+// Applied at reset_apply by hardware_apply_pending (instanced beside reset_apply).
+wire [1:0] applied_model;
+wire [2:0] applied_distributor;
+wire [1:0] menu_model = valid_model(applied_model);
 
 // Z80/PPI/PSG/RAM-config/memory-size header decode, shared with the B18
 // save/reload fixture. `wr`/`addr`/`data` are exactly the old inline
@@ -577,7 +584,7 @@ always @(posedge clk_sys) begin
 	old_download <= ioctl_download;
 	if(~old_download & ioctl_download & rom_download) begin
 		if(ioctl_index == 8'd9) begin
-			// ROM downloads reset and apply the requested classic model.
+			// A slot load targets the applied classic model, which its reset restarts.
 			rom_selected_bank <= menu_model;
 			rom_selected_slot <= status[55:51];
 			rom_selected_full <= 0;
@@ -751,6 +758,7 @@ plus_load_model load_model
 (
  .clk(clk_sys),
  .status(status),
+ .reset_apply(reset_apply),
  .fn_toggle(Fn[1]),
  .cpr_apply(cpr_finish_pending && !cart_service_busy),
  .cpr_image_valid(cart_image_valid),
@@ -760,6 +768,7 @@ plus_load_model load_model
  .sna_data(ioctl_dout),
  .sna_prepare(sna_apply_cnt == 3'd5),
  .plus_model(plus_model),
+ .plus_model_requested(plus_model_requested),
  .status_in(load_status_in),
  .status_set(load_status_set)
 );
@@ -832,8 +841,8 @@ wire [15:0] vram_dout;
 wire [14:0] vram_addr;
 
 // Plus model decode outputs are declared before the SDRAM bank select (HF-3).
-// plus_model comes from load_model, including a pending selection until Main
-// echoes the OSD status request.
+// plus_model comes from load_model: the menu value applied at reset_apply, or
+// a CPR/SNA load selection made while the applied model was Off.
 wire       plus_mode;
 wire       plus_ram_128k;
 wire       plus_has_fdc;
@@ -901,8 +910,25 @@ reg [1:0] model = 2'd0;
 reg reset;
 
 // MiSTer Main holds status[0] while sending the saved options at cold boot.
-wire reset_apply = RESET | status[0] | status[32] | buttons[1] | key_reset;
+assign reset_apply = RESET | status[0] | status[32] | buttons[1] | key_reset;
 wire reset_base = reset_apply | rom_download | dan_download | sna_owner_reset_hold;
+wire [1:0] classic_crtc_applied;
+wire apply_pending;
+
+hardware_apply_pending hardware_apply
+(
+	.clk(clk_sys),
+	.reset_apply(reset_apply),
+	.model_requested(status[5:4]),
+	.distributor_requested(status[44:42]),
+	.model(applied_model),
+	.distributor(applied_distributor),
+	.crtc_requested(status[3:2]),
+	.crtc_applied(classic_crtc_applied),
+	.plus_model_requested(plus_model_requested),
+	.plus_model_applied(plus_model),
+	.apply_pending(apply_pending)
+);
 
 classic_crtc_select classic_crtc_selector
 (
@@ -913,6 +939,7 @@ classic_crtc_select classic_crtc_selector
 	.sna_download_request(sna_download_request),
 	.sna_hold(sna_hold),
 	.crtc_type(classic_crtc_type),
+	.applied_request(classic_crtc_applied),
 	.sna_unavailable(sna_unavailable),
 	.sna_download(sna_download)
 );
@@ -1337,6 +1364,8 @@ plus_menu_capability_mask menu_capability_mask
 	.plus_has_fdc(plus_has_fdc),
 	.plus_has_tape(plus_has_tape),
 	.sna_unavailable(sna_unavailable),
+	.apply_pending(apply_pending),
+	.dandanator_attached(dan_eeprom_loaded),
 	.status_menumask(status_menumask)
 );
 
@@ -1538,7 +1567,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.Fn(Fn),
 
 	.no_wait(status[6] & ~tape_motor),
-	.ppi_jumpers({1'b1, ~status[44:42]}),
+	.ppi_jumpers({1'b1, ~applied_distributor}),
 	.crtc_type(classic_crtc_type),
 	// 0 Full, 1 Raw pixels, 2 Raw CRT; private3 only when explicitly compiled.
 	// Raw pixels keeps the whole Full acquisition tuple and changes only the
@@ -1719,7 +1748,6 @@ wire dan_ramdis;
 wire dan_eeprom_nce;
 wire dan_eeprom_nwr;
 //wire dan_nnmi;
-wire dan_eeprom_loaded;
 wire dan_ena;
 
 plus_legacy_cart_gate legacy_cart_gate
