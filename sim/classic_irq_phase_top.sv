@@ -204,6 +204,7 @@ module classic_irq_phase_top(
     .nRESET(~reset),
     .CRTC_TYPE(crtc_type),
     .ENABLE(crtc_enable),
+    .WRITE_HELD(1'b0),
     .nCS(crtc_ncs),
     .R_nW(crtc_rnw),
     .RS(crtc_rs),

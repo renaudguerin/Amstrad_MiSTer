@@ -58,6 +58,9 @@ module CRTC
 	input            CRTC_TYPE,
 
 	input            ENABLE,
+	// A CPU write whose strobe began before CLKEN and is held off ENABLE
+	// until the clock after it (rtl/Amstrad_motherboard.v crtc_wr_deferred).
+	input            WRITE_HELD,
 	input            nCS,
 	input            R_nW,
 	input            RS,
@@ -209,6 +212,14 @@ always @(posedge CLOCK) begin
 				15: R15_cursor_l <= DI[7:0];
 			endcase
 		end
+	end
+	// FR ACCC v1.11 §14.7.1 p.143: an OUTI R2 update that makes R2 equal to
+	// C0 behaves as if R2 had been programmed before C0=R2. Its strobe began
+	// before CLKEN and is held off ENABLE (WRITE_HELD), so store R2 on this
+	// edge: every comparison of the new character then reads the new value.
+	// The ENABLE write on the next clock stores the same data.
+	else if (CLKEN & WRITE_HELD & RS & ~nCS & ~R_nW & (addr == 5'd02)) begin
+		R2_h_sync_pos <= DI;
 	end
 end
 
@@ -542,6 +553,20 @@ reg        hsync_type_d;
 reg        register_write_d;
 reg        type0_short_r3_jit;
 
+// FR ACCC v1.11 §14.7.1 p.143: an R2 update by OUTI (in its 5th us) that
+// makes R2 equal to C0 sends HSYNC 0.25 us sooner than OUT(C),r8, as if R2
+// had been programmed before C0=R2; §14.9 p.146 draws it on the R2-NJIT
+// timeline for CRTC 0 and 1. The register file stores such a held write at
+// CLKEN (above), so hsync_on and the §15.3.4 p.152 end-character test see it
+// like an early write; r2_jit_write excludes it (crtc2-mode-split-test,
+// t09p_type1_held_r2_end_character).
+// MODEL LIMIT (B26): every write whose strobe starts before CLKEN is held:
+// OUTI/OUTD/OTIR/OTDR and OUT (n),A share that strobe phase (FR §4.4.4
+// Diagrams A p.30 and B p.31); OUT (C),r is held only with the no_wait
+// speed option. The ACCC states the rule for OUTI only. A held write that
+// moves R2 away from the incoming C0 cancels that pulse, an inferred
+// consequence the ACCC does not state. The silicon aperture is unmeasured.
+reg write_held_d;
 wire hsync_on = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
 
 // MODEL LIMIT (B26): original SHAKER D3 left apertures qualify an
@@ -623,7 +648,7 @@ wire r1_write_border = register_write && addr == 5'd01 && hcc == DI;
 // R2 equal to the current C0 is the R2.JIT event.  The bus write is a level
 // for several master clocks in the integrated machine, so recognize only its
 // first edge and let the updated comparator fire on the following edge.
-wire r2_jit_write = register_write & ~register_write_d &
+wire r2_jit_write = register_write & ~register_write_d & ~write_held_d &
 					(addr == 5'd02) & (hcc == DI) &
 					(R2_h_sync_pos != DI) & (R3_h_sync_width != 0);
 // ACCC v1.11 sections 15.3.2-15.3.3 pp.150-151: on type 0, changing
@@ -670,10 +695,12 @@ always @(posedge CLOCK) begin
 		jit_on_count <= 0;
 		hsync_type_d <= CRTC_TYPE;
 		register_write_d          <= 0;
+		write_held_d              <= 0;
 		type0_short_r3_jit       <= 0;
 	end
 	else begin
 		register_write_d <= register_write;
+		write_held_d <= WRITE_HELD;
 		hsync_type_d <= CRTC_TYPE;
 		if (CLKEN) hsync_char_phase <= 0;
 		else       hsync_char_phase <= hsync_char_phase + 1'd1;

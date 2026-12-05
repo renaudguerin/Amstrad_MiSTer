@@ -81,7 +81,7 @@ module crtc_cpu_phase_top(
  CRTC crtc(
      .HSYNC_WRAP_DISPLAY(),
    .CLOCK(clk), .CLKEN(cn), .nCLKEN(cp), .nRESET(~reset), .CRTC_TYPE(crtc_type),
-   .ENABLE(selected_write), .nCS(1'b0), .R_nW(1'b0), .RS(bus_rs),
+   .ENABLE(selected_write), .WRITE_HELD(1'b0), .nCS(1'b0), .R_nW(1'b0), .RS(bus_rs),
    .DI(selected_data), .DO(),
    .SNA_LOAD(sna_load), .SNA_ADDR(sna_addr), .SNA_REGS(sna_regs),
    .VSYNC(vs), .HSYNC(hs), .HSYNC_RESTART(hs_restart), .DE(de), .DE_SAMPLE_NEXT(de_sample_next), .FIELD(), .CURSOR(), .MA(ma), .RA()

@@ -213,6 +213,7 @@ module crtc_t80_top(
     .nRESET(~reset),
     .CRTC_TYPE(crtc_type),
     .ENABLE(crtc_enable & ~crtc_wr_deferred),
+    .WRITE_HELD(crtc_wr_deferred),
     .nCS(crtc_ncs),
     .R_nW(crtc_rnw),
     .RS(crtc_rs),

@@ -185,6 +185,7 @@ CRTC crtc
 	.CRTC_TYPE(CRTC_TYPE),
 
 	.ENABLE(io_rd | io_wr),
+	.WRITE_HELD(1'b0),
 	.nCS(A[14]),
 	.R_nW(A[9]),
 	.RS(A[8]),

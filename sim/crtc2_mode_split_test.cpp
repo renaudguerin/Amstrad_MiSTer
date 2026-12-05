@@ -9,9 +9,11 @@
 // FR §9.3.1 p.52: every CRTC needs a 2 us HSYNC to take a mode change,
 // and R3=2 yields a C-HSYNC of 1-2 Pixel-M2 on CRTC2. FR §9.3.4.1 p.54:
 // with R3=2 the mode change on CRTC 0, 1 and 2 lands after display resumes.
-// FR §14.7.1 pp.143–144: an R2.JIT write (R2 set to the current C0) delays only
-// the start of HSYNC, by 4 Pixel-M2 on CRTC 0/2 and 3 on CRTC 1, which
-// p.144 recommends for mode changes. Both cases must latch Mode 0 each line.
+// FR §14.7.1 pp.143–144: an OUT(C),r8 R2.JIT write (R2 set to the current
+// C0) delays only the start of HSYNC, by 4 Pixel-M2 on CRTC 0/2 and 3 on
+// CRTC 1, which p.144 recommends for mode changes. FR p.143 and §14.9 p.146:
+// the same write by OUTI behaves as if R2 had been written before C0=R2.
+// Every case must latch Mode 0 each line.
 
 #include "Vb18_snapshot_top.h"
 #include "verilated.h"
@@ -20,6 +22,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <iostream>
+#include <string>
 #include <vector>
 
 namespace {
@@ -33,10 +36,13 @@ constexpr unsigned loop_padding = 60;
 
 struct Program {
     std::vector<uint8_t> bytes;
-    unsigned r2_operand = 0;
+    unsigned r2_operand = 0; // OUT(C),r: the LD A,n operand
 };
 
-Program program() {
+// OUTI reads R2 from a per-line table, since it advances HL every line.
+constexpr unsigned outi_table = 0x4000;
+
+Program program(bool outi) {
     Program p;
     auto& bytes = p.bytes;
     auto emit = [&](std::initializer_list<uint8_t> op) { bytes.insert(bytes.end(), op); };
@@ -52,41 +58,62 @@ Program program() {
         out(0xbc00, reg);
         out(0xbd00, regs[reg]);
     }
-    // C=3 selects R3 with OUT(C),C. E/H are the Mode 1/0 requests, L=46.
-    emit({0x0e, 0x03, 0x1e, 0x8d, 0x26, 0x8c, 0x2e, 46});
+    // C=3 selects R3 with OUT(C),C. E/H (OUTI: E/D) are the Mode 1/0
+    // requests, L=46.
+    if (outi) emit({0x0e, 0x03, 0x1e, 0x8d, 0x16, 0x8c, 0x21, 0x00, uint8_t(outi_table >> 8)});
+    else emit({0x0e, 0x03, 0x1e, 0x8d, 0x26, 0x8c, 0x2e, 46});
     bytes.insert(bytes.end(), loop_padding, 0x00);
     const unsigned loop = bytes.size();
-    emit({0x06, 0x7f, 0xed, 0x61});             // Mode 0 request       6 us
+    if (outi) emit({0x06, 0x7f, 0xed, 0x51});   // Mode 0 request       6 us
+    else emit({0x06, 0x7f, 0xed, 0x61});
     emit({0x06, 0xbc, 0xed, 0x49});             // select R3            6
     emit({0x06, 0xbd, 0x3e, 0x02, 0xed, 0x79}); // R3=2                 8
     emit({0x06, 0xbc, 0x3e, 0x02, 0xed, 0x79}); // select R2            8
-    emit({0x06, 0xbd, 0x3e});                   // R2=patched value     8
-    p.r2_operand = bytes.size();
-    emit({0xff, 0xed, 0x79});
-    emit({0xed, 0x69});                         // R2=46                4
+    if (outi) {
+        // FR §4.4.4 Diagram B p.31: the OUTI I/O write is in its 5th us,
+        // the same microsecond as the OUT(C),r strobe it replaces.
+        emit({0x06, 0xbe, 0xed, 0xa3});         // R2=(HL), B=BD        7
+        emit({0x3e, 46, 0xed, 0x79});           // R2=46                6
+    } else {
+        emit({0x06, 0xbd, 0x3e});               // R2=patched value     8
+        p.r2_operand = bytes.size();
+        emit({0xff, 0xed, 0x79});
+        emit({0xed, 0x69});                     // R2=46                4
+    }
     emit({0x06, 0xbc, 0xed, 0x49});             // select R3            6
     emit({0x06, 0xbd, 0x3e, 0x06, 0xed, 0x79}); // R3=6                 8
     emit({0x06, 0x7f, 0xed, 0x59});             // Mode 1 request       6
-    emit({0x00, 0x18});                         // NOP, JR loop         4
+    if (!outi) emit({0x00});                    // NOP                  1
+    emit({0x18});                               // JR loop              3
     bytes.push_back(uint8_t(loop - (bytes.size() + 1)));
     return p;
 }
 
+enum class Write { early, out_jit, outi_jit };
+
+const char* write_name(Write w) {
+    return w == Write::early ? "R2 early" : w == Write::out_jit ? "R2.JIT OUT(C),r" : "R2.JIT OUTI";
+}
+
 struct Result {
-    unsigned write_char = 0;  // C0 at the strobe of the patched R2 write
+    unsigned write_char = 0;  // C0 the patched R2 write lands in
+    unsigned strobe_phase = 0; // clocks after the C0 edge at strobe start
     unsigned mode0_lines = 0; // Mode 0 after the early HSYNC
     unsigned mode1_lines = 0; // Mode 1 after the R2=46 HSYNC
     unsigned mode_syncs = 0;
-    int rise_phase = -1;      // clocks after the C0 edge
+    int rise_phase = -1;      // HSYNC pin, clocks after the C0=R2 edge
     int fall_phase = -1;
     unsigned width = 0;       // early HSYNC width in clocks
+    int blank_phase = -1;     // first cen_16 FORCE_BLANK sample, clocks after the C0=R2 edge
 };
 
-// menu: 0=CRTC1, 1=CRTC0, 2=CRTC2. jit=false writes R2 two characters early.
-bool run(unsigned menu, bool jit, Result& r) {
+// type: the fixture's CRTC type number (0, 1 or 2; b18_snapshot_top maps it
+// to the menu value). Write::early writes R2 two characters early.
+bool run(unsigned type, Write write, Result& r) {
     Vb18_snapshot_top d;
     std::vector<uint8_t> memory(0x800000, 0xff);
-    const auto prog = program();
+    const bool outi = write == Write::outi_jit;
+    const auto prog = program(outi);
     const std::array<uint8_t, 3> reset_rom = {0xc3, 0x00, 0x80}; // JP &8000.
     std::fill_n(memory.begin(), 16, 0);
     std::copy(reset_rom.begin(), reset_rom.end(), memory.begin() + 16);
@@ -94,7 +121,7 @@ bool run(unsigned menu, bool jit, Result& r) {
     std::fill_n(memory.begin() + ram_base + 0xc000, 0x4000, 0);
     const unsigned operand = ram_base + 0x8000 + prog.r2_operand;
 
-    d.pause = 0; d.filter_request = 0; d.model = 0; d.crtc_type = menu;
+    d.pause = 0; d.filter_request = 0; d.model = 0; d.crtc_type = type;
     d.save_req = 0; d.sna_download = 0; d.load_wr = 0; d.load_addr = 0;
     d.load_data = 0; d.cart_dout = 0xff; d.cart_ack = 0; d.ddram_busy = 0;
     d.video_word = 0; d.mem_din = 0xff;
@@ -119,13 +146,14 @@ bool run(unsigned menu, bool jit, Result& r) {
     for (unsigned i = 0; i < 1024; ++i) tick();
     d.reset_btn = 0;
 
-    // Find the C0 of the patched R2 strobe while it still holds FF.
+    // Find the patched R2 strobe while it still holds FF.
     bool found = false;
     for (unsigned i = 0; i < 2 * clocks_per_frame; ++i) {
         tick();
         const bool io = d.cpu_iorq && d.cpu_wr;
         if (io && !io_d && i > clocks_per_frame && (d.cpu_addr >> 8) == 0xbd && d.mem_dout == 0xff) {
             r.write_char = d.classic_hcc;
+            r.strobe_phase = since_edge;
             found = true;
             break;
         }
@@ -136,6 +164,14 @@ bool run(unsigned menu, bool jit, Result& r) {
                   << d.cpu_addr << std::dec << '\n';
         return false;
     }
+    // FR §4.4.4 Diagram B p.31 and rtl/Amstrad_motherboard.v: OUT(C),r
+    // strobes after CLKEN, in the C0 it updates; OUTI strobes shortly
+    // before CLKEN and updates the next C0.
+    if (outi ? r.strobe_phase < 48 : r.strobe_phase >= 32) {
+        std::cerr << "mode split: " << write_name(write) << " strobe at phase " << r.strobe_phase << '\n';
+        return false;
+    }
+    if (outi) r.write_char += 1;
     // Mode 0 must be requested after the R2=46 HSYNC (C0=52) takes Mode 1,
     // and Mode 1 before the next line's Mode 0 HSYNC.
     if (r.write_char < 18 || r.write_char > 21) {
@@ -143,22 +179,26 @@ bool run(unsigned menu, bool jit, Result& r) {
                   << ", adjust loop_padding for C0 18..21\n";
         return false;
     }
-    const unsigned position = jit ? r.write_char : r.write_char + 2;
-    memory.at(operand) = uint8_t(position);
+    const unsigned position = write == Write::early ? r.write_char + 2 : r.write_char;
+    if (outi) std::fill_n(memory.begin() + ram_base + outi_table, 0x4000, uint8_t(position));
+    else memory.at(operand) = uint8_t(position);
     for (unsigned i = 0; i < clocks_per_frame; ++i) tick();
 
-    bool hs = d.video_hs;
+    bool hs = d.video_hs, blank = d.ga_blank_sample;
     for (unsigned clock = 0; clock < clocks_per_frame; ++clock) {
         tick();
         r.mode_syncs += d.ga_mode_sync;
         if (since_edge == 0 && d.classic_hcc == position + 8) r.mode0_lines += d.ga_colour_mode == 0;
         if (since_edge == 0 && d.classic_hcc == 60) r.mode1_lines += d.ga_colour_mode == 1;
         if (d.classic_hcc >= position && d.classic_hcc < position + 4) {
+            const int phase = int(d.classic_hcc - position) * 64 + int(since_edge);
             if (d.video_hs && !hs) { r.rise_phase = since_edge; r.width = 0; }
             if (d.video_hs) ++r.width;
             if (!d.video_hs && hs) r.fall_phase = since_edge;
+            if (d.ga_blank_sample && !blank) r.blank_phase = phase;
         }
         hs = d.video_hs;
+        blank = d.ga_blank_sample;
     }
     return true;
 }
@@ -168,31 +208,55 @@ bool run(unsigned menu, bool jit, Result& r) {
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     bool pass = true;
-    // Ordinary pulse onset phase per type, for the R2.JIT delay.
-    int ordinary_rise[3] = {-1, -1, -1};
-    for (const unsigned menu : {1u, 0u, 2u}) {
-        const char* name = menu == 1 ? "CRTC0" : menu == 0 ? "CRTC1" : "CRTC2";
-        for (const bool jit : {false, true}) {
+    // FR §14.9 p.146: OUT(C),r8 R2.JIT blanks 4/3/4 Pixel-M2 after an early
+    // write on CRTC 0/1/2; OUTI R2.JIT sits on the early (R2-NJIT) timeline.
+    // The GA samples FORCE_BLANK every 4 clocks, so compare those samples.
+    constexpr int out_jit_blank_delay[3] = {16, 12, 16};
+    for (const unsigned type : {0u, 1u, 2u}) {
+        const std::string name = "CRTC" + std::to_string(type);
+        Result early;
+        for (const Write write : {Write::early, Write::out_jit, Write::outi_jit}) {
             Result r;
-            if (!run(menu, jit, r)) return 1;
-            std::cout << name << (jit ? " R2.JIT " : " R2 early ") << "write C0=" << r.write_char
-                      << ": Mode 0 lines " << r.mode0_lines << ", Mode 1 lines " << r.mode1_lines
-                      << ", mode syncs " << r.mode_syncs << ", early HSYNC rise/fall phase "
-                      << r.rise_phase << '/' << r.fall_phase << ", width " << r.width << '\n';
+            if (!run(type, write, r)) return 1;
+            std::cout << name << ' ' << write_name(write) << " lands C0=" << r.write_char
+                      << " (strobe phase " << r.strobe_phase << "): Mode 0 lines " << r.mode0_lines
+                      << ", Mode 1 lines " << r.mode1_lines << ", mode syncs " << r.mode_syncs
+                      << ", HSYNC rise/fall phase " << r.rise_phase << '/' << r.fall_phase
+                      << ", width " << r.width << ", first blank sample " << r.blank_phase << '\n';
             if (r.mode0_lines != lines_per_frame || r.mode1_lines != lines_per_frame) {
-                std::cerr << name << (jit ? " R2.JIT" : " R2 early")
+                std::cerr << name << ' ' << write_name(write)
                           << ": R3=2 HSYNC did not latch the requested mode on every line\n";
                 pass = false;
             }
-            if (!jit) ordinary_rise[menu] = r.rise_phase;
-            else if (menu == 2 && r.rise_phase - ordinary_rise[menu] != 16) {
+            if (write == Write::early) {
+                early = r;
+                continue;
+            }
+            const int blank_delay = r.blank_phase - early.blank_phase;
+            const int expected = write == Write::out_jit ? out_jit_blank_delay[type] : 0;
+            if (blank_delay != expected) {
+                std::cerr << name << ' ' << write_name(write) << ": first blank sample "
+                          << blank_delay << " clocks after the early write's, expected "
+                          << expected << '\n';
+                pass = false;
+            }
+            if (write == Write::outi_jit &&
+                (r.rise_phase != early.rise_phase || r.fall_phase != early.fall_phase)) {
+                // FR §14.7.1 p.143: as if R2 had been programmed before C0=R2.
+                std::cerr << name << " R2.JIT OUTI: HSYNC rise/fall " << r.rise_phase << '/'
+                          << r.fall_phase << ", early write " << early.rise_phase << '/'
+                          << early.fall_phase << '\n';
+                pass = false;
+            }
+            if (write == Write::out_jit && type == 2 && r.rise_phase - early.rise_phase != 16) {
                 // FR §14.7.1 p.144: 4 Pixel-M2 = 16 master clocks on CRTC2.
-                std::cerr << "CRTC2 R2.JIT onset " << r.rise_phase - ordinary_rise[menu]
+                std::cerr << "CRTC2 R2.JIT onset " << r.rise_phase - early.rise_phase
                           << " clocks after the ordinary onset, expected 16\n";
                 pass = false;
             }
         }
     }
-    if (pass) std::cout << "CRTC mode split PASS: R3=2 latches Mode 0/1 on CRTC 0, 1 and 2, early and R2.JIT\n";
+    if (pass) std::cout << "CRTC mode split PASS: R3=2 latches Mode 0/1 on CRTC 0, 1 and 2; "
+                           "OUT(C),r R2.JIT blanks 4/3/4 Pixel-M2 late, OUTI R2.JIT on time\n";
     return pass ? 0 : 1;
 }

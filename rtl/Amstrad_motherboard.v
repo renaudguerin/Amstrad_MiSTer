@@ -485,6 +485,7 @@ CRTC crtc
 
 	.ENABLE(classic_r4_store || (classic_crtc_enable && !classic_crtc2 &&
 	                          !classic_crtc4 && !classic_r4_write)),
+	.WRITE_HELD(crtc_wr_deferred && !classic_crtc2 && !classic_crtc4),
 	.nCS(!classic_r4_store && A[14]),
 	.R_nW(!classic_r4_store && A[9]),
 	.RS(classic_r4_store || A[8]),
@@ -530,6 +531,7 @@ crtc_type2 crtc2 (
 	.CLKEN(cclk_en_n && classic_crtc2),
 	.nRESET(~reset && classic_crtc2),
 	.ENABLE(classic_crtc_enable && classic_crtc2),
+	.WRITE_HELD(crtc_wr_deferred && classic_crtc2),
 	.nCS(A[14]),
 	.R_nW(A[9]),
 	.RS(A[8]),
@@ -1224,8 +1226,14 @@ assign cclk_en_n = integrated_timing ? plus_cclk_en_n : ga_cclk_en_n;
 // ordering. A4 0037 still needs a version-matched original-chip trace.
 // MODEL LIMIT (B26): the ACCC fixes the microsecond, not the sub-character
 // acceptance instant. Other classic writes starting between nCLKEN and
-// CLKEN are hidden until the clock after CLKEN. The Plus ASIC path retains
-// its own B31 strobe-end store.
+// CLKEN are hidden until the clock after CLKEN. The CRTCs see the held
+// strobe as WRITE_HELD: an OUTI R2 write equal to C0 then counts as an
+// early write rather than R2.JIT (French ACCC v1.11 §14.7.1 p.143).
+// OUTI/OUTD/OTIR/OTDR and OUT (n),A share this strobe phase (§4.4.4
+// Diagrams A p.30 and B p.31); OUT (C),r is held only with no_wait. The
+// ACCC states the R2 rule for OUTI only; that a held write moving R2 away
+// from the incoming C0 cancels its pulse is an inferred consequence.
+// The Plus ASIC path retains its own B31 strobe-end store.
 reg  crtc_wr_late_phase, crtc_wr_d, crtc_wr_hold;
 wire crtc_wr = io_wr & ~A[14];
 wire crtc_type1_r0_write = classic_type1 && A[8] && !A[9] && (snap_crtc_addr == 5'd0);

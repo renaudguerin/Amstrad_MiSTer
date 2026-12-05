@@ -9,7 +9,7 @@ module crtc_type2_test;
 	wire [4:0] ra;
 
 	crtc_type2 dut (
-		.CLOCK(clock), .CLKEN(clken), .nRESET(nreset), .ENABLE(enable),
+		.CLOCK(clock), .CLKEN(clken), .nRESET(nreset), .ENABLE(enable), .WRITE_HELD(1'b0),
 		.nCS(cs_n), .R_nW(read_port), .RS(rs), .DI(di), .DO(dout),
 		.HSYNC(hs), .VSYNC(vs), .DE(de), .MA(ma), .RA(ra));
 

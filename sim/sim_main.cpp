@@ -161,6 +161,30 @@ public:
         eval_comb();
     }
 
+    // Motherboard deferral (rtl/Amstrad_motherboard.v crtc_wr_deferred): a
+    // write strobe that begins before CLKEN is presented as WRITE_HELD with
+    // ENABLE low through the CLKEN clock, then as an ordinary write.
+    void held_write_selected_register(std::uint8_t value, unsigned enabled_ticks) {
+        if (tick_in_character_ == kClkEnPhase) {
+            throw TestFailure("held write must start within the character");
+        }
+        dut_->WRITE_HELD = 1;
+        dut_->nCS = 0;
+        dut_->R_nW = 0;
+        dut_->RS = 1;
+        dut_->DI = value;
+        do {
+            clock_tick();
+        } while (tick_in_character_ != kClkEnPhase + 1);
+        dut_->WRITE_HELD = 0;
+        dut_->ENABLE = 1;
+        for (unsigned tick = 0; tick < enabled_ticks; ++tick) {
+            clock_tick();
+        }
+        idle_bus();
+        eval_comb();
+    }
+
     void hold_selected_register_at_clken(std::uint8_t value,
                                          unsigned clock_ticks) {
         while (tick_in_character_ != kClkEnPhase) {
@@ -413,6 +437,9 @@ public:
     bool snapshot_vsync() const { return dut_->SNAP_VSYNC_R; }
     bool published_vsync() const { return dut_->VSYNC; }
     bool raw_hsync() const { return dut_->HSYNC; }
+    bool hsync_restart() const { return dut_->HSYNC_RESTART; }
+    unsigned hcc() const { return dut_->SNAP_HCC; }
+    unsigned tick_in_character() const { return tick_in_character_; }
     bool frame_parity() const { return dut_->rootp->CRTC__DOT__parity_frame; }
     bool frame_end_pending() const { return dut_->rootp->CRTC__DOT__frame_new; }
     unsigned row_counter() const { return dut_->rootp->CRTC__DOT__row; }
@@ -686,6 +713,7 @@ public:
 private:
     void idle_bus() {
         dut_->ENABLE = 0;
+        dut_->WRITE_HELD = 0;
         dut_->nCS = 1;
         dut_->R_nW = 1;
         dut_->RS = 0;
@@ -2215,6 +2243,60 @@ void test_type1_r0_zero_r2_zero_infinite_hsync(TestBench& test) {
         test.run_clock_ticks(1);
         test.expect_hsync_high(
             "type 1 R0=R2=0, R3l=1 HSYNC never ends (FR 15.3.2 p.150)");
+    }
+}
+
+// French ACCC v1.11 §14.7.1 p.143: an OUTI R2 update behaves as if R2 had
+// been programmed before the character it lands in. On CRTC1 that includes
+// the §15.3.4 p.152 end-character test (C0=R2 where C3l reaches R3l). Compare
+// the HSYNC and HSYNC_RESTART pins, tick by tick, for a held (OUTI-phase)
+// write landing in the end character against the same value written early
+// in the previous character. R2=10, R3l=2: the end character is C0=12.
+// r2=12 continues the pulse (overflow); r2=40 moves R2 away from a C0=12
+// configured by a first early write, which must release it normally.
+std::vector<std::pair<bool, bool>> type1_r2_end_character_trace(bool held, std::uint8_t r2) {
+    TestBench test("");
+    test.set_crtc_type(1);
+    const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
+        {0, 31}, {1, 20}, {2, 10}, {3, 2}, {4, 38},
+        {5, 0},  {6, 25}, {7, 30}, {8, 0}, {9, 7},
+    }};
+    for (const auto& [address, value] : registers) test.write_register(address, value);
+    test.select_register(2);
+    test.reset();
+    while (!(test.hcc() == 11 && test.tick_in_character() == 4)) test.run_clock_ticks(1);
+    test.expect_hsync_high("type 1 HSYNC from C0=R2=10");
+    if (r2 != 12) test.write_selected_register_now(12);
+    while (test.tick_in_character() != 12) test.run_clock_ticks(1);
+    if (held) test.held_write_selected_register(r2, 3);
+    else test.write_selected_register_now(r2);
+    while (!(test.hcc() == 12 && test.tick_in_character() == 4)) test.run_clock_ticks(1);
+    std::vector<std::pair<bool, bool>> trace;
+    for (unsigned tick = 0; tick < 24 * kClockTicksPerCharacter; ++tick) {
+        test.run_clock_ticks(1);
+        trace.emplace_back(test.raw_hsync(), test.hsync_restart());
+    }
+    return trace;
+}
+
+void test_type1_held_r2_end_character(TestBench&) {
+    for (const std::uint8_t r2 : {std::uint8_t(12), std::uint8_t(40)}) {
+        const auto early = type1_r2_end_character_trace(false, r2);
+        const auto held = type1_r2_end_character_trace(true, r2);
+        for (unsigned tick = 0; tick < early.size(); ++tick) {
+            if (early[tick] != held[tick]) {
+                std::ostringstream text;
+                text << "type 1 held R2=" << unsigned(r2) << " write on the end character: tick "
+                     << tick << " HSYNC/RESTART " << held[tick].first << '/' << held[tick].second
+                     << ", early write " << early[tick].first << '/' << early[tick].second;
+                throw TestFailure(text.str());
+            }
+        }
+        bool restart = false;
+        for (const auto& sample : early) restart = restart || sample.second;
+        if (restart != (r2 == 12)) {
+            throw TestFailure("type 1 end-character fixture: unexpected HSYNC_RESTART presence");
+        }
     }
 }
 
@@ -11359,6 +11441,9 @@ int main(int argc, char** argv) {
         {"t09m_type1_r0_zero_r2_zero_infinite_hsync",
          "ACCC v1.11 FR section 15.3.2 p.150, 15.3.4 p.152; SHAKER 01F4",
          test_type1_r0_zero_r2_zero_infinite_hsync},
+        {"t09p_type1_held_r2_end_character",
+         "French ACCC v1.11 §14.7.1 p.143, §15.3.4 p.152",
+         test_type1_held_r2_end_character},
         {"t09n_type1_r0_one_r2_zero_hsync_still_ends",
          "ACCC v1.11 FR section 15.3.4 p.152 control; SHAKER 01F4",
          test_type1_r0_one_r2_zero_hsync_still_ends},
