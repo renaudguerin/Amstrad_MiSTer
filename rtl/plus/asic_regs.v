@@ -401,6 +401,27 @@ module asic_regs
 	                          (sna_addr[13:12] == 2'b10) && (sna_addr[11:4] == 8'hC0) &&
 	                          (sna_addr[3:0] == 4'hF);
 	wire [2:0] dcsr_w1c_mask = {D_in[4], D_in[5], D_in[6]}; // [2]=ch2, [1]=ch1, [0]=ch0
+	// The DCSR enable bits store on the first clock after the CPU write
+	// strobe ends, like the ASIC CRTC registers (asic_video.v wr_commit).
+	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-05. PA9 page 1
+	// (IMG_4391) enabled both channels with LD (nn),A, LD (HL),A and
+	// LD (IX+0),n. All three shapes still started the lists on the
+	// current line when the write M-cycle fell in C53, and on the next
+	// line from C54. The IX write strobe of C54 starts before the closing
+	// CCLK of the first fetch cycle and ends after it, so channels are not
+	// qualified from the first strobe clock. Regression:
+	// sim/plus/pa9_write_phase_test.py. The flag write-one-to-clear still
+	// acts on every strobe clock; its instant is unmeasured.
+	reg       dcsr_ena_wr_q;
+	reg [2:0] dcsr_ena_d_q;
+	wire      dcsr_ena_store = dcsr_ena_wr_q && !dcsr_w1c_hit;
+	always @(posedge clk) begin
+		if (reset) dcsr_ena_wr_q <= 1'b0;
+		else begin
+			dcsr_ena_wr_q <= dcsr_w1c_hit;
+			if (dcsr_w1c_hit) dcsr_ena_d_q <= D_in[2:0];
+		end
+	end
 	wire       auto_clr_dma = intack && !intack_d && !ivr_r[0] && !int_pending;
 	wire [2:0] auto_clr_mask = (dcsr_flags[2]) ? 3'b100 :
 	                           (dcsr_flags[1]) ? 3'b010 :
@@ -468,8 +489,8 @@ module asic_regs
 				dcsr_flags <= ((dcsr_flags | dma_int_set) &
 				              (dcsr_w1c_hit ? ~dcsr_w1c_mask : 3'b111)) &
 				              (auto_clr_dma ? ~auto_clr_mask : 3'b111);
-				if (dcsr_w1c_hit)
-					dcsr_ena <= (D_in[2:0] & ~dcsr_ena_clr);
+				if (dcsr_ena_store)
+					dcsr_ena <= (dcsr_ena_d_q & ~dcsr_ena_clr);
 				else
 					dcsr_ena <= (dcsr_ena & ~dcsr_ena_clr);
 			end

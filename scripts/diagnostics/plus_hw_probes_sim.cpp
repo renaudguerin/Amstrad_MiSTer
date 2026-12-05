@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
 		bool old_vs = false, old_fire = false, old_ack = false, old_hs = false;
 		bool old_wr = false, old_int = true, old_split = false, old_latch = false, old_io_wr = false;
 		bool old_c52 = false, old_classicn = true, old_progn = true, old_intcycle = true, old_insn = false;
-		unsigned old_hcc = 0, old_test = 255;
+		unsigned old_hcc = 0, old_test = 255, old_dmast = 0, old_dmaena = 0;
 		bool key_down = false;
 		unsigned key_frame = 0;
 		auto where = [&](auto &d) {
@@ -94,7 +94,14 @@ int main(int argc, char **argv) {
 					ev_cur << "WR " << std::hex << a << '=' << unsigned(d.dbg_asic_val)
 					       << std::dec << ' ' << where(d) << '\n';
 			}
+			// DCSR store and DMA line-state trace (PA8/PA9 write-phase offsets).
+			if (overlap && !wr && old_wr) ev_cur << "WR_END " << where(d) << '\n';
 			old_wr = wr;
+			if (overlap && (unsigned(d.g_dmast) != old_dmast || unsigned(d.g_dmaena) != old_dmaena))
+				ev_cur << "DMA state=" << unsigned(d.g_dmast) << " ena=" << unsigned(d.g_dmaena)
+				       << " tape=" << unsigned(d.g_tape_rd) << ' ' << where(d) << '\n';
+			old_dmast = d.g_dmast;
+			old_dmaena = d.g_dmaena;
 			const bool io_wr = !d.dbg_iorq_n && !d.dbg_wr_n;
 			if (io_wr && !old_io_wr && (d.dbg_addr & 0xff00) == 0x7f00)
 				ev_cur << "IO_WR " << std::hex << d.dbg_addr << '=' << unsigned(d.dbg_dout)

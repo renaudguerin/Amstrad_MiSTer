@@ -107,3 +107,17 @@ Row labels give the character of the write M-cycle by CPC NOP counting, on the
 PA8 scale. `LN` +0 means the lists started on the enable line. The three REF
 rows calibrate `DT`: an `IX` row reads one microsecond lower in `C0` and `DT`
 because the 4-byte instruction takes 6 µs.
+
+### Original CPC 6128 Plus result (2026-12-05)
+
+The V1 cartridge (sha256 `1227d4f5…e0e2c3`) ran on an original CPC 6128 Plus.
+Every row was stable: `DF=00 RP=08 FL=00`. The private photograph is
+`local/captures/pa9-write-phase-probe/hardware-6128plus-2026-12-05/IMG_4391`.
+
+All three shapes caught the enable through a C53 write M-cycle and missed it
+from C54: `NN` C53 and `HL` C51–C53 gave +4 µs, `NN` C54 and `HL` C54–C55
++68 µs; `IX` C50–C53 gave +3 µs and `IX` C54–C56 +67 µs. The `IX` write
+strobe of C54 begins inside the first fetch cycle and ends after it, so the
+channel set is not taken from the first strobe clock. The RTL stores the DCSR
+enable bits when the write strobe ends (`rtl/plus/asic_regs.v`), and
+`make -C sim/plus pa9-write-phase` asserts every photographed field.

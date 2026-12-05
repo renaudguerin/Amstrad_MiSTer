@@ -377,39 +377,39 @@ module asic_dma (
 					state <= ST_FETCH_FIRST;
 				end
 
-				// HARDWARE VERIFIED: original CPC 6128 Plus, PA8-A DMA enable
-				// aperture (page 1), R0=63 R2=51 R3=&8C, eight identical
-				// repetitions per row. A DCSR enable written by LD (&6C0F),A
+				// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-05, R0=63
+				// R2=51 R3=&8C, eight identical repetitions per row.
+				// PA8 page 1 (IMG_4389): a DCSR enable written by LD (&6C0F),A
 				// at C50..C53 starts its lists on the current line and one
 				// written at C54 on the next. Steady enables give DMA1 or DMA2
 				// +3 µs and both channels +4 µs after the PRI=10 reference, and
-				// PAUSE 1 adds exactly one line (+68 µs). Evidence: photograph
-				// IMG_4389 of 2026-12-05 in the private capture folder
-				// local/captures/pa8-dma-aperture-probe/hardware-6128plus-2026-12-05/;
-				// regression sim/plus pa8-dma-aperture. The C53 write cycle
+				// PAUSE 1 adds exactly one line (+68 µs). PA8 page 2 (IMG_4390)
+				// covers the IC116 acknowledge split (Amstrad_motherboard.v).
+				// PA9 page 1 (IMG_4391): LD (HL),A and LD (IX+0),n move the
+				// same boundary with the write M-cycle: C53 caught, C54 not.
+				// Private capture folders: local/captures/pa8-dma-aperture-probe/
+				// and local/captures/pa9-write-phase-probe/, each under
+				// hardware-6128plus-2026-12-05/. Regressions: sim/plus
+				// pa8-dma-aperture and pa9-write-phase. The C53 write cycle
 				// starts after the end of the dead cycle, and the INT|STOP
 				// cadence leaves no room to move fetch or execute. Channels are
-				// therefore qualified during the first fetch cycle, not when it
-				// begins.
+				// therefore qualified during the first fetch cycle, from the
+				// enables DCSR holds after the write strobe ends (asic_regs.v).
 				//
-				// MODEL LIMIT (B26): the 1 µs probe cannot place the qualifying
-				// instant within this cycle. The model selects channels from
-				// enables that are live up to the closing CCLK. The measured
-				// LD (nn),A write reaches DCSR 21 master ticks after the
-				// cycle's opening CCLK. A write whose WR falls later in the
-				// cycle is also caught in the model, e.g. at tick 52 after a
-				// 5-T M-cycle (PUSH, LD (IX+d),n) or with no_wait. That
-				// write's bus slot is really the next character, and no
-				// hardware has measured it. Silicon may select the channel when
-				// it drives the DMA address at this cycle's video RAS. A C53/C54
-				// DCSR enable written with PUSH or LD (IX+d),n would settle it.
+				// MODEL LIMIT (B26): in this model every C53 write shape ends
+				// its strobe, and stores DCSR, at tick 53 of this cycle; the C54
+				// strobes end at tick 53 of the next. The photographs place
+				// the qualifying instant after the C53 store and no later than
+				// the closing CCLK (tick 64), where the first fetch belongs.
+				// The model qualifies at the closing CCLK; where silicon
+				// samples within ticks 54..64 is unmeasured.
 				//
 				// A late selection leaves the word pending (see pend above).
 				// The video port takes the DMA address only while CPU_N is high,
 				// so an address waits at most 24 ticks. SDRAM returns it at most
 				// 17 + 8k ticks later, where k is the number of slots taken by
 				// higher-priority clients (CPU or cartridge access, due refresh,
-				// tape). With a write at tick 53 and k <= 3 per µs, the first
+				// tape). With the DCSR store at tick 53 and k <= 3 per µs, the first
 				// word arrives within 31 ticks of its closing CCLK, and each
 				// later word within 18 ticks of its own. A channel first
 				// executes at least one CCLK after its fetch closes, so the

@@ -85,15 +85,15 @@ def stability(r):
     return (h(r[13]), h(r[14]), h(r[3]))
 
 
-def page1_fields(records):
+def page1_fields(records, rows=len(PAGE1)):
     ref = records[0][1] | records[0][2] << 8
-    rows = []
-    for r in records[:len(PAGE1)]:
+    fields = []
+    for r in records[:rows]:
         dt = ((r[1] | r[2] << 8) - ref + 0x8000) % 0x10000 - 0x8000
         pos = dt + 52
-        rows.append((f'+{pos // 64}', pos % 64, f'{dt:+04d}',
-                     tuple(h(r[i]) for i in (0, 4, 5, 6, 7, 8)), stability(r)))
-    return rows
+        fields.append((f'+{pos // 64}', pos % 64, f'{dt:+04d}',
+                       tuple(h(r[i]) for i in (0, 4, 5, 6, 7, 8)), stability(r)))
+    return fields
 
 
 def page2_fields(records):
