@@ -272,7 +272,8 @@ jobs:
     # publishes no arm64 Linux build for the Quartus VM, and that runner is
     # reserved for synthesis.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # About 26 min on hosted runners since the Plus snapshot bench joined.
+    timeout-minutes: 45
     env:
       GHDL_VERSION: 6.0.0
       GHDL_ASSET: ghdl-llvm-6.0.0-ubuntu24.04-x86_64.tar.gz

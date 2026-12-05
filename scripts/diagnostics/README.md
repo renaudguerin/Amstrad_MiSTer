@@ -37,3 +37,26 @@ hashes and sector offset. Cartridge code runs in RAM `8000` below `BE00`, uses
 `2000-21FF` for data and a `BFF0` stack, and owns a Mode 2 screen at `C000`.
 Assembly/layout checks alone do not qualify cold-boot or original-machine FDC
 behavior; those require separate emulator/hardware evidence.
+
+## PA8 DMA enable aperture and IC116 acknowledge probe
+
+```sh
+python3 scripts/diagnostics/pa8_dma_aperture.py
+```
+
+The cartridge is for an original 6128 Plus, 464 Plus or GX4000. It runs two
+self-labelled pages; photograph each when its status line reads `DONE`, then
+press a key to advance.
+
+- **Page 1** writes DCSR at −2 to +2 characters around the dead cycle after
+  HSYNC (Sonic GX's `&6C0F` write at C52). It reports the raster line and
+  character of the first DMA interrupt, with steady pre-enabled and PAUSE
+  controls.
+- **Page 2** times Sonic's `EI; LD A,&97; LD (&B803),A` across L255/C63 to
+  L256/C0, with code at A13=0 and A13=1. It reports which IM2 vector (06 or
+  the IC116 split 04) the Z80 took.
+
+Each page prints the production RTL prediction. Results resolve whole
+characters (1 µs), not sub-character bus phase. Both questions are recorded
+as MODEL LIMIT in `rtl/plus/asic_dma.v` and the IC116 acknowledge shaping in
+`rtl/Amstrad_motherboard.v`.

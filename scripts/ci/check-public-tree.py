@@ -36,6 +36,8 @@ PUBLIC_SCRIPTS = {
     "scripts/diagnostics/fdc_read_probe.py",
     "scripts/diagnostics/pa7_dma_overlap.asm",
     "scripts/diagnostics/pa7_dma_overlap.py",
+    "scripts/diagnostics/pa8_dma_aperture.asm",
+    "scripts/diagnostics/pa8_dma_aperture.py",
     "scripts/diagnostics/plus_hw_probes.asm",
     "scripts/diagnostics/plus_hw_probes.py",
     "scripts/diagnostics/plus_hw_probes_sim.cpp",
@@ -72,7 +74,7 @@ def allowed(path):
     if path.startswith("scripts/ci/"):
         return Path(path).suffix in {".sh", ".py", ".tcl"}
     if path.startswith("sim/"):
-        return Path(path).suffix in {".cpp", ".v", ".sv", ".vhd", ".py", ".mk", ".vlt"} or Path(path).name in {"Makefile", ".gitignore"}
+        return Path(path).suffix in {".cpp", ".h", ".v", ".sv", ".vhd", ".py", ".mk", ".vlt"} or Path(path).name in {"Makefile", ".gitignore"}
     return False
 
 
