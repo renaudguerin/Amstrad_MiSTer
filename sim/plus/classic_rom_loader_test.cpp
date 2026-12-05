@@ -340,7 +340,7 @@ std::vector<uint8_t> full_set() {
 }
 
 void load_set(const std::vector<uint8_t>& file, unsigned model) {
-    dut.plus_mode = 0;  // a classic machine owns index 2
+    dut.plus_mode = 0;
     download(2, "RO", file, model);
 }
 
@@ -349,6 +349,7 @@ void test_rom_set() {
     download(0, "OM", tagged_bundle(28));
     apply_reset(kFrench);
     load_set(full_set(), k464);
+    expect("unplaced ROMs pulse the skip notice", dut.rom_set_skipped, 1);
 
     expect("464 set lower replaces French OS", cpu_rom_read(k464, 0x0000), 0xa0);
     expect("464 set upper 0", cpu_rom_read(k464, 0xc000, 0), 0xa1);
@@ -409,6 +410,7 @@ void test_rom_set_rejected() {
         load_set(full_set(), k6128);
         expect(std::string(b.name) + ": previous set active", cpu_rom_read(k6128, 0x0000), 0xa0);
         load_set(b.file, k6128);
+        expect(std::string(b.name) + ": no skip notice on refusal", dut.rom_set_skipped, 0);
         expect(std::string(b.name) + ": lower OS back to boot firmware",
                cpu_rom_read(k6128, 0x0000), bundle_chunk(kEnglish, k6128, false) + 1);
         expect(std::string(b.name) + ": upper 9 not visible", cpu_rom_read(k6128, 0xc000, 9),
@@ -505,7 +507,7 @@ void test_rom_set_in_plus_mode() {
     apply_reset(kEnglish);
     const auto replacement = cro({group(0, "REPL", {rom("OS", LOW, 0, 0xee),
                                                      rom("B", HIGH, 7, 0xef)})});
-    const unsigned accepted = feed_rom_set(replacement, true, true);
+    const unsigned accepted = feed_rom_set(replacement, true, false);
     expect("Plus-mode index 2 staged the classic set", accepted > 0, 1);
     dut.plus_mode = 0;
     tick();
@@ -520,8 +522,7 @@ void test_rom_set_cold_boot() {
     dut.cold_boot_hold = 1;
     dut.menu_model = k6128;
     load_set(full_set(), k6128);
-    // The replay runs before the saved Plus model is known, so a Plus CRO
-    // would report skipped cartridge ROMs at every start: stay silent.
+    // Main replays the remembered set at every start: stay silent.
     expect("no skip notice for the cold-boot replay", dut.rom_set_skipped, 0);
     download(0, "OM", tagged_bundle(28), k6128);
     dut.menu_model = k464;  // saved options arrive

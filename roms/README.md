@@ -133,7 +133,8 @@ the core can stream the data. Short pages are zero-filled. Duplicate pages,
 payloads larger than 16 KiB, LOW or BANKABLE pages above 31, unknown ROM types,
 ROMs without data, and malformed or incomplete files are refused: the core shows
 **Cartridge refused** and the previous cartridge stays loaded. Bytes after the
-end of the file's RIFF data are ignored.
+end of the file's RIFF data are ignored. Cartridges are not remembered: load
+the file again after each core start.
 
 ### Load ROM overrides at startup
 
