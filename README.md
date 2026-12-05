@@ -13,7 +13,7 @@ The core is in active development. Many games run, but compatibility is incomple
 3. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. The core needs this file to boot. It holds English, French, Spanish and Danish firmware for the classic models, chosen under **Hardware → Firmware language** (applied by **Reset & apply changes**); an older 160 KiB `boot.rom` still works with English only.
 4. Put disk images (`.DSK`) or Plus cartridges (`.CPR`) in `/media/fat/Games/Amstrad/` and mount them from the core menu. For a classic CPC, open **Hardware**, set **Plus model** to **Off**, select **CPC 6128**, **CPC 664** or **CPC 464** under **Model**, and choose **Reset & apply changes**. For a Plus cartridge, set the intended **Plus model** and reset before loading it; with **Plus model** at **Off**, a cartridge or Plus snapshot load selects a model itself (6128+ for a cartridge).
 
-For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports `.CDT` files with `|TAPE` and `RUN"`; tape seek and rewind are not supported.
+For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports `.CDT` files with `|TAPE` and `RUN"`; tape seek and rewind are not supported. **Tape sound** plays the tape signal, loading and saving, through the audio output; it is off by default.
 
 See [ROM setup and expansion slots](roms/README.md) for firmware overrides, loading a `.rom` or `.eNN` file into a slot, and CRO ROM sets (`.cro`).
 

@@ -2146,8 +2146,14 @@ end
 
 wire [7:0] audio_l, audio_r;
 
-wire [8:0] audio_sys_l = audio_l + {tape_rec, 1'b0, tape_play & status[20], 3'd0};
-wire [8:0] audio_sys_r = audio_r + {tape_rec, 1'b0, tape_play & status[20], 3'd0};
+// CPC 6128 service schematic (CPU and tape/sound): PC5 drives cassette
+// write data at the tape connector. The stereo jack and speaker take PSG audio.
+// Both tape signals are a monitor that Tape sound enables. Software that
+// toggles PC5 without saving, such as the Before the Flood music player,
+// otherwise adds a loud 50 Hz buzz.
+wire tape_write_monitor = tape_rec & status[20];
+wire [8:0] audio_sys_l = audio_l + {tape_write_monitor, 1'b0, tape_play & status[20], 3'd0};
+wire [8:0] audio_sys_r = audio_r + {tape_write_monitor, 1'b0, tape_play & status[20], 3'd0};
 
 assign AUDIO_S   = 0;
 assign AUDIO_MIX = status[8:7];
