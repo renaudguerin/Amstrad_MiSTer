@@ -12,7 +12,7 @@ module video_field_test_top (
     CRTC crtc (
         .HSYNC_WRAP_DISPLAY(),
         .CLOCK(clk), .CLKEN(clken), .nCLKEN(nclken), .nRESET(reset_n),
-        .CRTC_TYPE(crtc_type), .ENABLE(enable), .nCS(~enable),
+        .CRTC_TYPE(crtc_type), .ENABLE(enable), .WRITE_HELD(1'b0), .nCS(~enable),
         .R_nW(1'b0), .RS(rs), .DI(data), .DO(),
         .SNA_LOAD(1'b0), .SNA_ADDR(5'd0), .SNA_REGS(144'd0),
         .VSYNC(raw_vs), .HSYNC(hsync), .HSYNC_RESTART(), .DE(display), .DE_SAMPLE_NEXT(),

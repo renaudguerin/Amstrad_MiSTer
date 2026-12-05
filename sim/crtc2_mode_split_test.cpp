@@ -212,8 +212,6 @@ int main(int argc, char** argv) {
     // write on CRTC 0/1/2; OUTI R2.JIT sits on the early (R2-NJIT) timeline.
     // The GA samples FORCE_BLANK every 4 clocks, so compare those samples.
     constexpr int out_jit_blank_delay[3] = {16, 12, 16};
-    // Types whose OUTI R2.JIT write the model places on the early timeline.
-    constexpr bool outi_on_time[3] = {false, false, true};
     for (const unsigned type : {0u, 1u, 2u}) {
         const std::string name = "CRTC" + std::to_string(type);
         Result early;
@@ -234,7 +232,6 @@ int main(int argc, char** argv) {
                 early = r;
                 continue;
             }
-            if (write == Write::outi_jit && !outi_on_time[type]) continue;
             const int blank_delay = r.blank_phase - early.blank_phase;
             const int expected = write == Write::out_jit ? out_jit_blank_delay[type] : 0;
             if (blank_delay != expected) {
@@ -260,6 +257,6 @@ int main(int argc, char** argv) {
         }
     }
     if (pass) std::cout << "CRTC mode split PASS: R3=2 latches Mode 0/1 on CRTC 0, 1 and 2; "
-                           "OUT(C),r R2.JIT blanks 4/3/4 Pixel-M2 late\n";
+                           "OUT(C),r R2.JIT blanks 4/3/4 Pixel-M2 late, OUTI R2.JIT on time\n";
     return pass ? 0 : 1;
 }
