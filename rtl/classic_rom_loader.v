@@ -31,7 +31,8 @@
 // rising edge of ioctl_download. That sample is held for the transfer. While
 // it is set, this loader leaves the classic ROM set and its slot map as they
 // are, and rom_set_skipped stays low. A classic commit that placed the set
-// and skipped some ROMs pulses rom_set_skipped for one cycle.
+// and skipped some ROMs pulses rom_set_skipped for one cycle, except during
+// the cold-boot replay.
 
 module classic_rom_loader
 (
@@ -238,7 +239,10 @@ always @(posedge clk) begin
 		rom_set_mask <= rom_set_ok ? rom_set_placed : 18'd0;
 		rom_set_model <= menu_model;
 		rom_set_follow <= cold_boot_hold;
-		rom_set_skipped <= rom_set_ok && (rom_set_ignored != 8'd0);
+		// Silent during the cold-boot replay: Main sends it before the saved
+		// model, so a remembered Plus CRO would report its cartridge ROMs as
+		// skipped at every start.
+		rom_set_skipped <= rom_set_ok && (rom_set_ignored != 8'd0) && !cold_boot_hold;
 	end
 
 	if (~old_download & ioctl_download & bundle_download) begin

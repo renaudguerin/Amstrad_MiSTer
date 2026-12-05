@@ -31,6 +31,11 @@ the cartridge cannot hold shows **Cartridge loaded (ROMs skipped)**. See
 [CRO cartridge rules](roms/README.md#load-a-plus-cartridge-cro) for placement
 and file requirements.
 
+MiSTer remembers the last `.CRO` and reloads it when the core starts, but
+before the core knows which machine the saved options select. That reload
+therefore always goes to the classic ROM set, so a CRO cartridge has to be
+loaded again from **ROMs → Load ROM set** after each start in Plus mode.
+
 ### GX4000 shortcut
 
 Copy [GX4000.mgl](docs/GX4000.mgl) into `/media/fat/_Console/`. It uses the
@@ -115,7 +120,7 @@ enlarging the picture.
 ## Features
 
 - CPC 464, 664 and 6128 modes, two disk drives, expansion ROMs, joystick and mouse support, Multiface 2, and basic CDT tape input.
-- A USB or PS/2 mouse appears to software as a Kempston, Symbiface II and Multiplay mouse at once (**Expansions → Mouse (Kempston/SF2)**, on by default). **Expansions → AMX Mouse** instead turns mouse movement into joystick 1 signals, as the AMX mouse does through the joystick port, for AMX-era software such as AMX Art.
+- A USB or PS/2 mouse appears to software as a Kempston, Symbiface II and Multiplay mouse at once (**Expansions → Mouse (Kempston/SF2/MP)**, on by default; MP is Multiplay). **Expansions → AMX Mouse** instead turns mouse movement into joystick 1 signals, as the AMX mouse does through the joystick port, for AMX-era software such as AMX Art.
 - Plus and GX4000 cartridge loading, ASIC palette and sprites, split screen and scrolling, raster interrupts, and three channel audio DMA.
 - Selectable classic CRTC profiles and sync filtering.
 - CPC+ snapshot loading. **Developer → Save snapshot** saves a classic CPC snapshot as a development aid, but saving it directly to the SD card is not yet available.

@@ -534,6 +534,9 @@ void test_rom_set_cold_boot() {
     dut.cold_boot_hold = 1;
     dut.menu_model = k6128;
     load_set(full_set(), k6128);
+    // The replay runs before the saved Plus model is known, so a Plus CRO
+    // would report skipped cartridge ROMs at every start: stay silent.
+    expect("no skip notice for the cold-boot replay", dut.rom_set_skipped, 0);
     download(0, "OM", tagged_bundle(28), k6128);
     dut.menu_model = k464;  // saved options arrive
     tick();
