@@ -122,8 +122,10 @@ reg        refresh_due=0;
 
 // Tape image placement. SDRAM is four 8 MB banks: banks 0-2 are the classic
 // model banks (6128/664/464; Plus models use bank 0), each holding its OS
-// ROM at 0x000000-0x003FFF, base RAM at 0x020000-0x02FFFF and upper ROMs
-// from 0x400000 (rtl/Amstrad_MMU.v, rtl/rom_loader_route.v). Bank 3 holds
+// ROM at 0x000000-0x003FFF, country OS/BASIC pages at 0x008000-0x01FFFF,
+// base RAM at 0x020000-0x02FFFF and upper ROMs from 0x400000
+// (rtl/Amstrad_MMU.v, rtl/rom_loader_route.v); bank 0 also stages a CRO ROM
+// set at 0x200000-0x247FFF (rtl/classic_rom_loader.v). Bank 3 holds
 // the Dandanator at 0x000000-0x07FFFF and the Plus cartridge at
 // 0x080000-0x0FFFFF (plus_cartridge_memory CARTRIDGE_BASE). Bank 3 from
 // 0x100000 up is the only region no model ROM/RAM, Dandanator or cartridge

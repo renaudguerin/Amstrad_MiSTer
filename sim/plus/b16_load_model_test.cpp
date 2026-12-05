@@ -103,7 +103,8 @@ int main(int argc,char**argv) {
  // applied value, the OSD offers Reset & apply changes, and reset applies it.
  struct Field { uint64_t bits; const char* name; };
  for (Field f : {Field{2ULL<<33,"Plus model"}, Field{1ULL<<2,"CRTC"},
-                 Field{2ULL<<4,"Model"}, Field{5ULL<<42,"Distributor"}}) {
+                 Field{2ULL<<4,"Model"}, Field{5ULL<<42,"Distributor"},
+                 Field{1ULL<<39,"Firmware language"}}) {
   Bench b; b.reset();
   check(b.reset_menu(),"no change offers plain Reset");
   check(b.d.plus_model==0 && b.d.crtc_type==1 && b.d.model==0 && b.d.distributor==0,"applied defaults");

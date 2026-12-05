@@ -49,12 +49,16 @@ module b16_load_model_test_top (
   .crtc_type(crtc_type), .applied_request(crtc_applied),
   .sna_unavailable(sna_unavailable), .sna_download()
  );
+ // Stand-in for classic_rom_loader's reset latch of the firmware language.
+ reg [1:0] language_applied = 2'd0;
+ always @(posedge clk) if (reset_apply) language_applied <= status[40:39];
  hardware_apply_pending hardware_apply (
   .clk(clk), .reset_apply(reset_apply),
   .model_requested(status[5:4]), .distributor_requested(status[44:42]),
   .model(model), .distributor(distributor),
   .crtc_requested(status[3:2]), .crtc_applied(crtc_applied),
   .plus_model_requested(plus_model_requested), .plus_model_applied(plus_model),
+  .language_requested(status[40:39]), .language_applied(language_applied),
   .apply_pending(apply_pending)
  );
  wire dan_loaded;

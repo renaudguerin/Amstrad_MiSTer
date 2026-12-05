@@ -6,11 +6,11 @@
 //
 // Fields with extra apply rules are latched by their owners and only compared
 // here: CRTC (classic_crtc_select, deferred during a snapshot restore) and
-// Plus model (plus_load_model, also selected by CPR/SNA loads).
+// Plus model (plus_load_model, also selected by CPR/SNA loads) and firmware
+// language (classic_rom_loader, which remaps ROM reads with it).
 //
 // To add a field: latch it below beside model/distributor (or take an
 // owner's requested/applied pair) and add its comparison to apply_pending.
-// The firmware language field (status[40:39]) belongs here.
 
 module hardware_apply_pending
 (
@@ -28,6 +28,8 @@ module hardware_apply_pending
 	input      [1:0] crtc_applied,
 	input      [1:0] plus_model_requested,
 	input      [1:0] plus_model_applied,
+	input      [1:0] language_requested,     // status[40:39]
+	input      [1:0] language_applied,
 
 	output           apply_pending
 );
@@ -42,6 +44,7 @@ end
 assign apply_pending = (model != model_requested) ||
                        (distributor != distributor_requested) ||
                        (crtc_applied != crtc_requested) ||
-                       (plus_model_applied != plus_model_requested);
+                       (plus_model_applied != plus_model_requested) ||
+                       (language_applied != language_requested);
 
 endmodule

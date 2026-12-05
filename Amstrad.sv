@@ -74,6 +74,7 @@ localparam CONF_STR = {
 	"P1-;",
 	"P1O[34:33],Plus model,Off,GX4000,6128+,464+;",
 	"hCP1O[5:4],Model,CPC 6128,CPC 664,CPC 464;",
+	"hCP1O[40:39],Firmware language,English,French,Spanish,Danish;",
 	"hCP1O[3:2],CRTC,Type 1,Type 0,Type 2 (experimental),Type 4 (experimental);",
 	"P1oAC,Distributor,Amstrad,Orion,Schneider,Awa,Solavox,Saisho,Triumph,Isp;",
 	"h7P1R0,Reset & apply changes;",
@@ -112,9 +113,8 @@ localparam CONF_STR = {
 
 	"P5-;",
 	"h3P5O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
-	"h3P5F9,ROM,Load into selected slot;",
-	"P5FC0,ROM,Load Main ROM;",
-	"P5FC3,E??,Load expansion;",
+	"h3P5F9,ROME??,Load into selected slot;",
+	"h3P5FC2,CRO,Load ROM set;",
 
 	"P6-;",
 `ifdef V1_CRT_RESPONSE_PRIVATE
@@ -271,7 +271,6 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 	.info(save_info)
 );
 
-wire        rom_download = ioctl_download && rom_route_active;
 wire        tape_download = ioctl_download && (ioctl_index == 4);
 wire        dan_download = ioctl_download && (ioctl_index == 5);
 wire        dan_write_accepted;
@@ -489,35 +488,61 @@ reg   [1:0] boot_bank;
 reg   [7:0] boot_dout;
 
 wire [255:0] rom_map;
+wire [255:0] rom_map_loaded;
+assign rom_map = rom_map_loaded | {240'd0, rom_set_upper};
 
-// B10-3: page/combo have a single sequential driver (the download
-// always block below, the only page <= / combo <= writer); rom_loader_route
-// reads page combinationally and never writes it.
-reg   [8:0] page = 0;
-reg         combo = 0;
-reg   [1:0] rom_selected_bank = 0;
-reg   [4:0] rom_selected_slot = 0;
-reg         rom_selected_full = 0;
-
-wire        rom_route_active;
+wire        rom_download;
+// Firmware language applied at the last reset_apply (0 English, 1 French,
+// 2 Spanish, 3 Danish); the OSD request is status[40:39].
+wire  [1:0] firmware_language;
+// CPU SDRAM address before and after the firmware-language page remap.
+wire [22:0] cpu_mem_a = mf2_rom_en ? {9'h0ff, cpu_addr[13:0]} : ram_a;
+wire  [8:0] cpu_mem_page;
+wire  [1:0] cpu_mem_bank;
+// Upper ROMs supplied by the committed ROM set (.cro) to the running model.
+wire [15:0] rom_set_upper;
+wire [13:0] rom_route_dest_a_lo;
 wire        rom_route_valid;
 wire  [1:0] rom_route_initial_bank;
 wire  [8:0] rom_route_dest_a_hi;
 wire        rom_route_promote;
+wire        rom_write_done = ce_ref && boot_wr && romdl_wait &&
+                             !(rom_download && rom_route_promote && boot_bank == 2'd0);
 
-rom_loader_route rom_loader_route
+classic_rom_loader classic_rom_loader
 (
+	.clk(clk_sys),
+	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
-	.ioctl_addr(ioctl_addr[24:14]),
-	.page(page),
-	.selected_bank(rom_selected_bank),
-	.selected_slot(rom_selected_slot),
-	.selected_full(rom_selected_full),
-	.rom_active(rom_route_active),
+	.ioctl_file_ext(ioctl_file_ext[15:0]),
+	.ioctl_addr(ioctl_addr),
+	.ioctl_wr(ioctl_wr),
+	.ioctl_dout(ioctl_dout),
+	.cold_boot_hold(status[0]),
+	.menu_model(menu_model),
+	.menu_slot(status[55:51]),
+	.write_done(rom_write_done),
+	.write_last_byte(&boot_a[13:0]),
+	.write_commit(ce_ref && boot_wr && romdl_wait),
+	.write_bank(boot_bank),
+	.write_page(boot_a[22:14]),
+	.reset_apply(reset_apply),
+	.language_request(status[40:39]),
+	.firmware_language(firmware_language),
+	.read_enable(!plus_mode && !dan_ena),
+	.read_bank(mem_bank),
+	.read_page(cpu_mem_a[22:14]),
+	.read_page_mapped(cpu_mem_page),
+	.read_bank_mapped(cpu_mem_bank),
+	.map_enable(!plus_mode),
+	.rom_set_upper(rom_set_upper),
+	.rom_set_ignored(),
+	.rom_download(rom_download),
 	.addr_valid(rom_route_valid),
 	.initial_bank(rom_route_initial_bank),
 	.dest_a_hi(rom_route_dest_a_hi),
-	.promote_bank0_to_bank1(rom_route_promote)
+	.dest_a_lo(rom_route_dest_a_lo),
+	.promote(rom_route_promote)
 );
 
 reg         romdl_wait = 0;
@@ -565,6 +590,7 @@ always @(posedge clk_sys) begin
 			if (rom_route_valid) begin
 				boot_bank     <= rom_route_initial_bank;
 				boot_a[22:14] <= rom_route_dest_a_hi;
+				boot_a[13:0]  <= rom_route_dest_a_lo;
 			end
 			else romdl_wait <= 0;
 		end
@@ -576,37 +602,11 @@ always @(posedge clk_sys) begin
 			boot_wr <= 0;
 			// load expansion ROM into both banks if manually loaded or boot name is boot.eXX
 			if(rom_download && rom_route_promote && !boot_bank) boot_bank <= 1;
-			else begin
-				{boot_wr, romdl_wait} <= 0;
-				if (rom_download && ioctl_index == 8'd9 && (&boot_a[13:0]))
-					rom_selected_full <= 1; // never accept a wrapped address
-				if(combo && &boot_a[13:0]) begin
-					combo <= 0;
-					page  <= 9'h1FF;
-				end
-			end
+			else {boot_wr, romdl_wait} <= 0;
 		end
 	end
 
 	old_download <= ioctl_download;
-	if(~old_download & ioctl_download & rom_download) begin
-		if(ioctl_index == 8'd9) begin
-			// A slot load targets the applied classic model, which its reset restarts.
-			rom_selected_bank <= menu_model;
-			rom_selected_slot <= status[55:51];
-			rom_selected_full <= 0;
-			combo <= 0;
-		end else if(ioctl_index) begin
-			page <= 9'h1EE; // some unused page for malformed file extension
-			combo <= 0;
-			if(ioctl_file_ext[15:8] >= "0" && ioctl_file_ext[15:8] <= "9") page[7:4] <= ioctl_file_ext[11:8];
-			if(ioctl_file_ext[15:8] >= "A" && ioctl_file_ext[15:8] <= "F") page[7:4] <= ioctl_file_ext[11:8]+4'd9;
-			if(ioctl_file_ext[7:0]  >= "0" && ioctl_file_ext[7:0]  <= "9") page[3:0] <= ioctl_file_ext[3:0];
-			if(ioctl_file_ext[7:0]  >= "A" && ioctl_file_ext[7:0]  <= "F") page[3:0] <= ioctl_file_ext[3:0] +4'd9;
-			if(ioctl_file_ext[15:0] == "ZZ") page <= 0;
-			if(ioctl_file_ext[15:0] == "Z0") begin page <= 0; combo <= 1; end
-		end
-	end
 	if(~old_download & ioctl_download & sna_download) begin
 		sna_chunk_force_128k <= 1'b0;
 		sna_chunk_name <= 32'd0;
@@ -871,7 +871,7 @@ rom_presence_map rom_presence (
 	.write_bank(boot_bank),
 	.write_slot(boot_a[21:14]),
 	.read_bank(classic_bank),
-	.present(rom_map)
+	.present(rom_map_loaded)
 );
 
 sdram sdram
@@ -884,8 +884,8 @@ sdram sdram
 
 	.oe  (reset ? 1'b0      : mem_rd & ~mf2_ram_en & ~plus_cart_own & ~plus_aspage_sel),
 	.we  (reset ? boot_wr   : mem_wr & ~mf2_ram_en & ~mf2_rom_en & ~plus_aspage_sel),
-	.addr(reset ? boot_a    : mf2_rom_en ? {9'h0ff, cpu_addr[13:0]} : dan_ena ? {4'd0, dan_bank, cpu_addr[13:0]} : ram_a),
-	.bank(reset ? boot_bank : dan_ena ? 2'b11 : mem_bank),
+	.addr(reset ? boot_a    : (dan_ena && !mf2_rom_en) ? {4'd0, dan_bank, cpu_addr[13:0]} : {cpu_mem_page, cpu_mem_a[13:0]}),
+	.bank(reset ? boot_bank : dan_ena ? 2'b11 : cpu_mem_bank),
 	.din (reset ? boot_dout : cpu_dout),
 	.dout(ram_dout),
 	// Cartridge memory service (P-1 contract, production-connected at P0).
@@ -934,6 +934,8 @@ hardware_apply_pending hardware_apply
 	.crtc_applied(classic_crtc_applied),
 	.plus_model_requested(plus_model_requested),
 	.plus_model_applied(plus_model),
+	.language_requested(status[40:39]),
+	.language_applied(firmware_language),
 	.apply_pending(apply_pending)
 );
 

@@ -10,12 +10,12 @@ The core is in active development. Many games run, but compatibility is incomple
 
 1. Download the latest `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases).
 2. Copy it to `/media/fat/_Computer/` on the MiSTer SD card.
-3. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. The core needs this file to boot.
+3. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. The core needs this file to boot. It holds English, French, Spanish and Danish firmware for the classic models, chosen under **Hardware → Firmware language** (applied by **Reset & apply changes**); an older 160 KiB `boot.rom` still works with English only.
 4. Put disk images (`.DSK`) or Plus cartridges (`.CPR`) in `/media/fat/Games/Amstrad/` and mount them from the core menu. For a classic CPC, open **Hardware**, set **Plus model** to **Off**, select **CPC 6128**, **CPC 664** or **CPC 464** under **Model**, and choose **Reset & apply changes**. For a Plus cartridge, set the intended **Plus model** and reset before loading it; with **Plus model** at **Off**, a cartridge or Plus snapshot load selects a model itself (6128+ for a cartridge).
 
 For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports `.CDT` files with `|TAPE` and `RUN"`; tape seek and rewind are not supported.
 
-See [ROM setup and expansion slots](roms/README.md) for firmware overrides and how to load a ROM into a numbered slot.
+See [ROM setup and expansion slots](roms/README.md) for firmware overrides, loading a `.rom` or `.eNN` file into a slot, and CRO ROM sets (`.cro`).
 
 ### GX4000 shortcut
 
@@ -42,20 +42,22 @@ save settings once from the MiSTer system menu. Launching Amstrad from
 The main menu holds the media loaders (drive, tape and snapshot entries
 appear only when the selected machine has them) and these pages:
 
-- **Hardware**: Plus model, Model, CRTC, Distributor, FDC and CPU timings.
+- **Hardware**: Plus model, Model, Firmware language, CRTC, Distributor,
+  FDC and CPU timings.
 - **Expansions**: Playcity, Multiface 2 (off by default), mice, and the
   Dandanator loader.
 - **Audio & Video**: picture, display and stereo settings.
 - **Input**: joystick swap, SNAC and keyboard mapping.
-- **ROMs**: ROM slots and firmware loaders.
+- **ROMs**: ROM slot loading and CRO ROM sets.
 - **Developer**: sync filter, SSM markers and snapshot saving, which are
   development aids.
 
-Plus model, Model, CRTC and Distributor take effect only at a reset. After
+Plus model, Model, Firmware language, CRTC and Distributor take effect
+only at a reset. After
 changing one, the Hardware page offers **Reset & apply changes** instead of
 **Reset**; browsing the options never changes the running machine. Saved
-settings apply at the next core launch. Model and CRTC are classic-only and
-are hidden while Plus model is set to anything but Off. **Reset & detach Dandanator**
+settings apply at the next core launch. Model, Firmware language and CRTC
+are classic-only and are hidden while Plus model is set to anything but Off. **Reset & detach Dandanator**
 appears under Expansions while a Dandanator ROM is loaded.
 
 ### Classic CRTC selection
