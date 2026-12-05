@@ -20,8 +20,8 @@ See [ROM setup and expansion slots](roms/README.md) for firmware overrides, load
 ### Plus cartridges
 
 **Load Plus cartridge** accepts `.CPR` and `.CRO`. A CRO uses its first group,
-which must contain a BANKABLE ROM. A refused CRO leaves the previous cartridge
-available. See [CRO cartridge rules](roms/README.md#load-a-plus-cartridge-cro) for placement and file requirements.
+which must contain a BANKABLE ROM. A refused file shows **Cartridge refused**.
+A refused CRO leaves the previous cartridge available. See [CRO cartridge rules](roms/README.md#load-a-plus-cartridge-cro) for placement and file requirements.
 
 ### GX4000 shortcut
 

@@ -134,7 +134,8 @@ plus_cartridge_loader loader
 	.load_data(load_data),
 	.load_ready(load_ready),
 	.load_error(load_error),
-	.ignored_roms()
+	.ignored_roms(),
+	.load_skipped()
 );
 
 plus_cartridge_memory service

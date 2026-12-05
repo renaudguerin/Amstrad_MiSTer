@@ -23,6 +23,7 @@ struct Load {
     unsigned begins = 0;
     unsigned commits = 0;
     unsigned aborts = 0;
+    unsigned skipped = 0; // load_skipped pulses, which accompany a commit
     unsigned ignored = 0;
 };
 
@@ -100,12 +101,25 @@ private:
         result.begins += dut.load_begin;
         result.commits += dut.load_commit;
         result.aborts += dut.load_abort;
+        result.skipped += dut.load_skipped && dut.load_commit;
         tick();
     }
 };
 
 std::vector<uint8_t> cartridge(const std::vector<Chunk> &roms) {
     return build_riff_image({cro_group(roms)}, "CRO ");
+}
+
+// A chunk without the pad byte that pack_chunks adds after odd data.
+std::vector<uint8_t> unpadded(const std::string &id, const std::vector<uint8_t> &data) {
+    auto bytes = pack_chunks({{id, data}});
+    if (data.size() & 1) bytes.pop_back();
+    return bytes;
+}
+
+std::vector<uint8_t> concat(std::vector<uint8_t> a, const std::vector<uint8_t> &b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
 }
 
 void test_placement(Harness &h) {
@@ -120,8 +134,7 @@ void test_placement(Harness &h) {
     const auto image = build_riff_image({
         {"NOTE", {1, 2, 3}},
         cro_group({number("GNUM", 9), low, bankable, cro_rom(1, 31, high),
-                   cro_rom(1, 0x0100001f, {0xea}), cro_rom(3, 0, {0xeb}),
-                   cro_rom(0x10000002, 0, {0xec}), {"ROM ", {}}}),
+                   cro_rom(1, 0x0100001f, {0xea}), cro_rom(3, 0, {0xeb})}),
         cro_group({number("GNUM", 0), cro_rom(2, 0, {0xde}), cro_rom(2, 5, {0xad})})
     }, "CRO ");
     const auto result = h.send(image);
@@ -131,7 +144,12 @@ void test_placement(Harness &h) {
         expected.emplace_back(31, i, high[i]);
     require(result.commits == 1, "valid first group was refused");
     require(result.writes == expected, "page/offset/data mismatch, skipped ROM write, or RIFF pad write");
-    require(result.ignored == 4, "wrong ignored ROM count for the first group");
+    require(result.ignored == 2 && result.skipped == 1,
+            "a HIGH above page 31 and an MF2 were not skipped, counted and reported");
+
+    const auto complete = h.send(cartridge({bankable}));
+    require(complete.commits == 1 && complete.skipped == 0,
+            "a cartridge that placed every ROM reported skipped ROMs");
 }
 
 void test_refusals(Harness &h) {
@@ -154,17 +172,42 @@ void test_refusals(Harness &h) {
     refused("RDT before RTYP", cartridge({bankable, {"ROM ", pack_chunks({
         number("RPHY", 2), {"RDT ", {1}}, number("RTYP", 1)})}}));
 
+    refused("unknown RTYP", cartridge({bankable, cro_rom(4, 0, {0x34})}));
+    refused("first-group ROM without RDT", cartridge({bankable, {"ROM ", pack_chunks({
+        number("RTYP", 2), number("RPHY", 5)})}}));
+    refused("empty first-group ROM chunk", cartridge({bankable, {"ROM ", {}}}));
+
+    // The RIFF size counts the trailing chunk's pad, so the file ends early.
     auto truncated = build_riff_image({cro_group({bankable}), {"NOTE", {0x01}}}, "CRO ");
-    truncated.pop_back(); // only the trailing chunk's pad is missing
-    refused("truncated after the first group", truncated);
+    truncated.pop_back();
+    refused("file one byte short of its RIFF size", truncated);
 
     auto malformed = bankable;
     // The final RDT consists of its header, one data byte and one pad.
     malformed.data[malformed.data.size() - 6] = 4;
     refused("RDT extent beyond parent", cartridge({malformed}));
+    // CPCSyntaxError and the classic ROM set loader ignore transfer padding.
     auto overlong = cartridge({bankable});
-    overlong.push_back(0);
-    refused("bytes past the RIFF extent", overlong);
+    overlong.insert(overlong.end(), {0x00, 0xff, 0x1a});
+    const auto padded = h.send(overlong);
+    require(padded.commits == 1 && padded.writes == std::vector<ByteWrite>({{3, 0, 0x12}}),
+            "bytes after the declared RIFF end refused the cartridge");
+
+    // Guide §2.3: a pad is read only when its container has room for it. An
+    // odd ROM chunk whose RDT pad is the group's pad, then a file whose last
+    // child is unpadded at every level.
+    const auto rdt_odd = concat(pack_chunks({number("RTYP", 2), number("RPHY", 0)}),
+                                unpadded("RDT ", {0xa1, 0xa2, 0xa3}));
+    const auto shared_pad = h.send(cartridge({{"ROM ", rdt_odd}, cro_rom(2, 1, {0xb1})}));
+    require(shared_pad.commits == 1 &&
+                shared_pad.writes == std::vector<ByteWrite>({{0, 0, 0xa1}, {0, 1, 0xa2}, {0, 2, 0xa3},
+                                                             {1, 0, 0xb1}}),
+            "odd ROM chunk padded by its group was refused or published the pad");
+    const auto body = concat({'C', 'R', 'O', ' '}, unpadded("GRRO", unpadded("ROM ", rdt_odd)));
+    const auto unpadded_file = h.send(unpadded("RIFF", body));
+    require(unpadded_file.commits == 1 &&
+                unpadded_file.writes == std::vector<ByteWrite>({{0, 0, 0xa1}, {0, 1, 0xa2}, {0, 2, 0xa3}}),
+            "unpadded odd last children were refused");
 
     const auto empty = h.send(cartridge({cro_rom(2, 3, {})}));
     require(empty.commits == 1 && empty.writes.empty() && empty.ignored == 0,
@@ -213,7 +256,7 @@ int main(int argc, char **argv) {
         test_placement(harness);
         test_refusals(harness);
         test_optional_fields(harness);
-        std::cout << "PASS: CRO first-group placement, write backpressure, skip count, and RIFF refusals, optional RTYP/RPHY\n";
+        std::cout << "PASS: CRO first-group placement, write backpressure, skip report, RIFF envelope and refusals, optional RTYP/RPHY\n";
     } catch (const std::exception &error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;

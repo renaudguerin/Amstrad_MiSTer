@@ -37,9 +37,13 @@
 // without RTYP is BANKABLE (guide §2.1). RTYP and RPHY sizes other than 4 are
 // ignored. RTYP and RPHY must precede RDT in each ROM, because the payload is
 // streamed without buffering; RPHY is required only for a ROM that is
-// placed. A duplicate page, oversized RDT, LOW/BANKABLE RPHY above 31,
-// or malformed RIFF refuses the image. Later groups are walked for chunk
-// bounds only; their ROMs neither provide pages nor count as ignored.
+// placed. A duplicate page, oversized RDT, LOW/BANKABLE RPHY above 31, an
+// unknown RTYP, a first-group ROM without RDT, or a malformed RIFF refuses
+// the image, as CPCSyntaxError does. An MF2 ROM or a HIGH ROM above page 31
+// is skipped and counted. Both modes share the RIFF envelope rules: bytes
+// after the declared RIFF end are ignored, and a pad byte is consumed only
+// when its container has room for it (guide §2.3). Later groups are walked
+// for chunk bounds only; their ROMs neither provide pages nor count as ignored.
 
 module classic_cro_parser #(
 	parameter PLUS_CARTRIDGE = 1'b0
@@ -150,9 +154,9 @@ wire [24:0] level_end = level == 2'd2 ? end2 : level == 2'd1 ? end1 : end0;
 // Header completion: the byte on ioctl_dout is the last length byte.
 wire [31:0] full_len  = {ioctl_dout, hdr_len_lo};
 wire [32:0] chunk_end = {8'd0, np} + {1'b0, full_len};
-wire [32:0] padded_end = chunk_end + {32'd0, full_len[0]};
-wire        chunk_fits = (PLUS_CARTRIDGE ? padded_end : chunk_end) <= {8'd0, level_end};
-wire        chunk_pad  = full_len[0] && (PLUS_CARTRIDGE || chunk_end < {8'd0, level_end});
+wire        chunk_fits = chunk_end <= {8'd0, level_end};
+// A writer may omit the pad after a container's last child (guide §2.3).
+wire        chunk_pad  = full_len[0] && chunk_end < {8'd0, level_end};
 wire        skip_empty = full_len == 32'd0; // even, so no pad byte either
 
 // Slot for an RDT, from what this ROM chunk declared before it.
@@ -191,11 +195,14 @@ wire        rdt_size_ok = full_len == 32'd16384 ||
 task finish_chunk;
 	input last_is_rdt;
 	reg [1:0] l;
+	reg       no_data;
 	begin
 		l = level;
+		no_data = 1'b0;
 		if (l == 2'd2 && np == end2) begin
 			l = 2'd1;
-			if (current_group && !rom_has_data && !last_is_rdt) ignore_rom;
+			no_data = current_group && !rom_has_data && !last_is_rdt;
+			if (no_data && !PLUS_CARTRIDGE) ignore_rom;
 		end
 		if (l == 2'd1 && np == end1) begin
 			l = 2'd0;
@@ -203,7 +210,8 @@ task finish_chunk;
 		end
 		level <= l;
 		hdr_idx <= 4'd0;
-		mode <= (l == 2'd0 && np == end0) ? M_DONE : M_HEADER;
+		mode <= PLUS_CARTRIDGE && no_data ? M_ERROR :
+		        (l == 2'd0 && np == end0) ? M_DONE : M_HEADER;
 	end
 endtask
 
@@ -232,9 +240,6 @@ always @(posedge clk) begin
 		rom_phy_seen <= 0;
 		pages_seen <= 0;
 		bankable_seen <= 0;
-	end
-	else if (PLUS_CARTRIDGE && download && ioctl_wr && mode == M_DONE) begin
-		mode <= M_ERROR; // bytes beyond the declared RIFF end
 	end
 	else if (download && ioctl_wr && mode != M_ERROR && mode != M_DONE) begin
 		pos <= np;
@@ -270,13 +275,7 @@ always @(posedge clk) begin
 				else begin
 					remaining <= full_len[24:0] + {24'd0, chunk_pad};
 					offset <= 14'd0;
-					if (PLUS_CARTRIDGE && full_len[0] &&
-					    ((level == 2'd0 && hdr_id == ID_GRRO) ||
-					     (level == 2'd1 && hdr_id == ID_ROM))) begin
-						// Containers hold complete, padded subchunks and have even lengths.
-						mode <= M_ERROR;
-					end
-					else if (level == 2'd0 && hdr_id == ID_GRRO && !group_seen && skip_empty) begin
+					if (level == 2'd0 && hdr_id == ID_GRRO && !group_seen && skip_empty) begin
 						// An empty first group is still the first group.
 						group_seen <= 1'b1;
 						group_done <= 1'b1;
@@ -291,8 +290,10 @@ always @(posedge clk) begin
 						mode <= M_HEADER;
 					end
 					else if (level == 2'd1 && hdr_id == ID_ROM && skip_empty) begin
-						if (current_group) ignore_rom; // like a ROM chunk without RDT
+						// Like a ROM chunk without RDT.
+						if (current_group && !PLUS_CARTRIDGE) ignore_rom;
 						finish_chunk(1'b0);
+						if (current_group && PLUS_CARTRIDGE) mode <= M_ERROR;
 					end
 					else if (level == 2'd1 && hdr_id == ID_ROM) begin
 						level <= 2'd2;
@@ -361,6 +362,7 @@ always @(posedge clk) begin
 					rom_type_seen <= 1'b1;
 					rom_type_valid <= type_fits;
 					rom_type <= value[9:8];
+					if (PLUS_CARTRIDGE && !type_fits) mode <= M_ERROR; // unknown type
 				end
 				else if (PLUS_CARTRIDGE) begin
 					rom_phy_seen <= 1'b1;

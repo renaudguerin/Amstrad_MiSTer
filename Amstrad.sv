@@ -128,7 +128,7 @@ localparam CONF_STR = {
 	"-;",
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
-	"I,Snapshot saved,Snapshot refused,Snapshot cancelled;",
+	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded; ROMs skipped;",
 	"V,v",`BUILD_ID
 };
 
@@ -1488,6 +1488,7 @@ wire [14:0] cart_load_offset;
 wire [7:0]  cart_load_data;
 wire        cart_load_ready;
 wire        cart_load_error;
+wire        cart_load_skipped;
 
 plus_cartridge_loader cartridge_loader
 (
@@ -1512,7 +1513,8 @@ plus_cartridge_loader cartridge_loader
 	.load_data(cart_load_data),
 	.load_ready(cart_load_ready),
 	.load_error(cart_load_error),
-	.ignored_roms()
+	.ignored_roms(),
+	.load_skipped(cart_load_skipped)
 );
 
 plus_cartridge_memory cartridge_memory
@@ -2128,8 +2130,10 @@ sna_ddr_mux save_ddr_mux
 	.ddram_busy(DDRAM_BUSY)
 );
 
-// OSD feedback, 1-based into the CONF_STR "I," entry: saved, refused,
-// cancelled. hps_io latches `info` on the rising edge of `info_req`.
+// OSD feedback, 1-based into the CONF_STR "I," entry: snapshot saved,
+// refused, cancelled; cartridge refused (the previous cartridge stays), or
+// loaded without ROMs it cannot hold. hps_io latches `info` on the rising
+// edge of `info_req`.
 always @(posedge clk_sys) begin
 	save_info_req <= 1'b0;
 	if (save_done) begin
@@ -2142,6 +2146,14 @@ always @(posedge clk_sys) begin
 	end
 	else if (save_cancelled) begin
 		save_info     <= 8'd3;
+		save_info_req <= 1'b1;
+	end
+	else if (cart_load_abort) begin
+		save_info     <= 8'd4;
+		save_info_req <= 1'b1;
+	end
+	else if (cart_load_commit && cart_load_skipped) begin
+		save_info     <= 8'd5;
 		save_info_req <= 1'b1;
 	end
 end
