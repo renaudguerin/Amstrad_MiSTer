@@ -145,7 +145,9 @@ mb = re.search(r"\t\t\.sna_load\(1'b0\),\n\t\t\.sna_cpu_dir(?:.|\n)*?\.plus_asic
 prod_mb = re.search(r"\t\.sna_load\(sna_load\),\n\t\.sna_cpu_dir(?:.|\n)*?\.plus_asic_reset\(plus_asic_reset\),", amstrad)
 if not mb or not prod_mb:
     raise SystemExit('Cannot locate motherboard SNA port blocks')
-s = s.replace(mb[0], '\t\t' + prod_mb[0].strip())
+# The P10 top already ties off the snapshot-save ports; the harness never saves.
+prod_mb_ports = re.sub(r"\t\.snap_\w+\([^)]*\),\n", "", prod_mb[0])
+s = s.replace(mb[0], '\t\t' + prod_mb_ports.strip())
 (out / 'p10_boot_test_top.v').write_text(s)
 s = (root / 'rtl/Amstrad_motherboard.v').read_text()
 a = s.index('T80pa CPU'); b = s.index('\n);', a); part = s[a:b]
