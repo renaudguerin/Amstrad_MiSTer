@@ -6,12 +6,12 @@
 // OUT(C),r, writes R2=46 four microseconds later, sets R3=6 and requests
 // Mode 1, after DSC4's CRTC2 credits raster loop at &1837.
 //
-// FR §9.3.1 p.51: every CRTC needs a 2 us HSYNC to take a mode change,
-// and R3=2 yields a C-HSYNC of 1-2 Pixel-M2 on CRTC2. FR §9.3.4.1 p.53:
+// FR §9.3.1 p.52: every CRTC needs a 2 us HSYNC to take a mode change,
+// and R3=2 yields a C-HSYNC of 1-2 Pixel-M2 on CRTC2. FR §9.3.4.1 p.54:
 // with R3=2 the mode change on CRTC 0, 1 and 2 lands after display resumes.
-// FR §14.7.1 p.143: an R2.JIT write (R2 set to the current C0) delays only
+// FR §14.7.1 pp.143–144: an R2.JIT write (R2 set to the current C0) delays only
 // the start of HSYNC, by 4 Pixel-M2 on CRTC 0/2 and 3 on CRTC 1, which
-// p.143 recommends for mode changes. Both cases must latch Mode 0 each line.
+// p.144 recommends for mode changes. Both cases must latch Mode 0 each line.
 
 #include "Vb18_snapshot_top.h"
 #include "verilated.h"
@@ -136,10 +136,11 @@ bool run(unsigned menu, bool jit, Result& r) {
                   << d.cpu_addr << std::dec << '\n';
         return false;
     }
-    // Mode 0 must be requested after the R2=46 latch and Mode 1 before it.
-    if (r.write_char < 15 || r.write_char > 21) {
+    // Mode 0 must be requested after the R2=46 HSYNC (C0=52) takes Mode 1,
+    // and Mode 1 before the next line's Mode 0 HSYNC.
+    if (r.write_char < 18 || r.write_char > 21) {
         std::cerr << "mode split: R2 write at C0=" << r.write_char
-                  << ", adjust loop_padding for C0 15..21\n";
+                  << ", adjust loop_padding for C0 18..21\n";
         return false;
     }
     const unsigned position = jit ? r.write_char : r.write_char + 2;
@@ -185,7 +186,7 @@ int main(int argc, char** argv) {
             }
             if (!jit) ordinary_rise[menu] = r.rise_phase;
             else if (menu == 2 && r.rise_phase - ordinary_rise[menu] != 16) {
-                // FR §14.7.1 p.143: 4 Pixel-M2 = 16 master clocks on CRTC2.
+                // FR §14.7.1 p.144: 4 Pixel-M2 = 16 master clocks on CRTC2.
                 std::cerr << "CRTC2 R2.JIT onset " << r.rise_phase - ordinary_rise[menu]
                           << " clocks after the ordinary onset, expected 16\n";
                 pass = false;

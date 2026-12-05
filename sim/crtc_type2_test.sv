@@ -383,7 +383,7 @@ module crtc_type2_test;
 			       position, width, hs, vs, de);
 	endtask
 
-	// FR §14.7.1 pp.142–143: an OUT(C),r8 that sets R2 to the current
+	// FR §14.7.1 pp.143–144: an OUT(C),r8 that sets R2 to the current
 	// C0 still starts HSYNC, later than an earlier R2 write. R3 is counted
 	// as usual, and FR §9.3.4.1 p.54 keeps the release character. DSC4's
 	// CRTC2 credits split each line this way (R2=22 with R3=2).

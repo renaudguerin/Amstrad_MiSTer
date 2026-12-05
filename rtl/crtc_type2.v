@@ -183,7 +183,7 @@ wire hsync_start = next_hcc == h_sync_pos;
 wire hsync_end = hsync && hsc + 4'd1 == h_sync_width && !hsync_start;
 wire hsync_next = hsync_end ? 1'b0 : hsync || hsync_start;
 
-// R2.JIT, FR §14.7.1 pp.142–143: an OUT(C),r8 that makes R2 equal to the
+// R2.JIT, FR §14.7.1 pp.143–144: an OUT(C),r8 that makes R2 equal to the
 // current C0 still starts HSYNC, 4 Pixel-M2 later than when R2 was written
 // before C0 reached it (also FR §9.3.4.1 p.54). R3 is then counted as usual
 // from C0=R2, so the release character is unchanged. The strobe is a level:
@@ -191,7 +191,8 @@ wire hsync_next = hsync_end ? 1'b0 : hsync || hsync_start;
 // MODEL LIMIT (B26): the production OUT(C),r strobe begins 9 of 64 clocks
 // into the character (crtc2-board-test fixture), so seven clocks place the
 // pin 16 clocks (4 Pixel-M2) after this module's ordinary onset, which
-// follows the character edge by one clock (crtc2-mode-split-test). Neither onset is optically qualified on CRTC2. FR p.143
+// follows the character edge by one clock (crtc2-mode-split-test). Neither
+// onset is optically qualified on CRTC2. FR p.143
 // says OUTI on C0=R2 behaves like an early write. This model does not
 // distinguish OUTI, which the board's I/O strobe phase would have to show.
 reg r2_write_held;
@@ -328,7 +329,7 @@ always @(posedge CLOCK) begin
 			video_addr <= line_end ? line_addr_on_wrap : next_video_addr;
 			hsync <= hsync_next;
 			// Clear C3 on the release edge too: an R2.JIT start inside the
-			// release character counts R3 from zero (FR §14.7.1 pp.142–143).
+			// release character counts R3 from zero (FR §14.7.1 pp.143–144).
 			// hsync_end excludes the §15.3.1–2 p.150 rollover, which still counts.
 			hsc <= hsync && !hsync_end ? hsc + 4'd1 : 4'd0;
 			hsync_released <= hsync_end;
@@ -382,9 +383,9 @@ always @(posedge CLOCK) begin
 end
 
 // The HSYNC pin follows the character-edge state one master clock later,
-// as rtl/CRTC.v does. FR ACCC v1.11 §9.3.1 p.51: an R3=2 HSYNC makes
+// as rtl/CRTC.v does. FR ACCC v1.11 §9.3.1 p.52: an R3=2 HSYNC makes
 // GA40010 take a mode change and emit a 1-2 Pixel-M2 C-HSYNC on CRTC2;
-// §9.3.4.1 p.53 lands that change after display resumes on CRTC 0, 1 and 2.
+// §9.3.4.1 p.54 lands that change after display resumes on CRTC 0, 1 and 2.
 // The decap-derived syncgen_sync advances its delay chain on the same CCLK
 // edge, so a pin released on that edge cleared the chain before C-HSYNC
 // and its mode strobe (crtc2-mode-split-test). Both edges move together,
