@@ -307,11 +307,9 @@ always @(posedge clk) begin
 						hdr_idx <= 4'd0;
 						mode <= M_HEADER;
 					end
-					else if (level == 2'd2 && current_group && PLUS_CARTRIDGE && rom_field) begin
-						if (rom_field_seen || rom_has_data) mode <= M_ERROR;
-						else if (full_len == 32'd4) mode <= M_VALUE;
-						else if (skip_empty) finish_chunk(1'b0);
-						else mode <= M_SKIP;
+					else if (level == 2'd2 && current_group && PLUS_CARTRIDGE && rom_field &&
+					         full_len == 32'd4) begin
+						mode <= rom_field_seen || rom_has_data ? M_ERROR : M_VALUE;
 					end
 					else if (level == 2'd2 && !PLUS_CARTRIDGE &&
 					         (hdr_id == ID_RTYP || hdr_id == ID_RLOG) && full_len == 32'd4) begin
