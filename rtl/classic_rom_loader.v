@@ -18,17 +18,20 @@
 // complete and no other file has since been written over the page. Plus
 // models never remap.
 //
-// "Load ROM set" (ioctl index 2) streams a .cro file through
-// classic_cro_parser. Its ROMs are staged bank-neutrally in bank 0 at pages
-// 0x80 + slot (slot 0 lower, 1..16 upper 0..15, 17 Multiface 2), and become
-// visible only when the whole first group parsed cleanly: CPU reads of
-// those slots by the bound model are then redirected to the staging pages.
-// Staging is bank-neutral because Main reloads a remembered ROM set at core
-// start before it sends the saved options; while status[0] holds that cold
-// boot, the bound model follows the menu model until the hold ends.
+// The main-menu CRO download (index 0x48) streams to the classic and Plus
+// parsers concurrently. First-group GTGT selects a family, with a mixed
+// hint following the running machine. Without a usable hint, BANKABLE
+// (including a ROM without RTYP) selects the cartridge path. Plus machines
+// refuse classic sets through the cartridge notice and keep their cartridge.
+// A published cartridge can select 6128+ while Plus model is Off.
 //
-// A commit that placed the set and skipped some ROMs pulses rom_set_skipped
-// for one cycle, except during the cold-boot replay.
+// Classic ROMs stage in the inactive slot in bank 0 (pages 0x80 or 0x60
+// plus slot 0 lower, 1..16 upper 0..15, 17 Multiface 2). Switching the
+// active slot on commit keeps both the map and ROM data of the old set
+// intact when the cartridge path wins.
+//
+// Legacy index 2 bypasses routing. It still supports cold-boot replay,
+// following the saved classic model until status[0] clears, with no popup.
 
 module classic_rom_loader
 (
@@ -68,11 +71,13 @@ module classic_rom_loader
 	output      [8:0] read_page_mapped,
 	output      [1:0] read_bank_mapped,
 	// Upper ROMs 0..15 the ROM set supplies to read_bank (for the MMU's
-	// presence map); map_enable is low for Plus models.
-	input             map_enable,
+	// presence map). The running family also resolves a mixed GTGT hint.
+	input             classic_mode,
 	output     [15:0] rom_set_upper,
 	output      [7:0] rom_set_ignored, // ROMs of the last set's first group not placed
 	output reg        rom_set_skipped, // commit that left some ROMs unplaced
+	output            cro_use_cart,
+	output            cro_use_rom_set,
 
 	output            rom_download,
 	output            addr_valid,
@@ -82,8 +87,8 @@ module classic_rom_loader
 	output            promote
 );
 
-localparam [7:0] ROM_SET_INDEX = 8'd2; // FC2,CRO
-localparam [8:0] ROM_SET_PAGE  = 9'h080;
+localparam [7:0] ROM_SET_INDEX = 8'd2; // legacy MGL
+localparam [7:0] CRO_INDEX = 8'h48;    // F8,CPRCRO
 
 
 // B10-3: page/combo have a single sequential driver (the always block
@@ -116,17 +121,31 @@ rom_loader_route rom_loader_route
 	.promote_bank0_to_bank1(route_promote)
 );
 
-wire        rom_set_download = ioctl_download && ioctl_index == ROM_SET_INDEX;
-wire        rom_set_start = ~old_download & rom_set_download;
+wire        rom_set_download = ioctl_download &&
+                               (ioctl_index == ROM_SET_INDEX || ioctl_index == CRO_INDEX);
+reg         old_rom_set_download;
+reg         legacy_rom_set;
+wire        rom_set_start = !old_rom_set_download && rom_set_download;
+wire        rom_set_finish = old_rom_set_download && !rom_set_download;
+reg         rom_set_primary;
+wire  [3:0] active_set_region = rom_set_primary ? 4'h4 : 4'h3;
+wire  [3:0] staging_set_region = rom_set_primary ? 4'h3 : 4'h4;
 wire        rom_set_data;
 wire  [4:0] rom_set_slot;
 wire [13:0] rom_set_offset;
 wire        rom_set_ok;
 wire        rom_set_groups_skipped;
-wire [3:0]   unused_group_count;
+wire  [3:0] unused_group_count;
 wire [255:0] unused_group_numbers;
 wire [151:0] unused_group_masks;
+wire  [1:0] first_group_families;
+wire        first_group_bankable;
 wire [17:0] rom_set_placed;
+
+assign cro_use_cart = |first_group_families ?
+                      (first_group_families[1] && (!first_group_families[0] || !classic_mode)) :
+                      first_group_bankable;
+assign cro_use_rom_set = !cro_use_cart && classic_mode;
 
 classic_cro_parser classic_cro_parser
 (
@@ -145,13 +164,15 @@ classic_cro_parser classic_cro_parser
 	.groups_skipped(rom_set_groups_skipped),
 	.group_count(unused_group_count),
 	.group_numbers(unused_group_numbers),
-	.group_masks(unused_group_masks)
+	.group_masks(unused_group_masks),
+	.first_group_families(first_group_families),
+	.first_group_bankable(first_group_bankable)
 );
 
-assign rom_download = ioctl_download && (route_active || ioctl_index == ROM_SET_INDEX);
+assign rom_download = (ioctl_download && route_active) || rom_set_download;
 assign addr_valid   = rom_set_download ? rom_set_data : route_valid;
 assign initial_bank = rom_set_download ? 2'd0 : route_bank;
-assign dest_a_hi    = rom_set_download ? ROM_SET_PAGE + {4'd0, rom_set_slot} : route_a_hi;
+assign dest_a_hi    = rom_set_download ? {staging_set_region, rom_set_slot} : route_a_hi;
 assign dest_a_lo    = rom_set_download ? rom_set_offset : ioctl_addr[13:0];
 assign promote      = !rom_set_download && route_promote;
 
@@ -182,6 +203,9 @@ initial begin
 	lower_written = 0;
 	basic_written = 0;
 	rom_set_mask = 0;
+	rom_set_primary = 0;
+	legacy_rom_set = 0;
+	old_rom_set_download = 0;
 	rom_set_model = 0;
 	rom_set_follow = 0;
 	rom_set_skipped = 0;
@@ -228,14 +252,18 @@ always @(posedge clk) begin
 		rom_set_model <= menu_model;
 		rom_set_follow <= cold_boot_hold;
 	end
-	// The staging pages are rewritten from the start of a ROM set download,
-	// so the previous set is withdrawn then; only a clean parse commits.
-	if (rom_set_start) rom_set_mask <= 0;
-	if (old_download & ~ioctl_download & (ioctl_index == ROM_SET_INDEX)) begin
+	old_rom_set_download <= rom_set_download;
+	if (rom_set_start) begin
+		legacy_rom_set <= ioctl_index == ROM_SET_INDEX;
+		// Keep the legacy withdrawal rule. An undecided main-menu CRO
+		// leaves the old set visible until the classic path wins.
+		if (ioctl_index == ROM_SET_INDEX) rom_set_mask <= 0;
+	end
+	if (rom_set_finish && (legacy_rom_set || cro_use_rom_set)) begin
 		rom_set_mask <= rom_set_ok ? rom_set_placed : 18'd0;
+		if (rom_set_ok) rom_set_primary <= !rom_set_primary;
 		rom_set_model <= menu_model;
 		rom_set_follow <= cold_boot_hold;
-		// Silent during the cold-boot replay, which Main sends at every start.
 		rom_set_skipped <= rom_set_ok && (rom_set_groups_skipped || rom_set_ignored != 8'd0) && !cold_boot_hold;
 	end
 
@@ -254,7 +282,7 @@ wire language_active = read_enable && read_bank != 2'd3 && firmware_language != 
 wire remap_lower = language_active && read_page == 9'h000 && !lower_written[read_bank];
 wire remap_basic = language_active && read_page == 9'h100 && !basic_written[read_bank];
 
-assign read_page_mapped = rom_set_hit ? ROM_SET_PAGE + {4'd0, read_slot[4:0]} :
+assign read_page_mapped = rom_set_hit ? {active_set_region, read_slot[4:0]} :
                           remap_lower ? {6'd0, firmware_language, 1'b0} :
                           remap_basic ? {6'd0, firmware_language, 1'b1} :
                           read_page;
@@ -270,7 +298,7 @@ always @(posedge clk) begin
 	end
 
 	old_download <= ioctl_download;
-	if (~old_download & ioctl_download & rom_download) begin
+	if (~old_download & ioctl_download & rom_download & ~rom_set_download) begin
 		if (ioctl_index[5:0] == 6'd9) begin
 			// ROM downloads reset and apply the requested classic model.
 			selected_bank <= menu_model;
@@ -292,6 +320,6 @@ always @(posedge clk) begin
 end
 
 assign read_bank_mapped = rom_set_hit ? 2'd0 : read_bank;
-assign rom_set_upper = (map_enable && read_bank == rom_set_model) ? rom_set_mask[16:1] : 16'd0;
+assign rom_set_upper = (classic_mode && read_bank == rom_set_model) ? rom_set_mask[16:1] : 16'd0;
 
 endmodule

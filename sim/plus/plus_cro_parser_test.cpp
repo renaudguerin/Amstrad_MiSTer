@@ -37,6 +37,8 @@ public:
         dut.ioctl_wr = 0;
         dut.ioctl_addr = 0;
         dut.ioctl_dout = 0;
+        dut.cro_use_cart = 1;
+        dut.cro_use_rom_set = 0;
         dut.load_ready = 0;
         dut.load_error = 0;
         tick();

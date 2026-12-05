@@ -124,8 +124,9 @@ reg        refresh_due=0;
 // model banks (6128/664/464; Plus models use bank 0), each holding its OS
 // ROM at 0x000000-0x003FFF, country OS/BASIC pages at 0x008000-0x01FFFF,
 // base RAM at 0x020000-0x02FFFF and upper ROMs from 0x400000
-// (rtl/Amstrad_MMU.v, rtl/rom_loader_route.v); bank 0 also stages a CRO ROM
-// set at 0x200000-0x247FFF (rtl/classic_rom_loader.v) and the alternate
+// (rtl/Amstrad_MMU.v, rtl/rom_loader_route.v); bank 0 also has two classic
+// CRO staging slots at 0x180000-0x1C7FFF and 0x200000-0x247FFF
+// (rtl/classic_rom_loader.v), followed by the alternate
 // Plus cartridge slot at 0x280000-0x2FFFFF (plus_cartridge_memory).
 // Bank 3 holds the Dandanator at 0x000000-0x07FFFF and the primary Plus
 // cartridge slot at 0x080000-0x0FFFFF. The tape image uses 0x100000-0x47FFFF

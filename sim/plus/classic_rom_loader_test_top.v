@@ -58,8 +58,8 @@ classic_rom_loader loader (
     .read_enable(!plus_mode && !dan_ena), .read_bank(read_bank),
     .read_page(mf2_read ? 9'h0ff : mem_addr[22:14]),
     .read_page_mapped(read_page_mapped), .read_bank_mapped(read_bank_mapped),
-    .map_enable(!plus_mode), .rom_set_upper(rom_set_upper), .rom_set_ignored(rom_set_ignored),
-    .rom_set_skipped(rom_set_skipped),
+    .classic_mode(!plus_mode), .rom_set_upper(rom_set_upper), .rom_set_ignored(rom_set_ignored),
+    .rom_set_skipped(rom_set_skipped), .cro_use_cart(), .cro_use_rom_set(),
     .rom_download(rom_download), .addr_valid(addr_valid),
     .initial_bank(initial_bank), .dest_a_hi(dest_a_hi), .dest_a_lo(dest_a_lo),
     .promote(promote)

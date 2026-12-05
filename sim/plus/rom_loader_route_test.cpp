@@ -123,7 +123,7 @@ bool check_exhaustive_equivalence(Vrom_loader_route& dut) {
                 RouteResult expected = legacy_route(index, chunk, page);
                 const unsigned addr = expected.dest_a_hi << 14;
                 if (expected.rom_active &&
-                    ((expected.bank == 0 && addr >= 0x280000 && addr < 0x380000) ||
+                    ((expected.bank == 0 && addr >= 0x180000 && addr < 0x380000) ||
                      ((expected.bank == 1 || expected.promote) && addr >= 0x200000 && addr < 0x380000)))
                     expected.addr_valid = false;
                 dut.ioctl_index = index;
@@ -188,6 +188,8 @@ const RouteExpectation kGenericCases[] = {
     {2, 0x00000, 0x100, false, true, 0, 0x100, true, "Index 2 (Load ROM set, parsed separately): rom_active false"},
     {3, 0x04000, 0x107, true, true, 0, 0x108, true, "Index 3: chunk 1, bank 0, promote to bank 1"},
 
+    {0x40, 0x180000, 0x000, true, false, 0, 0x060, true, "oversized lower ROM cannot overwrite alternate classic CRO staging"},
+    {0x80, 0x200000, 0x000, true, false, 0, 0x080, false, "oversized lower ROM cannot overwrite primary classic CRO staging"},
     {0xC0, 0x200000, 0x000, true, false, 1, 0x080, false, "oversized lower ROM cannot overwrite CRO extension B"},
     {0x40, 0x280000, 0x000, true, false, 0, 0x0a0, true, "promoted lower ROM cannot overwrite either CRO set"},
 

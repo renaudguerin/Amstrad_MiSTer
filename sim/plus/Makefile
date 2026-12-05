@@ -105,7 +105,8 @@ MMU_TEST_BIN := $(MMU_OBJ_DIR)/plus_mmu_tests
 P0BOOT_TOP      := p0_boot_test_top
 P0BOOT_TEST_TOP := $(abspath p0_boot_test_top.v)
 P0BOOT_SDRAM    := $(abspath ../../rtl/sdram.v)
-P0BOOT_PARSER   := $(CRO_PARSER_RTL)
+P0BOOT_PARSER   := $(CRO_PARSER_RTL) $(abspath ../../rtl/classic_rom_loader.v \
+	../../rtl/rom_loader_route.v ../../rtl/plus/plus_load_model.v)
 P0BOOT_MEMORY   := $(abspath ../../rtl/plus/plus_cartridge_memory.v)
 P0BOOT_MMU      := $(abspath ../../rtl/plus/plus_mmu.v)
 P0BOOT_UNLOCK   := $(abspath ../../rtl/plus/asic_unlock.v)

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Plus cartridge download front end. The F8 extension index chooses CPR
-// (0x08) or CRO (0x48). The CRO walker requires RTYP and RPHY before RDT in
-// each ROM. A single held byte bridges its stream to the SDRAM handshake;
-// the memory service stages CRO writes until the entire RIFF is accepted.
-// load_skipped accompanies a CRO commit with omitted ROMs or groups.
+// Plus cartridge download front end. F8 selects CPR (0x08) or CRO
+// (0x48). A held byte bridges the parser to the SDRAM handshake. CRO
+// writes stage while the classic parser determines the destination family.
+// Discard the staged cartridge silently if the classic path accepts the
+// transfer. On a Plus machine, a CRO routed to classic instead raises
+// load_refused and the previously published cartridge remains active.
 
 module plus_cartridge_loader
 (
@@ -15,6 +16,8 @@ module plus_cartridge_loader
 	input             ioctl_wr,
 	input      [24:0] ioctl_addr,
 	input      [7:0]  ioctl_dout,
+	input             cro_use_cart,
+	input             cro_use_rom_set,
 	output            download,
 	output            ioctl_wait,
 
@@ -25,6 +28,7 @@ module plus_cartridge_loader
 	output    [151:0] load_group_masks,
 	output            load_commit,
 	output            load_abort,
+	output            load_refused,
 	output            load_valid,
 	output     [5:0]  load_page,
 	output     [14:0] load_offset,
@@ -45,6 +49,7 @@ wire cro_selected = cro_download || cro_download_d;
 reg cro_begin;
 reg cro_commit;
 reg cro_abort;
+reg cro_refused;
 reg cro_valid;
 reg cro_failed;
 reg [4:0] cro_page;
@@ -63,6 +68,7 @@ assign load_preserve = cro_begin;
 // Terminal pulses can arrive after Main changes ioctl_index.
 assign load_commit = cpr_commit || cro_commit;
 assign load_abort = cpr_abort || cro_abort;
+assign load_refused = cpr_abort || cro_refused;
 assign load_valid = cro_selected ? cro_valid : cpr_valid;
 assign load_page = cro_selected ? {1'b0, cro_page} : cpr_page;
 assign load_offset = cro_selected ? {1'b0, cro_offset} : cpr_offset;
@@ -110,7 +116,9 @@ classic_cro_parser #(.PLUS_CARTRIDGE(1'b1)) cro
 	.groups_skipped(groups_skipped),
 	.group_count(load_group_count),
 	.group_numbers(load_group_numbers),
-	.group_masks(load_group_masks)
+	.group_masks(load_group_masks),
+	.first_group_families(),
+	.first_group_bankable()
 );
 
 initial begin
@@ -118,6 +126,7 @@ initial begin
 	cro_begin = 1'b0;
 	cro_commit = 1'b0;
 	cro_abort = 1'b0;
+	cro_refused = 1'b0;
 	cro_valid = 1'b0;
 	cro_failed = 1'b0;
 	cro_page = 5'd0;
@@ -130,6 +139,7 @@ always @(posedge clk) begin
 	cro_begin <= cro_start;
 	cro_commit <= 1'b0;
 	cro_abort <= 1'b0;
+	cro_refused <= 1'b0;
 	load_skipped <= 1'b0;
 	if (reset) begin
 		cro_download_d <= 1'b0;
@@ -142,11 +152,14 @@ always @(posedge clk) begin
 		if (cro_start) cro_failed <= 1'b0;
 		else if (cro_download_d && !cro_download) begin
 			cro_valid <= 1'b0;
-			if (walk_ok && !cro_valid && !cro_failed && !load_error) begin
+			if (cro_use_cart && walk_ok && !cro_valid && !cro_failed && !load_error) begin
 				cro_commit <= 1'b1;
 				load_skipped <= groups_skipped || ignored_roms != 8'd0;
 			end
-			else cro_abort <= 1'b1;
+			else begin
+				cro_abort <= 1'b1;
+				cro_refused <= !cro_use_rom_set;
+			end
 		end
 		else if (cro_download && load_error) begin
 			cro_valid <= 1'b0;

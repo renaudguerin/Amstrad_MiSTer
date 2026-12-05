@@ -97,8 +97,15 @@ startup loads use indexes 0 and 0x40/0x80/0xC0 and are unaffected.
 ### Load a ROM set (.cro)
 
 A [CRO file](https://github.com/Logon-System/CRO-Format) bundles several
-ROMs with their slots. Select and apply the classic machine, then use
-**ROMs → Load ROM set**. The core reads the file's first group:
+ROMs with their slots. Select and apply a classic machine, then use
+**Load cartridge or ROM set** from the main menu. The core routes the CRO at
+the end of the download. The first group's four-byte little-endian `GTGT`
+hint selects the classic or Plus path when its known bits name one family.
+If it names both families, the running machine decides. If there is no usable
+hint, a BANKABLE ROM in the first group selects the Plus path. A ROM without
+`RTYP` counts as BANKABLE. Otherwise the classic path applies.
+
+The classic path places ROMs from the first group:
 
 - `LOW` replaces the lower OS ROM;
 - `HIGH` with logical number 0–15 replaces that upper ROM;
@@ -118,14 +125,19 @@ slot afterwards replaces the set's ROM for that slot. The set becomes
 visible only when the file's RIFF structure is intact up to its declared
 end and its first group parsed completely; later groups are skipped
 without checking their contents. A truncated or malformed file leaves the
-model on its boot firmware, without the previous set. MiSTer
-remembers the file and reloads it when the core starts, for the classic
-model saved in the core's options.
+model on its boot firmware without the previous set. A CRO routed to the
+cartridge loader preserves the applied classic set. If a Plus machine is
+running, a CRO routed to the classic path shows **Cartridge refused** and
+keeps the previous cartridge. Load the file again after each core start.
+Old MGL launchers can still use index 2 to load a classic set directly.
 
 ### Load a Plus cartridge (.cro)
 
-Use **Load Plus cartridge** on the main menu for a CRO cartridge. The core
-loads up to eight 512 KiB groups and starts with the first group in the file,
+Use **Load cartridge or ROM set** on the main menu. The first group's
+`GTGT` hint or BANKABLE ROMs select the cartridge path under the rules
+above. A successful cartridge load selects 6128+ when **Plus model** is Off
+and keeps the running Plus model otherwise. The core loads up to eight
+512 KiB groups and starts with the first group in the file,
 which must contain a BANKABLE ROM. The cartridge program can switch groups
 using the cartridge-read protocol proposed in §5.3 of the CRO emulator
 integration guide. GNUM defaults to the group's zero-based position in the
@@ -153,8 +165,7 @@ Place overrides in `/media/fat/Games/Amstrad/` alongside `boot.rom`. For
 example, Main loads `boot.e0A` into upper slot 10 on both disk models,
 `boot0.e0A` into the 6128 bank, and `boot1.e0A` into the 664 bank. The same
 prefixes work with `.eZZ` and `.eZ0`. Main has no startup name for the
-CPC 464 bank; use a remembered ROM set instead, or the selected-slot
-loader.
+CPC 464 bank. Use the ROM-set or selected-slot loader after startup.
 
 The **Distributor** setting changes the PPI jumpers read by the firmware.
 The installed OS/BASIC pair supplies the CPC's keyboard layout. **Right

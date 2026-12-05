@@ -5,7 +5,7 @@
 // the default mode retains the classic placement and recovery policy.
 //
 // Walks the nested RIFF structure of a streamed .cro file:
-//   RIFF "CRO " > GRRO > (GNUM, GLBL, GMSK, ROM > (RID, RTYP, RLOG, RPHY, RDT))
+//   RIFF "CRO " > GRRO > (GNUM, GLBL, GMSK, GTGT, ROM > (RID, RTYP, RLOG, RPHY, RDT))
 // and places the ROMs of the first GRRO group into classic slots:
 //   RTYP 0 LOW            -> slot 0 (lower OS)
 //   RTYP 1 HIGH, RLOG n   -> slot 1+n for n = 0..15 (upper ROM n)
@@ -67,7 +67,9 @@ module classic_cro_parser #(
 	output reg        groups_skipped,
 	output reg  [3:0] group_count,
 	output reg [255:0] group_numbers,
-	output reg [151:0] group_masks
+	output reg [151:0] group_masks,
+	output reg  [1:0] first_group_families, // {Plus, classic} from GTGT
+	output            first_group_bankable
 );
 
 localparam [2:0] M_HEADER = 3'd0; // RIFF header (12 bytes) or a chunk header (8 bytes)
@@ -83,6 +85,7 @@ localparam [31:0] ID_GRRO = "GRRO";
 localparam [31:0] ID_GNUM = "GNUM";
 localparam [31:0] ID_GMSK = "GMSK";
 localparam [31:0] ID_ROM  = "ROM ";
+localparam [31:0] ID_GTGT = "GTGT";
 localparam [31:0] ID_RTYP = "RTYP";
 localparam [31:0] ID_RLOG = "RLOG";
 localparam [31:0] ID_RPHY = "RPHY";
@@ -101,6 +104,7 @@ reg  [1:0] level;          // 0 RIFF body, 1 GRRO body, 2 ROM body
 reg [24:0] end0, end1, end2; // declared ends, excluding the container's pad
 reg        pad1, pad2;     // a pad byte follows the GRRO / ROM body
 reg        group_done;     // ... and closed
+reg        closed_bankable;
 reg [31:8] value;        // first three bytes of a 4-byte value
 
 reg        rom_type_seen;
@@ -151,6 +155,8 @@ initial begin
 	rom_phy = 0;
 	pages_seen = 0;
 	bankable_seen = 0;
+	first_group_families = 0;
+	closed_bankable = 0;
 	data_pad = 0;
 end
 
@@ -194,6 +200,17 @@ wire rom_field_seen = hdr_id == ID_RTYP ? rom_type_seen : rom_phy_seen;
 wire type_fits = {ioctl_dout, value[31:10]} == 30'd0;
 wire phy_fits = {ioctl_dout, value[31:13]} == 27'd0;
 
+// Classification is independent of slot placement and cartridge validation.
+// Count the ROM at its end, including an RTYP that ends the ROM chunk.
+wire last_is_type = mode == M_VALUE && hdr_id == ID_RTYP && remaining == 25'd1;
+wire rom_is_bankable = last_is_type ? type_fits && value[9:8] == 2'd2 :
+                       !rom_type_seen || (rom_type_valid && rom_type == 2'd2);
+// Use the type already seen even when truncation leaves this ROM open.
+// Reaching its RDT also identifies an implicit BANKABLE until an RTYP is read.
+assign first_group_bankable = !PLUS_CARTRIDGE && (closed_bankable ||
+                              (level == 2'd2 && (rom_type_seen || rom_has_data) &&
+                               (!rom_type_seen || (rom_type_valid && rom_type == 2'd2))));
+
 always @(*) begin
 	slot_ok = 1'b0;
 	slot = 5'd0;
@@ -232,6 +249,7 @@ task finish_chunk;
 			l = 2'd1;
 			pad = pad2;
 			no_data = !rom_has_data && !last_is_rdt;
+			if (!PLUS_CARTRIDGE && rom_is_bankable) closed_bankable <= 1'b1;
 			if (no_data && !PLUS_CARTRIDGE) ignore_rom;
 		end
 		if (!pad && l == 2'd1 && np == end1) begin
@@ -274,6 +292,8 @@ always @(posedge clk) begin
 		rom_phy_seen <= 0;
 		pages_seen <= 0;
 		bankable_seen <= 0;
+		first_group_families <= 0;
+		closed_bankable <= 0;
 	end
 	else if (download && ioctl_wr && mode != M_ERROR && mode != M_DONE) begin
 		pos <= np;
@@ -335,13 +355,20 @@ always @(posedge clk) begin
 							end
 						end
 					end
+					else if (level == 2'd1 && !PLUS_CARTRIDGE && hdr_id == ID_GTGT &&
+					         full_len == 32'd4) begin
+						mode <= M_VALUE;
+					end
 					else if (level == 2'd1 && PLUS_CARTRIDGE && full_len == 32'd4 &&
 					         (hdr_id == ID_GNUM || hdr_id == ID_GMSK)) begin
 						mode <= M_VALUE;
 					end
 					else if (level == 2'd1 && hdr_id == ID_ROM && skip_empty) begin
 						// Like a ROM chunk without RDT.
-						if (!PLUS_CARTRIDGE) ignore_rom;
+						if (!PLUS_CARTRIDGE) begin
+							closed_bankable <= 1'b1;
+							ignore_rom;
+						end
 						finish_chunk(1'b0);
 						if (PLUS_CARTRIDGE) mode <= M_ERROR;
 					end
@@ -409,7 +436,12 @@ always @(posedge clk) begin
 			remaining <= remaining - 25'd1;
 			if (remaining == 25'd1) begin
 				finish_chunk(1'b0);
-				if (hdr_id == ID_GNUM) begin
+				// CRO integration guide §3.4: only known CPC-type bits
+				// of the little-endian GTGT word select a family.
+				if (hdr_id == ID_GTGT) begin
+					first_group_families <= {|value[14:12], |value[10:8]};
+				end
+				else if (hdr_id == ID_GNUM) begin
 					group_numbers[32*group_slot +: 32] <= {ioctl_dout, value};
 				end
 				else if (hdr_id == ID_GMSK) begin

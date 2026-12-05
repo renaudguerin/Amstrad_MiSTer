@@ -1498,11 +1498,20 @@ void test_top_level_wiring(TestState &test) {
                    source.find("dan_ena ? 2'b11 : cpu_mem_bank") !=
                        std::string::npos,
                "the production Dandanator lifecycle and both SDRAM overrides must pass through the Plus isolation gate");
-    // B16 selects 6128+ when a cartridge is loaded with Plus Off. Main disables a
-    // d<n>-gated item and stalls an MGL on it, so a Plus-only gate makes that
-    // path unreachable on hardware (device run 2026-09-22, cdcb3c3).
-    test.check(source.find("\"F8,CPRCRO,Load Plus cartridge;\"") != std::string::npos,
-               "the OSD must offer CPR and CRO in every model so B16 can select Plus from Off");
+    // The unmasked F entry supports both extensions on every model and
+    // retains index 8 for MGL. A 6128+ has both disk entries and no tape row.
+    const std::string entry = "\"F8,CPRCRO,Load cartridge or ROM set;\"";
+    const auto mount_a = source.find("\"h4S0,DSK,Mount A:;\"");
+    const auto mount_b = source.find("\"h4S1,DSK,Mount B:;\"");
+    const auto tape = source.find("\"h5F4,CDT,Load tape;\"");
+    const auto load = source.find(entry);
+    const auto snapshot = source.find("\"H6F6,SNA,Load snapshot;\"");
+    const auto hardware = source.find("\"P1,Hardware;\"");
+    test.check(mount_a < mount_b && mount_b < tape && tape < load &&
+                   load < snapshot && snapshot < hardware && hardware != std::string::npos,
+               "the OSD must offer an unmasked and unremembered CPR/CRO entry in media order");
+    test.check(source.find("FC2,CRO,") == std::string::npos,
+               "the ROMs page must no longer offer a remembered CRO entry");
 }
 
 } // namespace

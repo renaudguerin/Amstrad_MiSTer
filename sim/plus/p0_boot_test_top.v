@@ -19,6 +19,15 @@ module p0_boot_test_top
 	input      [7:0]  ioctl_dout,
 	output            ioctl_wait,
 
+	input       [1:0] menu_plus_model,
+	input       [8:0] classic_read_page,
+	output      [8:0] classic_mapped_page,
+	output      [1:0] plus_model,
+	output      [1:0] requested_plus_model,
+	output            model_request,
+	output            cartridge_refused,
+	output            rom_set_skipped,
+
 	input             cpu_valid,
 	input      [4:0]  cpu_page,
 	input      [13:0] cpu_offset,
@@ -51,6 +60,8 @@ module p0_boot_test_top
 
 wire        load_begin, load_preserve, load_commit, load_abort;
 wire        load_valid, load_ready, load_error;
+wire        cart_wait;
+wire        cro_use_cart, cro_use_rom_set;
 wire  [5:0] load_page;
 wire [14:0] load_offset;
 wire  [7:0] load_data;
@@ -126,7 +137,9 @@ plus_cartridge_loader loader
 	.ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
-	.ioctl_wait(ioctl_wait),
+	.ioctl_wait(cart_wait),
+	.cro_use_cart(cro_use_cart),
+	.cro_use_rom_set(cro_use_rom_set),
 
 	.load_begin(load_begin),
 	.load_preserve(load_preserve),
@@ -135,6 +148,7 @@ plus_cartridge_loader loader
 	.load_group_masks(load_group_masks),
 	.load_commit(load_commit),
 	.load_abort(load_abort),
+	.load_refused(cartridge_refused),
 	.load_valid(load_valid),
 	.load_page(load_page),
 	.load_offset(load_offset),
@@ -143,6 +157,67 @@ plus_cartridge_loader loader
 	.load_error(load_error),
 	.ignored_roms(),
 	.load_skipped()
+);
+
+wire [63:0] requested_status;
+assign requested_plus_model = requested_status[34:33];
+plus_load_model model_select (
+	.clk(clk), .status({29'd0, menu_plus_model, 33'd0}),
+	.reset_apply(reset), .fn_toggle(1'b0),
+	.cpr_apply(load_published), .cpr_image_valid(image_valid),
+	.sna_download(1'b0), .sna_header_wr(1'b0), .sna_addr(8'd0),
+	.sna_data(8'd0), .sna_prepare(1'b0),
+	.plus_model(plus_model), .plus_model_requested(),
+	.status_in(requested_status), .status_set(model_request)
+);
+
+wire classic_mode = plus_model == 2'd0;
+wire rom_download, rom_valid;
+wire [1:0] rom_bank;
+wire [8:0] rom_page;
+wire [13:0] rom_offset;
+reg boot_wait;
+reg boot_wr;
+reg [22:0] boot_addr;
+reg [1:0] boot_bank;
+reg [7:0] boot_data;
+wire boot_done = clkref && boot_wr && boot_wait;
+initial begin
+	boot_wait = 1'b0;
+	boot_wr = 1'b0;
+end
+assign ioctl_wait = cart_wait | boot_wait;
+
+// Main-port executor at the production clkref cadence. The controller's
+// cartridge port independently holds requests until the SDRAM ack.
+always @(posedge clk) begin
+	if (rom_download && ioctl_wr && rom_valid) begin
+		boot_wait <= 1'b1;
+		boot_addr <= {rom_page, rom_offset};
+		boot_bank <= rom_bank;
+		boot_data <= ioctl_dout;
+	end
+	if (clkref) begin
+		boot_wr <= boot_wait && !boot_wr;
+		if (boot_done) boot_wait <= 1'b0;
+	end
+end
+
+classic_rom_loader classic_loader (
+	.clk(clk), .ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
+	.ioctl_file_ext("RO"), .ioctl_addr(ioctl_addr), .ioctl_wr(ioctl_wr),
+	.ioctl_dout(ioctl_dout), .cold_boot_hold(1'b0),
+	.menu_model(2'd0), .menu_slot(5'd0),
+	.write_done(boot_done), .write_last_byte(&boot_addr[13:0]),
+	.write_commit(boot_done), .write_bank(boot_bank), .write_page(boot_addr[22:14]),
+	.reset_apply(reset), .language_request(2'd0), .firmware_language(),
+	.read_enable(classic_mode), .read_bank(2'd0), .read_page(classic_read_page),
+	.read_page_mapped(classic_mapped_page), .read_bank_mapped(),
+	.classic_mode(classic_mode), .rom_set_upper(), .rom_set_ignored(),
+	.rom_set_skipped(rom_set_skipped),
+	.cro_use_cart(cro_use_cart), .cro_use_rom_set(cro_use_rom_set),
+	.rom_download(rom_download), .addr_valid(rom_valid),
+	.initial_bank(rom_bank), .dest_a_hi(rom_page), .dest_a_lo(rom_offset), .promote()
 );
 
 plus_cartridge_memory service
@@ -205,12 +280,12 @@ sdram dut
 	.init(init),
 	.clk(clk),
 	.clkref(clkref),
-	.bank(2'b00),
-	.din(8'd0),
+	.bank(boot_bank),
+	.din(boot_data),
 	.dout(unused_dout),
-	.addr(23'd0),
+	.addr(boot_addr),
 	.oe(1'b0),
-	.we(1'b0),
+	.we(boot_wr),
 	.cart_req(mem_req),
 	.cart_wr(mem_write),
 	.cart_bank(mem_bank),
