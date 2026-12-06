@@ -293,7 +293,7 @@ void test_d04_repeat_and_loop(TestBench& tb) {
 	tb.set_sar(0, 0x2000);
 	tb.set_dcsr_ena(1);
 
-	// RAM 0x2000: REPEAT 2 (&2002) -> Body executes 3 times (initial + 2 loops)
+	// RAM 0x2000: REPEAT 2 (&2002) -> Body executes twice (initial execution plus one jump)
 	// RAM 0x2002: LOAD R1, 0xAA (&01AA)
 	// RAM 0x2004: LOOP (&4001)
 	// RAM 0x2006: STOP (&4020)
@@ -321,46 +321,15 @@ void test_d04_repeat_and_loop(TestBench& tb) {
 	tb.run_scanline(&writes);
 	if (writes.size() != 2 || writes.back().second != 0xAA) fail("d04: Iteration 2 LOAD failed");
 
-	// Line 5: LOOP 2 - Jumps back to 0x2002
+	// Line 5: LOOP exhausts the remaining backward branches.
 	tb.run_scanline(&writes);
-	if (tb.dut->sar0_addr != 0x2002) fail("d04: LOOP 2 jump failed");
+	if (tb.dut->sar0_addr != 0x2006) fail("d04: LOOP 2 failed to fall through");
 
-	// Line 6: Iteration 3 - LOAD R1, 0xAA
+	// Line 6: STOP.
 	tb.run_scanline(&writes);
-	if (writes.size() != 3 || writes.back().second != 0xAA) fail("d04: Iteration 3 LOAD failed");
-
-	// Line 7: LOOP 3 - Loop finished, falls through to 0x2006
-	tb.run_scanline(&writes);
-	if (tb.dut->sar0_addr != 0x2006) fail("d04: Loop exit failed, expected 0x2006");
-
-	// Line 8: STOP - Clears enable, SAR0 stays 0x2008
-	tb.run_scanline(&writes);
-	if (tb.last_ena_clr != 1) fail("d04: STOP did not assert dcsr_ena_clr");
-	if (tb.dut->sar0_addr != 0x2008) fail("d04: SAR0 after STOP not 0x2008");
-
-	// PA6c: asic-reference §9, captured CPCWiki ASIC p.5 chooses REPEAT0
-	// as NOP (French tutorial/Quasar conflict remains open). Preserve a
-	// live REPEAT1 context: LOAD, REPEAT0, LOOP must execute twice, then
-	// STOP. This distinguishes NOP from replacing the old count/address.
-	tb.pulse_reset();
-	tb.set_sar(0, 0x2100);
-	tb.set_dcsr_ena(1);
-	tb.write_instruction(0x2100, 0x2001); // REPEAT1: body twice
-	tb.write_instruction(0x2102, 0x015a); // LOAD
-	tb.write_instruction(0x2104, 0x2000); // NOP, keep live context
-	tb.write_instruction(0x2106, 0x4001); // LOOP
-	tb.write_instruction(0x2108, 0x4020); // STOP
-	writes.clear();
-	const uint16_t next[] = {0x2102, 0x2104, 0x2106, 0x2102,
-	                         0x2104, 0x2106, 0x2108, 0x210a};
-	for (unsigned line = 0; line < 8; ++line) {
-		tb.run_scanline(&writes);
-		if (tb.dut->sar0_addr != next[line]) fail("d04 REPEAT0: context/flow changed");
-	}
-	if (writes.size() != 2 || writes[0].second != 0x5a || writes[1].second != 0x5a)
-		fail("d04 REPEAT0: expected exactly two body writes");
-	if (tb.last_ena_clr != 1) fail("d04 REPEAT0: STOP not reached");
-	std::printf("PASS d04: REPEAT N, LOOP and REPEAT0 preserving live context\n");
+	if (tb.last_ena_clr != 1 || tb.dut->sar0_addr != 0x2008)
+		fail("d04: STOP after the second iteration");
+	std::printf("PASS d04: REPEAT 2 and LOOP execute the body twice\n");
 }
 
 // d05: INT instruction (&4010)
@@ -446,24 +415,25 @@ void test_d09_undocumented_pause_repeat(TestBench& tb) {
 	tb.set_ppr(0, 0); // 1 line per tick
 	tb.set_dcsr_ena(1);
 
-	// RAM 0x9000: &3001 (PAUSE 1, REPEAT 1)
+	// RAM 0x9000: &3002 (PAUSE 2, REPEAT 2)
 	// RAM 0x9002: LOAD R0, 0x99
 	// RAM 0x9004: LOOP (&4001)
-	tb.write_instruction(0x9000, 0x3001);
+	tb.write_instruction(0x9000, 0x3002);
 	tb.write_instruction(0x9002, 0x0099);
 	tb.write_instruction(0x9004, 0x4001);
 
 	std::vector<std::pair<uint8_t, uint8_t>> writes;
-	// Line 1: executes &3001
+	// Line 1: executes &3002
 	tb.run_scanline(&writes);
-	if (!writes.empty()) fail("d09: Unexpected write on the &3001 line");
+	if (!writes.empty()) fail("d09: Unexpected write on the &3002 line");
 
-	// Line 2: the single PPR 0 tick expires on this edge, so the one-line
-	// delay lands here (same N*(PPR+1) cadence as d03/d15) and LOAD runs.
+	// The second PPR 0 tick expires on line 3, where the LOAD runs.
+	tb.run_scanline(&writes);
+	if (!writes.empty()) fail("d09: LOAD before pause expiry");
 	tb.run_scanline(&writes);
 	if (writes.size() != 1 || writes[0].second != 0x99) fail("d09: LOAD after pause failed");
 
-	// Line 3: executes LOOP, loops back to 0x9002
+	// Line 4: executes LOOP, loops back to 0x9002
 	tb.run_scanline(&writes);
 	if (tb.dut->sar0_addr != 0x9002) fail("d09: LOOP after &3xxx failed");
 
@@ -833,8 +803,7 @@ void test_d15_repeated_pause_int_cadence(TestBench& tb) {
 
 // KT Extra CPC Plus Hardware Information, DMA opcode bit table; Quasar
 // L'ASIC "1 + 1 = ?" (Zik): independent operations, ignored bit15,
-// REPEAT|STOP retains its new context. REPEAT|LOOP remains deferred due
-// to the source count conflict with ordinary N+1 LOOP semantics.
+// REPEAT|STOP retains its new context. REPEAT|LOOP remains reserved.
 void test_d16_combined_context(TestBench& tb) {
     for (unsigned ch=0; ch<3; ++ch) {
         auto sar = [&]() { return ch==0 ? tb.dut->sar0_addr : ch==1 ? tb.dut->sar1_addr : tb.dut->sar2_addr; };
@@ -844,14 +813,14 @@ void test_d16_combined_context(TestBench& tb) {
             if (tb.last_ena_clr!=(1<<ch) || tb.last_int_set!=((cmd&0x10)?(1<<ch):0) || sar()!=0x9002)
                 fail("d16: combined STOP/INT or STOP-over-LOOP precedence");
         }
-        // High-bit REPEAT alias retains ordinary N+1 LOOP behavior.
+        // High-bit REPEAT alias uses the ordinary count.
         tb.pulse_reset(); tb.set_sar(ch,0x9000); tb.set_dcsr_ena(1<<ch);
-        tb.write_instruction(0x9000,0xA001); tb.write_instruction(0x9002,0x4001);
+        tb.write_instruction(0x9000,0xA002); tb.write_instruction(0x9002,0x4001);
         tb.run_scanline(); tb.run_scanline(); tb.run_scanline();
         if (sar()!=0x9004) fail("d16: bit15 REPEAT alias/old loop exhaustion");
         // STOP retains the new REPEAT context for a later re-enable.
         tb.pulse_reset(); tb.set_sar(ch,0x9000); tb.set_dcsr_ena(1<<ch);
-        tb.write_instruction(0x9000,0x6021); tb.run_scanline();
+        tb.write_instruction(0x9000,0x6022); tb.run_scanline();
         tb.set_sar(ch,0x9100); tb.write_instruction(0x9100,0x4001);
         tb.set_dcsr_ena(1<<ch); tb.run_scanline();
         if (sar()!=0x9002) fail("d16: REPEAT|STOP lost its new loop context");

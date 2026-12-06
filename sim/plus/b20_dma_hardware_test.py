@@ -97,16 +97,9 @@ def check(name, ram):
         # samples a continuous interval, so allow one poll of quantization.
         # The REPEAT 0/1 controls match NOP NOP exactly in IMG_4398.
         tolerance = 0 if name == 'repeat' and i <= 2 else 1
-        matches = abs(got_delta - want_delta) <= tolerance
-        expected_failure = name == 'repeat' and i >= 2
-        if not matches or expected_failure:
-            if expected_failure and not matches:
-                result = 'XFAIL'
-                open_cells['REPEAT polls'] += 1
-            else:
-                result = 'XPASS' if expected_failure else 'FAIL'
-                errors += 1
-            print(f'{result} {name} {label}: poll delta hardware={want_delta:+d} rtl={got_delta:+d}')
+        if abs(got_delta - want_delta) > tolerance:
+            errors += 1
+            print(f'FAIL {name} {label}: poll delta hardware={want_delta:+d} rtl={got_delta:+d}')
     open_summary = ', '.join(f'{count} {label}' for label, count in open_cells.items()) or 'none'
     print(f'B20{name.upper()}: {errors} failures, expected differences: {open_summary}', flush=True)
     return errors

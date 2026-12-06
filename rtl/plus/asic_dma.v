@@ -109,6 +109,18 @@ module asic_dma (
 	assign sar1_addr = sar_cur[1];
 	assign sar2_addr = sar_cur[2];
 
+	// HARDWARE VERIFIED: original CPC 6128 Plus, B20REPEAT (2026-12-06,
+	// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4398).
+	// REPEAT 0 and REPEAT 1 match NOP NOP (0F polls). REPEAT 2 then
+	// either 0 or 1 overwrites the prior loop (14/13 polls, vs 0F).
+	// Keep loop_cnt in remaining backward branches, also its SNA format.
+	function [11:0] repeat_branches;
+		input [11:0] iterations;
+		begin
+			repeat_branches = iterations == 12'd0 ? 12'd0 : iterations - 12'd1;
+		end
+	endfunction
+
 	// HSYNC edge detection
 	reg hsync_d;
 	wire hsync_rising = hsync && !hsync_d;
@@ -508,9 +520,8 @@ module asic_dma (
 							state          <= ST_EXEC0_B;
 						end
 						else if (instr[0][14] && instr[0][13] && instr[0][0] && !instr[0][5]) begin
-							// Reserved no-op: Quasar's REPEAT|LOOP example conflicts
-							// with the retained ordinary N+1 LOOP count convention.
-							// Defer this combination, including its other operation bits.
+							// MODEL LIMIT (B26): the REPEAT|LOOP operation order
+							// remains unmeasured. Preserve the reserved no-op.
 							state <= exec_after0_state;
 						end
 						else begin
@@ -518,17 +529,14 @@ module asic_dma (
 								pause_cnt[0] <= instr[0][11:0];
 								prescaler_cnt[0] <= ppr0;
 							end
-							// Preserve ordinary REPEAT0's existing NOP convention;
-							// PAUSE|REPEAT retains its existing zero assignments.
-							if (instr[0][13] && ((instr[0][11:0] != 12'd0) || instr[0][12])) begin
-								loop_cnt[0] <= instr[0][11:0];
+							if (instr[0][13]) begin
+								loop_cnt[0] <= repeat_branches(instr[0][11:0]);
 								loop_addr[0] <= sar_cur[0];
 							end
 							if (instr[0][14]) begin
 								if (instr[0][5]) dcsr_ena_clr[0] <= 1'b1;
 								if (instr[0][4]) dma_int_set[0] <= 1'b1;
 								// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
-								// Control-only LOOP retains the ordinary count convention.
 								if (instr[0][0] && !instr[0][5] &&
 								    (loop_cnt[0] != 12'd0)) begin
 									sar_cur[0] <= loop_addr[0];
@@ -653,9 +661,8 @@ module asic_dma (
 							state          <= ST_EXEC1_B;
 						end
 						else if (instr[1][14] && instr[1][13] && instr[1][0] && !instr[1][5]) begin
-							// Reserved no-op: Quasar's REPEAT|LOOP example conflicts
-							// with the retained ordinary N+1 LOOP count convention.
-							// Defer this combination, including its other operation bits.
+							// MODEL LIMIT (B26): the REPEAT|LOOP operation order
+							// remains unmeasured. Preserve the reserved no-op.
 							state <= exec_after1_state;
 						end
 						else begin
@@ -663,17 +670,14 @@ module asic_dma (
 								pause_cnt[1] <= instr[1][11:0];
 								prescaler_cnt[1] <= ppr1;
 							end
-							// Preserve ordinary REPEAT0's existing NOP convention;
-							// PAUSE|REPEAT retains its existing zero assignments.
-							if (instr[1][13] && ((instr[1][11:0] != 12'd0) || instr[1][12])) begin
-								loop_cnt[1] <= instr[1][11:0];
+							if (instr[1][13]) begin
+								loop_cnt[1] <= repeat_branches(instr[1][11:0]);
 								loop_addr[1] <= sar_cur[1];
 							end
 							if (instr[1][14]) begin
 								if (instr[1][5]) dcsr_ena_clr[1] <= 1'b1;
 								if (instr[1][4]) dma_int_set[1] <= 1'b1;
 								// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
-								// Control-only LOOP retains the ordinary count convention.
 								if (instr[1][0] && !instr[1][5] &&
 								    (loop_cnt[1] != 12'd0)) begin
 									sar_cur[1] <= loop_addr[1];
@@ -784,9 +788,8 @@ module asic_dma (
 							state          <= ST_EXEC2_B;
 						end
 						else if (instr[2][14] && instr[2][13] && instr[2][0] && !instr[2][5]) begin
-							// Reserved no-op: Quasar's REPEAT|LOOP example conflicts
-							// with the retained ordinary N+1 LOOP count convention.
-							// Defer this combination, including its other operation bits.
+							// MODEL LIMIT (B26): the REPEAT|LOOP operation order
+							// remains unmeasured. Preserve the reserved no-op.
 							state <= ST_DONE;
 						end
 						else begin
@@ -794,17 +797,14 @@ module asic_dma (
 								pause_cnt[2] <= instr[2][11:0];
 								prescaler_cnt[2] <= ppr2;
 							end
-							// Preserve ordinary REPEAT0's existing NOP convention;
-							// PAUSE|REPEAT retains its existing zero assignments.
-							if (instr[2][13] && ((instr[2][11:0] != 12'd0) || instr[2][12])) begin
-								loop_cnt[2] <= instr[2][11:0];
+							if (instr[2][13]) begin
+								loop_cnt[2] <= repeat_branches(instr[2][11:0]);
 								loop_addr[2] <= sar_cur[2];
 							end
 							if (instr[2][14]) begin
 								if (instr[2][5]) dcsr_ena_clr[2] <= 1'b1;
 								if (instr[2][4]) dma_int_set[2] <= 1'b1;
 								// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
-								// Control-only LOOP retains the ordinary count convention.
 								if (instr[2][0] && !instr[2][5] &&
 								    (loop_cnt[2] != 12'd0)) begin
 									sar_cur[2] <= loop_addr[2];
