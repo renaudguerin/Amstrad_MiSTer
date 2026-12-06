@@ -404,14 +404,18 @@ module asic_regs
 	// The DCSR enable bits store on the first clock after the CPU write
 	// strobe ends, like the ASIC CRTC registers (asic_video.v wr_commit).
 	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-05. PA9 page 1
-	// (IMG_4391) enabled both channels with LD (nn),A, LD (HL),A and
-	// LD (IX+0),n. All three shapes still started the lists on the
-	// current line when the write M-cycle fell in C53, and on the next
-	// line from C54. The IX write strobe of C54 starts before the closing
-	// CCLK of the first fetch cycle and ends after it, so channels are not
-	// qualified from the first strobe clock. Regression:
-	// sim/plus/pa9_write_phase_test.py. The flag write-one-to-clear still
-	// acts on every strobe clock; its instant is unmeasured.
+	// (IMG_4391, local/captures/pa9-write-phase-probe/hardware-6128plus-2026-12-05/)
+	// enabled both channels with LD (nn),A, LD (HL),A and LD (IX+0),n.
+	// All three shapes still started the lists on the current line when
+	// the write M-cycle fell in C53, and on the next line from C54.
+	// MODEL LIMIT (B26): in the T80 model the IX write strobe of C54
+	// starts before the closing CCLK of the first fetch cycle and ends
+	// after it. That strobe-start and strobe-end placement is the model's,
+	// not a hardware probe, so channels are not qualified from the first
+	// strobe clock. Regression: sim/plus/pa9_write_phase_test.py. The flag
+	// write-one-to-clear still acts on every strobe clock; its instant is
+	// unmeasured. SAR writes stay level-active for the whole strobe and
+	// PPR pulses at strobe start; neither phase was measured.
 	reg       dcsr_ena_wr_q;
 	reg [2:0] dcsr_ena_d_q;
 	wire      dcsr_ena_store = dcsr_ena_wr_q && !dcsr_w1c_hit;

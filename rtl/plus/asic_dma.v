@@ -414,7 +414,9 @@ module asic_dma (
 				// the qualifying instant after the C53 store and no later than
 				// the closing CCLK (tick 64), where the first fetch belongs.
 				// The model qualifies at the closing CCLK; where silicon
-				// samples within ticks 54..64 is unmeasured.
+				// samples within ticks 54..64 is unmeasured. Per-channel
+				// versus all-channels sampling is also unresolved: channel 1
+				// held steady while channel 2 was enabled at C54 was not tested.
 				//
 				// A late selection leaves the word pending (see pend above).
 				// The word is due by tick 72+8k of its fetch cycle, where k is

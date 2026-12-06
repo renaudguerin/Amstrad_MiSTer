@@ -13,9 +13,10 @@ Page 2 repeats PA8 page 2 unchanged.
 
 Self-labelled 2-screen Amstrad Plus/GX4000 diagnostic cartridge readable from
 ordinary photographs of the screen:
-  Page 1 (index 0): DMA enable aperture sweep around HSYNC/dead-cycle boundary
-                    (R0=63, R2=51, R3=0x8C, R9=7, R5=0; DCSR=&06 at C50..C54,
-                    early-enable steady controls, DMA1/DMA2/PAUSE controls).
+  Page 1 (index 0): DCSR=&06 by LD (nn),A, LD (HL),A or LD (IX+0),n
+                    around the C53/C54 boundary (R0=63, R2=51, R3=0x8C,
+                    R9=7, R5=0). Three REF rows, NN at C53/C54, HL at
+                    C51..C55 and IX at C50..C56.
   Page 2 (index 1): IC116 acknowledge split for Sonic's EI; LD A,&97; LD (&B803),A
                     sequence at A13=0 (&982E) and A13=1 (&A82E) swept +-2 chars
                     around L255/C63->L256/C0, plus B20 write/HALT/NOP controls.
@@ -73,7 +74,7 @@ P0_ROWS = [
     ('IX   C55',       2, 55,   0x06, 0x00),
     ('IX   C56',       2, 56,   0x06, 0x00),
 ]
-assert len(P0_ROWS) <= 17, 'plus_hw_probes_sim dumps 17 overlap rows'
+assert len(P0_ROWS) <= 20, 'plus_hw_probes_sim dumps 20 overlap rows (B000-B13F)'
 
 
 def p0_offset(kind, write_char, p0_write_base, p0_early_off):
