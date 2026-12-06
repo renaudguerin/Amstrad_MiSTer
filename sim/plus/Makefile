@@ -978,7 +978,12 @@ D5_BUILD_DEPS = $(D5_PREPARED) $(filter-out $(D5_SRC_DIR)/Amstrad_motherboard.v,
 # in d5_fdc_read_test.cpp.
 D5_MODEL_DIR := $(abspath obj_dir/d5_model)
 D5_MODEL := $(D5_MODEL_DIR)/Vp10_boot_test_top__ALL.a
-$(D5_MODEL): $(D5_BUILD_DEPS) $(D5_SRC_DIR)/p10_boot_test_top.v ../verilator_link.mk
+# prepare_d5_boot.py writes this top while building $(D5_PREPARED), which is
+# already in D5_BUILD_DEPS. It must not be a sibling prerequisite: make 3.81
+# has no grouped target, so under -j a missing side-effect file with no rule
+# fails before the stamp recipe creates it. The generated motherboard is
+# already kept out of D5_BUILD_DEPS for the same reason.
+$(D5_MODEL): $(D5_BUILD_DEPS) ../verilator_link.mk
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --top-module p10_boot_test_top --Mdir $(@D) -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" $(D5_SRC_DIR)/p10_boot_test_top.v $(D5_RTL)
 
