@@ -288,21 +288,17 @@ module asic_regs
 	assign ppr1_wr = ppr1_wr_r;
 	assign ppr2_wr = ppr2_wr_r;
 
-	wire [7:0] next_sar0_lo = (sar0_wr && eff_addr[3:0] == 4'h0) ? eff_data : sar_lo[0];
-	wire [7:0] next_sar0_hi = (sar0_wr && eff_addr[3:0] == 4'h1) ? eff_data : sar_hi[0];
-	wire [7:0] next_sar1_lo = (sar1_wr && eff_addr[3:0] == 4'h4) ? eff_data : sar_lo[1];
-	wire [7:0] next_sar1_hi = (sar1_wr && eff_addr[3:0] == 4'h5) ? eff_data : sar_hi[1];
-	wire [7:0] next_sar2_lo = (sar2_wr && eff_addr[3:0] == 4'h8) ? eff_data : sar_lo[2];
-	wire [7:0] next_sar2_hi = (sar2_wr && eff_addr[3:0] == 4'h9) ? eff_data : sar_hi[2];
-
-	assign sar0_lo = next_sar0_lo;
-	assign sar0_hi = next_sar0_hi;
+	// The DMA may prefetch speculatively during /WR, but the CPU data
+	// bus feeds only these register shadows. DMA samples the settled
+	// byte pair, so the bus does not feed its address compare or adder.
+	assign sar0_lo = sar_lo[0];
+	assign sar0_hi = sar_hi[0];
 	assign ppr0    = ppr[0];
-	assign sar1_lo = next_sar1_lo;
-	assign sar1_hi = next_sar1_hi;
+	assign sar1_lo = sar_lo[1];
+	assign sar1_hi = sar_hi[1];
 	assign ppr1    = ppr[1];
-	assign sar2_lo = next_sar2_lo;
-	assign sar2_hi = next_sar2_hi;
+	assign sar2_lo = sar_lo[2];
+	assign sar2_hi = sar_hi[2];
 	assign ppr2    = ppr[2];
 	assign dcsr_ena_out = dcsr_ena;
 	assign dma_int_req  = |dcsr_flags;
@@ -412,11 +408,8 @@ module asic_regs
 	// MODEL LIMIT (B26): in the T80 model the IX write strobe of C54
 	// starts before the closing CCLK of the first fetch cycle and ends
 	// after it. That strobe-start and strobe-end placement is the model's,
-	// not a hardware probe, so channels are not qualified from the first
-	// strobe clock. Regression: sim/plus/pa9_write_phase_test.py. The flag
-	// write-one-to-clear still acts on every strobe clock; its instant is
-	// unmeasured. SAR writes stay level-active for the whole strobe and
-	// PPR pulses at strobe start; neither phase was measured.
+	// not hardware measurements. Regression: sim/plus/pa9_write_phase_test.py.
+	// SAR and PPR use their own DMA sampling boundaries (asic_dma.v).
 	reg       dcsr_ena_wr_q;
 	reg [2:0] dcsr_ena_d_q;
 	wire      dcsr_ena_store = dcsr_ena_wr_q && !dcsr_w1c_hit;

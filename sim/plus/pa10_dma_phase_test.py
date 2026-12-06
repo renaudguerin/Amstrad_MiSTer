@@ -42,28 +42,17 @@ ENABLE = [
 ]
 PHOTOS = (SAR, PPR, ENABLE)
 
-# Open discrepancies are named by cell index, in cartridge execution order.
-XFAIL = (
-    {18, 19, 20},              # SAR C54
-    set(),
-    set(),
-)
-
-
 def check(path, page, tag):
     actual = list(probe.page_fields(path, page))
-    errors = expected_failures = 0
-    for index, ((trial, fields), photo) in enumerate(zip(actual, PHOTOS[page], strict=True)):
+    errors = 0
+    for (trial, fields), photo in zip(actual, PHOTOS[page], strict=True):
         got = ' '.join(fields)
-        expected_failure = index in XFAIL[page]
-        if expected_failure or got != photo:
-            result = ('XPASS' if got == photo else 'XFAIL') if expected_failure else 'FAIL'
-            errors += result != 'XFAIL'
-            expected_failures += result == 'XFAIL'
-            print(f'{result} page {page + 1}{tag} {trial.row:02}/{trial.col:02} {trial.label}: '
+        if got != photo:
+            errors += 1
+            print(f'FAIL page {page + 1}{tag} {trial.row:02}/{trial.col:02} {trial.label}: '
                   f'hardware={photo} rtl={got}', flush=True)
-    print(f'PA10 page {page + 1}{tag}: {len(actual) - errors - expected_failures}/{len(actual)} '
-          f'match, {expected_failures} expected differences, {errors} failures', flush=True)
+    print(f'PA10 page {page + 1}{tag}: {len(actual) - errors}/{len(actual)} match, '
+          f'{errors} failures', flush=True)
     return errors
 
 

@@ -53,19 +53,19 @@ module asic_dma (
 	input  wire [7:0]  sar0_lo,
 	input  wire [7:0]  sar0_hi,
 	input  wire [7:0]  ppr0,
-	input  wire        sar0_wr,        // CPU wrote to SAR0 (reloads current address)
+	input  wire        sar0_wr,        // CPU SAR0 write strobe level
 	input  wire        ppr0_wr,        // B20-1 CPU wrote to PPR0 (live truncation event)
 
 	input  wire [7:0]  sar1_lo,
 	input  wire [7:0]  sar1_hi,
 	input  wire [7:0]  ppr1,
-	input  wire        sar1_wr,        // CPU wrote to SAR1
+	input  wire        sar1_wr,        // CPU SAR1 write strobe level
 	input  wire        ppr1_wr,        // B20-1 CPU wrote to PPR1
 
 	input  wire [7:0]  sar2_lo,
 	input  wire [7:0]  sar2_hi,
 	input  wire [7:0]  ppr2,
-	input  wire        sar2_wr,        // CPU wrote to SAR2
+	input  wire        sar2_wr,        // CPU SAR2 write strobe level
 	input  wire        ppr2_wr,        // B20-1 CPU wrote to PPR2
 
 	input  wire [2:0]  dcsr_ena,       // Channel enable bits from DCSR[2:0]
@@ -207,6 +207,31 @@ module asic_dma (
 	wire [1:0] slot_first = slot_select[0] ? 2'd0 : slot_select[1] ? 2'd1 : 2'd2;
 	wire [15:0] slot_addr = {sar_cur[slot_first][15:1], 1'b0};
 
+	// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 1 (2026-12-06,
+	// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4392).
+	// SAR writes through C54 redirect the first fetch (41 00 on L0/L1).
+	// From C55 the old word runs first (01 41). The IX C54 write gives
+	// exactly one execution of the replacement word, just like NN and HL.
+	// MODEL LIMIT (B26): the slot qualifies the channel first and keeps
+	// its address open until the following CCLK. Where within that clock
+	// silicon stops accepting writes is unmeasured.
+	wire [2:0] sar_write = {sar2_wr, sar1_wr, sar0_wr};
+	reg  [2:0] sar_write_q;
+	wire [2:0] sar_store = sar_write_q & ~sar_write;
+	wire [15:0] sar_data [0:2];
+	assign sar_data[0] = {sar0_hi, sar0_lo};
+	assign sar_data[1] = {sar1_hi, sar1_lo};
+	assign sar_data[2] = {sar2_hi, sar2_lo};
+
+	reg  [2:0] sar_window;
+	wire [2:0] sar_prefetch_ch = sar_write & (sar_window | slot_select);
+	wire [1:0] sar_prefetch_first = sar_prefetch_ch[0] ? 2'd0 :
+	                                sar_prefetch_ch[1] ? 2'd1 : 2'd2;
+	reg  [2:0] sar_prefetch_q;
+	reg  [15:0] sar_prefetch_addr;
+	reg  [15:0] sar_prefetch_word;
+	reg  sar_prefetch_valid;
+
 	// A fetch's closing CCLK fixes its channel and word address. When RAM has
 	// not yet returned that word (the channel was selected late in the cycle,
 	// or the SDRAM video port was busy), the word stays pending and is
@@ -229,6 +254,10 @@ module asic_dma (
 			state          <= ST_IDLE;
 			active_ch      <= 3'd0;
 			fetch_open     <= 3'd0;
+			sar_write_q    <= 3'd0;
+			sar_window     <= 3'd0;
+			sar_prefetch_q <= 3'd0;
+			sar_prefetch_valid <= 1'b0;
 			pause_load_ppr <= 3'd0;
 			dcsr_ena_clr   <= 3'd0;
 			dma_int_set    <= 3'd0;
@@ -270,6 +299,10 @@ module asic_dma (
 			state          <= ST_IDLE;
 			active_ch      <= 3'd0;
 			fetch_open     <= 3'd0;
+			sar_write_q    <= 3'd0;
+			sar_window     <= 3'd0;
+			sar_prefetch_q <= 3'd0;
+			sar_prefetch_valid <= 1'b0;
 			pause_load_ppr <= 3'd0;
 			dcsr_ena_clr   <= 3'd0;
 			dma_int_set    <= 3'd0;
@@ -316,13 +349,34 @@ module asic_dma (
 			// is dropped instead of landing in the next line's instr.
 			// ram_ready, ram_word_addr and ram_data are one sample.
 			// ram_addr is only the live request.
-			if (|pend && !hsync_rising) begin
+			// Start reading the potential replacement while the CPU still
+			// holds /WR. A separate word latch keeps the original fetched
+			// instruction available until the write ends and commits.
+			sar_write_q <= sar_write;
+			sar_prefetch_q <= hsync_rising ? 3'd0 : sar_prefetch_ch;
+			sar_prefetch_addr <= {sar_data[sar_prefetch_first][15:1], 1'b0};
+			if (hsync_rising || sar_prefetch_q != sar_prefetch_ch ||
+			    sar_prefetch_addr != {sar_data[sar_prefetch_first][15:1], 1'b0})
+				sar_prefetch_valid <= 1'b0;
+			else if (|sar_prefetch_q && ram_ready && ram_word_addr == sar_prefetch_addr) begin
+				sar_prefetch_valid <= 1'b1;
+				sar_prefetch_word <= ram_data;
+			end
+
+			if (|pend && !hsync_rising && ram_ready && ram_word_addr == pend_addr[pend_ch]) begin
+				instr[pend_ch] <= ram_data;
+				pend[pend_ch] <= 1'b0;
+			end
+
+			// Keep the oldest outstanding channel ahead of speculative
+			// reads for later channels.
+			if (|pend && !hsync_rising && !sar_prefetch_q[pend_ch]) begin
 				ram_req  <= 1'b1;
 				ram_addr <= pend_addr[pend_ch];
-				if (ram_ready && (ram_word_addr == pend_addr[pend_ch])) begin
-					instr[pend_ch] <= ram_data;
-					pend[pend_ch]  <= 1'b0;
-				end
+			end
+			else if (|sar_prefetch_q && !hsync_rising) begin
+				ram_req  <= 1'b1;
+				ram_addr <= sar_prefetch_addr;
 			end
 			else if (state == ST_FETCH_FIRST || |fetch_open) begin
 				ram_req  <= |slot_ch;
@@ -330,11 +384,6 @@ module asic_dma (
 			end
 			else
 				ram_req <= 1'b0;
-
-			// Handle CPU writes to SAR registers
-			if (sar0_wr) sar_cur[0] <= {sar0_hi, sar0_lo};
-			if (sar1_wr) sar_cur[1] <= {sar1_hi, sar1_lo};
-			if (sar2_wr) sar_cur[2] <= {sar2_hi, sar2_lo};
 
 			// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 2 LAUNCH,
 			// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4393.
@@ -379,6 +428,33 @@ module asic_dma (
 					pend_addr[slot_first] <= slot_addr;
 				end
 				sar_cur[slot_first] <= sar_cur[slot_first] + 16'd2;
+			end
+
+			if (hsync_rising)
+				sar_window <= 3'd0;
+			else if (cclk_en_p)
+				sar_window <= slot_select;
+
+			for (c = 0; c < 3; c = c + 1) begin
+				if (sar_store[c]) begin
+					if (!hsync_rising && (sar_window[c] || (cclk_en_p && slot_select[c]))) begin
+						sar_cur[c] <= sar_data[c] + 16'd2;
+						if (sar_prefetch_q[c] && sar_prefetch_valid) begin
+							instr[c] <= sar_prefetch_word;
+							pend[c] <= 1'b0;
+						end
+						else if (ram_ready && ram_word_addr == {sar_data[c][15:1], 1'b0}) begin
+							instr[c] <= ram_data;
+							pend[c] <= 1'b0;
+						end
+						else begin
+							pend[c] <= 1'b1;
+							pend_addr[c] <= {sar_data[c][15:1], 1'b0};
+						end
+					end
+					else
+						sar_cur[c] <= sar_data[c];
+				end
 			end
 
 			if (hsync_rising) begin
