@@ -231,11 +231,13 @@ T80_TRACE_TEST_BIN := $(OBJ_DIR)/t80_verilog/t80_trace_tests
 t80-trace-test: $(T80_TRACE_TEST_BIN) $(T80_VHDL_TRACE_LOG)
 	$(T80_TRACE_TEST_BIN) $(T80_VHDL_TRACE_LOG)
 
+# GHDL's work library is a single shared output directory. Keep the trace
+# elaboration out of $(OBJ_DIR)/t80 so -j can build it beside the netlist.
 $(T80_VHDL_TRACE_LOG): $(T80_TRACE_TB_SRC) $(T80_VHDL_SRC)
-	mkdir -p $(OBJ_DIR)/t80
-	$(GHDL) -a --std=08 -fsynopsys --workdir=$(OBJ_DIR)/t80 $(T80_VHDL_SRC) $(T80_TRACE_TB_SRC)
-	$(GHDL) -e --std=08 -fsynopsys --workdir=$(OBJ_DIR)/t80 -o $(OBJ_DIR)/t80/t80_trace_tb t80_trace_tb
-	$(OBJ_DIR)/t80/t80_trace_tb > $@.tmp && mv $@.tmp $@
+	mkdir -p $(OBJ_DIR)/t80_trace
+	$(GHDL) -a --std=08 -fsynopsys --workdir=$(OBJ_DIR)/t80_trace $(T80_VHDL_SRC) $(T80_TRACE_TB_SRC)
+	$(GHDL) -e --std=08 -fsynopsys --workdir=$(OBJ_DIR)/t80_trace -o $(OBJ_DIR)/t80_trace/t80_trace_tb t80_trace_tb
+	$(OBJ_DIR)/t80_trace/t80_trace_tb > $@.tmp && mv $@.tmp $@
 
 $(T80_TRACE_TEST_BIN): $(T80_NETLIST) t80_trace_test.cpp Makefile
 	mkdir -p $(OBJ_DIR)/t80_verilog
@@ -350,9 +352,10 @@ crtc-t80-old-test: $(CRTC_T80_OLD_BIN)
 
 # Everything that needs GHDL, as one entry point for CI's production-t80 job
 # and for local runs with GHDL=/path/to/ghdl. Kept out of `test` so the
-# default gate still builds without GHDL.
+# default gate still builds without GHDL. crtc-t80-old-test stays on demand
+# only: it proves the retired pre-B8 engine fails, not that current RTL passes.
 .PHONY: production-t80-test
-production-t80-test: t80-trace-test crtc-t80-test crtc-t80-old-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
+production-t80-test: t80-trace-test crtc-t80-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
 
 # Build the netlist in the parent graph before entering Plus, so parallel
 # production/full runs share it with the classic CPU fixtures. Keep both D5

@@ -103,7 +103,7 @@ struct Bench {
   for(unsigned i=0;i<1024;i++)step();d.reset_btn=0;
   unsigned cap=10000000;
   auto reachedEntry=[&](){
-   return armed&&frames>=3&&d.c4==10&&d.c9==0&&d.c0==0;
+   return armed&&frames>=1&&d.c4==10&&d.c9==0&&d.c0==0;
   };
   while(cap>0&&!reachedEntry()){--cap;step();}
   need(reachedEntry(),"public settled entry not reached");

@@ -327,11 +327,11 @@ jobs:
 
       - name: Run production-T80 tests
         if: needs.production-t80-policy.outputs.scope == 'full'
-        run: make -C sim production-t80-test GHDL="$GHDL"
+        run: make -C sim -j"$(nproc)" production-t80-test GHDL="$GHDL"
 
       - name: Run B18 snapshot tests
         if: needs.production-t80-policy.outputs.scope == 'snapshot'
-        run: make -C sim b18-snapshot-test b18-plus-snapshot-test GHDL="$GHDL"
+        run: make -C sim -j"$(nproc)" b18-snapshot-test b18-plus-snapshot-test GHDL="$GHDL"
 
   route:
     # Chooses which runner performs the expensive Quartus compile. The local

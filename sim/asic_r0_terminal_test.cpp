@@ -4,6 +4,9 @@
 // then executes ordinary timed instructions. No counter-selected CPU release.
 #include "Vb18_snapshot_top.h"
 #include "verilated.h"
+#include "verilated_save.h"
+#include <cstdio>
+#include <unistd.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -129,8 +132,54 @@ struct Bench {
         require(d.plus_hcc==0&&d.plus_row==0&&d.plus_raster==0,"SNA counter origin did not restore");
     }
 };
+// Each checkpoint includes the model, external RAM and clock count. Programs
+// differ only after the return address; patch those bytes before resuming.
+struct Checkpoint {
+    std::string path;
+    std::vector<uint8_t> memory;
+    uint64_t ticks = 0;
+    // The setup a checkpoint was taken with. Restoring it for a case with a
+    // different CRTC setup or program prefix would silently test the wrong state.
+    uint8_t position = 0, width = 0;
+    std::vector<uint8_t> prefix;
+    ~Checkpoint() { if (!path.empty()) std::remove(path.c_str()); }
+    void prepare(Bench& b, const Program& p, uint8_t position, uint8_t width) {
+        if (path.empty()) {
+            auto snapshot = p.snapshot();
+            snapshot[0x45] = position; snapshot[0x46] = width;
+            b.load(snapshot);
+            bool previous = false, found = false;
+            for (unsigned n = 0; n < 30000000 && b.d.cpu_halt_n; ++n) {
+                if (!b.d.owner_reset && !b.d.sna_hold) {
+                    bool start = b.d.cpu_insn_start;
+                    if (start && !previous && b.d.cpu_addr == 0x800c) { found = true; break; }
+                    previous = start;
+                }
+                b.tick();
+            }
+            require(found, "PPI calibration did not return");
+            char name[] = "/tmp/asic-r0-checkpoint-XXXXXX";
+            int fd = mkstemp(name); require(fd >= 0, "checkpoint creation failed");
+            close(fd); path = name;
+            VerilatedSave save; save.open(path.c_str()); save << b.d; save.close();
+            memory = b.memory; ticks = b.ticks;
+            this->position = position; this->width = width;
+            prefix.assign(p.bytes.begin(), p.bytes.begin() + 12);
+        } else {
+            require(position == this->position && width == this->width &&
+                    std::equal(prefix.begin(), prefix.end(), p.bytes.begin()),
+                    "checkpoint restored for a different setup or program prefix");
+            VerilatedRestore restore; restore.open(path.c_str()); restore >> b.d; restore.close();
+            b.memory = memory; b.ticks = ticks;
+        }
+        // The prefix through CALL 9000 is common within a checkpoint group.
+        std::fill(b.memory.begin() + 0x2800c, b.memory.begin() + 0x28100, 0);
+        std::copy(p.bytes.begin() + 12, p.bytes.end(), b.memory.begin() + 0x2800c);
+    }
+};
+Checkpoint r0_checkpoint, r2_checkpoint, r3_checkpoint;
 bool exercise(const Case& c) {
-    Bench b;Program p(c);b.load(p.snapshot());auto& d=b.d;
+    Bench b;Program p(c);r0_checkpoint.prepare(b,p,46,14);auto& d=b.d;
     bool old_start=false,aligned=false,critical=false,edge=false,wrote=false;
     unsigned critical_c0=0,return_c0=0,terminal=999,write_c0=999,old_r0=999;
     for(unsigned n=0;n<30000000&&d.cpu_halt_n;++n) {
@@ -211,11 +260,9 @@ struct HsyncCase {
 
 bool live_hsync_deadline(const HsyncCase& test) {
     const Program p({test.name, Kind::out, test.issue_c0, 0, test.value}, test.target_register);
-    auto snapshot = p.snapshot();
-    snapshot[0x45] = test.initial_position;
-    snapshot[0x46] = test.initial_width;
     Bench bench;
-    bench.load(snapshot);
+    (test.target_register == 2 ? r2_checkpoint : r3_checkpoint)
+        .prepare(bench, p, test.initial_position, test.initial_width);
     auto& dut = bench.d;
     bool calibrated = false, issued = false, previous_start = false;
     bool target_line_seen = false, target_line_finished = false;
