@@ -200,9 +200,10 @@ module asic_dma (
 	reg  [2:0]  pend;
 	reg  [15:0] pend_addr [0:2];
 	// LOAD uses the register address at ST_EXEC*_A and the data byte at
-	// ST_EXEC*_C. Sample the word when execute starts so a later return
-	// cannot pair the old register with the new byte.
-	reg  [15:0] load_word;
+	// ST_EXEC*_C. Sample the data byte when execute starts so a later
+	// return cannot pair the old register with the new byte. The address
+	// is already driven from instr on that same edge.
+	reg  [7:0] load_byte;
 	wire [1:0]  pend_ch = pend[0] ? 2'd0 : pend[1] ? 2'd1 : 2'd2;
 
 	integer c;
@@ -225,7 +226,7 @@ module asic_dma (
 			psg_bc1        <= 1'b0;
 			psg_dout       <= 8'd0;
 			psg_active     <= 1'b0;
-			load_word      <= 16'd0;
+			load_byte      <= 8'd0;
 
 			for (c = 0; c < 3; c = c + 1) begin
 				sar_cur[c]       <= 16'd0;
@@ -264,7 +265,7 @@ module asic_dma (
 			psg_bc1        <= 1'b0;
 			psg_dout       <= 8'd0;
 			psg_active     <= 1'b0;
-			load_word      <= 16'd0;
+			load_byte      <= 8'd0;
 
 			sar_cur[0]       <= {sar0_hi, sar0_lo};
 			sar_cur[1]       <= {sar1_hi, sar1_lo};
@@ -502,7 +503,7 @@ module asic_dma (
 							psg_active     <= 1'b1;
 							psg_bdir       <= 1'b1;
 							psg_bc1        <= 1'b1;
-							load_word      <= instr[0];
+							load_byte      <= instr[0][7:0];
 							psg_dout       <= {4'h0, instr[0][11:8]};
 							state          <= ST_EXEC0_B;
 						end
@@ -554,7 +555,7 @@ module asic_dma (
 					// Substep 2: Write data to PSG
 					psg_bdir <= 1'b1;
 					psg_bc1  <= 1'b0;
-					psg_dout <= load_word[7:0];
+					psg_dout <= load_byte;
 					state    <= ST_EXEC0_D;
 				end
 
@@ -647,7 +648,7 @@ module asic_dma (
 							psg_active     <= 1'b1;
 							psg_bdir       <= 1'b1;
 							psg_bc1        <= 1'b1;
-							load_word      <= instr[1];
+							load_byte      <= instr[1][7:0];
 							psg_dout       <= {4'h0, instr[1][11:8]};
 							state          <= ST_EXEC1_B;
 						end
@@ -697,7 +698,7 @@ module asic_dma (
 					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
 					psg_bdir <= 1'b1;
 					psg_bc1  <= 1'b0;
-					psg_dout <= load_word[7:0];
+					psg_dout <= load_byte;
 					state    <= ST_EXEC1_D;
 				end
 
@@ -778,7 +779,7 @@ module asic_dma (
 							psg_active     <= 1'b1;
 							psg_bdir       <= 1'b1;
 							psg_bc1        <= 1'b1;
-							load_word      <= instr[2];
+							load_byte      <= instr[2][7:0];
 							psg_dout       <= {4'h0, instr[2][11:8]};
 							state          <= ST_EXEC2_B;
 						end
@@ -828,7 +829,7 @@ module asic_dma (
 					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
 					psg_bdir <= 1'b1;
 					psg_bc1  <= 1'b0;
-					psg_dout <= load_word[7:0];
+					psg_dout <= load_byte;
 					state    <= ST_EXEC2_D;
 				end
 
