@@ -101,6 +101,7 @@ module asic_dma (
 	// Internal channel state
 	reg [15:0] sar_cur [0:2];
 	reg [11:0] pause_cnt [0:2];
+	reg [2:0]  pause_zero;
 	reg [7:0]  prescaler_cnt [0:2];
 	reg [2:0]  pause_load_ppr;
 	reg [11:0] loop_cnt [0:2];
@@ -195,23 +196,32 @@ module asic_dma (
 
 	// The dead cycle has already counted any terminal prescaled tick
 	// by the time the fetch phase selects the channels for this line.
-	wire [2:0] fetch_ch = dcsr_ena & {pause_cnt[2] == 12'd0,
-	                                 pause_cnt[1] == 12'd0,
-	                                 pause_cnt[0] == 12'd0};
-	// A selected channel opens one more slot for higher-numbered channels.
-	// If no eligible channel owns that slot at CCLK, execute starts there.
-	wire [2:0] slot_ch = fetch_ch & (state == ST_FETCH_FIRST ? 3'b111 : fetch_open);
+	// pause_zero shadows pause_cnt[c] == 0 so channel selection never
+	// runs a 12-bit zero-detect into the DMA address or compare paths.
+	wire [2:0] fetch_ch = dcsr_ena & pause_zero;
+	// ST_DEAD opens all three channels in fetch_open, and each selected
+	// channel opens one more slot for higher-numbered channels. If no
+	// eligible channel owns that slot at CCLK, execute starts there.
+	wire [2:0] slot_ch = fetch_ch & fetch_open;
 	wire [2:0] slot_select = slot_ch[0] ? 3'b001 :
 	                         slot_ch[1] ? 3'b010 : {slot_ch[2], 2'b00};
 	wire [2:0] slot_higher = {slot_select[0] | slot_select[1], slot_select[0], 1'b0};
 	wire [1:0] slot_first = slot_select[0] ? 2'd0 : slot_select[1] ? 2'd1 : 2'd2;
 	wire [15:0] slot_addr = {sar_cur[slot_first][15:1], 1'b0};
+	// Compare each channel's address against ram_word_addr directly from
+	// registers instead of after a 3:1 channel mux.
+	wire [2:0] slot_hit = {
+		ram_word_addr == {sar_cur[2][15:1], 1'b0},
+		ram_word_addr == {sar_cur[1][15:1], 1'b0},
+		ram_word_addr == {sar_cur[0][15:1], 1'b0}
+	};
 
 	// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 1 (2026-12-06,
 	// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4392).
 	// SAR writes through C54 redirect the first fetch (41 00 on L0/L1).
 	// From C55 the old word runs first (01 41). The IX C54 write gives
 	// exactly one execution of the replacement word, just like NN and HL.
+	// Regression: sim/plus pa10-dma-phase.
 	// MODEL LIMIT (B26): the slot qualifies the channel first and keeps
 	// its address open until the following CCLK. Where within that clock
 	// silicon stops accepting writes is unmeasured.
@@ -228,9 +238,17 @@ module asic_dma (
 	wire [1:0] sar_prefetch_first = sar_prefetch_ch[0] ? 2'd0 :
 	                                sar_prefetch_ch[1] ? 2'd1 : 2'd2;
 	reg  [2:0] sar_prefetch_q;
+	wire [2:0] sar_prefetch_sel_q = sar_prefetch_q[0] ? 3'b001 :
+	                                sar_prefetch_q[1] ? 3'b010 : {sar_prefetch_q[2], 2'b00};
 	reg  [15:0] sar_prefetch_addr;
 	reg  [15:0] sar_prefetch_word;
 	reg  sar_prefetch_valid;
+	wire [2:0] sar_prefetch_addr_eq = {
+		sar_prefetch_addr == {sar_data[2][15:1], 1'b0},
+		sar_prefetch_addr == {sar_data[1][15:1], 1'b0},
+		sar_prefetch_addr == {sar_data[0][15:1], 1'b0}
+	};
+	wire sar_prefetch_same_addr = |(sar_prefetch_sel_q & sar_prefetch_addr_eq);
 
 	// A fetch's closing CCLK fixes its channel and word address. When RAM has
 	// not yet returned that word (the channel was selected late in the cycle,
@@ -244,7 +262,13 @@ module asic_dma (
 	// return cannot pair the old register with the new byte. The address
 	// is already driven from instr on that same edge.
 	reg  [7:0] load_byte;
+	wire [2:0]  pend_sel = pend[0] ? 3'b001 : pend[1] ? 3'b010 : {pend[2], 2'b00};
 	wire [1:0]  pend_ch = pend[0] ? 2'd0 : pend[1] ? 2'd1 : 2'd2;
+	wire [2:0]  pend_hit = {
+		ram_word_addr == pend_addr[2],
+		ram_word_addr == pend_addr[1],
+		ram_word_addr == pend_addr[0]
+	};
 
 	integer c;
 
@@ -259,6 +283,7 @@ module asic_dma (
 			sar_prefetch_q <= 3'd0;
 			sar_prefetch_valid <= 1'b0;
 			pause_load_ppr <= 3'd0;
+			pause_zero     <= 3'b111;
 			dcsr_ena_clr   <= 3'd0;
 			dma_int_set    <= 3'd0;
 			ram_req        <= 1'b0;
@@ -325,6 +350,9 @@ module asic_dma (
 			pause_cnt[0]     <= sna_pause_cnt0;
 			pause_cnt[1]     <= sna_pause_cnt1;
 			pause_cnt[2]     <= sna_pause_cnt2;
+			pause_zero       <= {sna_pause_cnt2 == 12'd0,
+			                     sna_pause_cnt1 == 12'd0,
+			                     sna_pause_cnt0 == 12'd0};
 			prescaler_cnt[0] <= sna_pause_presc0;
 			prescaler_cnt[1] <= sna_pause_presc1;
 			prescaler_cnt[2] <= sna_pause_presc2;
@@ -356,21 +384,23 @@ module asic_dma (
 			sar_prefetch_q <= hsync_rising ? 3'd0 : sar_prefetch_ch;
 			sar_prefetch_addr <= {sar_data[sar_prefetch_first][15:1], 1'b0};
 			if (hsync_rising || sar_prefetch_q != sar_prefetch_ch ||
-			    sar_prefetch_addr != {sar_data[sar_prefetch_first][15:1], 1'b0})
+			    !sar_prefetch_same_addr)
 				sar_prefetch_valid <= 1'b0;
 			else if (|sar_prefetch_q && ram_ready && ram_word_addr == sar_prefetch_addr) begin
 				sar_prefetch_valid <= 1'b1;
 				sar_prefetch_word <= ram_data;
 			end
 
-			if (|pend && !hsync_rising && ram_ready && ram_word_addr == pend_addr[pend_ch]) begin
-				instr[pend_ch] <= ram_data;
-				pend[pend_ch] <= 1'b0;
+			for (c = 0; c < 3; c = c + 1) begin
+				if (!hsync_rising && pend_sel[c] && ram_ready && pend_hit[c]) begin
+					instr[c] <= ram_data;
+					pend[c]  <= 1'b0;
+				end
 			end
 
 			// Keep the oldest outstanding channel ahead of speculative
 			// reads for later channels.
-			if (|pend && !hsync_rising && !sar_prefetch_q[pend_ch]) begin
+			if (|pend && !hsync_rising && !(|(pend_sel & sar_prefetch_q))) begin
 				ram_req  <= 1'b1;
 				ram_addr <= pend_addr[pend_ch];
 			end
@@ -378,7 +408,7 @@ module asic_dma (
 				ram_req  <= 1'b1;
 				ram_addr <= sar_prefetch_addr;
 			end
-			else if (state == ST_FETCH_FIRST || |fetch_open) begin
+			else if (|fetch_open) begin
 				ram_req  <= |slot_ch;
 				ram_addr <= slot_addr;
 			end
@@ -405,11 +435,12 @@ module asic_dma (
 				if (pause_load_ppr[c]) begin
 					if (cclk_en_p) prescaler_cnt[c] <= ppr_value[c];
 				end
-				else if (dcsr_ena[c] && (pause_cnt[c] != 12'd0)) begin
+				else if (dcsr_ena[c] && !pause_zero[c]) begin
 					if (!hsync_rising && cclk_en_p && state == ST_DEAD) begin
 						if ((prescaler_cnt[c] == 8'd0) || ppr_wr[c]) begin
 							prescaler_cnt[c] <= ppr_value[c];
 							pause_cnt[c]     <= pause_cnt[c] - 12'd1;
+							pause_zero[c]    <= (pause_cnt[c] == 12'd1);
 						end
 						else
 							prescaler_cnt[c] <= prescaler_cnt[c] - 8'd1;
@@ -420,14 +451,16 @@ module asic_dma (
 			end
 
 			// The closing CCLK commits exactly one selected channel's word.
-			if (!hsync_rising && cclk_en_p && |slot_ch) begin
-				if (ram_ready && !(|pend) && ram_word_addr == slot_addr)
-					instr[slot_first] <= ram_data;
-				else begin
-					pend[slot_first]      <= 1'b1;
-					pend_addr[slot_first] <= slot_addr;
+			for (c = 0; c < 3; c = c + 1) begin
+				if (!hsync_rising && cclk_en_p && slot_select[c]) begin
+					if (ram_ready && !(|pend) && slot_hit[c])
+						instr[c] <= ram_data;
+					else begin
+						pend[c]      <= 1'b1;
+						pend_addr[c] <= {sar_cur[c][15:1], 1'b0};
+					end
+					sar_cur[c] <= sar_cur[c] + 16'd2;
 				end
-				sar_cur[slot_first] <= sar_cur[slot_first] + 16'd2;
 			end
 
 			if (hsync_rising)
@@ -490,6 +523,7 @@ module asic_dma (
 				// Arnold V §2.6: one dead 1 µs cycle after HSYNC, then one
 				// fetch cycle per active channel, in channel order.
 				ST_DEAD: begin
+					fetch_open <= 3'b111;
 					state <= ST_FETCH_FIRST;
 				end
 
@@ -566,6 +600,7 @@ module asic_dma (
 						else begin
 							if (instr[0][12] && ((instr[0][11:0] != 12'd0) || instr[0][13])) begin
 								pause_cnt[0] <= instr[0][11:0];
+								pause_zero[0] <= (instr[0][11:0] == 12'd0);
 								pause_load_ppr[0] <= 1'b1;
 							end
 							if (instr[0][13]) begin
@@ -707,6 +742,7 @@ module asic_dma (
 						else begin
 							if (instr[1][12] && ((instr[1][11:0] != 12'd0) || instr[1][13])) begin
 								pause_cnt[1] <= instr[1][11:0];
+								pause_zero[1] <= (instr[1][11:0] == 12'd0);
 								pause_load_ppr[1] <= 1'b1;
 							end
 							if (instr[1][13]) begin
@@ -834,6 +870,7 @@ module asic_dma (
 						else begin
 							if (instr[2][12] && ((instr[2][11:0] != 12'd0) || instr[2][13])) begin
 								pause_cnt[2] <= instr[2][11:0];
+								pause_zero[2] <= (instr[2][11:0] == 12'd0);
 								pause_load_ppr[2] <= 1'b1;
 							end
 							if (instr[2][13]) begin
