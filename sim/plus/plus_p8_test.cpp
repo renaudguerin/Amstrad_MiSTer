@@ -506,7 +506,10 @@ void test_p8_sna_integration_seam(Vplus_p8_test_top& dut) {
 	dut.seam_plus_asic_reset = 0; // returns to 0 while machine_reset stays 1
 	tick();
 
-	if (dut.aregs_pri != 0 || dut.aregs_ivr != 1 || dut.aregs_dcsr != 0) {
+	// asic_ga_timing is held in reset (seam_machine_reset=1), where
+	// last_raster resets high (DCSR bit 7 = 1) until SNA_LOAD or the first
+	// DMA acknowledge; asic_regs reset clears flags and enables (bits 6..0).
+	if (dut.aregs_pri != 0 || dut.aregs_ivr != 1 || dut.aregs_dcsr != 0x80) {
 		fail("P8 seam: asic_regs was not reset cleanly at SNA start pulse");
 	}
 

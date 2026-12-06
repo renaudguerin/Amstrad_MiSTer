@@ -173,7 +173,7 @@ struct Program {
             le16(chunk, 0x8d0 + 4 * ch, start + consumed[ch]);
             chunk[0x8d2 + 4 * ch] = ppr[ch];
         }
-        chunk[0x8df] = 0x17; // All enabled, ch2's first instruction raised INT.
+        chunk[0x8df] = 0x97; // All enabled, ch2 INT raised, cold-reset DCSR bit 7 high (no ack yet).
         le16(chunk, 0x8e0, 7);
         le16(chunk, 0x8e2, 0x9102);
         le16(chunk, 0x8eb, 9);

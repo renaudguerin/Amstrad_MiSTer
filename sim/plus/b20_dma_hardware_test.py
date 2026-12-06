@@ -73,16 +73,15 @@ def check(name, ram):
     open_cells = Counter()
     for i, (label, columns, photo, observed) in enumerate(rows(name, ram)):
         for col, want, got in zip(columns.split(), photo, observed):
-            # Only the photographed high bits listed here are expected failures.
-            # Other bits in those same bytes must still match.
-            open_bits = (want & 0x88) if col not in ('ER', 'CT') else 0
-            for bit in (0x80, 0x08):
-                if open_bits & bit:
-                    if got & bit:
-                        errors += 1
-                        print(f'XPASS {name} {label} {col} bit {bit:02X}')
-                    else:
-                        open_cells[f'DCSR bit {bit.bit_length() - 1}'] += 1
+            # Only the photographed bit-3 C8 cells remain expected failures.
+            # Bit 7 and all other DCSR bits must match the original photographs.
+            open_bits = (want & 0x08) if col not in ('ER', 'CT') else 0
+            if open_bits:
+                if got & open_bits:
+                    errors += 1
+                    print(f'XPASS {name} {label} {col} bit {open_bits:02X}')
+                else:
+                    open_cells['DCSR bit 3'] += 1
             if (got ^ want) & ~open_bits:
                 errors += 1
                 print(f'FAIL {name} {label} {col}: hardware={want:02X} rtl={got:02X}')
