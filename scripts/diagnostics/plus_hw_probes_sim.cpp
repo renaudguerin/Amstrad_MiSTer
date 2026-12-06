@@ -9,14 +9,19 @@
 int main(int argc, char **argv) {
 	try {
 		Verilated::commandArgs(argc, argv);
-		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--overlap] [--contend] [tap_frame...]");
+		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--overlap] [--contend] [--records=N] [tap_frame...]");
 		const unsigned frames = std::stoul(argv[3]);
 		const bool overlap = argc > 4 && std::string(argv[4]) == "--overlap";
 		bool contend = false;
+		unsigned records = 20;
 		std::vector<unsigned> taps;
 		for (int i = overlap ? 5 : 4; i < argc; ++i) {
-			if (std::string(argv[i]) == "--contend") contend = true;
-			else taps.push_back(std::stoul(argv[i]));
+			const std::string arg(argv[i]);
+			if (arg == "--contend") contend = true;
+			else if (arg.rfind("--records=", 0) == 0) {
+				records = std::stoul(arg.substr(10));
+				require(overlap && records >= 1 && records <= 64, "--records requires --overlap and a count in 1..64");
+			} else taps.push_back(std::stoul(arg));
 		}
 		// --contend: once DCSR changes during the DMA first fetch cycle
 		// (asic_dma ST_FETCH_FIRST), occupy every SDRAM slot with tape reads
@@ -36,6 +41,7 @@ int main(int argc, char **argv) {
 		std::ofstream overlap_events;
 		if (overlap) overlap_events.open(std::string(argv[2]) + "-overlap-events.txt");
 		unsigned done_frame = 0, old_state = 0xffff, old_vector = 255, old_dma_set = 0;
+		unsigned old_dma_stop = 0;
 		unsigned frame = 0, origin = 0, line = 0, last_origin = 0;
 		bool old_vs = false, old_fire = false, old_ack = false, old_hs = false;
 		bool old_wr = false, old_int = true, old_split = false, old_latch = false, old_io_wr = false;
@@ -128,6 +134,8 @@ int main(int argc, char **argv) {
 				old_vector = d.g_ack ? unsigned(d.g_vector) : 255;
 				if (d.g_dma_set && !old_dma_set) ev_cur << "DMA_SET " << where(d) << " mask=" << unsigned(d.g_dma_set) << '\n';
 				old_dma_set = d.g_dma_set;
+				if (d.g_dma_stop && !old_dma_stop) ev_cur << "DMA_STOP " << where(d) << " mask=" << unsigned(d.g_dma_stop) << '\n';
+				old_dma_stop = d.g_dma_stop;
 			}
 			const bool ack = d.dbg_int_ack;
 			if (ack && !old_ack) ev_cur << "ACK " << where(d) << " pc=" << std::hex << d.dbg_pc << " addr=" << d.dbg_addr << std::dec << '\n';
@@ -223,8 +231,8 @@ int main(int argc, char **argv) {
 			overlap_events << ev_cur.str();
 			std::ofstream table(std::string(argv[2]) + "-overlap-results.json");
 			table << "{\"page\":" << byte(0xbf00) << ",\"status\":" << byte(0xbf01) << ",\"records\":[";
-			// B000-B13F: PA7 publishes 17 rows, PA8 up to 20.
-			for (unsigned row=0; row<20; ++row) {
+			// B000 onward: PA7/PA8/PA9 use 20 rows or fewer, PA10 up to 64.
+			for (unsigned row=0; row<records; ++row) {
 				if (row) table << ',';
 				table << '[';
 				for (unsigned col=0; col<16; ++col) { if (col) table << ','; table << byte(0xb000+row*16+col); }

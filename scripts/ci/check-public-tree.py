@@ -40,6 +40,8 @@ PUBLIC_SCRIPTS = {
     "scripts/diagnostics/pa8_dma_aperture.py",
     "scripts/diagnostics/pa9_write_phase.asm",
     "scripts/diagnostics/pa9_write_phase.py",
+    "scripts/diagnostics/pa10_dma_probe.asm",
+    "scripts/diagnostics/pa10_dma_probe.py",
     "scripts/diagnostics/plus_hw_probes.asm",
     "scripts/diagnostics/plus_hw_probes.py",
     "scripts/diagnostics/plus_hw_probes_sim.cpp",

@@ -121,3 +121,64 @@ strobe of C54 begins inside the first fetch cycle and ends after it, so the
 channel set is not taken from the first strobe clock. The RTL stores the DCSR
 enable bits when the write strobe ends (`rtl/plus/asic_regs.v`), and
 `make -C sim/plus pa9-write-phase` asserts every photographed field.
+
+## PA10 Plus DMA phase and boundary probe
+
+```sh
+python3 scripts/diagnostics/pa10_dma_probe.py
+```
+
+Cold-boot the default cartridge on a CPC 6128 Plus. Photograph all three
+pages when `DONE` appears. Use a key or joystick fire to advance, with a
+release between pages. Each cell reports the first of eight trials and
+`DF`, the number of subsequent trials that differed. A usable control or
+discriminator should have `DF=00`. The `REF` rows record the programmed
+raster interrupt's stacked PC and DCSR, using the same three instruction
+shapes as PA9. They should show DCSR `80`, equal PCs for NN and HL, and an
+IX PC one byte lower.
+
+The write M-cycle character labels use the PA9 scale. Trials anchor to
+`PRI=2,50,...,242` in steps of 48 lines, with the test at anchor +8
+(called L10). The same CRTC timing applies to every anchor. Values on
+screen are hex apart from the CPU phase labels and the CRTC setup. DMA
+observations exclude the DCSR raster status bit and retain the enable and
+pending interrupt bits. The two signature pages sample and clear flags
+once per line with interrupts disabled. Each flag belongs to the
+preceding HSYNC's iteration.
+
+| Page | Rows to compare | What the values distinguish |
+| --- | --- | --- |
+| 1. SAR | `OLD ONLY`, `NEW EARLY`, `TWO INTS` and NN/HL/IX C50–C56 | `41 00 00 00` means the new INT fetched on L10 and advanced to STOP. `01 41 00 00` means the first new INT fetched on L11. `41 41 00 00` means the same new INT ran twice in a sweep row. The separate two-INT control checks that two successive flags survive observation. A missing INT or a different STOP line is also visible. |
+| 2. PPR launch | `LAUNCH OLD`, `LAUNCH NEW` and LAUNCH NN/HL/IX C50–C56 | PPR0 changes from 03 to 07 while PAUSE 2 starts. A match to NEW means the first interval loaded the new PPR. A shorter result can identify a live truncation after PAUSE began. The two baselines give the full old and full new intervals. |
+| 2. PPR live | `LIVE OLD`, `LIVE EARLY` and LIVE NN/HL/IX C50–C56 | PAUSE 1 is already active. `LN=0000` marks an advance on the write line, `0001` an advance on the next line. A result at the OLD baseline means the old iteration continued. C50–C52 separate the three strobe shapes around the raw HSYNC. |
+| 3. Channel qualification | `1+2` and `0+1`, especially `ADD C54` versus `BOTH EARLY`, `ADD C53` and `SOLO C54` | The new channel's first INT flag in L0 with the other channel already running supports per-channel late capture. Its flag first appearing in L1, as in SOLO C54, supports a shared C53 cutoff. The steady flag also shows whether the existing channel is affected. |
+| 3. STOP | `STOP ONLY` and the NN/HL/IX C53–C57 sweep, with `PLAIN STOP` and `PLAIN IX C55` controls | `40 00 00 00` means STOP leaves DMA0 disabled. `41 40 00 00` means the write leaves DMA0 enabled after the first STOP and the second word executes on L11. The plain STOP rows check the outcome without the first word's INT bit. |
+| 3. INT/W1C | `NN C54 BEFORE`, `IX C55 OVERLAP` and `NN C55 AFTER` | The write clears INT with `41` and keeps channel 0 enabled until its next-line STOP. A first sample of `41` means the INT flag survived. `01` means it was cleared or suppressed. The before and after writes calibrate the ends of the overlap case. |
+
+The separate B20 cartridges cover PAUSE and REPEAT counts, DCSR pending
+and readback, INT versus W1C, and interior live PPR writes. B20COLLIDE's
+list runs PAUSE 3, INT, then STOP on the following line. Its W1C sweep
+brackets INT. PA10 adds an IX write whose strobe spans INT and a separate
+sweep of enable writes around STOP.
+
+The STOP sweep measures whether a CPU write straddling STOP leaves the
+channel running. The same final state can result from a level-sensitive
+re-enable or a store on write release. Software at character resolution
+cannot see a one-master-clock clear/re-enable pulse or identify the exact
+qualifying clock inside C53. The production trace can confirm strobe
+overlap for this cartridge.
+
+To replay a page on the production T80/ASIC simulation, build it with
+`--start 0` through `--start 2` and pass its CPR to
+`plus_hw_probes_sim IMAGE PREFIX 500 --overlap --records=64`. Add
+`--contend` to exercise the late-enable rows with forced SDRAM contention.
+The default cartridge starts at 0. The other two images change only the
+start-page byte. The fixture writes a PPM capture, a timing trace and a
+JSON result record. Decode a JSON record using:
+
+```sh
+python3 scripts/diagnostics/pa10_dma_probe.py --start 2 --decode PREFIX-overlap-results.json
+```
+
+The page tables and decoder share their row descriptors. The simulator
+captures are predictions for the eventual hardware comparison.
