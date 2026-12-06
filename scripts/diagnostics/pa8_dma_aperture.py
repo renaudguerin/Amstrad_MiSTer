@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from plus_hw_probes import font, text
 
-VERSION = 'V1'
+VERSION = 'V2'
 
 # Calibrated in production-T80 simulation (plus_hw_probes_sim) against PRI=2 sync
 # (Page 0) and PRI=250 sync (Page 1). Placeholder values are refined once simulated.
@@ -77,12 +77,21 @@ P1_ROWS = [
     ('NOP    A13=0',   19,  0, 3, 0),
 ]
 
-# Measured with plus_hw_probes_sim on the production RTL (f5f1edd / 63fdf20).
-P0_RTL_PRED = 'RTL: JUMP C52->C53 (+0->+1); EARLY D1/D2=+3 BOTH=+4 PAUSE=+68 (L+1)'
+# Production RTL prediction printed on each page. V2 prints the original
+# CPC 6128 Plus result of 2026-12-05, which the RTL now reproduces (regression
+# sim/plus pa8-dma-aperture). Page 2 matched V1's prediction unchanged.
+P0_RTL_PRED = 'RTL: JUMP C53->C54 (+0->+1); EARLY D1/D2=+3 BOTH=+4 PAUSE=+68 (L+1)'
 P1_RTL_PRED = 'RTL: SONIC/WR A13=0->04(SPL); A13=1,HALT,NOP->06(RAS); DCSR=80'
+# Labels of the V1 cartridge photographed on the original 6128 Plus
+# (sha256 ae192bdb...9fb2d). Only these header strings differ from V2.
+HARDWARE_V1_LABELS = dict(
+    version='V1',
+    p0_pred='RTL: JUMP C52->C53 (+0->+1); EARLY D1/D2=+3 BOTH=+4 PAUSE=+68 (L+1)',
+)
 
 
-def generate(start, p0_write_base, p0_early_off, p1_coarse, p1_sled_base):
+def generate(start, p0_write_base, p0_early_off, p1_coarse, p1_sled_base,
+             version=VERSION, p0_pred=P0_RTL_PRED):
     inc = [
         f'START_PAGE equ {start}',
         f'P0_ROWS equ {len(P0_ROWS)}',
@@ -107,8 +116,8 @@ def generate(start, p0_write_base, p0_early_off, p1_coarse, p1_sled_base):
     inc.append('page_text_table: dw page_0,page_1')
     inc.append('page_0:')
     inc += text([
-        (0, 2, f'PA8-A DMA ENABLE APERTURE {VERSION}   1/2   R0=63 R2=51 R3=8C R9=7'),
-        (1, 2, P0_RTL_PRED),
+        (0, 2, f'PA8-A DMA ENABLE APERTURE {version}   1/2   R0=63 R2=51 R3=8C R9=7'),
+        (1, 2, p0_pred),
         (2, 2, 'CASE            LN  C0   DT   N  V1 S1  V2 S2  PO  DF RP FL'),
     ])
     inc += text([(3 + i, 2, label) for i, (label, *_r) in enumerate(P0_ROWS)])
@@ -119,7 +128,7 @@ def generate(start, p0_write_base, p0_early_off, p1_coarse, p1_sled_base):
 
     inc.append('page_1:')
     inc += text([
-        (0, 2, f'PA8-B IC116 ACK SPLIT {VERSION}   2/2   IVR=0 I=B8 PRI=FF NO DMA'),
+        (0, 2, f'PA8-B IC116 ACK SPLIT {version}   2/2   IVR=0 I=B8 PRI=FF NO DMA'),
         (1, 2, 'EI; LD A,&97; LD (&B803),A AT 982E (A13=0) & A82E (A13=1), +-2 CHARS'),
         (2, 2, P1_RTL_PRED),
         (3, 2, 'CASE             N  VEC TAG  DCSR PC    B3I B3P PO  DF RP FL'),
@@ -147,7 +156,7 @@ def build(destination, start=0,
           p0_early_off=DEFAULT_P0_EARLY_OFF,
           p1_coarse=DEFAULT_P1_COARSE,
           p1_sled_base=DEFAULT_P1_SLED_BASE,
-          stem=None):
+          stem=None, labels=None):
     if start not in (0, 1):
         raise ValueError('start must be 0 or 1')
     sjasm = shutil.which('sjasmplus')
@@ -158,7 +167,8 @@ def build(destination, start=0,
     if stem is None:
         stem = 'pa8-dma-aperture' if start == 0 else f'pa8-dma-aperture-start{start:02d}'
     (destination / 'pa8_dma_aperture.inc').write_text(
-        generate(start, p0_write_base, p0_early_off, p1_coarse, p1_sled_base))
+        generate(start, p0_write_base, p0_early_off, p1_coarse, p1_sled_base,
+                 **(labels or {})))
     raw = destination / f'{stem}.bin'
     subprocess.run([
         sjasm, '--nologo', '--msg=war',

@@ -217,6 +217,8 @@ module p10_dma_mobo_test_top (
 		.plus_full_vblank(),
 
 		.vram_din(vram_din_i),
+
+		.vram_ready(1'b1),
 		.vram_addr(vram_addr),
 
 		.rom_map(256'd0),

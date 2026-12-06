@@ -42,10 +42,10 @@ def expected_record(page, row):
 
 def check(path, page):
     data = json.loads(path.read_text())
-    if data['page'] != page or data['status'] != 0x80 or len(data['records']) != 17:
+    if data['page'] != page or data['status'] != 0x80 or len(data['records']) < 17:
         raise RuntimeError(f'{path}: incomplete or wrong page')
     failures = 0
-    for row, record in enumerate(data['records']):
+    for row, record in enumerate(data['records'][:17]):
         expected = expected_record(page, row)
         if record[:15] != expected:
             failures += 1

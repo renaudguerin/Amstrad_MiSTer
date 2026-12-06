@@ -146,6 +146,7 @@ module ssm_provider_top #(parameter CRTC_KIND=0) (
  .plus_full_vblank(),
  .vram_din('0),
  .vram_addr(),
+ .vram_ready(1'b1),
  .rom_map('0),
  .ram64k('0),
  .mem_addr(mem_addr),

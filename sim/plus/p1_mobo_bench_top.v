@@ -157,6 +157,7 @@ module p1_mobo_bench_top (
 
 		.native_cadence(),
 		.vram_din(16'd0),
+		.vram_ready(1'b1),
 		.vram_addr(),
 
 		.rom_map(256'd0),

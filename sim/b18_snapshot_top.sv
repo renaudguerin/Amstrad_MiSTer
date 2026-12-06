@@ -478,6 +478,7 @@ sna_cpu_header sna_cpu_header
         .native_cadence(),
         .vram_din(VIDEO_RAM ? video_word : 16'd0),
         .vram_addr(video_addr),
+        .vram_ready(1'b1),
         .rom_map(256'd0),
         .ram64k(!save_ram128),
         .mem_addr(mem_addr),

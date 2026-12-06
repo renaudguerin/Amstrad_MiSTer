@@ -184,6 +184,7 @@ module sna_save_stream_test_top
 		.cart_ack(sdram_cart_ack),
 		.cart_grant(sdram_cart_grant),
 		.vram_dout(vram_dout),
+		.vram_ready(),
 		.vram_addr(vram_addr),
 		.vram_bank(vram_bank),
 		.tape_addr(tape_addr),

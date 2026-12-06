@@ -518,12 +518,21 @@ plus-sprite-ram-lint:
 # in SLOW_TESTS; `slow` runs only those; `full` runs both. The public targets
 # re-invoke make in parallel because GNU Make 3.81 (macOS) ignores -j set
 # inside a makefile; JOBS=1 gives serial, readable output.
-SLOW_TESTS := b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap
+SLOW_TESTS := b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase
 
 # Original-Plus photographs: unchanged four-page CPR, production T80/ASIC.
 .PHONY: pa7-dma-overlap
 pa7-dma-overlap:
 	python3 pa7_dma_overlap_test.py --cxx "$(CXX)"
+
+# Original-Plus photographs: PA8 DMA enable aperture and IC116 ack split.
+.PHONY: pa8-dma-aperture
+pa8-dma-aperture:
+	python3 pa8_dma_aperture_test.py --cxx "$(CXX)"
+
+.PHONY: pa9-write-phase
+pa9-write-phase:
+	python3 pa9_write_phase_test.py --cxx "$(CXX)"
 FAST_BINS := $(filter-out $(B8FIELD_TEST_BIN) $(B7_TEST_BIN),$(TEST_BINS))
 FAST_TESTS := $(addprefix run/,$(notdir $(FAST_BINS))) asic-vs-rephase b6-response-consumer
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
@@ -967,7 +976,7 @@ d5-prepare: $(D5_PREPARED)
 
 # The diagnostic helper also consumes these sources through d5-prepare.
 # Finish preparation in this graph before its nested make checks the stamp.
-pa7-dma-overlap: $(D5_PREPARED)
+pa7-dma-overlap pa8-dma-aperture pa9-write-phase: $(D5_PREPARED)
 
 # Verilator may reuse a linked binary after preparation-only changes, so
 # successful recipes update its mtime for the outer make dependency graph.

@@ -9,11 +9,21 @@
 int main(int argc, char **argv) {
 	try {
 		Verilated::commandArgs(argc, argv);
-		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--overlap] [tap_frame...]");
+		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--overlap] [--contend] [tap_frame...]");
 		const unsigned frames = std::stoul(argv[3]);
 		const bool overlap = argc > 4 && std::string(argv[4]) == "--overlap";
+		bool contend = false;
 		std::vector<unsigned> taps;
-		for (int i = overlap ? 5 : 4; i < argc; ++i) taps.push_back(std::stoul(argv[i]));
+		for (int i = overlap ? 5 : 4; i < argc; ++i) {
+			if (std::string(argv[i]) == "--contend") contend = true;
+			else taps.push_back(std::stoul(argv[i]));
+		}
+		// --contend: once DCSR changes during the DMA first fetch cycle
+		// (asic_dma ST_FETCH_FIRST), occupy every SDRAM slot with tape reads
+		// until that cycle closes. Forced worst-case contention for the
+		// word of a newly selected channel.
+		unsigned fetch_first_ena = 0;
+		bool in_fetch_first = false;
 		Harness h;
 		h.dut.d5_key = 0;
 		h.dut.production_clocking = 1;
@@ -30,7 +40,7 @@ int main(int argc, char **argv) {
 		bool old_vs = false, old_fire = false, old_ack = false, old_hs = false;
 		bool old_wr = false, old_int = true, old_split = false, old_latch = false, old_io_wr = false;
 		bool old_c52 = false, old_classicn = true, old_progn = true, old_intcycle = true, old_insn = false;
-		unsigned old_hcc = 0, old_test = 255;
+		unsigned old_hcc = 0, old_test = 255, old_dmast = 0, old_dmaena = 0;
 		bool key_down = false;
 		unsigned key_frame = 0;
 		auto where = [&](auto &d) {
@@ -84,7 +94,14 @@ int main(int argc, char **argv) {
 					ev_cur << "WR " << std::hex << a << '=' << unsigned(d.dbg_asic_val)
 					       << std::dec << ' ' << where(d) << '\n';
 			}
+			// DCSR store and DMA line-state trace (PA8/PA9 write-phase offsets).
+			if (overlap && !wr && old_wr) ev_cur << "WR_END " << where(d) << '\n';
 			old_wr = wr;
+			if (overlap && (unsigned(d.g_dmast) != old_dmast || unsigned(d.g_dmaena) != old_dmaena))
+				ev_cur << "DMA state=" << unsigned(d.g_dmast) << " ena=" << unsigned(d.g_dmaena)
+				       << " tape=" << unsigned(d.g_tape_rd) << ' ' << where(d) << '\n';
+			old_dmast = d.g_dmast;
+			old_dmaena = d.g_dmaena;
 			const bool io_wr = !d.dbg_iorq_n && !d.dbg_wr_n;
 			if (io_wr && !old_io_wr && (d.dbg_addr & 0xff00) == 0x7f00)
 				ev_cur << "IO_WR " << std::hex << d.dbg_addr << '=' << unsigned(d.dbg_dout)
@@ -159,6 +176,12 @@ int main(int argc, char **argv) {
 					            << " mapped=" << unsigned(d.dbg_asic_page_on) << ' ' << where(d) << '\n';
 			}
 			old_latch = latch;
+			if (contend) {
+				const bool ff = d.g_dmast == 2;
+				if (ff && !in_fetch_first) fetch_first_ena = d.g_dmaena;
+				in_fetch_first = ff;
+				d.g_tape_rd = ff && d.g_dmaena != fetch_first_ena;
+			}
 			h.tick();
 			h.bank0_writes.clear();
 			const unsigned test = byte(0xbf00);
@@ -200,7 +223,8 @@ int main(int argc, char **argv) {
 			overlap_events << ev_cur.str();
 			std::ofstream table(std::string(argv[2]) + "-overlap-results.json");
 			table << "{\"page\":" << byte(0xbf00) << ",\"status\":" << byte(0xbf01) << ",\"records\":[";
-			for (unsigned row=0; row<17; ++row) {
+			// B000-B13F: PA7 publishes 17 rows, PA8 up to 20.
+			for (unsigned row=0; row<20; ++row) {
 				if (row) table << ',';
 				table << '[';
 				for (unsigned col=0; col<16; ++col) { if (col) table << ','; table << byte(0xb000+row*16+col); }

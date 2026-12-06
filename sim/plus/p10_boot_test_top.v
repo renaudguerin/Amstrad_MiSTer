@@ -408,6 +408,7 @@ module p10_boot_test_top #(
 	wire [15:0] sdram_dq;
 	wire        unused_sdram_clk, unused_sdram_cke, unused_sdram_ncs;
 	wire [15:0] vram_dout;
+	wire        vram_ready;
 	wire [14:0] vram_addr;
 	// The P10 fixture selects the 6128+ Plus model, whose production RAM
 	// bank is zero. Keep this as a named bank term so both CPU and video SDRAM
@@ -450,6 +451,7 @@ module p10_boot_test_top #(
 		.cart_ack(cart_mem_ack),
 		.cart_grant(cart_mem_grant),
 		.vram_dout(vram_dout),
+		.vram_ready(vram_ready),
 		// Match Amstrad.sv: motherboard vram_addr is a 15-bit word address,
 		// mapped into the physical SDRAM video region as {2'b10,addr,1'b0}.
 		.vram_addr({5'd0,2'b10,vram_addr,1'b0}),
@@ -626,6 +628,7 @@ module p10_boot_test_top #(
 		.plus_full_vblank(mb_plus_full_vblank),
 `endif
 		.vram_din(vram_dout),
+		.vram_ready(vram_ready),
 		.vram_addr(vram_addr),
 		.rom_map(256'd0),
 		.ram64k(!plus_ram_128k),

@@ -295,6 +295,7 @@ sdram dut
 	.cart_ack(mem_ack),
 	.cart_grant(mem_grant),
 	.vram_dout(unused_vram_dout),
+	.vram_ready(),
 	.vram_addr(23'd0),
 	.vram_bank(2'b00),
 	.tape_addr(23'd0),

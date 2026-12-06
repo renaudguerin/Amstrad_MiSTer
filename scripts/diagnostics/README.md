@@ -57,6 +57,67 @@ press a key to advance.
   the IC116 split 04) the Z80 took.
 
 Each page prints the production RTL prediction. Results resolve whole
-characters (1 µs), not sub-character bus phase. Both questions are recorded
-as MODEL LIMIT in `rtl/plus/asic_dma.v` and the IC116 acknowledge shaping in
-`rtl/Amstrad_motherboard.v`.
+characters (1 µs), not sub-character bus phase.
+
+### Original CPC 6128 Plus result (2026-12-05)
+
+The V1 cartridge (sha256 `ae192bdb…9fb2d`) ran on an original CPC 6128 Plus.
+Every row was stable: `DF=00 RP=08 FL=00`. The private photographs are
+`local/captures/pa8-dma-aperture-probe/hardware-6128plus-2026-12-05/`
+`IMG_4389` (page 1) and `IMG_4390` (page 2).
+
+- **Page 1:** the steady controls matched V1's prediction: DMA1 and DMA2
+  +3 µs, both channels +4 µs, PAUSE one line later (+68 µs). A DCSR enable
+  written at C50 to C53 started both lists on the current line. One written at
+  C54 started them on the next line. V1 predicted the jump one character
+  earlier, at C52 to C53. The DMA1, DMA2 and PAUSE rows at C53 also stayed on
+  their current-line results.
+- **Page 2:** every row matched V1's prediction. Sonic's sequence and the
+  `LD (DE),A` control split to vector 04 at A13=0. A13=1, `HALT` and `NOP`
+  took 06. DCSR read 80 in every handler.
+
+The RTL now selects DMA channels during the first fetch cycle and reproduces
+both pages. `make -C sim/plus pa8-dma-aperture` asserts every photographed
+field. It runs the V1 bytes; page 2 uses the same program built with
+START_PAGE=1. The default build is V2, which differs only in its header text:
+version and the page-1 prediction (sha256 `88f7392a…f6b44e`). The confirmed
+rules are marked `HARDWARE VERIFIED` in `rtl/plus/asic_dma.v` and at the IC116
+acknowledge shaping in `rtl/Amstrad_motherboard.v`. The sub-character instant
+at which channels are qualified remains a MODEL LIMIT.
+
+## PA9 DMA enable write-phase probe
+
+```sh
+python3 scripts/diagnostics/pa9_write_phase.py
+```
+
+PA9 is PA8 with a different first page; page 2 repeats PA8 page 2. PA8 page 1
+established on an original 6128 Plus that `LD (&6C0F),A` enabling DMA at C53
+starts the lists on the current line and at C54 on the next. That instruction
+writes early in its 1 µs bus slot. PA9 page 1 enables DCSR=&06 with three write
+shapes and sweeps each across the boundary:
+
+- `NN`: `LD (&6C0F),A`, the PA8 baseline (C53, C54).
+- `HL`: `LD (HL),A`, a mid-slot write (C51–C55).
+- `IX`: `LD (IX+0),&06`, whose write follows a 5-T cycle and lands late in
+  the slot, like `PUSH` (C50–C56). `PUSH` itself would need SP inside the
+  ASIC page while interrupts are live.
+
+Row labels give the character of the write M-cycle by CPC NOP counting, on the
+PA8 scale. `LN` +0 means the lists started on the enable line. The three REF
+rows calibrate `DT`: an `IX` row reads one microsecond lower in `C0` and `DT`
+because the 4-byte instruction takes 6 µs.
+
+### Original CPC 6128 Plus result (2026-12-05)
+
+The V1 cartridge (sha256 `1227d4f5…e0e2c3`) ran on an original CPC 6128 Plus.
+Every row was stable: `DF=00 RP=08 FL=00`. The private photograph is
+`local/captures/pa9-write-phase-probe/hardware-6128plus-2026-12-05/IMG_4391`.
+
+All three shapes caught the enable through a C53 write M-cycle and missed it
+from C54: `NN` C53 and `HL` C51–C53 gave +4 µs, `NN` C54 and `HL` C54–C55
++68 µs; `IX` C50–C53 gave +3 µs and `IX` C54–C56 +67 µs. The `IX` write
+strobe of C54 begins inside the first fetch cycle and ends after it, so the
+channel set is not taken from the first strobe clock. The RTL stores the DCSR
+enable bits when the write strobe ends (`rtl/plus/asic_regs.v`), and
+`make -C sim/plus pa9-write-phase` asserts every photographed field.

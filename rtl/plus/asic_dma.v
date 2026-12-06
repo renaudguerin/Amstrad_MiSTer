@@ -82,7 +82,9 @@ module asic_dma (
 	// 16-bit RAM fetch interface
 	output reg         ram_req,
 	output reg  [15:0] ram_addr,
-	input  wire [15:0] ram_data,       // CPU interface / arbitration
+	input  wire [15:0] ram_data,       // word qualified by ram_ready
+	input  wire        ram_ready,      // ram_data is the word at ram_word_addr
+	input  wire [15:0] ram_word_addr,  // address captured with ram_ready and ram_data
 	input  wire [7:0]  cpu_psg_addr,
 	input  wire        cpu_ppi_access, // CPU is concurrently accessing the 8255
 	input  wire        cpu_psg_write,  // Concurrent access writes a PSG register
@@ -119,7 +121,7 @@ module asic_dma (
 	localparam [4:0]
 		ST_IDLE      = 5'd0,
 		ST_DEAD      = 5'd1,
-		ST_FETCH0    = 5'd2,
+		ST_FETCH_FIRST = 5'd2,
 		ST_FETCH1    = 5'd3,
 		ST_FETCH2    = 5'd4,
 		ST_EXEC0_A   = 5'd5,
@@ -151,7 +153,8 @@ module asic_dma (
 
 	reg [4:0] state;
 	// A rising HSYNC already owns this edge, even before the FSM advances.
-	assign snap_dma_idle = (state == ST_IDLE) && !hsync_rising;
+	// A word still pending is an open fetch: the line is not idle.
+	assign snap_dma_idle = (state == ST_IDLE) && !hsync_rising && !(|pend);
 	genvar ch;
 	generate
 		for (ch = 0; ch < 3; ch = ch + 1) begin: g_snap_dma
@@ -183,6 +186,25 @@ module asic_dma (
 	wire [2:0] fetch_ch = dcsr_ena & {pause_cnt[2] == 12'd0,
 	                                 pause_cnt[1] == 12'd0,
 	                                 pause_cnt[0] == 12'd0};
+	// Lowest channel that is eligible now, and its word address.
+	wire [1:0]  first_ch = fetch_ch[0] ? 2'd0 : fetch_ch[1] ? 2'd1 : 2'd2;
+	wire [15:0] fetch_first_addr = {sar_cur[first_ch][15:1], 1'b0};
+	wire [15:0] fetch1_addr = {sar_cur[1][15:1], 1'b0};
+	wire [15:0] fetch2_addr = {sar_cur[2][15:1], 1'b0};
+
+	// A fetch's closing CCLK fixes its channel and word address. When RAM has
+	// not yet returned that word (the channel was selected late in the cycle,
+	// or the SDRAM video port was busy), the word stays pending and is
+	// latched on the first clock it is ready. CCLK-level cadence never waits.
+	// Pending words are served in channel order, one RAM request at a time.
+	reg  [2:0]  pend;
+	reg  [15:0] pend_addr [0:2];
+	// LOAD uses the register address at ST_EXEC*_A and the data byte at
+	// ST_EXEC*_C. Sample the data byte when execute starts so a later
+	// return cannot pair the old register with the new byte. The address
+	// is already driven from instr on that same edge.
+	reg  [7:0] load_byte;
+	wire [1:0]  pend_ch = pend[0] ? 2'd0 : pend[1] ? 2'd1 : 2'd2;
 
 	integer c;
 
@@ -195,6 +217,7 @@ module asic_dma (
 			dma_int_set    <= 3'd0;
 			ram_req        <= 1'b0;
 			ram_addr       <= 16'd0;
+			pend           <= 3'd0;
 			dma_load_owner <= 1'b0;
 			dma_load_busy  <= 1'b0;
 			load_extra     <= 2'd0;
@@ -203,6 +226,7 @@ module asic_dma (
 			psg_bc1        <= 1'b0;
 			psg_dout       <= 8'd0;
 			psg_active     <= 1'b0;
+			load_byte      <= 8'd0;
 
 			for (c = 0; c < 3; c = c + 1) begin
 				sar_cur[c]       <= 16'd0;
@@ -232,6 +256,7 @@ module asic_dma (
 			dma_int_set    <= 3'd0;
 			ram_req        <= 1'b0;
 			ram_addr       <= 16'd0;
+			pend           <= 3'd0;
 			dma_load_owner <= 1'b0;
 			dma_load_busy  <= 1'b0;
 			load_extra     <= 2'd0;
@@ -240,6 +265,7 @@ module asic_dma (
 			psg_bc1        <= 1'b0;
 			psg_dout       <= 8'd0;
 			psg_active     <= 1'b0;
+			load_byte      <= 8'd0;
 
 			sar_cur[0]       <= {sar0_hi, sar0_lo};
 			sar_cur[1]       <= {sar1_hi, sar1_lo};
@@ -265,6 +291,35 @@ module asic_dma (
 			dcsr_ena_clr <= 3'd0;
 			dma_int_set  <= 3'd0;
 
+			// RAM request: the oldest pending word, else the current fetch.
+			// The first fetch follows live enables (see ST_FETCH_FIRST).
+			// A rising HSYNC ends the line, so a word that is still out
+			// is dropped instead of landing in the next line's instr.
+			// ram_ready, ram_word_addr and ram_data are one sample.
+			// ram_addr is only the live request.
+			if (|pend && !hsync_rising) begin
+				ram_req  <= 1'b1;
+				ram_addr <= pend_addr[pend_ch];
+				if (ram_ready && (ram_word_addr == pend_addr[pend_ch])) begin
+					instr[pend_ch] <= ram_data;
+					pend[pend_ch]  <= 1'b0;
+				end
+			end
+			else if (state == ST_FETCH_FIRST) begin
+				ram_req  <= |fetch_ch;
+				ram_addr <= fetch_first_addr;
+			end
+			else if (state == ST_FETCH1) begin
+				ram_req  <= 1'b1;
+				ram_addr <= fetch1_addr;
+			end
+			else if (state == ST_FETCH2) begin
+				ram_req  <= 1'b1;
+				ram_addr <= fetch2_addr;
+			end
+			else
+				ram_req <= 1'b0;
+
 			// Handle CPU writes to SAR registers
 			if (sar0_wr) sar_cur[0] <= {sar0_hi, sar0_lo};
 			if (sar1_wr) sar_cur[1] <= {sar1_hi, sar1_lo};
@@ -281,6 +336,7 @@ module asic_dma (
 			// exact same-64MHz-cycle priority is a deterministic model
 			// convention, not measured silicon.
 			if (hsync_rising) begin
+				pend <= 3'd0;
 				// Advance Pause counters for all enabled channels
 				for (c = 0; c < 3; c = c + 1) begin
 					if (dcsr_ena[c] && (pause_cnt[c] > 12'd0)) begin
@@ -325,92 +381,108 @@ module asic_dma (
 				end
 
 				ST_WAIT_CCLK: begin
-					ram_req <= 1'b0;
-					state   <= ST_DEAD;
+					state <= ST_DEAD;
 				end
 
-				// MODEL LIMIT (B26): the first CCLK after raw HSYNC starts
-				// the dead cycle. Qualify enables at its end. This admits
-				// Sonic GX's DCSR write at C52 on the current line and
-				// preserves the original-Plus PA7 overlap records. See the
-				// 2026-12-05 Sonic investigation in the development companion
-				// for the unmeasured silicon aperture and the probe.
+				// Arnold V §2.6: one dead 1 µs cycle after HSYNC, then one
+				// fetch cycle per active channel, in channel order.
 				ST_DEAD: begin
-					ram_req <= 1'b0;
+					state <= ST_FETCH_FIRST;
+				end
+
+				// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-05, R0=63
+				// R2=51 R3=&8C, eight identical repetitions per row.
+				// PA8 page 1 (IMG_4389): a DCSR enable written by LD (&6C0F),A
+				// at C50..C53 starts its lists on the current line and one
+				// written at C54 on the next. Steady enables give DMA1 or DMA2
+				// +3 µs and both channels +4 µs after the PRI=10 reference, and
+				// PAUSE 1 adds exactly one line (+68 µs). PA8 page 2 (IMG_4390)
+				// covers the IC116 acknowledge split (Amstrad_motherboard.v).
+				// PA9 page 1 (IMG_4391): LD (HL),A and LD (IX+0),n move the
+				// same boundary with the write M-cycle: C53 caught, C54 not.
+				// Private capture folders: local/captures/pa8-dma-aperture-probe/
+				// and local/captures/pa9-write-phase-probe/, each under
+				// hardware-6128plus-2026-12-05/. Regressions: sim/plus
+				// pa8-dma-aperture and pa9-write-phase. The C53 write cycle
+				// starts after the end of the dead cycle, and the INT|STOP
+				// cadence leaves no room to move fetch or execute. Channels are
+				// therefore qualified during the first fetch cycle, from the
+				// enables DCSR holds after the write strobe ends (asic_regs.v).
+				//
+				// MODEL LIMIT (B26): in this model every C53 write shape ends
+				// its strobe, and stores DCSR, at tick 53 of this cycle; the C54
+				// strobes end at tick 53 of the next. The photographs place
+				// the qualifying instant after the C53 store and no later than
+				// the closing CCLK (tick 64), where the first fetch belongs.
+				// The model qualifies at the closing CCLK; where silicon
+				// samples within ticks 54..64 is unmeasured. Per-channel
+				// versus all-channels sampling is also unresolved: channel 1
+				// held steady while channel 2 was enabled at C54 was not tested.
+				//
+				// A late selection leaves the word pending (see pend above).
+				// The word is due by tick 72+8k of its fetch cycle, where k is
+				// the number of 8-tick slots taken by a higher-priority SDRAM
+				// client (CPU, cartridge, a due refresh, or tape). k=3 is tick
+				// 96, 32 ticks after the closing CCLK at tick 64. The
+				// motherboard registers dma_ram_ready with that address and
+				// data, so asic_dma sees the word at tick 97. Execute is the
+				// next CCLK, 64 ticks after the fetch closes, which leaves
+				// 31 ticks.
+				// The arbiter still serves tape before a video/DMA miss.
+				// Holding tape only through the fetch states still leaves
+				// that 64-tick gap once the last fetch state ends, so that
+				// window was not given priority. Tape that keeps every other
+				// slot through the execute edge, against CPU, cartridge and
+				// refresh, can still deliver a stale word.
+				ST_FETCH_FIRST: begin
 					active_ch <= fetch_ch;
 					if (|fetch_ch) begin
-						if (fetch_ch[0]) begin
-							// The Arnold V timing rule provides one fetch cycle for
-							// each active channel, in channel order.  Select the
-							// first active channel here so an inactive lower-numbered
-							// channel does not consume a fetch slot.
-							state    <= ST_FETCH0;
-							ram_req  <= 1'b1;
-							ram_addr <= {sar_cur[0][15:1], 1'b0};
-						end
-						else if (fetch_ch[1]) begin
-							state    <= ST_FETCH1;
-							ram_req  <= 1'b1;
-							ram_addr <= {sar_cur[1][15:1], 1'b0};
-						end
+						if (ram_ready && !(|pend) && ram_word_addr == fetch_first_addr)
+							instr[first_ch] <= ram_data;
 						else begin
-							state    <= ST_FETCH2;
-							ram_req  <= 1'b1;
-							ram_addr <= {sar_cur[2][15:1], 1'b0};
+							pend[first_ch]      <= 1'b1;
+							pend_addr[first_ch] <= fetch_first_addr;
 						end
+						sar_cur[first_ch] <= sar_cur[first_ch] + 16'd2;
 					end
-					else begin
-						state <= ST_IDLE;
-					end
-				end
-
-				// Channel 0 fetch
-				ST_FETCH0: begin
-					if (active_ch[0]) begin
-						instr[0]   <= ram_data;
-						sar_cur[0] <= sar_cur[0] + 16'd2;
-					end
-					if (active_ch[1]) begin
-						ram_req  <= 1'b1;
-						ram_addr <= {sar_cur[1][15:1], 1'b0};
-						state    <= ST_FETCH1;
-					end
-					else if (active_ch[2]) begin
-						ram_req  <= 1'b1;
-						ram_addr <= {sar_cur[2][15:1], 1'b0};
-						state    <= ST_FETCH2;
-					end
-					else begin
-						ram_req  <= 1'b0;
-						state    <= exec_first_state;
-					end
+					// Each remaining channel takes the next fetch slot, with no
+					// slot for an inactive lower-numbered channel.
+					if (fetch_ch[0] && fetch_ch[1])
+						state <= ST_FETCH1;
+					else if ((fetch_ch[0] || fetch_ch[1]) && fetch_ch[2])
+						state <= ST_FETCH2;
+					else
+						state <= fetch_ch[0] ? ST_EXEC0_A :
+						         fetch_ch[1] ? ST_EXEC1_A :
+						         fetch_ch[2] ? ST_EXEC2_A : ST_IDLE;
 				end
 
 				// Channel 1 fetch
 				ST_FETCH1: begin
 					if (active_ch[1]) begin
-						instr[1]   <= ram_data;
+						if (ram_ready && !(|pend) && ram_word_addr == fetch1_addr)
+							instr[1] <= ram_data;
+						else begin
+							pend[1]      <= 1'b1;
+							pend_addr[1] <= fetch1_addr;
+						end
 						sar_cur[1] <= sar_cur[1] + 16'd2;
 					end
-					if (active_ch[2]) begin
-						ram_req  <= 1'b1;
-						ram_addr <= {sar_cur[2][15:1], 1'b0};
-						state    <= ST_FETCH2;
-					end
-					else begin
-						ram_req  <= 1'b0;
-						state    <= exec_first_state;
-					end
+					state <= active_ch[2] ? ST_FETCH2 : exec_first_state;
 				end
 
 				// Channel 2 fetch
 				ST_FETCH2: begin
 					if (active_ch[2]) begin
-						instr[2]   <= ram_data;
+						if (ram_ready && !(|pend) && ram_word_addr == fetch2_addr)
+							instr[2] <= ram_data;
+						else begin
+							pend[2]      <= 1'b1;
+							pend_addr[2] <= fetch2_addr;
+						end
 						sar_cur[2] <= sar_cur[2] + 16'd2;
 					end
-					ram_req <= 1'b0;
-					state   <= exec_first_state;
+					state <= exec_first_state;
 				end
 
 				// Channel 0 execute
@@ -431,6 +503,7 @@ module asic_dma (
 							psg_active     <= 1'b1;
 							psg_bdir       <= 1'b1;
 							psg_bc1        <= 1'b1;
+							load_byte      <= instr[0][7:0];
 							psg_dout       <= {4'h0, instr[0][11:8]};
 							state          <= ST_EXEC0_B;
 						end
@@ -482,7 +555,7 @@ module asic_dma (
 					// Substep 2: Write data to PSG
 					psg_bdir <= 1'b1;
 					psg_bc1  <= 1'b0;
-					psg_dout <= instr[0][7:0];
+					psg_dout <= load_byte;
 					state    <= ST_EXEC0_D;
 				end
 
@@ -575,6 +648,7 @@ module asic_dma (
 							psg_active     <= 1'b1;
 							psg_bdir       <= 1'b1;
 							psg_bc1        <= 1'b1;
+							load_byte      <= instr[1][7:0];
 							psg_dout       <= {4'h0, instr[1][11:8]};
 							state          <= ST_EXEC1_B;
 						end
@@ -624,7 +698,7 @@ module asic_dma (
 					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
 					psg_bdir <= 1'b1;
 					psg_bc1  <= 1'b0;
-					psg_dout <= instr[1][7:0];
+					psg_dout <= load_byte;
 					state    <= ST_EXEC1_D;
 				end
 
@@ -705,6 +779,7 @@ module asic_dma (
 							psg_active     <= 1'b1;
 							psg_bdir       <= 1'b1;
 							psg_bc1        <= 1'b1;
+							load_byte      <= instr[2][7:0];
 							psg_dout       <= {4'h0, instr[2][11:8]};
 							state          <= ST_EXEC2_B;
 						end
@@ -754,7 +829,7 @@ module asic_dma (
 					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
 					psg_bdir <= 1'b1;
 					psg_bc1  <= 1'b0;
-					psg_dout <= instr[2][7:0];
+					psg_dout <= load_byte;
 					state    <= ST_EXEC2_D;
 				end
 

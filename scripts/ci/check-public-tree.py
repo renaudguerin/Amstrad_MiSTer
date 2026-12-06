@@ -38,6 +38,8 @@ PUBLIC_SCRIPTS = {
     "scripts/diagnostics/pa7_dma_overlap.py",
     "scripts/diagnostics/pa8_dma_aperture.asm",
     "scripts/diagnostics/pa8_dma_aperture.py",
+    "scripts/diagnostics/pa9_write_phase.asm",
+    "scripts/diagnostics/pa9_write_phase.py",
     "scripts/diagnostics/plus_hw_probes.asm",
     "scripts/diagnostics/plus_hw_probes.py",
     "scripts/diagnostics/plus_hw_probes_sim.cpp",
