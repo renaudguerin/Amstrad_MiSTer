@@ -73,7 +73,7 @@ struct Program {
         std::copy_n("MV - SNA", 8, header.begin());
         header[0x10] = 3;
         for (unsigned i = 0; i < ram_size; ++i) ram[i] = ram_pattern(i);
-        le16(ram, 0x9100, 0x2007);  // ch0 REPEAT 7, with loop start 9102
+        le16(ram, 0x9100, 0x2008);  // ch0 REPEAT 8, seven backward branches from 9102
         le16(ram, 0x9102, 0x025a);  // ch0 AY LOAD R2 = 5A
         le16(ram, 0x9104, 0x4001);  // ch0 LOOP back to LOAD
         le16(ram, 0x9200, 0x1009);  // ch1 PAUSE 9 with PPR 5
