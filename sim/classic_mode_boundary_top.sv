@@ -31,6 +31,7 @@ module classic_mode_boundary_top (
     output owner_reset,
     output [15:0] cpu_addr,
     output cpu_insn_start,
+    output cpu_m1,
     output cpu_iorq,
     output cpu_mreq,
     output cpu_rd,
@@ -146,6 +147,7 @@ module classic_mode_boundary_top (
 
     // Public motherboard RGB is separate from the old GA-source oracle.
     assign public_rgb = {machine.motherboard.red[1:0], machine.motherboard.green[1:0], machine.motherboard.blue[1:0]};
+    assign cpu_m1 = machine.motherboard.m1;
     assign r0_value = machine.motherboard.crtc.R0_h_total;
     assign r1_value = machine.motherboard.crtc.R1_h_displayed;
     assign crtc_data = machine.motherboard.D;

@@ -466,18 +466,12 @@ $(SNA_CPU_HDR_BIN): $(SNA_CPU_HDR_RTL) sna_cpu_header_test.cpp Makefile
 
 
 
-# Portable B25 diagnostic execution and independent DSK extraction. The harness
-# leaves mask_cpu_irq and SNA_LOAD zero for every clock, including initialization.
-CLASSIC_B25_BIN := $(OBJ_DIR)/classic_b25/classic_b25_tests
+# Portable B25 diagnostic execution and independent DSK extraction. Built in
+# b18_snapshot.mk against the shared production classic motherboard model so
+# the regression exercises Amstrad_motherboard's classic GA-to-Z80 IRQ path.
 .PHONY: classic-b25-test
 classic-b25-test: $(CLASSIC_B25_BIN)
 	python3 ../scripts/diagnostics/classic_b25_sim.py $<
-
-$(CLASSIC_B25_BIN): $(CLASSIC_IRQ_PHASE_RTL) classic_b25_test.cpp Makefile
-	mkdir -p $(OBJ_DIR)/classic_b25
-	$(VERILATOR) --cc --exe --build --top-module classic_irq_phase_top -UVERILATOR \
-		--Mdir $(OBJ_DIR)/classic_b25 -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
-		-o classic_b25_tests $(CLASSIC_IRQ_PHASE_RTL) classic_b25_test.cpp
 
 # Private V1 standalone receiver/renderer contract.
 

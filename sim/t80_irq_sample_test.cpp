@@ -245,6 +245,10 @@ int main(int argc, char **argv) {
   // program. DI follows so a late pulse cannot ack at a later boundary.
   pulse_case(tally, "ret-nc", {0x37, 0xFB, 0x00, 0xD0, 0xF3, 0x18, 0xFE}, 0x09);
 
+  // A2: single-M1 six-T INC HL (M1 + two extra T-states, B25/SHAKER probe).
+  // Samples on the rising edge entering T6 (E_next - 16), same Zilog Fig9 rule.
+  pulse_case(tally, "inc-hl", {0xFB, 0x00, 0x23, 0xF3, 0x18, 0xFE}, 0x08);
+
   // B: multicycle LD A,(HL) (M1 + 3T read). Same windows, new E_next.
   pulse_case(
       tally, "ld-a-hl", {0x21, 0x00, 0x20, 0xFB, 0x7E, 0xF3, 0x18, 0xFE}, 0x0A,
