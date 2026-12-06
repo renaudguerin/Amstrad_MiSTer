@@ -205,11 +205,12 @@ module asic_dma (
 	wire [2:0] fetch_ch = dcsr_ena & {pause_cnt[2] == 12'd0,
 	                                 pause_cnt[1] == 12'd0,
 	                                 pause_cnt[0] == 12'd0};
-	// Lowest channel that is eligible now, and its word address.
-	wire [1:0]  first_ch = fetch_ch[0] ? 2'd0 : fetch_ch[1] ? 2'd1 : 2'd2;
-	wire [15:0] fetch_first_addr = {sar_cur[first_ch][15:1], 1'b0};
-	wire [15:0] fetch1_addr = {sar_cur[1][15:1], 1'b0};
-	wire [15:0] fetch2_addr = {sar_cur[2][15:1], 1'b0};
+	// Each state names the channels still eligible for this fetch slot.
+	wire [2:0] slot_ch = state == ST_FETCH_FIRST ? fetch_ch :
+	                     state == ST_FETCH1 ? {1'b0, active_ch[1], 1'b0} :
+	                     state == ST_FETCH2 ? {active_ch[2], 2'b00} : 3'b000;
+	wire [1:0] slot_first = slot_ch[0] ? 2'd0 : slot_ch[1] ? 2'd1 : 2'd2;
+	wire [15:0] slot_addr = {sar_cur[slot_first][15:1], 1'b0};
 
 	// A fetch's closing CCLK fixes its channel and word address. When RAM has
 	// not yet returned that word (the channel was selected late in the cycle,
@@ -326,17 +327,9 @@ module asic_dma (
 					pend[pend_ch]  <= 1'b0;
 				end
 			end
-			else if (state == ST_FETCH_FIRST) begin
-				ram_req  <= |fetch_ch;
-				ram_addr <= fetch_first_addr;
-			end
-			else if (state == ST_FETCH1) begin
-				ram_req  <= 1'b1;
-				ram_addr <= fetch1_addr;
-			end
-			else if (state == ST_FETCH2) begin
-				ram_req  <= 1'b1;
-				ram_addr <= fetch2_addr;
+			else if (state == ST_FETCH_FIRST || state == ST_FETCH1 || state == ST_FETCH2) begin
+				ram_req  <= |slot_ch;
+				ram_addr <= slot_addr;
 			end
 			else
 				ram_req <= 1'b0;
@@ -378,6 +371,17 @@ module asic_dma (
 					else if (ppr_wr[c])
 						prescaler_cnt[c] <= 8'd0;
 				end
+			end
+
+			// The closing CCLK commits exactly one selected channel's word.
+			if (!hsync_rising && cclk_en_p && |slot_ch) begin
+				if (ram_ready && !(|pend) && ram_word_addr == slot_addr)
+					instr[slot_first] <= ram_data;
+				else begin
+					pend[slot_first]      <= 1'b1;
+					pend_addr[slot_first] <= slot_addr;
+				end
+				sar_cur[slot_first] <= sar_cur[slot_first] + 16'd2;
 			end
 
 			if (hsync_rising) begin
@@ -453,15 +457,6 @@ module asic_dma (
 				// refresh, can still deliver a stale word.
 				ST_FETCH_FIRST: begin
 					active_ch <= fetch_ch;
-					if (|fetch_ch) begin
-						if (ram_ready && !(|pend) && ram_word_addr == fetch_first_addr)
-							instr[first_ch] <= ram_data;
-						else begin
-							pend[first_ch]      <= 1'b1;
-							pend_addr[first_ch] <= fetch_first_addr;
-						end
-						sar_cur[first_ch] <= sar_cur[first_ch] + 16'd2;
-					end
 					// Each remaining channel takes the next fetch slot, with no
 					// slot for an inactive lower-numbered channel.
 					if (fetch_ch[0] && fetch_ch[1])
@@ -476,29 +471,11 @@ module asic_dma (
 
 				// Channel 1 fetch
 				ST_FETCH1: begin
-					if (active_ch[1]) begin
-						if (ram_ready && !(|pend) && ram_word_addr == fetch1_addr)
-							instr[1] <= ram_data;
-						else begin
-							pend[1]      <= 1'b1;
-							pend_addr[1] <= fetch1_addr;
-						end
-						sar_cur[1] <= sar_cur[1] + 16'd2;
-					end
 					state <= active_ch[2] ? ST_FETCH2 : exec_first_state;
 				end
 
 				// Channel 2 fetch
 				ST_FETCH2: begin
-					if (active_ch[2]) begin
-						if (ram_ready && !(|pend) && ram_word_addr == fetch2_addr)
-							instr[2] <= ram_data;
-						else begin
-							pend[2]      <= 1'b1;
-							pend_addr[2] <= fetch2_addr;
-						end
-						sar_cur[2] <= sar_cur[2] + 16'd2;
-					end
 					state <= exec_first_state;
 				end
 
