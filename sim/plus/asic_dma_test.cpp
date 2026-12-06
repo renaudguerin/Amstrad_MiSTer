@@ -147,11 +147,14 @@ struct TestBench {
 	// Simulate one scanline: pulse HSYNC, then generate 64 1us CCLK pulses (64us standard scanline).
 	// If requested, record the CCLK indices at which the DMA RAM request is active
 	// or the post-edge PSG activity is observed.
+	// release_ram_at_cclk drops ram_latency to 0 at the start of that
+	// 1 us slot, so a word that was held pending can resolve on a chosen
+	// execute edge.
 	void run_scanline(std::vector<std::pair<uint8_t, uint8_t>>* psg_writes = nullptr,
 	                  std::vector<int>* dma_fetch_cycles = nullptr,
 	                  std::vector<int>* psg_active_cycles = nullptr,
 	                  int enable_at_cclk = -1, uint8_t enable_mask = 0,
-	                  int enable_phase = 0) {
+	                  int enable_phase = 0, int release_ram_at_cclk = -1) {
 		last_ena_clr = 0;
 		last_int_set = 0;
 		if (dma_fetch_cycles) dma_fetch_cycles->clear();
@@ -170,6 +173,8 @@ struct TestBench {
 			if (cyc == 4) dut->hsync = 0;
 
 			for (int clk_phase = 0; clk_phase < 16; ++clk_phase) {
+				if (release_ram_at_cclk >= 0 && cyc == release_ram_at_cclk && clk_phase == 0)
+					ram_latency = 0;
 				if (cyc == enable_at_cclk && clk_phase == enable_phase)
 					set_dcsr_ena(enable_mask);
 				dut->cclk_en_p = (clk_phase == 0);
@@ -907,6 +912,85 @@ void test_d17_enable_aperture(TestBench& tb) {
 	std::printf("PASS d17: DCSR enable in the dead or first fetch cycle starts both lists on the current line with their own words\n");
 }
 
+// A word that is still pending when the next HSYNC rises belongs to the
+// line that has ended. It must not become the instruction a later line
+// executes when that line's own fetch also misses.
+void test_d18_hsync_drops_pending(TestBench& tb) {
+	tb.pulse_reset();
+	tb.ram_latency = 100000;
+	tb.set_sar(0, 0x1000);
+	tb.set_dcsr_ena(1);
+	tb.write_instruction(0x1000, 0x4030); // INT|STOP, fetched then abandoned
+	tb.write_instruction(0x1002, 0x4020); // STOP, the address the next enable will miss
+	tb.run_scanline();
+	if (tb.last_int_set || tb.last_ena_clr)
+		fail("d18: line 1 executed a word RAM had not returned");
+
+	tb.set_dcsr_ena(0);
+	tb.ram_latency = 0;
+	tb.run_scanline();
+	if (tb.last_int_set || tb.last_ena_clr)
+		fail("d18: a disabled line executed a DMA word");
+
+	tb.ram_latency = 100000;
+	tb.set_dcsr_ena(1);
+	tb.run_scanline();
+	if (tb.last_int_set || tb.last_ena_clr)
+		fail("d18: HSYNC kept the previous line's pending INT|STOP, IRQ mask " +
+		     std::to_string(tb.last_int_set) + " STOP mask " +
+		     std::to_string(tb.last_ena_clr));
+	tb.ram_latency = 0;
+	std::printf("PASS d18: HSYNC drops a DMA word that is still pending\n");
+}
+
+// snap_dma_idle is the snapshot admission. A returned state of IDLE is
+// not idle while a fetch is still waiting on RAM.
+void test_d19_snap_idle_waits_for_ram(TestBench& tb) {
+	tb.pulse_reset();
+	tb.ram_latency = 100000;
+	tb.set_sar(0, 0x1000);
+	tb.set_dcsr_ena(1);
+	tb.write_instruction(0x1000, 0x4020);
+	tb.run_scanline();
+	if (tb.dut->snap_dma_idle)
+		fail("d19: snapshot idle while a DMA word is still pending");
+
+	tb.ram_latency = 0;
+	tb.run_scanline();
+	if (!tb.dut->snap_dma_idle)
+		fail("d19: snapshot not idle after the pending word was retired");
+	tb.ram_latency = 0;
+	std::printf("PASS d19: snapshot idle waits until no DMA word is pending\n");
+}
+
+// LOAD splits one instruction across ST_EXEC*_A (PSG register) and
+// ST_EXEC*_C (data). A pending word that resolves in between must not
+// pair the old register with the new data byte. CCLK 0 is the dead
+// cycle, 1 the fetch, 2 execute A, 3 execute B and 4 execute C.
+void test_d20_load_word_stays_whole(TestBench& tb) {
+	tb.pulse_reset();
+	tb.ram_latency = 0;
+	tb.set_sar(0, 0x1000);
+	tb.set_dcsr_ena(1);
+	tb.write_instruction(0x1000, 0x0711); // LOAD R7, 0x11
+	tb.write_instruction(0x1002, 0x0022); // LOAD R0, 0x22, held until execute B
+	std::vector<std::pair<uint8_t, uint8_t>> writes;
+	tb.run_scanline(&writes);
+	if (writes.size() != 1 || writes[0] != std::make_pair(uint8_t(7), uint8_t(0x11)))
+		fail("d20: first LOAD did not write R7=0x11");
+
+	tb.ram_latency = 100000;
+	writes.clear();
+	tb.run_scanline(&writes, nullptr, nullptr, -1, 0, 0, 3);
+	if (writes.size() != 1 || writes[0] != std::make_pair(uint8_t(7), uint8_t(0x11)))
+		fail("d20: LOAD tore across the pending return, wrote " +
+		     (writes.empty() ? std::string("nothing")
+		                     : std::to_string(writes[0].first) + "=" +
+		                           std::to_string(writes[0].second)));
+	tb.ram_latency = 0;
+	std::printf("PASS d20: a LOAD that is already executing keeps one word\n");
+}
+
 } // namespace
 
 int main() {
@@ -929,7 +1013,10 @@ int main() {
 		test_d14_all_channel_collision_extensions(tb);
 		test_d15_repeated_pause_int_cadence(tb);
 		test_d16_combined_context(tb);
-		std::printf("All 17 asic_dma unit tests PASSED.\n");
+		test_d18_hsync_drops_pending(tb);
+		test_d19_snap_idle_waits_for_ram(tb);
+		test_d20_load_word_stays_whole(tb);
+		std::printf("All 20 asic_dma unit tests PASSED.\n");
 		return 0;
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "FAIL: %s\n", e.what());
