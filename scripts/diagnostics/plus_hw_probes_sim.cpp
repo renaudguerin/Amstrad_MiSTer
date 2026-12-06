@@ -9,13 +9,14 @@
 int main(int argc, char **argv) {
 	try {
 		Verilated::commandArgs(argc, argv);
-		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--overlap] [--contend] [--records=N] [tap_frame...]");
+		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--b20 | --overlap [--contend] [--records=N] [tap_frame...]]");
 		const unsigned frames = std::stoul(argv[3]);
 		const bool overlap = argc > 4 && std::string(argv[4]) == "--overlap";
+		const bool b20 = argc > 4 && std::string(argv[4]) == "--b20";
 		bool contend = false;
 		unsigned records = 20;
 		std::vector<unsigned> taps;
-		for (int i = overlap ? 5 : 4; i < argc; ++i) {
+		for (int i = overlap || b20 ? 5 : 4; i < argc; ++i) {
 			const std::string arg(argv[i]);
 			if (arg == "--contend") contend = true;
 			else if (arg.rfind("--records=", 0) == 0) {
@@ -175,6 +176,12 @@ int main(int argc, char **argv) {
 			const bool latch = d.dbg_cpu_di_latch;
 			if (latch && !old_latch && !d.dbg_rd_n) {
 				const unsigned a = d.dbg_cpu_di_addr;
+				if (b20 && a == 0x6c0f && !d.dbg_cpu_di_io_rd)
+					acquisition << "DCSR_READ " << where(d) << " pc=" << std::hex
+					            << d.dbg_pc << " data=" << unsigned(d.dbg_cpu_di_mb_bus) << std::dec
+					            << " classic_n=" << unsigned(d.g_classicn)
+					            << " programmed_n=" << unsigned(d.g_progn)
+					            << " delivery_n=" << unsigned(d.g_delivery) << '\n';
 				if ((d.dbg_cpu_di_io_rd && (a & 0xff00) == 0x7f00) ||
 				    (a == 0x5000 || a == 0x6800 || a == 0x6420 || a == 0x6421 || a == 0x4000 || a == 0x6404))
 					acquisition << "CPU_SAMPLE addr=" << std::hex << a
@@ -200,7 +207,10 @@ int main(int argc, char **argv) {
 			const bool vs = d.dbg_raw_vsync;
 			if (vs && !old_vs) {
 				++frame;
-				if (overlap && byte(0xbf01) == 0x80) {
+				if (b20 && byte(0x8030) == 0xa5) {
+					if (!done_frame) done_frame = frame;
+					if (frame >= done_frame + 2) break;
+				} else if (overlap && byte(0xbf01) == 0x80) {
 					if (!done_frame) done_frame = frame;
 					bool pending_key = key_down;
 					for (unsigned t : taps) pending_key |= t >= frame;
@@ -240,8 +250,14 @@ int main(int argc, char **argv) {
 			}
 			table << "]}\n";
 		}
-		require(origin >= 2 && (overlap ? byte(0xbf01) == 0x80 && done_frame && frame >= done_frame + 2 : frame == frames),
-		        "missing settled frame/VSYNC or completed overlap page");
+		if (b20) {
+			// Guest-rendered B20 results and completion byte, in the same
+			// layout as CPC RAM &8000–&81FF.
+			std::ofstream table(std::string(argv[2]) + "-b20-results.bin", std::ios::binary);
+			for (unsigned a = 0x8000; a < 0x8200; ++a) table.put(char(byte(a)));
+		}
+		const bool completed = b20 || overlap ? done_frame && frame >= done_frame + 2 : frame == frames;
+		require(origin >= 2 && completed, "missing settled frame/VSYNC or completed probe page");
 		std::cout << "DONE frames=" << frame << " origin=" << last_origin << " test=" << byte(0xbf00)
 		          << " pc=" << std::hex << unsigned(h.dut.dbg_pc) << std::endl;
 	} catch (const std::exception &e) {
