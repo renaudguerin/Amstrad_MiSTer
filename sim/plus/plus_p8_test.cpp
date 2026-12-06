@@ -506,7 +506,10 @@ void test_p8_sna_integration_seam(Vplus_p8_test_top& dut) {
 	dut.seam_plus_asic_reset = 0; // returns to 0 while machine_reset stays 1
 	tick();
 
-	if (dut.aregs_pri != 0 || dut.aregs_ivr != 1 || dut.aregs_dcsr != 0) {
+	// asic_ga_timing is held in reset (seam_machine_reset=1), where
+	// last_raster resets high (DCSR bit 7 = 1) until SNA_LOAD or the first
+	// DMA acknowledge; asic_regs reset clears flags and enables (bits 6..0).
+	if (dut.aregs_pri != 0 || dut.aregs_ivr != 1 || dut.aregs_dcsr != 0x80) {
 		fail("P8 seam: asic_regs was not reset cleanly at SNA start pulse");
 	}
 
@@ -2335,18 +2338,15 @@ void test_b8_palette_provenance(Vplus_p8_test_top& dut) {
 //   counter 0 for both new PPR1 and new PPR6) settles reset-vs-restart:
 //   truncate the current iteration; the next HSYNC completes one pause tick
 //   and reloads the new PPR.
-// Model: while pause_cnt>0 a CPU PPR write forces prescaler_cnt to 0, so the
-// next HSYNC ticks once (pause--) and reloads the already-updated PPR. A
-// write landing on the same 64 MHz edge as HSYNC shares that single tick
-// (deterministic model priority, not measured silicon). Same-value writes
-// act (write event, no comparator). SNA restores never raise the event.
-// Scheduling (existing d03 cadence, preserved): PAUSE N on line L loads
-// cnt=N/presc=PPR; each later HSYNC ticks when presc==0 (reload) else decs;
-// active uses the old cnt, so the next instruction runs at L+N*(PPR+1)+1.
-// With a truncating write between W and W+1: next edge W+1 ticks once,
-// remaining N-1 intervals use the new PPR, plus the one-line dispatch lag:
-//   INT = W+2+(N-1)*(new+1).
-// Baseline (no write, PAUSE3 PPR7): L1 + 3*8 + 1 = line 26.
+// PA10 page 2 (original CPC 6128 Plus, IMG_4393) places the live tick
+// after C52 and before C53 writes at R2=51. The model stores PPR at
+// strobe release and advances the iteration at the end of the DMA dead
+// cycle. The tests here exercise the interval arithmetic and write routing;
+// sim/plus pa10-dma-phase covers the production CPU's exact write phases.
+// With a truncating write after line W, the iteration tick on W+1 reloads
+// the new PPR. INT can run on the terminal tick:
+//   INT = W+1+(N-1)*(new+1).
+// Baseline (launch on line 1, PAUSE3 PPR7): 1 + 3*8 = line 25.
 // -----------------------------------------------------------------------------
 
 uint16_t b20_ppr_addr(int ch) {
@@ -2565,7 +2565,7 @@ void test_b20_early_late_phase(Vplus_p8_test_top& dut) {
 
 void test_b20_stretched_write(Vplus_p8_test_top& dut) {
 	auto tick = [&]() { dut.clk = 0; dut.eval(); dut.clk = 1; dut.eval(); };
-	// One-shot seam: a CPU level held across HSYNC5 still truncates once.
+	// A CPU strobe held across raw HSYNC5 and released before the tick truncates once.
 	// Setup as V2, then stretch the after-4 write over the line-5 edge.
 	b20_reset(dut, tick);
 	b20_setup_pause_ch(dut, tick, 0, 7);
@@ -2607,10 +2607,9 @@ void test_b20_stretched_write(Vplus_p8_test_top& dut) {
 
 void test_b20_coincident_hsync(Vplus_p8_test_top& dut) {
 	auto tick = [&]() { dut.clk = 0; dut.eval(); dut.clk = 1; dut.eval(); };
-	// Deterministic model priority (NOT a silicon claim): a write pulse
-	// coinciding with the HSYNC consumer edge shares one tick with the new
-	// PPR reload. Decode in cycle N, HSYNC edge in cycle N+1 while the
-	// one-shot pulse is live: single truncation, INT9 like V2.
+	// Start the strobe immediately before raw HSYNC and release it just
+	// after. The dead cycle still leaves time for the write event before
+	// the line's iteration tick.
 	b20_reset(dut, tick);
 	b20_setup_pause_ch(dut, tick, 0, 7);
 	for (int line = 1; line <= 4; ++line) {
@@ -2618,12 +2617,12 @@ void test_b20_coincident_hsync(Vplus_p8_test_top& dut) {
 		if (dut.aregs_dcsr & 0x40)
 			fail("B20-1 coincident: early INT on line " + std::to_string(line));
 	}
-	// Cycle N: decode high, HSYNC low -> one-shot arms.
+	// Cycle N: assert /WR before HSYNC.
 	dut.aregs_cs = 1; dut.aregs_mem_rd = 0; dut.aregs_mem_wr = 1;
 	dut.aregs_addr = b20_ppr_addr(0); dut.aregs_din = 1;
 	dut.dma_test_hsync = 0; dut.dma_ram_data = 0x4030;
 	tick();
-	// Cycle N+1: HSYNC edge while the pulse is live.
+	// Cycle N+1: HSYNC arrives while /WR is still asserted.
 	dut.dma_test_hsync = 1;
 	tick();
 	dut.dma_test_hsync = 0;
@@ -2640,8 +2639,8 @@ void test_b20_coincident_hsync(Vplus_p8_test_top& dut) {
 		if (dut.aregs_dcsr & 0x40) break;
 	}
 	if (line != 9)
-		fail("B20-1 coincident pulse/HSYNC (7->1): INT at line " + std::to_string(line) + ", expected 9 (model priority)");
-	std::printf("PASS b20_10: coincident pulse/HSYNC model-priority INT9\n");
+		fail("B20-1 write crossing raw HSYNC (7->1): INT at line " + std::to_string(line) + ", expected 9");
+	std::printf("PASS b20_10: write crossing raw HSYNC still advances on that line, INT9\n");
 }
 
 // Kevin Thacker, Extra CPC Plus Hardware Information, DMA opcode bit table:

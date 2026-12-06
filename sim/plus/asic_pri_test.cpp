@@ -200,13 +200,20 @@ uint64_t wait_fire(PriBench& b, const char* who, uint64_t budget) {
 //----------------------------------------------------------------------
 void pr01_baseline(PriBench& b) {
 	b.power_on();
+	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-06, B20DCSR (IMG_4399)
+	// and B20PPR/PAUSE/REPEAT/COLLIDE (IMG_4395-4398, 4400). Cold-boot reads
+	// before any CPU interrupt acknowledge report DCSR bit 7 high, even after
+	// MRER clears a pending raster request; the first DMA/empty acknowledge
+	// clears it to 0.
+	if (b.dut.int_last_raster != 1)
+		fail("pr01: last-raster level should reset high before the first acknowledge");
 	// INT_N has no reset term and starts stuck low in simulation; the
 	// first acknowledge raises it and the second establishes the
 	// asserted idle baseline, so both measured fires are genuine events.
 	b.empty_ack(); // clears the simulator zero-init INT level
 	b.empty_ack(); // genuinely idle acknowledge
 	if (b.dut.int_last_raster != 0)
-		fail("pr01: last-raster level should be zero before any fire");
+		fail("pr01: last-raster level should be zero after an empty acknowledge");
 	// Two consecutive fires must be exactly 52 lines apart (reference §7:
 	// PRI=0 keeps the normal Gate Array 52-line counter).
 	uint64_t t1 = wait_fire(b, "pr01 first", 120u * kLineClks);

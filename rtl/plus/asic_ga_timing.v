@@ -833,8 +833,25 @@ module asic_ga_timing
 		// retires it there while this level takes over from the live pending
 		// state, so no SNA-scoped term is needed here: a restored pending
 		// raster holds INT_N low exactly like a live one.
-		if (reset)                                    last_raster <= 1'b0;
-		else if (SNA_LOAD)                            last_raster <= 1'b0;
+		//
+		// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-06, B20DCSR
+		// (IMG_4399), B20PPR (IMG_4395), B20PAUSE (IMG_4396-4397), B20REPEAT
+		// (IMG_4398) and B20COLLIDE (IMG_4400) under
+		// local/captures/hardware-session-2026-12-06/plus-6128plus/.
+		// Cold-boot reads before any CPU acknowledge report DCSR bit 7 high
+		// (80/81/C0), including B20DCSR AUTO PRE=80 after MRER cleared the
+		// pending raster request. AUTO's first DMA acknowledge clears bit 7
+		// to 0 (IS=00), and B20DCSR MAN stays 0 (PRE=00) across a PRI=200
+		// fire during VSYNC wait and MRER clear, confirming B19 (Copter 271):
+		// raster fire does not set bit 7; only an acknowledge updates it.
+		// Regression: sim/plus b20-dma-hardware, asic_pri_tests (pr01, pr06).
+		// MODEL LIMIT (B26): all five cold B20 cartridges experience classic
+		// 52-line raster overflows during boot before their first DCSR read,
+		// so they do not distinguish power-on reset=1 from a classic-only
+		// set-on-fire rule. Resetting last_raster to 1 keeps classic and PRI
+		// raster sources uniform and matches all 190 bit-7 cells and B19.
+		if (reset)                                        last_raster <= 1'b1;
+		else if (SNA_LOAD)                                last_raster <= 1'b0;
 		else if (intack && !intack_d && !raster_ack_seen) last_raster <= !INT_N;
 	end
 	assign int_last_raster = last_raster;

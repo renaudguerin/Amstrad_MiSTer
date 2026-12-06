@@ -45,9 +45,11 @@ PORTS = {
     'g_vector': (8, 'mb.plus_vec_byte'),
     'g_dcsr': (8, 'mb.asic_page.dcsr'),
     'g_dma_set': (3, 'mb.dma_int_set'),
-    # PA8 contention control: DMA line state and channel enables.
+    'g_dma_stop': (3, 'mb.dma_dcsr_ena_clr'),
+    # PA8/PA10 contention control: DMA fetch slots and channel enables.
     'g_dmast': (5, 'mb.dma_sound.state'),
     'g_dmaena': (3, 'mb.dma_dcsr_ena'),
+    'g_fetch_open': (3, 'mb.dma_sound.fetch_open'),
 }
 
 

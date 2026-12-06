@@ -250,6 +250,12 @@ module asic_regs
 	// FF taps only. The formatter combines the two sources of bit 7.
 	assign snap_dcsr_sources = {dcsr_stat, intack_raster, dcsr_flags[0],
 	                            dcsr_flags[1], dcsr_flags[2], dcsr_ena};
+	// DCSR bit 7 provenance (reset=1, updated on interrupt acknowledge only)
+	// lives in asic_ga_timing.v (last_raster), with dcsr_stat carrying a
+	// snapshot-restored bit 7 until the first acknowledge.
+	// MODEL LIMIT (B26): DCSR bit 3 is open on original CPC 6128 Plus
+	// (IMG_4395 B20PPR PPR0 0F and IMG_4396-4397 B20PAUSE 00 PAUSE 0 both
+	// read STOP=C8). Checked by sim/plus b20-dma-hardware.
 	assign dcsr   = {dcsr_stat | intack_raster, dcsr_flags[0], dcsr_flags[1], dcsr_flags[2], 1'b0, dcsr_ena};
 
 	wire        eff_cs   = (asic_cs && mem_wr) || sna_wr;
@@ -265,9 +271,20 @@ module asic_regs
 	wire  [7:0] eff_data = sna_wr ? sna_data : D_in;
 	wire  [1:0] eff_wsel = eff_addr[13:12];
 
-	assign sar0_wr = !reset && eff_cs && (eff_wsel == 2'b10) && (eff_addr[11:4] == 8'hC0) && (eff_addr[3:0] == 4'h0 || eff_addr[3:0] == 4'h1);
-	assign sar1_wr = !reset && eff_cs && (eff_wsel == 2'b10) && (eff_addr[11:4] == 8'hC0) && (eff_addr[3:0] == 4'h4 || eff_addr[3:0] == 4'h5);
-	assign sar2_wr = !reset && eff_cs && (eff_wsel == 2'b10) && (eff_addr[11:4] == 8'hC0) && (eff_addr[3:0] == 4'h8 || eff_addr[3:0] == 4'h9);
+	// Register the CPU SAR write strobe alongside sar_lo/sar_hi so every
+	// DMA register input crosses from asic_regs on a flip-flop and SAR
+	// commits on the same post-/WR clock as DCSR enable and PPR. SNA
+	// restores reload sar_cur via sna_load, so sna_wr never pulses sar*_wr.
+	wire sar0_dec = !reset && asic_cs && mem_wr && !sna_wr &&
+	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h0 || A[3:0] == 4'h1);
+	wire sar1_dec = !reset && asic_cs && mem_wr && !sna_wr &&
+	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h4 || A[3:0] == 4'h5);
+	wire sar2_dec = !reset && asic_cs && mem_wr && !sna_wr &&
+	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h8 || A[3:0] == 4'h9);
+	reg sar0_wr_r, sar1_wr_r, sar2_wr_r;
+	assign sar0_wr = sar0_wr_r;
+	assign sar1_wr = sar1_wr_r;
+	assign sar2_wr = sar2_wr_r;
 
 	// B20-1 CPU-only PPR decode (A-side, never the SNA drain): the SNA
 	// path restores prescalers through sna_load shadows, so a drain-time
@@ -283,25 +300,22 @@ module asic_regs
 
 	reg ppr0_dec_q, ppr1_dec_q, ppr2_dec_q;
 	reg ppr0_wr_r, ppr1_wr_r, ppr2_wr_r;
+	reg [7:0] ppr_write_data;
 	assign ppr0_wr = ppr0_wr_r;
 	assign ppr1_wr = ppr1_wr_r;
 	assign ppr2_wr = ppr2_wr_r;
 
-	wire [7:0] next_sar0_lo = (sar0_wr && eff_addr[3:0] == 4'h0) ? eff_data : sar_lo[0];
-	wire [7:0] next_sar0_hi = (sar0_wr && eff_addr[3:0] == 4'h1) ? eff_data : sar_hi[0];
-	wire [7:0] next_sar1_lo = (sar1_wr && eff_addr[3:0] == 4'h4) ? eff_data : sar_lo[1];
-	wire [7:0] next_sar1_hi = (sar1_wr && eff_addr[3:0] == 4'h5) ? eff_data : sar_hi[1];
-	wire [7:0] next_sar2_lo = (sar2_wr && eff_addr[3:0] == 4'h8) ? eff_data : sar_lo[2];
-	wire [7:0] next_sar2_hi = (sar2_wr && eff_addr[3:0] == 4'h9) ? eff_data : sar_hi[2];
-
-	assign sar0_lo = next_sar0_lo;
-	assign sar0_hi = next_sar0_hi;
+	// The DMA may prefetch speculatively during /WR, but the CPU data
+	// bus feeds only these register shadows. DMA samples the settled
+	// byte pair, so the bus does not feed its address compare or adder.
+	assign sar0_lo = sar_lo[0];
+	assign sar0_hi = sar_hi[0];
 	assign ppr0    = ppr[0];
-	assign sar1_lo = next_sar1_lo;
-	assign sar1_hi = next_sar1_hi;
+	assign sar1_lo = sar_lo[1];
+	assign sar1_hi = sar_hi[1];
 	assign ppr1    = ppr[1];
-	assign sar2_lo = next_sar2_lo;
-	assign sar2_hi = next_sar2_hi;
+	assign sar2_lo = sar_lo[2];
+	assign sar2_hi = sar_hi[2];
 	assign ppr2    = ppr[2];
 	assign dcsr_ena_out = dcsr_ena;
 	assign dma_int_req  = |dcsr_flags;
@@ -411,11 +425,8 @@ module asic_regs
 	// MODEL LIMIT (B26): in the T80 model the IX write strobe of C54
 	// starts before the closing CCLK of the first fetch cycle and ends
 	// after it. That strobe-start and strobe-end placement is the model's,
-	// not a hardware probe, so channels are not qualified from the first
-	// strobe clock. Regression: sim/plus/pa9_write_phase_test.py. The flag
-	// write-one-to-clear still acts on every strobe clock; its instant is
-	// unmeasured. SAR writes stay level-active for the whole strobe and
-	// PPR pulses at strobe start; neither phase was measured.
+	// not hardware measurements. Regression: sim/plus/pa9_write_phase_test.py.
+	// SAR and PPR use their own DMA sampling boundaries (asic_dma.v).
 	reg       dcsr_ena_wr_q;
 	reg [2:0] dcsr_ena_d_q;
 	wire      dcsr_ena_store = dcsr_ena_wr_q && !dcsr_w1c_hit;
@@ -449,6 +460,7 @@ module asic_regs
 			sar_lo[0]<= 8'd0; sar_hi[0] <= 8'd0; ppr[0] <= 8'd0;
 			sar_lo[1]<= 8'd0; sar_hi[1] <= 8'd0; ppr[1] <= 8'd0;
 			sar_lo[2]<= 8'd0; sar_hi[2] <= 8'd0; ppr[2] <= 8'd0;
+			sar0_wr_r  <= 1'b0; sar1_wr_r  <= 1'b0; sar2_wr_r  <= 1'b0;
 			ppr0_dec_q <= 1'b0; ppr1_dec_q <= 1'b0; ppr2_dec_q <= 1'b0;
 			ppr0_wr_r  <= 1'b0; ppr1_wr_r  <= 1'b0; ppr2_wr_r  <= 1'b0;
 			for (k = 0; k < 16; k = k + 1) begin
@@ -472,11 +484,15 @@ module asic_regs
 		// legacy-translate hoist split the chain (review part-B blocker 1) -
 		// a write cycle coinciding with reset could otherwise override
 		// reset-defined fields such as IVR bit 0.
-		// DCSR flags: dma_int_set is ORed in on each clock edge; an &6C0F
-		// write clears by ones. W1C and automatic acknowledge masks follow
-		// the OR, so a same-channel clear wins in this RTL. This documents
-		// implementation priority only; B20-6 has not established the
-		// hardware rule.
+		// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 3,
+		// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4394.
+		// IX C55 overlapping INT and W1C reads 01 00 on L0/L1; the
+		// earlier NN C54 write gives 41 00. A held IX C55 enable over
+		// plain STOP re-enables DMA0 (01 40), unlike PLAIN STOP (00 00).
+		// MODEL LIMIT (B26): W1C suppresses INT over the whole strobe
+		// and enable stores at release. The photograph resolves status
+		// after each line, with no sub-character read during the strobe.
+		// B20COLLIDE (IMG_4400) adds the 37/F2 W1C control, POST=80.
 		// Gated by !reset so reset dominates (review part-B blocker 1).
 		if (!reset) begin
 			if (dcsr_sna_hit) begin
@@ -500,17 +516,24 @@ module asic_regs
 			end
 		end
 
-		// B20-1 one-shot: rising CPU decode only, so a stretched bus level
-		// cannot re-arm mid-line. Registered, therefore the ppr[] byte
-		// written on the decode edge is already settled when the pulse is
-		// live for the DMA. Reset-gated like every other write.
+		// Commit one live prescaler write event at the end of /WR. Store the
+		// captured byte with the event so both DMA consumers see one value.
+		// Register the SAR write level on the same clock as sar_lo/sar_hi.
 		if (!reset) begin
+			sar0_wr_r  <= sar0_dec;
+			sar1_wr_r  <= sar1_dec;
+			sar2_wr_r  <= sar2_dec;
 			ppr0_dec_q <= ppr0_dec;
 			ppr1_dec_q <= ppr1_dec;
 			ppr2_dec_q <= ppr2_dec;
-			ppr0_wr_r  <= ppr0_dec && !ppr0_dec_q;
-			ppr1_wr_r  <= ppr1_dec && !ppr1_dec_q;
-			ppr2_wr_r  <= ppr2_dec && !ppr2_dec_q;
+			ppr0_wr_r  <= ppr0_dec_q && !ppr0_dec;
+			ppr1_wr_r  <= ppr1_dec_q && !ppr1_dec;
+			ppr2_wr_r  <= ppr2_dec_q && !ppr2_dec;
+			if (ppr0_dec || ppr1_dec || ppr2_dec)
+				ppr_write_data <= D_in;
+			if (ppr0_dec_q && !ppr0_dec) ppr[0] <= ppr_write_data;
+			if (ppr1_dec_q && !ppr1_dec) ppr[1] <= ppr_write_data;
+			if (ppr2_dec_q && !ppr2_dec) ppr[2] <= ppr_write_data;
 		end
 
 		if (!reset && eff_cs) begin
@@ -550,13 +573,13 @@ module asic_regs
 					case (eff_addr[3:0])
 					4'h0: sar_lo[0] <= eff_data;
 					4'h1: sar_hi[0] <= eff_data;
-					4'h2: ppr[0]    <= eff_data;
+					4'h2: if (sna_wr) ppr[0] <= eff_data;
 					4'h4: sar_lo[1] <= eff_data;
 					4'h5: sar_hi[1] <= eff_data;
-					4'h6: ppr[1]    <= eff_data;
+					4'h6: if (sna_wr) ppr[1] <= eff_data;
 					4'h8: sar_lo[2] <= eff_data;
 					4'h9: sar_hi[2] <= eff_data;
-					4'hA: ppr[2]    <= eff_data;
+					4'hA: if (sna_wr) ppr[2] <= eff_data;
 					4'hF: ; // dcsr_ena handled with dcsr_ena_clr priority above
 					default: ;
 					endcase
@@ -658,7 +681,7 @@ module asic_regs
 					// DCSR readable across the whole &6C00-&6C0F range;
 					// SAR/PPR are not readable (§4).
 					// Bit 6 = ch0 INT, bit 5 = ch1 INT, bit 4 = ch2 INT
-					rdata   = {dcsr_stat | intack_raster, dcsr_flags[0], dcsr_flags[1], dcsr_flags[2], 1'b0, dcsr_ena};
+					rdata   = dcsr;
 					renable = 1'b1;
 				end
 				else if (r_raster && A[3]) begin
@@ -816,6 +839,7 @@ module asic_regs
 		leg_border_q = 5'b11111;
 		import_pending = 1'b1;
 		pal_r = 12'd0;
+		sar0_wr_r = 1'b0; sar1_wr_r = 1'b0; sar2_wr_r = 1'b0;
 		ppr0_dec_q = 1'b0; ppr1_dec_q = 1'b0; ppr2_dec_q = 1'b0;
 		ppr0_wr_r = 1'b0; ppr1_wr_r = 1'b0; ppr2_wr_r = 1'b0;
 	end

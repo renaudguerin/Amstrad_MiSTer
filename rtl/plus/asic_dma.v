@@ -53,19 +53,19 @@ module asic_dma (
 	input  wire [7:0]  sar0_lo,
 	input  wire [7:0]  sar0_hi,
 	input  wire [7:0]  ppr0,
-	input  wire        sar0_wr,        // CPU wrote to SAR0 (reloads current address)
+	input  wire        sar0_wr,        // CPU SAR0 write strobe level
 	input  wire        ppr0_wr,        // B20-1 CPU wrote to PPR0 (live truncation event)
 
 	input  wire [7:0]  sar1_lo,
 	input  wire [7:0]  sar1_hi,
 	input  wire [7:0]  ppr1,
-	input  wire        sar1_wr,        // CPU wrote to SAR1
+	input  wire        sar1_wr,        // CPU SAR1 write strobe level
 	input  wire        ppr1_wr,        // B20-1 CPU wrote to PPR1
 
 	input  wire [7:0]  sar2_lo,
 	input  wire [7:0]  sar2_hi,
 	input  wire [7:0]  ppr2,
-	input  wire        sar2_wr,        // CPU wrote to SAR2
+	input  wire        sar2_wr,        // CPU SAR2 write strobe level
 	input  wire        ppr2_wr,        // B20-1 CPU wrote to PPR2
 
 	input  wire [2:0]  dcsr_ena,       // Channel enable bits from DCSR[2:0]
@@ -101,13 +101,36 @@ module asic_dma (
 	// Internal channel state
 	reg [15:0] sar_cur [0:2];
 	reg [11:0] pause_cnt [0:2];
+	reg [2:0]  pause_zero;
 	reg [7:0]  prescaler_cnt [0:2];
+	reg [2:0]  pause_load_ppr;
 	reg [11:0] loop_cnt [0:2];
 	reg [15:0] loop_addr [0:2];
+
+	wire [2:0] ppr_wr = {ppr2_wr, ppr1_wr, ppr0_wr};
+	wire [7:0] ppr_value [0:2];
+	assign ppr_value[0] = ppr0;
+	assign ppr_value[1] = ppr1;
+	assign ppr_value[2] = ppr2;
 
 	assign sar0_addr = sar_cur[0];
 	assign sar1_addr = sar_cur[1];
 	assign sar2_addr = sar_cur[2];
+
+	// HARDWARE VERIFIED: original CPC 6128 Plus, B20REPEAT (2026-12-06,
+	// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4398).
+	// REPEAT 0 and REPEAT 1 match NOP NOP (0F polls). REPEAT 2 then
+	// either 0 or 1 overwrites the prior loop (14/13 polls, vs 0F).
+	// Keep loop_cnt in remaining backward branches, also its SNA format.
+	// Regression: sim/plus b20-dma-hardware.
+	// MODEL LIMIT (B26): B20REPEAT measured N=0, 1 and overwrite of REPEAT 2;
+	// standalone N>=2 uses the N-1 branch rule matching S02/Quasar/AmSpirit.
+	function [11:0] repeat_branches;
+		input [11:0] iterations;
+		begin
+			repeat_branches = iterations == 12'd0 ? 12'd0 : iterations - 12'd1;
+		end
+	endfunction
 
 	// HSYNC edge detection
 	reg hsync_d;
@@ -115,6 +138,7 @@ module asic_dma (
 
 	// Active channels for current scanline
 	reg [2:0] active_ch;
+	reg [2:0] fetch_open;
 	reg [15:0] instr [0:2];
 
 	// State machine definition (5-bit state encoding)
@@ -122,8 +146,6 @@ module asic_dma (
 		ST_IDLE      = 5'd0,
 		ST_DEAD      = 5'd1,
 		ST_FETCH_FIRST = 5'd2,
-		ST_FETCH1    = 5'd3,
-		ST_FETCH2    = 5'd4,
 		ST_EXEC0_A   = 5'd5,
 		ST_EXEC0_B   = 5'd6,
 		ST_EXEC0_C   = 5'd7,
@@ -170,27 +192,71 @@ module asic_dma (
 	reg [1:0] load_extra;
 	reg       load_extension;
 
-	// Once the fetch phase is complete, enter the first active channel
-	// directly and skip inactive execute slots.  The same routing is used
-	// after each channel so a line's execution cadence depends only on the
-	// channels captured in active_ch, while retaining channel order.
-	wire [4:0] exec_first_state = active_ch[0] ? ST_EXEC0_A :
-	                              active_ch[1] ? ST_EXEC1_A :
-	                              active_ch[2] ? ST_EXEC2_A : ST_DONE;
+	// Execute only channels that fetched a word, in channel order.
 	wire [4:0] exec_after0_state = active_ch[1] ? ST_EXEC1_A :
 	                               active_ch[2] ? ST_EXEC2_A : ST_DONE;
 	wire [4:0] exec_after1_state = active_ch[2] ? ST_EXEC2_A : ST_DONE;
 
-	// The HSYNC update has already counted any terminal prescaled tick
+	// The dead cycle has already counted any terminal prescaled tick
 	// by the time the fetch phase selects the channels for this line.
-	wire [2:0] fetch_ch = dcsr_ena & {pause_cnt[2] == 12'd0,
-	                                 pause_cnt[1] == 12'd0,
-	                                 pause_cnt[0] == 12'd0};
-	// Lowest channel that is eligible now, and its word address.
-	wire [1:0]  first_ch = fetch_ch[0] ? 2'd0 : fetch_ch[1] ? 2'd1 : 2'd2;
-	wire [15:0] fetch_first_addr = {sar_cur[first_ch][15:1], 1'b0};
-	wire [15:0] fetch1_addr = {sar_cur[1][15:1], 1'b0};
-	wire [15:0] fetch2_addr = {sar_cur[2][15:1], 1'b0};
+	// pause_zero shadows pause_cnt[c] == 0 so channel selection never
+	// runs a 12-bit zero-detect into the DMA address or compare paths.
+	wire [2:0] fetch_ch = dcsr_ena & pause_zero;
+	// ST_DEAD opens all three channels in fetch_open, and each selected
+	// channel opens one more slot for higher-numbered channels. If no
+	// eligible channel owns that slot at CCLK, execute starts there.
+	wire [2:0] slot_ch = fetch_ch & fetch_open;
+	wire [2:0] slot_select = slot_ch[0] ? 3'b001 :
+	                         slot_ch[1] ? 3'b010 : {slot_ch[2], 2'b00};
+	wire [2:0] slot_higher = {slot_select[0] | slot_select[1], slot_select[0], 1'b0};
+	wire [1:0] slot_first = slot_select[0] ? 2'd0 : slot_select[1] ? 2'd1 : 2'd2;
+	wire [15:0] slot_addr = {sar_cur[slot_first][15:1], 1'b0};
+	// Compare each channel's address against ram_word_addr directly from
+	// registers instead of after a 3:1 channel mux.
+	wire [2:0] slot_hit = {
+		ram_word_addr == {sar_cur[2][15:1], 1'b0},
+		ram_word_addr == {sar_cur[1][15:1], 1'b0},
+		ram_word_addr == {sar_cur[0][15:1], 1'b0}
+	};
+
+	// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 1 (2026-12-06,
+	// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4392).
+	// SAR writes through C54 redirect the first fetch (41 00 on L0/L1).
+	// From C55 the old word runs first (01 41). The IX C54 write gives
+	// exactly one execution of the replacement word, just like NN and HL.
+	// Regression: sim/plus pa10-dma-phase.
+	// MODEL LIMIT (B26): the slot qualifies the channel first and keeps
+	// its address open until the following CCLK. Where within that clock
+	// silicon stops accepting writes is unmeasured.
+	wire [2:0] sar_write = {sar2_wr, sar1_wr, sar0_wr};
+	reg  [2:0] sar_write_q;
+	wire [2:0] sar_store = sar_write_q & ~sar_write;
+	wire [2:0] exec_now = (cclk_en_p && !(|slot_select)) ? {
+		state == ST_EXEC2_A,
+		state == ST_EXEC1_A,
+		state == ST_EXEC0_A
+	} : 3'b000;
+	wire [15:0] sar_data [0:2];
+	assign sar_data[0] = {sar0_hi, sar0_lo};
+	assign sar_data[1] = {sar1_hi, sar1_lo};
+	assign sar_data[2] = {sar2_hi, sar2_lo};
+
+	reg  [2:0] sar_window;
+	wire [2:0] sar_prefetch_ch = sar_write & (sar_window | slot_select);
+	wire [1:0] sar_prefetch_first = sar_prefetch_ch[0] ? 2'd0 :
+	                                sar_prefetch_ch[1] ? 2'd1 : 2'd2;
+	reg  [2:0] sar_prefetch_q;
+	wire [2:0] sar_prefetch_sel_q = sar_prefetch_q[0] ? 3'b001 :
+	                                sar_prefetch_q[1] ? 3'b010 : {sar_prefetch_q[2], 2'b00};
+	reg  [15:0] sar_prefetch_addr;
+	reg  [15:0] sar_prefetch_word;
+	reg  sar_prefetch_valid;
+	wire [2:0] sar_prefetch_addr_eq = {
+		sar_prefetch_addr == {sar_data[2][15:1], 1'b0},
+		sar_prefetch_addr == {sar_data[1][15:1], 1'b0},
+		sar_prefetch_addr == {sar_data[0][15:1], 1'b0}
+	};
+	wire sar_prefetch_same_addr = |(sar_prefetch_sel_q & sar_prefetch_addr_eq);
 
 	// A fetch's closing CCLK fixes its channel and word address. When RAM has
 	// not yet returned that word (the channel was selected late in the cycle,
@@ -204,7 +270,13 @@ module asic_dma (
 	// return cannot pair the old register with the new byte. The address
 	// is already driven from instr on that same edge.
 	reg  [7:0] load_byte;
+	wire [2:0]  pend_sel = pend[0] ? 3'b001 : pend[1] ? 3'b010 : {pend[2], 2'b00};
 	wire [1:0]  pend_ch = pend[0] ? 2'd0 : pend[1] ? 2'd1 : 2'd2;
+	wire [2:0]  pend_hit = {
+		ram_word_addr == pend_addr[2],
+		ram_word_addr == pend_addr[1],
+		ram_word_addr == pend_addr[0]
+	};
 
 	integer c;
 
@@ -213,6 +285,13 @@ module asic_dma (
 			hsync_d        <= 1'b0;
 			state          <= ST_IDLE;
 			active_ch      <= 3'd0;
+			fetch_open     <= 3'd0;
+			sar_write_q    <= 3'd0;
+			sar_window     <= 3'd0;
+			sar_prefetch_q <= 3'd0;
+			sar_prefetch_valid <= 1'b0;
+			pause_load_ppr <= 3'd0;
+			pause_zero     <= 3'b111;
 			dcsr_ena_clr   <= 3'd0;
 			dma_int_set    <= 3'd0;
 			ram_req        <= 1'b0;
@@ -252,6 +331,12 @@ module asic_dma (
 			hsync_d        <= sna_hsync;
 			state          <= ST_IDLE;
 			active_ch      <= 3'd0;
+			fetch_open     <= 3'd0;
+			sar_write_q    <= 3'd0;
+			sar_window     <= 3'd0;
+			sar_prefetch_q <= 3'd0;
+			sar_prefetch_valid <= 1'b0;
+			pause_load_ppr <= 3'd0;
 			dcsr_ena_clr   <= 3'd0;
 			dma_int_set    <= 3'd0;
 			ram_req        <= 1'b0;
@@ -273,6 +358,9 @@ module asic_dma (
 			pause_cnt[0]     <= sna_pause_cnt0;
 			pause_cnt[1]     <= sna_pause_cnt1;
 			pause_cnt[2]     <= sna_pause_cnt2;
+			pause_zero       <= {sna_pause_cnt2 == 12'd0,
+			                     sna_pause_cnt1 == 12'd0,
+			                     sna_pause_cnt0 == 12'd0};
 			prescaler_cnt[0] <= sna_pause_presc0;
 			prescaler_cnt[1] <= sna_pause_presc1;
 			prescaler_cnt[2] <= sna_pause_presc2;
@@ -297,81 +385,139 @@ module asic_dma (
 			// is dropped instead of landing in the next line's instr.
 			// ram_ready, ram_word_addr and ram_data are one sample.
 			// ram_addr is only the live request.
-			if (|pend && !hsync_rising) begin
-				ram_req  <= 1'b1;
-				ram_addr <= pend_addr[pend_ch];
-				if (ram_ready && (ram_word_addr == pend_addr[pend_ch])) begin
-					instr[pend_ch] <= ram_data;
-					pend[pend_ch]  <= 1'b0;
+			// Start reading the potential replacement while the CPU still
+			// holds /WR. A separate word latch keeps the original fetched
+			// instruction available until the write ends and commits.
+			sar_write_q <= sar_write;
+			sar_prefetch_q <= hsync_rising ? 3'd0 : sar_prefetch_ch;
+			sar_prefetch_addr <= {sar_data[sar_prefetch_first][15:1], 1'b0};
+			if (hsync_rising || sar_prefetch_q != sar_prefetch_ch ||
+			    !sar_prefetch_same_addr)
+				sar_prefetch_valid <= 1'b0;
+			else if (|sar_prefetch_q && ram_ready && ram_word_addr == sar_prefetch_addr) begin
+				sar_prefetch_valid <= 1'b1;
+				sar_prefetch_word <= ram_data;
+			end
+
+			for (c = 0; c < 3; c = c + 1) begin
+				if (!hsync_rising && pend_sel[c] && ram_ready && pend_hit[c]) begin
+					instr[c] <= ram_data;
+					pend[c]  <= 1'b0;
 				end
 			end
-			else if (state == ST_FETCH_FIRST) begin
-				ram_req  <= |fetch_ch;
-				ram_addr <= fetch_first_addr;
-			end
-			else if (state == ST_FETCH1) begin
+
+			// Keep the oldest outstanding channel ahead of speculative
+			// reads for later channels.
+			if (|pend && !hsync_rising && !(|(pend_sel & sar_prefetch_q))) begin
 				ram_req  <= 1'b1;
-				ram_addr <= fetch1_addr;
+				ram_addr <= pend_addr[pend_ch];
 			end
-			else if (state == ST_FETCH2) begin
+			else if (|sar_prefetch_q && !hsync_rising) begin
 				ram_req  <= 1'b1;
-				ram_addr <= fetch2_addr;
+				ram_addr <= sar_prefetch_addr;
+			end
+			else if (|fetch_open) begin
+				ram_req  <= |slot_ch;
+				ram_addr <= slot_addr;
 			end
 			else
 				ram_req <= 1'b0;
 
-			// Handle CPU writes to SAR registers
-			if (sar0_wr) sar_cur[0] <= {sar0_hi, sar0_lo};
-			if (sar1_wr) sar_cur[1] <= {sar1_hi, sar1_lo};
-			if (sar2_wr) sar_cur[2] <= {sar2_hi, sar2_lo};
+			// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 2 LAUNCH,
+			// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4393.
+			// The first interval uses a PPR write through C55 (LN=0010);
+			// C56 leaves the old first interval (LN=0009), for NN, HL and IX.
+			// Regression: sim/plus pa10-dma-phase.
+			// MODEL LIMIT (B26): load PPR one CCLK after the PAUSE operation.
+			// The exact instant between C55 and C56 writes is unmeasured.
+			if (cclk_en_p)
+				pause_load_ppr <= 3'd0;
 
-			// HSYNC leading edge starts DMA line cycle
-			// B20-1 live PPR (S02 p.4 immediate, S22 p.10 iteration
-			// advance; see Plus probe results): a PPR write forces
-			// the current prescaler interval to end. On the HSYNC edge
-			// that means one tick with the new PPR reload, whether the
-			// edge is natural (prescaler==0) or forced (ppr_wr). A pulse
-			// coinciding with this edge shares that single tick (one
-			// natural/forced event total, reload wins over reset): the
-			// exact same-64MHz-cycle priority is a deterministic model
-			// convention, not measured silicon.
-			if (hsync_rising) begin
-				pend <= 3'd0;
-				// Advance Pause counters for all enabled channels
-				for (c = 0; c < 3; c = c + 1) begin
-					if (dcsr_ena[c] && (pause_cnt[c] > 12'd0)) begin
-						if ((prescaler_cnt[c] == 8'd0) ||
-						    ((c == 0) ? ppr0_wr : (c == 1) ? ppr1_wr : ppr2_wr)) begin
-							prescaler_cnt[c] <= (c == 0) ? ppr0 : (c == 1) ? ppr1 : ppr2;
+			// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 2 LIVE,
+			// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4393.
+			// C50–C52 writes advance a live pause on this line (LN=0000),
+			// C53 onward on the next (LN=0001), for NN, HL and IX.
+			// B20PPR (IMG_4395) also advances a same-value PPR0 rewrite.
+			// Regression: sim/plus pa10-dma-phase, b20-dma-hardware.
+			// MODEL LIMIT (B26): use the dead cycle's closing CCLK for the
+			// iteration tick. The sub-character edge is unmeasured.
+			for (c = 0; c < 3; c = c + 1) begin
+				if (pause_load_ppr[c]) begin
+					if (cclk_en_p) prescaler_cnt[c] <= ppr_value[c];
+				end
+				else if (dcsr_ena[c] && !pause_zero[c]) begin
+					if (!hsync_rising && cclk_en_p && state == ST_DEAD) begin
+						if ((prescaler_cnt[c] == 8'd0) || ppr_wr[c]) begin
+							prescaler_cnt[c] <= ppr_value[c];
 							pause_cnt[c]     <= pause_cnt[c] - 12'd1;
+							pause_zero[c]    <= (pause_cnt[c] == 12'd1);
+						end
+						else
+							prescaler_cnt[c] <= prescaler_cnt[c] - 8'd1;
+					end
+					else if (ppr_wr[c])
+						prescaler_cnt[c] <= 8'd0;
+				end
+			end
+
+			// The closing CCLK commits exactly one selected channel's word.
+			for (c = 0; c < 3; c = c + 1) begin
+				if (!hsync_rising && cclk_en_p && slot_select[c]) begin
+					if (ram_ready && !(|pend) && slot_hit[c])
+						instr[c] <= ram_data;
+					else begin
+						pend[c]      <= 1'b1;
+						pend_addr[c] <= {sar_cur[c][15:1], 1'b0};
+					end
+					sar_cur[c] <= sar_cur[c] + 16'd2;
+				end
+			end
+
+			if (hsync_rising)
+				sar_window <= 3'd0;
+			else if (cclk_en_p)
+				sar_window <= slot_select;
+
+			for (c = 0; c < 3; c = c + 1) begin
+				if (sar_store[c]) begin
+					if (!hsync_rising && ((sar_window[c] && !exec_now[c]) || (cclk_en_p && slot_select[c]))) begin
+						sar_cur[c] <= sar_data[c] + 16'd2;
+						if (sar_prefetch_q[c] && sar_prefetch_valid) begin
+							instr[c] <= sar_prefetch_word;
+							pend[c] <= 1'b0;
+						end
+						else if (ram_ready && ram_word_addr == {sar_data[c][15:1], 1'b0}) begin
+							instr[c] <= ram_data;
+							pend[c] <= 1'b0;
 						end
 						else begin
-							prescaler_cnt[c] <= prescaler_cnt[c] - 8'd1;
+							pend[c] <= 1'b1;
+							pend_addr[c] <= {sar_data[c][15:1], 1'b0};
 						end
 					end
+					else
+						sar_cur[c] <= sar_data[c];
 				end
+			end
 
+			if (hsync_rising) begin
+				pend <= 3'd0;
+				active_ch <= 3'd0;
+				fetch_open <= 3'd0;
 				// Capture the raw edge even between CCLK enables. Arnold V
 				// §2.6 gives one dead 1us cycle before the fetch phase.
 				state <= ST_WAIT_CCLK;
 			end
 			else begin
-				// Outside HSYNC a live write forces the prescaler to 0
-				// while its channel is actively pausing (enabled and
-				// pause_cnt>0), so the next HSYNC expires one existing
-				// iteration and reloads the new PPR. No effect while not
-				// pausing. A disabled channel with a suspended pause
-				// keeps its prescaler (preserved suspend): documented
-				// model choice, no broad redesign. Reset/sna_load
-				// branches above dominate unconditionally.
-				if (ppr0_wr && dcsr_ena[0] && (pause_cnt[0] > 12'd0))
-					prescaler_cnt[0] <= 8'd0;
-				if (ppr1_wr && dcsr_ena[1] && (pause_cnt[1] > 12'd0))
-					prescaler_cnt[1] <= 8'd0;
-				if (ppr2_wr && dcsr_ena[2] && (pause_cnt[2] > 12'd0))
-					prescaler_cnt[2] <= 8'd0;
 				if (cclk_en_p) begin
-				case (state)
+				fetch_open <= slot_higher;
+				if (|slot_select) begin
+					active_ch <= active_ch | slot_select;
+					if (state == ST_FETCH_FIRST)
+						state <= slot_select[0] ? ST_EXEC0_A :
+						         slot_select[1] ? ST_EXEC1_A : ST_EXEC2_A;
+				end
+				else case (state)
 				ST_IDLE: begin
 					dma_load_owner <= 1'b0;
 					dma_load_busy  <= 1'b0;
@@ -387,6 +533,7 @@ module asic_dma (
 				// Arnold V §2.6: one dead 1 µs cycle after HSYNC, then one
 				// fetch cycle per active channel, in channel order.
 				ST_DEAD: begin
+					fetch_open <= 3'b111;
 					state <= ST_FETCH_FIRST;
 				end
 
@@ -403,22 +550,19 @@ module asic_dma (
 				// Private capture folders: local/captures/pa8-dma-aperture-probe/
 				// and local/captures/pa9-write-phase-probe/, each under
 				// hardware-6128plus-2026-12-05/. Regressions: sim/plus
-				// pa8-dma-aperture and pa9-write-phase. The C53 write cycle
-				// starts after the end of the dead cycle, and the INT|STOP
-				// cadence leaves no room to move fetch or execute. Channels are
-				// therefore qualified during the first fetch cycle, from the
-				// enables DCSR holds after the write strobe ends (asic_regs.v).
+				// pa8-dma-aperture and pa9-write-phase.
 				//
-				// MODEL LIMIT (B26): in this model every C53 write shape ends
-				// its strobe, and stores DCSR, at tick 53 of this cycle; the C54
-				// strobes end at tick 53 of the next. The photographs place
-				// the qualifying instant after the C53 store and no later than
-				// the closing CCLK (tick 64), where the first fetch belongs.
-				// The model qualifies at the closing CCLK; where silicon
-				// samples within ticks 54..64 is unmeasured. Per-channel
-				// versus all-channels sampling is also unresolved: channel 1
-				// held steady while channel 2 was enabled at C54 was not tested.
+				// HARDWARE VERIFIED: Original CPC 6128 Plus, PA10 page 3,
+				// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4394.
+				// ADD C54 gives 32 22 (1+2) and 61 41 (0+1) on L0/L1.
+				// SOLO C54 gives 04 10 or 02 20. A running lower channel
+				// leaves one more slot to qualify a higher channel on this line.
 				//
+				// MODEL LIMIT (B26): Sample at each fetch slot's closing CCLK.
+				// C53 write strobes end 11 core ticks before the first slot
+				// closes. The exact silicon tick within that interval remains
+				// unmeasured.
+
 				// A late selection leaves the word pending (see pend above).
 				// The word is due by tick 72+8k of its fetch cycle, where k is
 				// the number of 8-tick slots taken by a higher-priority SDRAM
@@ -434,56 +578,7 @@ module asic_dma (
 				// window was not given priority. Tape that keeps every other
 				// slot through the execute edge, against CPU, cartridge and
 				// refresh, can still deliver a stale word.
-				ST_FETCH_FIRST: begin
-					active_ch <= fetch_ch;
-					if (|fetch_ch) begin
-						if (ram_ready && !(|pend) && ram_word_addr == fetch_first_addr)
-							instr[first_ch] <= ram_data;
-						else begin
-							pend[first_ch]      <= 1'b1;
-							pend_addr[first_ch] <= fetch_first_addr;
-						end
-						sar_cur[first_ch] <= sar_cur[first_ch] + 16'd2;
-					end
-					// Each remaining channel takes the next fetch slot, with no
-					// slot for an inactive lower-numbered channel.
-					if (fetch_ch[0] && fetch_ch[1])
-						state <= ST_FETCH1;
-					else if ((fetch_ch[0] || fetch_ch[1]) && fetch_ch[2])
-						state <= ST_FETCH2;
-					else
-						state <= fetch_ch[0] ? ST_EXEC0_A :
-						         fetch_ch[1] ? ST_EXEC1_A :
-						         fetch_ch[2] ? ST_EXEC2_A : ST_IDLE;
-				end
-
-				// Channel 1 fetch
-				ST_FETCH1: begin
-					if (active_ch[1]) begin
-						if (ram_ready && !(|pend) && ram_word_addr == fetch1_addr)
-							instr[1] <= ram_data;
-						else begin
-							pend[1]      <= 1'b1;
-							pend_addr[1] <= fetch1_addr;
-						end
-						sar_cur[1] <= sar_cur[1] + 16'd2;
-					end
-					state <= active_ch[2] ? ST_FETCH2 : exec_first_state;
-				end
-
-				// Channel 2 fetch
-				ST_FETCH2: begin
-					if (active_ch[2]) begin
-						if (ram_ready && !(|pend) && ram_word_addr == fetch2_addr)
-							instr[2] <= ram_data;
-						else begin
-							pend[2]      <= 1'b1;
-							pend_addr[2] <= fetch2_addr;
-						end
-						sar_cur[2] <= sar_cur[2] + 16'd2;
-					end
-					state <= exec_first_state;
-				end
+				ST_FETCH_FIRST: state <= ST_IDLE;
 
 				// Channel 0 execute
 				ST_EXEC0_A: begin
@@ -508,27 +603,24 @@ module asic_dma (
 							state          <= ST_EXEC0_B;
 						end
 						else if (instr[0][14] && instr[0][13] && instr[0][0] && !instr[0][5]) begin
-							// Reserved no-op: Quasar's REPEAT|LOOP example conflicts
-							// with the retained ordinary N+1 LOOP count convention.
-							// Defer this combination, including its other operation bits.
+							// MODEL LIMIT (B26): the REPEAT|LOOP operation order
+							// remains unmeasured. Preserve the reserved no-op.
 							state <= exec_after0_state;
 						end
 						else begin
 							if (instr[0][12] && ((instr[0][11:0] != 12'd0) || instr[0][13])) begin
 								pause_cnt[0] <= instr[0][11:0];
-								prescaler_cnt[0] <= ppr0;
+								pause_zero[0] <= (instr[0][11:0] == 12'd0);
+								pause_load_ppr[0] <= 1'b1;
 							end
-							// Preserve ordinary REPEAT0's existing NOP convention;
-							// PAUSE|REPEAT retains its existing zero assignments.
-							if (instr[0][13] && ((instr[0][11:0] != 12'd0) || instr[0][12])) begin
-								loop_cnt[0] <= instr[0][11:0];
+							if (instr[0][13]) begin
+								loop_cnt[0] <= repeat_branches(instr[0][11:0]);
 								loop_addr[0] <= sar_cur[0];
 							end
 							if (instr[0][14]) begin
 								if (instr[0][5]) dcsr_ena_clr[0] <= 1'b1;
 								if (instr[0][4]) dma_int_set[0] <= 1'b1;
 								// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
-								// Control-only LOOP retains the ordinary count convention.
 								if (instr[0][0] && !instr[0][5] &&
 								    (loop_cnt[0] != 12'd0)) begin
 									sar_cur[0] <= loop_addr[0];
@@ -653,27 +745,24 @@ module asic_dma (
 							state          <= ST_EXEC1_B;
 						end
 						else if (instr[1][14] && instr[1][13] && instr[1][0] && !instr[1][5]) begin
-							// Reserved no-op: Quasar's REPEAT|LOOP example conflicts
-							// with the retained ordinary N+1 LOOP count convention.
-							// Defer this combination, including its other operation bits.
+							// MODEL LIMIT (B26): the REPEAT|LOOP operation order
+							// remains unmeasured. Preserve the reserved no-op.
 							state <= exec_after1_state;
 						end
 						else begin
 							if (instr[1][12] && ((instr[1][11:0] != 12'd0) || instr[1][13])) begin
 								pause_cnt[1] <= instr[1][11:0];
-								prescaler_cnt[1] <= ppr1;
+								pause_zero[1] <= (instr[1][11:0] == 12'd0);
+								pause_load_ppr[1] <= 1'b1;
 							end
-							// Preserve ordinary REPEAT0's existing NOP convention;
-							// PAUSE|REPEAT retains its existing zero assignments.
-							if (instr[1][13] && ((instr[1][11:0] != 12'd0) || instr[1][12])) begin
-								loop_cnt[1] <= instr[1][11:0];
+							if (instr[1][13]) begin
+								loop_cnt[1] <= repeat_branches(instr[1][11:0]);
 								loop_addr[1] <= sar_cur[1];
 							end
 							if (instr[1][14]) begin
 								if (instr[1][5]) dcsr_ena_clr[1] <= 1'b1;
 								if (instr[1][4]) dma_int_set[1] <= 1'b1;
 								// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
-								// Control-only LOOP retains the ordinary count convention.
 								if (instr[1][0] && !instr[1][5] &&
 								    (loop_cnt[1] != 12'd0)) begin
 									sar_cur[1] <= loop_addr[1];
@@ -784,27 +873,24 @@ module asic_dma (
 							state          <= ST_EXEC2_B;
 						end
 						else if (instr[2][14] && instr[2][13] && instr[2][0] && !instr[2][5]) begin
-							// Reserved no-op: Quasar's REPEAT|LOOP example conflicts
-							// with the retained ordinary N+1 LOOP count convention.
-							// Defer this combination, including its other operation bits.
+							// MODEL LIMIT (B26): the REPEAT|LOOP operation order
+							// remains unmeasured. Preserve the reserved no-op.
 							state <= ST_DONE;
 						end
 						else begin
 							if (instr[2][12] && ((instr[2][11:0] != 12'd0) || instr[2][13])) begin
 								pause_cnt[2] <= instr[2][11:0];
-								prescaler_cnt[2] <= ppr2;
+								pause_zero[2] <= (instr[2][11:0] == 12'd0);
+								pause_load_ppr[2] <= 1'b1;
 							end
-							// Preserve ordinary REPEAT0's existing NOP convention;
-							// PAUSE|REPEAT retains its existing zero assignments.
-							if (instr[2][13] && ((instr[2][11:0] != 12'd0) || instr[2][12])) begin
-								loop_cnt[2] <= instr[2][11:0];
+							if (instr[2][13]) begin
+								loop_cnt[2] <= repeat_branches(instr[2][11:0]);
 								loop_addr[2] <= sar_cur[2];
 							end
 							if (instr[2][14]) begin
 								if (instr[2][5]) dcsr_ena_clr[2] <= 1'b1;
 								if (instr[2][4]) dma_int_set[2] <= 1'b1;
 								// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
-								// Control-only LOOP retains the ordinary count convention.
 								if (instr[2][0] && !instr[2][5] &&
 								    (loop_cnt[2] != 12'd0)) begin
 									sar_cur[2] <= loop_addr[2];
