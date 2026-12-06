@@ -134,6 +134,7 @@ module asic_dma (
 
 	// Active channels for current scanline
 	reg [2:0] active_ch;
+	reg [2:0] fetch_open;
 	reg [15:0] instr [0:2];
 
 	// State machine definition (5-bit state encoding)
@@ -141,8 +142,6 @@ module asic_dma (
 		ST_IDLE      = 5'd0,
 		ST_DEAD      = 5'd1,
 		ST_FETCH_FIRST = 5'd2,
-		ST_FETCH1    = 5'd3,
-		ST_FETCH2    = 5'd4,
 		ST_EXEC0_A   = 5'd5,
 		ST_EXEC0_B   = 5'd6,
 		ST_EXEC0_C   = 5'd7,
@@ -189,13 +188,7 @@ module asic_dma (
 	reg [1:0] load_extra;
 	reg       load_extension;
 
-	// Once the fetch phase is complete, enter the first active channel
-	// directly and skip inactive execute slots.  The same routing is used
-	// after each channel so a line's execution cadence depends only on the
-	// channels captured in active_ch, while retaining channel order.
-	wire [4:0] exec_first_state = active_ch[0] ? ST_EXEC0_A :
-	                              active_ch[1] ? ST_EXEC1_A :
-	                              active_ch[2] ? ST_EXEC2_A : ST_DONE;
+	// Execute only channels that fetched a word, in channel order.
 	wire [4:0] exec_after0_state = active_ch[1] ? ST_EXEC1_A :
 	                               active_ch[2] ? ST_EXEC2_A : ST_DONE;
 	wire [4:0] exec_after1_state = active_ch[2] ? ST_EXEC2_A : ST_DONE;
@@ -205,11 +198,13 @@ module asic_dma (
 	wire [2:0] fetch_ch = dcsr_ena & {pause_cnt[2] == 12'd0,
 	                                 pause_cnt[1] == 12'd0,
 	                                 pause_cnt[0] == 12'd0};
-	// Each state names the channels still eligible for this fetch slot.
-	wire [2:0] slot_ch = state == ST_FETCH_FIRST ? fetch_ch :
-	                     state == ST_FETCH1 ? {1'b0, active_ch[1], 1'b0} :
-	                     state == ST_FETCH2 ? {active_ch[2], 2'b00} : 3'b000;
-	wire [1:0] slot_first = slot_ch[0] ? 2'd0 : slot_ch[1] ? 2'd1 : 2'd2;
+	// A selected channel opens one more slot for higher-numbered channels.
+	// If no eligible channel owns that slot at CCLK, execute starts there.
+	wire [2:0] slot_ch = fetch_ch & (state == ST_FETCH_FIRST ? 3'b111 : fetch_open);
+	wire [2:0] slot_select = slot_ch[0] ? 3'b001 :
+	                         slot_ch[1] ? 3'b010 : {slot_ch[2], 2'b00};
+	wire [2:0] slot_higher = {slot_select[0] | slot_select[1], slot_select[0], 1'b0};
+	wire [1:0] slot_first = slot_select[0] ? 2'd0 : slot_select[1] ? 2'd1 : 2'd2;
 	wire [15:0] slot_addr = {sar_cur[slot_first][15:1], 1'b0};
 
 	// A fetch's closing CCLK fixes its channel and word address. When RAM has
@@ -233,6 +228,7 @@ module asic_dma (
 			hsync_d        <= 1'b0;
 			state          <= ST_IDLE;
 			active_ch      <= 3'd0;
+			fetch_open     <= 3'd0;
 			pause_load_ppr <= 3'd0;
 			dcsr_ena_clr   <= 3'd0;
 			dma_int_set    <= 3'd0;
@@ -273,6 +269,7 @@ module asic_dma (
 			hsync_d        <= sna_hsync;
 			state          <= ST_IDLE;
 			active_ch      <= 3'd0;
+			fetch_open     <= 3'd0;
 			pause_load_ppr <= 3'd0;
 			dcsr_ena_clr   <= 3'd0;
 			dma_int_set    <= 3'd0;
@@ -327,7 +324,7 @@ module asic_dma (
 					pend[pend_ch]  <= 1'b0;
 				end
 			end
-			else if (state == ST_FETCH_FIRST || state == ST_FETCH1 || state == ST_FETCH2) begin
+			else if (state == ST_FETCH_FIRST || |fetch_open) begin
 				ram_req  <= |slot_ch;
 				ram_addr <= slot_addr;
 			end
@@ -386,13 +383,22 @@ module asic_dma (
 
 			if (hsync_rising) begin
 				pend <= 3'd0;
+				active_ch <= 3'd0;
+				fetch_open <= 3'd0;
 				// Capture the raw edge even between CCLK enables. Arnold V
 				// §2.6 gives one dead 1us cycle before the fetch phase.
 				state <= ST_WAIT_CCLK;
 			end
 			else begin
 				if (cclk_en_p) begin
-				case (state)
+				fetch_open <= slot_higher;
+				if (|slot_select) begin
+					active_ch <= active_ch | slot_select;
+					if (state == ST_FETCH_FIRST)
+						state <= slot_select[0] ? ST_EXEC0_A :
+						         slot_select[1] ? ST_EXEC1_A : ST_EXEC2_A;
+				end
+				else case (state)
 				ST_IDLE: begin
 					dma_load_owner <= 1'b0;
 					dma_load_busy  <= 1'b0;
@@ -424,22 +430,19 @@ module asic_dma (
 				// Private capture folders: local/captures/pa8-dma-aperture-probe/
 				// and local/captures/pa9-write-phase-probe/, each under
 				// hardware-6128plus-2026-12-05/. Regressions: sim/plus
-				// pa8-dma-aperture and pa9-write-phase. The C53 write cycle
-				// starts after the end of the dead cycle, and the INT|STOP
-				// cadence leaves no room to move fetch or execute. Channels are
-				// therefore qualified during the first fetch cycle, from the
-				// enables DCSR holds after the write strobe ends (asic_regs.v).
+				// pa8-dma-aperture and pa9-write-phase.
 				//
-				// MODEL LIMIT (B26): in this model every C53 write shape ends
-				// its strobe, and stores DCSR, at tick 53 of this cycle; the C54
-				// strobes end at tick 53 of the next. The photographs place
-				// the qualifying instant after the C53 store and no later than
-				// the closing CCLK (tick 64), where the first fetch belongs.
-				// The model qualifies at the closing CCLK; where silicon
-				// samples within ticks 54..64 is unmeasured. Per-channel
-				// versus all-channels sampling is also unresolved: channel 1
-				// held steady while channel 2 was enabled at C54 was not tested.
+				// HARDWARE VERIFIED: Original CPC 6128 Plus, PA10 page 3,
+				// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4394.
+				// ADD C54 gives 32 22 (1+2) and 61 41 (0+1) on L0/L1.
+				// SOLO C54 gives 04 10 or 02 20. A running lower channel
+				// leaves one more slot to qualify a higher channel on this line.
 				//
+				// MODEL LIMIT (B26): Sample at each fetch slot's closing CCLK.
+				// C53 write strobes end 11 core ticks before the first slot
+				// closes. The exact silicon tick within that interval remains
+				// unmeasured.
+
 				// A late selection leaves the word pending (see pend above).
 				// The word is due by tick 72+8k of its fetch cycle, where k is
 				// the number of 8-tick slots taken by a higher-priority SDRAM
@@ -455,29 +458,7 @@ module asic_dma (
 				// window was not given priority. Tape that keeps every other
 				// slot through the execute edge, against CPU, cartridge and
 				// refresh, can still deliver a stale word.
-				ST_FETCH_FIRST: begin
-					active_ch <= fetch_ch;
-					// Each remaining channel takes the next fetch slot, with no
-					// slot for an inactive lower-numbered channel.
-					if (fetch_ch[0] && fetch_ch[1])
-						state <= ST_FETCH1;
-					else if ((fetch_ch[0] || fetch_ch[1]) && fetch_ch[2])
-						state <= ST_FETCH2;
-					else
-						state <= fetch_ch[0] ? ST_EXEC0_A :
-						         fetch_ch[1] ? ST_EXEC1_A :
-						         fetch_ch[2] ? ST_EXEC2_A : ST_IDLE;
-				end
-
-				// Channel 1 fetch
-				ST_FETCH1: begin
-					state <= active_ch[2] ? ST_FETCH2 : exec_first_state;
-				end
-
-				// Channel 2 fetch
-				ST_FETCH2: begin
-					state <= exec_first_state;
-				end
+				ST_FETCH_FIRST: state <= ST_IDLE;
 
 				// Channel 0 execute
 				ST_EXEC0_A: begin

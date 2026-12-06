@@ -46,7 +46,7 @@ PHOTOS = (SAR, PPR, ENABLE)
 XFAIL = (
     {18, 19, 20},              # SAR C54
     set(),
-    {6, 11},                   # Add at C54 (both channel pairs)
+    set(),
 )
 
 

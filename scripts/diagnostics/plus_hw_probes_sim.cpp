@@ -24,12 +24,10 @@ int main(int argc, char **argv) {
 				require(overlap && records >= 1 && records <= 64, "--records requires --overlap and a count in 1..64");
 			} else taps.push_back(std::stoul(arg));
 		}
-		// --contend: once DCSR changes during the DMA first fetch cycle
-		// (asic_dma ST_FETCH_FIRST), occupy every SDRAM slot with tape reads
-		// until that cycle closes. Forced worst-case contention for the
-		// word of a newly selected channel.
-		unsigned fetch_first_ena = 0;
-		bool in_fetch_first = false;
+		// Once DCSR changes in a DMA fetch slot, contend with tape reads
+		// until that slot closes. Include later slots opened by a lower
+		// channel, even when no higher channel was initially enabled.
+		unsigned fetch_ena = 0, old_fetch_slot = 0;
 		Harness h;
 		h.dut.d5_key = 0;
 		h.dut.production_clocking = 1;
@@ -176,12 +174,6 @@ int main(int argc, char **argv) {
 			const bool latch = d.dbg_cpu_di_latch;
 			if (latch && !old_latch && !d.dbg_rd_n) {
 				const unsigned a = d.dbg_cpu_di_addr;
-				if (b20 && a == 0x6c0f && !d.dbg_cpu_di_io_rd)
-					acquisition << "DCSR_READ " << where(d) << " pc=" << std::hex
-					            << d.dbg_pc << " data=" << unsigned(d.dbg_cpu_di_mb_bus) << std::dec
-					            << " classic_n=" << unsigned(d.g_classicn)
-					            << " programmed_n=" << unsigned(d.g_progn)
-					            << " delivery_n=" << unsigned(d.g_delivery) << '\n';
 				if ((d.dbg_cpu_di_io_rd && (a & 0xff00) == 0x7f00) ||
 				    (a == 0x5000 || a == 0x6800 || a == 0x6420 || a == 0x6421 || a == 0x4000 || a == 0x6404))
 					acquisition << "CPU_SAMPLE addr=" << std::hex << a
@@ -192,10 +184,10 @@ int main(int argc, char **argv) {
 			}
 			old_latch = latch;
 			if (contend) {
-				const bool ff = d.g_dmast == 2;
-				if (ff && !in_fetch_first) fetch_first_ena = d.g_dmaena;
-				in_fetch_first = ff;
-				d.g_tape_rd = ff && d.g_dmaena != fetch_first_ena;
+				const unsigned slot = d.g_dmast == 2 ? 8 : d.g_fetch_open;
+				if (slot != old_fetch_slot) fetch_ena = d.g_dmaena;
+				old_fetch_slot = slot;
+				d.g_tape_rd = slot && d.g_dmaena != fetch_ena;
 			}
 			h.tick();
 			h.bank0_writes.clear();
