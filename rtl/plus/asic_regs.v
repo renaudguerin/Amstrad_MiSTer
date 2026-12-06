@@ -500,17 +500,15 @@ module asic_regs
 			end
 		end
 
-		// B20-1 one-shot: rising CPU decode only, so a stretched bus level
-		// cannot re-arm mid-line. Registered, therefore the ppr[] byte
-		// written on the decode edge is already settled when the pulse is
-		// live for the DMA. Reset-gated like every other write.
+		// Commit one live prescaler write event at the end of /WR. The
+		// CPU write data has settled by the time the event reaches DMA.
 		if (!reset) begin
 			ppr0_dec_q <= ppr0_dec;
 			ppr1_dec_q <= ppr1_dec;
 			ppr2_dec_q <= ppr2_dec;
-			ppr0_wr_r  <= ppr0_dec && !ppr0_dec_q;
-			ppr1_wr_r  <= ppr1_dec && !ppr1_dec_q;
-			ppr2_wr_r  <= ppr2_dec && !ppr2_dec_q;
+			ppr0_wr_r  <= ppr0_dec_q && !ppr0_dec;
+			ppr1_wr_r  <= ppr1_dec_q && !ppr1_dec;
+			ppr2_wr_r  <= ppr2_dec_q && !ppr2_dec;
 		end
 
 		if (!reset && eff_cs) begin

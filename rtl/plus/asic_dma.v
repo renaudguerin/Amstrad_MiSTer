@@ -105,6 +105,12 @@ module asic_dma (
 	reg [11:0] loop_cnt [0:2];
 	reg [15:0] loop_addr [0:2];
 
+	wire [2:0] ppr_wr = {ppr2_wr, ppr1_wr, ppr0_wr};
+	wire [7:0] ppr_value [0:2];
+	assign ppr_value[0] = ppr0;
+	assign ppr_value[1] = ppr1;
+	assign ppr_value[2] = ppr2;
+
 	assign sar0_addr = sar_cur[0];
 	assign sar1_addr = sar_cur[1];
 	assign sar2_addr = sar_cur[2];
@@ -193,7 +199,7 @@ module asic_dma (
 	                               active_ch[2] ? ST_EXEC2_A : ST_DONE;
 	wire [4:0] exec_after1_state = active_ch[2] ? ST_EXEC2_A : ST_DONE;
 
-	// The HSYNC update has already counted any terminal prescaled tick
+	// The dead cycle has already counted any terminal prescaled tick
 	// by the time the fetch phase selects the channels for this line.
 	wire [2:0] fetch_ch = dcsr_ena & {pause_cnt[2] == 12'd0,
 	                                 pause_cnt[1] == 12'd0,
@@ -337,51 +343,35 @@ module asic_dma (
 			if (sar1_wr) sar_cur[1] <= {sar1_hi, sar1_lo};
 			if (sar2_wr) sar_cur[2] <= {sar2_hi, sar2_lo};
 
-			// HSYNC leading edge starts DMA line cycle
-			// B20-1 live PPR (S02 p.4 immediate, S22 p.10 iteration
-			// advance; see Plus probe results): a PPR write forces
-			// the current prescaler interval to end. On the HSYNC edge
-			// that means one tick with the new PPR reload, whether the
-			// edge is natural (prescaler==0) or forced (ppr_wr). A pulse
-			// coinciding with this edge shares that single tick (one
-			// natural/forced event total, reload wins over reset): the
-			// exact same-64MHz-cycle priority is a deterministic model
-			// convention, not measured silicon.
-			if (hsync_rising) begin
-				pend <= 3'd0;
-				// Advance Pause counters for all enabled channels
-				for (c = 0; c < 3; c = c + 1) begin
-					if (dcsr_ena[c] && (pause_cnt[c] > 12'd0)) begin
-						if ((prescaler_cnt[c] == 8'd0) ||
-						    ((c == 0) ? ppr0_wr : (c == 1) ? ppr1_wr : ppr2_wr)) begin
-							prescaler_cnt[c] <= (c == 0) ? ppr0 : (c == 1) ? ppr1 : ppr2;
+			// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 2 LIVE,
+			// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4393.
+			// C50–C52 writes advance a live pause on this line (LN=0000),
+			// C53 onward on the next (LN=0001), for NN, HL and IX.
+			// B20PPR (IMG_4395) also advances a same-value PPR0 rewrite.
+			// MODEL LIMIT (B26): use the dead cycle's closing CCLK for the
+			// iteration tick. The sub-character edge is unmeasured.
+			for (c = 0; c < 3; c = c + 1) begin
+				if (dcsr_ena[c] && (pause_cnt[c] != 12'd0)) begin
+					if (!hsync_rising && cclk_en_p && state == ST_DEAD) begin
+						if ((prescaler_cnt[c] == 8'd0) || ppr_wr[c]) begin
+							prescaler_cnt[c] <= ppr_value[c];
 							pause_cnt[c]     <= pause_cnt[c] - 12'd1;
 						end
-						else begin
+						else
 							prescaler_cnt[c] <= prescaler_cnt[c] - 8'd1;
-						end
 					end
+					else if (ppr_wr[c])
+						prescaler_cnt[c] <= 8'd0;
 				end
+			end
 
+			if (hsync_rising) begin
+				pend <= 3'd0;
 				// Capture the raw edge even between CCLK enables. Arnold V
 				// §2.6 gives one dead 1us cycle before the fetch phase.
 				state <= ST_WAIT_CCLK;
 			end
 			else begin
-				// Outside HSYNC a live write forces the prescaler to 0
-				// while its channel is actively pausing (enabled and
-				// pause_cnt>0), so the next HSYNC expires one existing
-				// iteration and reloads the new PPR. No effect while not
-				// pausing. A disabled channel with a suspended pause
-				// keeps its prescaler (preserved suspend): documented
-				// model choice, no broad redesign. Reset/sna_load
-				// branches above dominate unconditionally.
-				if (ppr0_wr && dcsr_ena[0] && (pause_cnt[0] > 12'd0))
-					prescaler_cnt[0] <= 8'd0;
-				if (ppr1_wr && dcsr_ena[1] && (pause_cnt[1] > 12'd0))
-					prescaler_cnt[1] <= 8'd0;
-				if (ppr2_wr && dcsr_ena[2] && (pause_cnt[2] > 12'd0))
-					prescaler_cnt[2] <= 8'd0;
 				if (cclk_en_p) begin
 				case (state)
 				ST_IDLE: begin
