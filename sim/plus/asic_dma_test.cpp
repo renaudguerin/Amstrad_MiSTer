@@ -28,8 +28,9 @@ public:
 struct TestBench {
 	std::unique_ptr<Vasic_dma> dut;
 	uint64_t ticks = 0;
-	// RAM model: ram_data and ram_ready follow a changed ram_addr after
-	// ram_latency clocks (0 = same clock, the former combinational model).
+	// RAM model: ram_data, ram_ready and ram_word_addr follow a changed
+	// ram_addr after ram_latency clocks (0 = same clock, the former
+	// combinational model). The motherboard register is not in this bench.
 	int ram_latency = 0;
 	uint16_t lat_addr = 0xffff;
 	int lat_age = 0;
@@ -51,6 +52,7 @@ struct TestBench {
 		dut->dcsr_ena = 0;
 		dut->ram_data = 0;
 		dut->ram_ready = 0;
+		dut->ram_word_addr = 0;
 		dut->cpu_ppi_access = 0;
 		dut->cpu_psg_write = 0;
 		// B20-1 leaf bench drives no live PPR events: set_ppr() below only
@@ -70,7 +72,10 @@ struct TestBench {
 			}
 			else if (lat_age < 1000) ++lat_age;
 			dut->ram_ready = lat_age >= ram_latency;
-			if (dut->ram_ready) dut->ram_data = ram[lat_addr >> 1];
+			if (dut->ram_ready) {
+				dut->ram_data = ram[lat_addr >> 1];
+				dut->ram_word_addr = lat_addr;
+			}
 		}
 		else dut->ram_ready = 0;
 

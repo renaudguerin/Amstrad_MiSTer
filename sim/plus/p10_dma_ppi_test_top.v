@@ -247,6 +247,7 @@ module p10_dma_ppi_test_top (
 		.ram_addr(dma_ram_addr),
 		.ram_data(dma_ram_data),
 		.ram_ready(1'b1),
+		.ram_word_addr(dma_ram_addr),
 		.cpu_psg_addr(cpu_psg_addr),
 		.cpu_ppi_access(cpu_ppi_access),
 		.cpu_psg_write(cpu_psg_write),

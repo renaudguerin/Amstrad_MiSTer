@@ -921,7 +921,12 @@ wire [2:0] dma_dcsr_ena_clr;
 wire [2:0] dma_int_set;
 wire [15:0] dma_ram_addr;
 wire        dma_ram_req;
-wire        dma_ram_ready;
+// One register breaks the 64 MHz path from the SDRAM tag compare through
+// the DMA address compare into asic_dma. ready, data and address are one
+// sample, so a late word cannot be paired with a newer address.
+reg         dma_ram_ready;
+reg  [15:0] dma_ram_data;
+reg  [15:0] dma_ram_word_addr;
 wire        psg_dma_bdir;
 wire        psg_dma_bc1;
 wire [7:0]  psg_dma_dout;
@@ -1121,8 +1126,9 @@ asic_dma dma_sound
 
 	.ram_req(dma_ram_req),
 	.ram_addr(dma_ram_addr),
-	.ram_data(vram_din),
+	.ram_data(dma_ram_data),
 	.ram_ready(dma_ram_ready),
+	.ram_word_addr(dma_ram_word_addr),
 
 	.cpu_psg_addr(cpu_psg_addr),
 	.cpu_ppi_access(cpu_ppi_access),
@@ -1220,9 +1226,21 @@ initial vram_first_half_word = 16'd0;
 // The DMA word is valid once the video port holds the DMA address and SDRAM
 // has returned that word. The DMA address still waits for CPU_N high like
 // the CRTC address, so the video port and classic timing are unchanged;
-// asic_dma owns the wait (see ST_FETCH_FIRST).
-assign dma_ram_ready = vram_ready &&
-                       (vram_addr == {dma_ram_addr[15:14], dma_ram_addr[13:1]});
+// asic_dma owns the wait (see ST_FETCH_FIRST). The sample is registered so
+// the tag compare, the 15-bit address compare and the DMA compare are not
+// one 64 MHz path. Video keeps the live vram_din.
+wire [14:0] dma_vram_addr = {dma_ram_addr[15:14], dma_ram_addr[13:1]};
+always @(posedge clk) begin
+	if (reset) begin
+		dma_ram_ready     <= 1'b0;
+		dma_ram_data      <= 16'd0;
+		dma_ram_word_addr <= 16'd0;
+	end else begin
+		dma_ram_ready     <= vram_ready && (vram_addr == dma_vram_addr);
+		dma_ram_data      <= vram_din;
+		dma_ram_word_addr <= {dma_vram_addr, 1'b0};
+	end
+end
 wire [15:0] vram_pair_word = vram_bs ? vram_first_half_word : vram_din;
 always @(posedge clk) begin
 	// simulate two 8-bit fetches in the vram cycle

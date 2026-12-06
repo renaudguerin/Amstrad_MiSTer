@@ -516,6 +516,7 @@ module plus_p8_test_top (
 		.ram_addr(dma_ram_addr),
 		.ram_data(dma_ram_data),
 		.ram_ready(1'b1),
+		.ram_word_addr(dma_ram_addr),
 		.cpu_psg_addr(8'd0),
 		.cpu_ppi_access(1'b0),
 		.cpu_psg_write(1'b0),

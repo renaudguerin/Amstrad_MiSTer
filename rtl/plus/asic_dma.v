@@ -82,8 +82,9 @@ module asic_dma (
 	// 16-bit RAM fetch interface
 	output reg         ram_req,
 	output reg  [15:0] ram_addr,
-	input  wire [15:0] ram_data,       // CPU interface / arbitration
-	input  wire        ram_ready,      // ram_data is the word at ram_addr
+	input  wire [15:0] ram_data,       // word qualified by ram_ready
+	input  wire        ram_ready,      // ram_data is the word at ram_word_addr
+	input  wire [15:0] ram_word_addr,  // address captured with ram_ready and ram_data
 	input  wire [7:0]  cpu_psg_addr,
 	input  wire        cpu_ppi_access, // CPU is concurrently accessing the 8255
 	input  wire        cpu_psg_write,  // Concurrent access writes a PSG register
@@ -198,7 +199,6 @@ module asic_dma (
 	reg  [2:0]  pend;
 	reg  [15:0] pend_addr [0:2];
 	wire [1:0]  pend_ch = pend[0] ? 2'd0 : pend[1] ? 2'd1 : 2'd2;
-	wire        word_ok = ram_req && ram_ready;
 
 	integer c;
 
@@ -285,10 +285,12 @@ module asic_dma (
 
 			// RAM request: the oldest pending word, else the current fetch.
 			// The first fetch follows live enables (see ST_FETCH_FIRST).
+			// ram_ready, ram_word_addr and ram_data are one sample.
+			// ram_addr is only the live request.
 			if (|pend) begin
 				ram_req  <= 1'b1;
 				ram_addr <= pend_addr[pend_ch];
-				if (word_ok && ram_addr == pend_addr[pend_ch]) begin
+				if (ram_ready && (ram_word_addr == pend_addr[pend_ch])) begin
 					instr[pend_ch] <= ram_data;
 					pend[pend_ch]  <= 1'b0;
 				end
@@ -418,7 +420,7 @@ module asic_dma (
 				ST_FETCH_FIRST: begin
 					active_ch <= fetch_ch;
 					if (|fetch_ch) begin
-						if (word_ok && !(|pend) && ram_addr == fetch_first_addr)
+						if (ram_ready && !(|pend) && ram_word_addr == fetch_first_addr)
 							instr[first_ch] <= ram_data;
 						else begin
 							pend[first_ch]      <= 1'b1;
@@ -441,7 +443,7 @@ module asic_dma (
 				// Channel 1 fetch
 				ST_FETCH1: begin
 					if (active_ch[1]) begin
-						if (word_ok && !(|pend) && ram_addr == fetch1_addr)
+						if (ram_ready && !(|pend) && ram_word_addr == fetch1_addr)
 							instr[1] <= ram_data;
 						else begin
 							pend[1]      <= 1'b1;
@@ -455,7 +457,7 @@ module asic_dma (
 				// Channel 2 fetch
 				ST_FETCH2: begin
 					if (active_ch[2]) begin
-						if (word_ok && !(|pend) && ram_addr == fetch2_addr)
+						if (ram_ready && !(|pend) && ram_word_addr == fetch2_addr)
 							instr[2] <= ram_data;
 						else begin
 							pend[2]      <= 1'b1;
