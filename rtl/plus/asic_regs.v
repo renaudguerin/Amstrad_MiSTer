@@ -283,6 +283,7 @@ module asic_regs
 
 	reg ppr0_dec_q, ppr1_dec_q, ppr2_dec_q;
 	reg ppr0_wr_r, ppr1_wr_r, ppr2_wr_r;
+	reg [7:0] ppr_write_data;
 	assign ppr0_wr = ppr0_wr_r;
 	assign ppr1_wr = ppr1_wr_r;
 	assign ppr2_wr = ppr2_wr_r;
@@ -500,8 +501,8 @@ module asic_regs
 			end
 		end
 
-		// Commit one live prescaler write event at the end of /WR. The
-		// CPU write data has settled by the time the event reaches DMA.
+		// Commit one live prescaler write event at the end of /WR. Store the
+		// captured byte with the event so both DMA consumers see one value.
 		if (!reset) begin
 			ppr0_dec_q <= ppr0_dec;
 			ppr1_dec_q <= ppr1_dec;
@@ -509,6 +510,11 @@ module asic_regs
 			ppr0_wr_r  <= ppr0_dec_q && !ppr0_dec;
 			ppr1_wr_r  <= ppr1_dec_q && !ppr1_dec;
 			ppr2_wr_r  <= ppr2_dec_q && !ppr2_dec;
+			if (ppr0_dec || ppr1_dec || ppr2_dec)
+				ppr_write_data <= D_in;
+			if (ppr0_dec_q && !ppr0_dec) ppr[0] <= ppr_write_data;
+			if (ppr1_dec_q && !ppr1_dec) ppr[1] <= ppr_write_data;
+			if (ppr2_dec_q && !ppr2_dec) ppr[2] <= ppr_write_data;
 		end
 
 		if (!reset && eff_cs) begin
@@ -548,13 +554,13 @@ module asic_regs
 					case (eff_addr[3:0])
 					4'h0: sar_lo[0] <= eff_data;
 					4'h1: sar_hi[0] <= eff_data;
-					4'h2: ppr[0]    <= eff_data;
+					4'h2: if (sna_wr) ppr[0] <= eff_data;
 					4'h4: sar_lo[1] <= eff_data;
 					4'h5: sar_hi[1] <= eff_data;
-					4'h6: ppr[1]    <= eff_data;
+					4'h6: if (sna_wr) ppr[1] <= eff_data;
 					4'h8: sar_lo[2] <= eff_data;
 					4'h9: sar_hi[2] <= eff_data;
-					4'hA: ppr[2]    <= eff_data;
+					4'hA: if (sna_wr) ppr[2] <= eff_data;
 					4'hF: ; // dcsr_ena handled with dcsr_ena_clr priority above
 					default: ;
 					endcase

@@ -102,6 +102,7 @@ module asic_dma (
 	reg [15:0] sar_cur [0:2];
 	reg [11:0] pause_cnt [0:2];
 	reg [7:0]  prescaler_cnt [0:2];
+	reg [2:0]  pause_load_ppr;
 	reg [11:0] loop_cnt [0:2];
 	reg [15:0] loop_addr [0:2];
 
@@ -231,6 +232,7 @@ module asic_dma (
 			hsync_d        <= 1'b0;
 			state          <= ST_IDLE;
 			active_ch      <= 3'd0;
+			pause_load_ppr <= 3'd0;
 			dcsr_ena_clr   <= 3'd0;
 			dma_int_set    <= 3'd0;
 			ram_req        <= 1'b0;
@@ -270,6 +272,7 @@ module asic_dma (
 			hsync_d        <= sna_hsync;
 			state          <= ST_IDLE;
 			active_ch      <= 3'd0;
+			pause_load_ppr <= 3'd0;
 			dcsr_ena_clr   <= 3'd0;
 			dma_int_set    <= 3'd0;
 			ram_req        <= 1'b0;
@@ -343,6 +346,15 @@ module asic_dma (
 			if (sar1_wr) sar_cur[1] <= {sar1_hi, sar1_lo};
 			if (sar2_wr) sar_cur[2] <= {sar2_hi, sar2_lo};
 
+			// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 2 LAUNCH,
+			// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4393.
+			// The first interval uses a PPR write through C55 (LN=0010);
+			// C56 leaves the old first interval (LN=0009), for NN, HL and IX.
+			// MODEL LIMIT (B26): load PPR one CCLK after the PAUSE operation.
+			// The exact instant between C55 and C56 writes is unmeasured.
+			if (cclk_en_p)
+				pause_load_ppr <= 3'd0;
+
 			// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 2 LIVE,
 			// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4393.
 			// C50–C52 writes advance a live pause on this line (LN=0000),
@@ -351,7 +363,10 @@ module asic_dma (
 			// MODEL LIMIT (B26): use the dead cycle's closing CCLK for the
 			// iteration tick. The sub-character edge is unmeasured.
 			for (c = 0; c < 3; c = c + 1) begin
-				if (dcsr_ena[c] && (pause_cnt[c] != 12'd0)) begin
+				if (pause_load_ppr[c]) begin
+					if (cclk_en_p) prescaler_cnt[c] <= ppr_value[c];
+				end
+				else if (dcsr_ena[c] && (pause_cnt[c] != 12'd0)) begin
 					if (!hsync_rising && cclk_en_p && state == ST_DEAD) begin
 						if ((prescaler_cnt[c] == 8'd0) || ppr_wr[c]) begin
 							prescaler_cnt[c] <= ppr_value[c];
@@ -517,7 +532,7 @@ module asic_dma (
 						else begin
 							if (instr[0][12] && ((instr[0][11:0] != 12'd0) || instr[0][13])) begin
 								pause_cnt[0] <= instr[0][11:0];
-								prescaler_cnt[0] <= ppr0;
+								pause_load_ppr[0] <= 1'b1;
 							end
 							if (instr[0][13]) begin
 								loop_cnt[0] <= repeat_branches(instr[0][11:0]);
@@ -658,7 +673,7 @@ module asic_dma (
 						else begin
 							if (instr[1][12] && ((instr[1][11:0] != 12'd0) || instr[1][13])) begin
 								pause_cnt[1] <= instr[1][11:0];
-								prescaler_cnt[1] <= ppr1;
+								pause_load_ppr[1] <= 1'b1;
 							end
 							if (instr[1][13]) begin
 								loop_cnt[1] <= repeat_branches(instr[1][11:0]);
@@ -785,7 +800,7 @@ module asic_dma (
 						else begin
 							if (instr[2][12] && ((instr[2][11:0] != 12'd0) || instr[2][13])) begin
 								pause_cnt[2] <= instr[2][11:0];
-								prescaler_cnt[2] <= ppr2;
+								pause_load_ppr[2] <= 1'b1;
 							end
 							if (instr[2][13]) begin
 								loop_cnt[2] <= repeat_branches(instr[2][11:0]);

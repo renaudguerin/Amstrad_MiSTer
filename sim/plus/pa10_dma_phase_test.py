@@ -45,7 +45,7 @@ PHOTOS = (SAR, PPR, ENABLE)
 # Open discrepancies are named by cell index, in cartridge execution order.
 XFAIL = (
     {18, 19, 20},              # SAR C54
-    {22, 23, 24},             # PPR launch C55
+    set(),
     {6, 11},                   # Add at C54 (both channel pairs)
 )
 
