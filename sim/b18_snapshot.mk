@@ -185,3 +185,8 @@ classic-ivm-address-test: $(CLASSIC_IVM_ADDRESS_BIN)
 	$<
 
 $(eval $(call classic_boundary_bench,$(CLASSIC_IVM_ADDRESS_BIN),classic_ivm_address_test.cpp))
+
+# Portable B25 classic interrupt-acceptance regression on the production
+# motherboard (T80pa, GA40010, CRTC0/1 and classic_irq_assertion).
+CLASSIC_B25_BIN := $(OBJ_DIR)/classic_b25/classic_b25_tests
+$(eval $(call classic_boundary_bench,$(CLASSIC_B25_BIN),classic_b25_test.cpp))

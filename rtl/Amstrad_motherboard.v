@@ -352,11 +352,23 @@ wire integrated_timing = plus_mode || classic_crtc4;
 wire classic_crtc2 = !plus_mode && (crtc_type == 2'd2);
 wire classic_type1 = crtc_type == 2'd1;
 
+// HARDWARE VERIFIED: original CPC 664 with CRTC0 running B25 V1
+// (output_files/classic-b25/classic-b25.dsk, sha 90111197...4db5; evidence:
+// local/captures/hardware-session-2026-12-06/classic-b25/, IMG_4401/4402)
+// gives identical values across 8 trials in all 9 groups: NOP 0CE2,
+// HALT 0001, RET NC pad0/1 0672/0671, INC HL pad0/1 0672/0671,
+// ADD HL,DE pad0/1/2 044C/044B/044B (HL=0 for NOP/HALT/RET, HL=PC-4000
+// for INC/ADD); regression sim classic-b25-test. On CRTC0, raw ga_int_n
+// falls 6 master clocks before INC HL T6 rising (N), so classic /INT must
+// arrive after N (INC HL pad0=0672) and before N+16 (ADD HL,DE pad1=044B;
+// French ACCC v1.11 §27.7.2 pp288-290). Stock SHAKER DEC DE tables on
+// CRTC0 and CRTC1 (02E3=59, 02E6 phase 0=0759) establish the same window.
 // MODEL LIMIT (B26): Delay assertion on the classic GA-to-Z80 path by
-// eight 64 MHz clocks (two GA periods). The stock SHAKER DEC DE tables
-// on CRTC0 and CRTC1 require the later sampling aperture. The physical
-// split between CRTC edge phase, GA propagation and CPU setup is unmeasured.
-// Keep the raw request with the GA counter and acknowledge logic.
+// eight 64 MHz clocks (two GA periods). The software probes settle the
+// acceptance window (6..21 clocks on CRTC0, 2..17 on CRTC1) but leave the
+// sub-250 ns physical split between discrete CRTC edge delay, GA40010
+// ripple propagation and Z80A /INT setup unmeasured. Keep the raw request
+// with the GA counter and acknowledge logic.
 reg [7:0] classic_irq_assertion;
 reg classic_irq_crtc_type;
 wire classic_irq_clear = reset || sna_load || integrated_timing ||

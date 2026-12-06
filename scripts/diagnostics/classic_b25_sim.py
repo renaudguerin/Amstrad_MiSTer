@@ -5,11 +5,15 @@ Packaging extraction is independent of the builder. This is NOT a firmware or
 FDC boot test: verify RUN\"B25 separately in an AMSDOS machine/emulator.
 """
 import argparse
+import hashlib
 import importlib.util
 from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
+# The disk the original CPC 664 (CRTC0) ran on 2026-12-06. The hardware table
+# asserted by sim/classic_b25_test.cpp is only valid for this exact image.
+HARDWARE_DSK_SHA256 = '90111197e72fdf424ff3b4fdb2311da7b08d5dbf19d77a6b580c31678a3b4db5'
 
 
 def main():
@@ -19,6 +23,9 @@ def main():
     args = p.parse_args()
     import classic_b25
     disk = classic_b25.build(args.out)
+    digest = hashlib.sha256(disk.read_bytes()).hexdigest()
+    if digest != HARDWARE_DSK_SHA256:
+        raise SystemExit(f'classic-b25: built disk {digest} differs from the hardware-tested image {HARDWARE_DSK_SHA256}')
     spec = importlib.util.spec_from_file_location('inventory', ROOT / 'scripts/hardware-loop/shaker_ssm_inventory.py')
     inventory = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(inventory)
