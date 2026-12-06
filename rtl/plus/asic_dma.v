@@ -122,6 +122,9 @@ module asic_dma (
 	// REPEAT 0 and REPEAT 1 match NOP NOP (0F polls). REPEAT 2 then
 	// either 0 or 1 overwrites the prior loop (14/13 polls, vs 0F).
 	// Keep loop_cnt in remaining backward branches, also its SNA format.
+	// Regression: sim/plus b20-dma-hardware.
+	// MODEL LIMIT (B26): B20REPEAT measured N=0, 1 and overwrite of REPEAT 2;
+	// standalone N>=2 uses the N-1 branch rule matching S02/Quasar/AmSpirit.
 	function [11:0] repeat_branches;
 		input [11:0] iterations;
 		begin
@@ -228,6 +231,11 @@ module asic_dma (
 	wire [2:0] sar_write = {sar2_wr, sar1_wr, sar0_wr};
 	reg  [2:0] sar_write_q;
 	wire [2:0] sar_store = sar_write_q & ~sar_write;
+	wire [2:0] exec_now = (cclk_en_p && !(|slot_select)) ? {
+		state == ST_EXEC2_A,
+		state == ST_EXEC1_A,
+		state == ST_EXEC0_A
+	} : 3'b000;
 	wire [15:0] sar_data [0:2];
 	assign sar_data[0] = {sar0_hi, sar0_lo};
 	assign sar_data[1] = {sar1_hi, sar1_lo};
@@ -419,6 +427,7 @@ module asic_dma (
 			// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4393.
 			// The first interval uses a PPR write through C55 (LN=0010);
 			// C56 leaves the old first interval (LN=0009), for NN, HL and IX.
+			// Regression: sim/plus pa10-dma-phase.
 			// MODEL LIMIT (B26): load PPR one CCLK after the PAUSE operation.
 			// The exact instant between C55 and C56 writes is unmeasured.
 			if (cclk_en_p)
@@ -429,6 +438,7 @@ module asic_dma (
 			// C50–C52 writes advance a live pause on this line (LN=0000),
 			// C53 onward on the next (LN=0001), for NN, HL and IX.
 			// B20PPR (IMG_4395) also advances a same-value PPR0 rewrite.
+			// Regression: sim/plus pa10-dma-phase, b20-dma-hardware.
 			// MODEL LIMIT (B26): use the dead cycle's closing CCLK for the
 			// iteration tick. The sub-character edge is unmeasured.
 			for (c = 0; c < 3; c = c + 1) begin
@@ -470,7 +480,7 @@ module asic_dma (
 
 			for (c = 0; c < 3; c = c + 1) begin
 				if (sar_store[c]) begin
-					if (!hsync_rising && (sar_window[c] || (cclk_en_p && slot_select[c]))) begin
+					if (!hsync_rising && ((sar_window[c] && !exec_now[c]) || (cclk_en_p && slot_select[c]))) begin
 						sar_cur[c] <= sar_data[c] + 16'd2;
 						if (sar_prefetch_q[c] && sar_prefetch_valid) begin
 							instr[c] <= sar_prefetch_word;

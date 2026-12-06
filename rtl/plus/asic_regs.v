@@ -272,9 +272,20 @@ module asic_regs
 	wire  [7:0] eff_data = sna_wr ? sna_data : D_in;
 	wire  [1:0] eff_wsel = eff_addr[13:12];
 
-	assign sar0_wr = !reset && eff_cs && (eff_wsel == 2'b10) && (eff_addr[11:4] == 8'hC0) && (eff_addr[3:0] == 4'h0 || eff_addr[3:0] == 4'h1);
-	assign sar1_wr = !reset && eff_cs && (eff_wsel == 2'b10) && (eff_addr[11:4] == 8'hC0) && (eff_addr[3:0] == 4'h4 || eff_addr[3:0] == 4'h5);
-	assign sar2_wr = !reset && eff_cs && (eff_wsel == 2'b10) && (eff_addr[11:4] == 8'hC0) && (eff_addr[3:0] == 4'h8 || eff_addr[3:0] == 4'h9);
+	// Register the CPU SAR write strobe alongside sar_lo/sar_hi so every
+	// DMA register input crosses from asic_regs on a flip-flop and SAR
+	// commits on the same post-/WR clock as DCSR enable and PPR. SNA
+	// restores reload sar_cur via sna_load, so sna_wr never pulses sar*_wr.
+	wire sar0_dec = !reset && asic_cs && mem_wr && !sna_wr &&
+	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h0 || A[3:0] == 4'h1);
+	wire sar1_dec = !reset && asic_cs && mem_wr && !sna_wr &&
+	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h4 || A[3:0] == 4'h5);
+	wire sar2_dec = !reset && asic_cs && mem_wr && !sna_wr &&
+	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h8 || A[3:0] == 4'h9);
+	reg sar0_wr_r, sar1_wr_r, sar2_wr_r;
+	assign sar0_wr = sar0_wr_r;
+	assign sar1_wr = sar1_wr_r;
+	assign sar2_wr = sar2_wr_r;
 
 	// B20-1 CPU-only PPR decode (A-side, never the SNA drain): the SNA
 	// path restores prescalers through sna_load shadows, so a drain-time
@@ -450,6 +461,7 @@ module asic_regs
 			sar_lo[0]<= 8'd0; sar_hi[0] <= 8'd0; ppr[0] <= 8'd0;
 			sar_lo[1]<= 8'd0; sar_hi[1] <= 8'd0; ppr[1] <= 8'd0;
 			sar_lo[2]<= 8'd0; sar_hi[2] <= 8'd0; ppr[2] <= 8'd0;
+			sar0_wr_r  <= 1'b0; sar1_wr_r  <= 1'b0; sar2_wr_r  <= 1'b0;
 			ppr0_dec_q <= 1'b0; ppr1_dec_q <= 1'b0; ppr2_dec_q <= 1'b0;
 			ppr0_wr_r  <= 1'b0; ppr1_wr_r  <= 1'b0; ppr2_wr_r  <= 1'b0;
 			for (k = 0; k < 16; k = k + 1) begin
@@ -507,7 +519,11 @@ module asic_regs
 
 		// Commit one live prescaler write event at the end of /WR. Store the
 		// captured byte with the event so both DMA consumers see one value.
+		// Register the SAR write level on the same clock as sar_lo/sar_hi.
 		if (!reset) begin
+			sar0_wr_r  <= sar0_dec;
+			sar1_wr_r  <= sar1_dec;
+			sar2_wr_r  <= sar2_dec;
 			ppr0_dec_q <= ppr0_dec;
 			ppr1_dec_q <= ppr1_dec;
 			ppr2_dec_q <= ppr2_dec;
@@ -824,6 +840,7 @@ module asic_regs
 		leg_border_q = 5'b11111;
 		import_pending = 1'b1;
 		pal_r = 12'd0;
+		sar0_wr_r = 1'b0; sar1_wr_r = 1'b0; sar2_wr_r = 1'b0;
 		ppr0_dec_q = 1'b0; ppr1_dec_q = 1'b0; ppr2_dec_q = 1'b0;
 		ppr0_wr_r = 1'b0; ppr1_wr_r = 1'b0; ppr2_wr_r = 1'b0;
 	end

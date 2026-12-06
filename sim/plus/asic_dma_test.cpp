@@ -960,6 +960,77 @@ void test_d20_load_word_stays_whole(TestBench& tb) {
 	std::printf("PASS d20: a LOAD that is already executing keeps one word\n");
 }
 
+// d21: SAR write closing inside the open fetch window redirects once; a SAR
+// write whose release coincides with the ST_EXEC*_A execute edge cannot
+// redirect the word already executing on that edge and must keep sar_cur at
+// the new address so the next line runs it instead of skipping it.
+void test_d21_sar_window_and_exec_edge(TestBench& tb) {
+	// Subcase A: SAR release one clock before ST_EXEC0_A redirects the word once.
+	tb.pulse_reset();
+	tb.set_sar(0, 0x1000);
+	tb.write_instruction(0x1000, 0x4000); // old: NOP
+	tb.write_instruction(0x1002, 0x4020); // old+2: STOP
+	tb.write_instruction(0x1020, 0x4010); // new: INT
+	tb.write_instruction(0x1022, 0x4020); // new+2: STOP
+	tb.set_dcsr_ena(1);
+
+	auto run_sar_at = [&](int release_cclk, int release_phase) {
+		tb.last_ena_clr = 0;
+		tb.last_int_set = 0;
+		tb.dut->hsync = 1;
+		tb.step_clock();
+		for (int cyc = 0; cyc < 16; ++cyc) {
+			if (cyc == 4) tb.dut->hsync = 0;
+			for (int phase = 0; phase < 16; ++phase) {
+				if (cyc == 2 && phase == 4) {
+					tb.dut->sar0_lo = 0x20;
+					tb.dut->sar0_hi = 0x10;
+					tb.dut->sar0_wr = 1;
+				}
+				if (cyc == release_cclk && phase == release_phase)
+					tb.dut->sar0_wr = 0;
+				tb.dut->cclk_en_p = (phase == 0);
+				tb.dut->cclk_en_n = (phase == 8);
+				if (tb.dut->dcsr_ena_clr) {
+					tb.last_ena_clr |= tb.dut->dcsr_ena_clr;
+					tb.dut->dcsr_ena &= ~tb.dut->dcsr_ena_clr;
+				}
+				if (tb.dut->dma_int_set) tb.last_int_set |= tb.dut->dma_int_set;
+				tb.step_clock();
+			}
+		}
+		tb.dut->cclk_en_p = 0;
+		tb.dut->cclk_en_n = 0;
+	};
+
+	// CCLK 0 enters ST_DEAD, CCLK 1 enters ST_FETCH_FIRST, CCLK 2 closes slot 1
+	// and opens sar_window[0], CCLK 3 executes ST_EXEC0_A.
+	run_sar_at(2, 12);
+	if (tb.last_int_set != 1 || tb.last_ena_clr != 0 || tb.dut->sar0_addr != 0x1022)
+		fail("d21: SAR release before ST_EXEC0_A did not redirect once (int=" +
+		     std::to_string(tb.last_int_set) + " sar=0x" + std::to_string(tb.dut->sar0_addr) + ")");
+	tb.run_scanline();
+	if (tb.last_int_set != 0 || tb.last_ena_clr != 1)
+		fail("d21: redirected word executed twice or failed to STOP on next line");
+
+	// Subcase B: SAR release on the exact ST_EXEC0_A CCLK (cyc=3, phase=0).
+	// The old NOP executes on line 1; sar_cur must land at 0x1020 so INT runs
+	// on line 2 rather than advancing to 0x1022 and skipping INT.
+	tb.pulse_reset();
+	tb.set_sar(0, 0x1000);
+	tb.set_dcsr_ena(1);
+	run_sar_at(3, 0);
+	if (tb.last_int_set != 0 || tb.last_ena_clr != 0)
+		fail("d21: exec-edge SAR release unexpectedly fired on line 1");
+	if (tb.dut->sar0_addr != 0x1020)
+		fail("d21: exec-edge SAR release skipped 0x1020 (sar0_addr=" +
+		     std::to_string(tb.dut->sar0_addr) + ")");
+	tb.run_scanline();
+	if (tb.last_int_set != 1 || tb.last_ena_clr != 0)
+		fail("d21: exec-edge SAR release lost the INT at 0x1020 on line 2");
+	std::printf("PASS d21: SAR window redirects once and exec-edge release never skips the new word\n");
+}
+
 } // namespace
 
 int main() {
@@ -985,7 +1056,8 @@ int main() {
 		test_d18_hsync_drops_pending(tb);
 		test_d19_snap_idle_waits_for_ram(tb);
 		test_d20_load_word_stays_whole(tb);
-		std::printf("All 20 asic_dma unit tests PASSED.\n");
+		test_d21_sar_window_and_exec_edge(tb);
+		std::printf("All 21 asic_dma unit tests PASSED.\n");
 		return 0;
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "FAIL: %s\n", e.what());
