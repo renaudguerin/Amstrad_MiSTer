@@ -250,6 +250,13 @@ module asic_regs
 	// FF taps only. The formatter combines the two sources of bit 7.
 	assign snap_dcsr_sources = {dcsr_stat, intack_raster, dcsr_flags[0],
 	                            dcsr_flags[1], dcsr_flags[2], dcsr_ena};
+	// MODEL LIMIT (B26): original CPC 6128 Plus B20 images IMG_4395–4400
+	// (local/captures/hardware-session-2026-12-06/plus-6128plus/) show bit 7
+	// before the AUTO acknowledge and clear in MAN. The model's delivered
+	// raster request is already clear in both rows. An unconditional pending
+	// term would also break raster provenance after a DMA acknowledge (B19).
+	// Bit 3 is open: STOP reads C8 on B20PPR PPR0 0F and B20PAUSE 00 PAUSE 0.
+	// Both observations are checked by sim/plus b20-dma-hardware.
 	assign dcsr   = {dcsr_stat | intack_raster, dcsr_flags[0], dcsr_flags[1], dcsr_flags[2], 1'b0, dcsr_ena};
 
 	wire        eff_cs   = (asic_cs && mem_wr) || sna_wr;
@@ -466,11 +473,15 @@ module asic_regs
 		// legacy-translate hoist split the chain (review part-B blocker 1) -
 		// a write cycle coinciding with reset could otherwise override
 		// reset-defined fields such as IVR bit 0.
-		// DCSR flags: dma_int_set is ORed in on each clock edge; an &6C0F
-		// write clears by ones. W1C and automatic acknowledge masks follow
-		// the OR, so a same-channel clear wins in this RTL. This documents
-		// implementation priority only; B20-6 has not established the
-		// hardware rule.
+		// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 3,
+		// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4394.
+		// IX C55 overlapping INT and W1C reads 01 00 on L0/L1; the
+		// earlier NN C54 write gives 41 00. A held IX C55 enable over
+		// plain STOP re-enables DMA0 (01 40), unlike PLAIN STOP (00 00).
+		// MODEL LIMIT (B26): W1C suppresses INT over the whole strobe
+		// and enable stores at release. The photograph resolves status
+		// after each line, with no sub-character read during the strobe.
+		// B20COLLIDE (IMG_4400) adds the 37/F2 W1C control, POST=80.
 		// Gated by !reset so reset dominates (review part-B blocker 1).
 		if (!reset) begin
 			if (dcsr_sna_hit) begin
@@ -655,7 +666,7 @@ module asic_regs
 					// DCSR readable across the whole &6C00-&6C0F range;
 					// SAR/PPR are not readable (§4).
 					// Bit 6 = ch0 INT, bit 5 = ch1 INT, bit 4 = ch2 INT
-					rdata   = {dcsr_stat | intack_raster, dcsr_flags[0], dcsr_flags[1], dcsr_flags[2], 1'b0, dcsr_ena};
+					rdata   = dcsr;
 					renable = 1'b1;
 				end
 				else if (r_raster && A[3]) begin
