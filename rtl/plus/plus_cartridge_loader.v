@@ -5,7 +5,8 @@
 // writes stage while the classic parser determines the destination family.
 // Discard the staged cartridge silently if the classic path accepts the
 // transfer. On a Plus machine, a CRO routed to classic instead raises
-// load_refused and the previously published cartridge remains active.
+// load_refused and the previously published cartridge remains active;
+// load_refused_classic marks that refusal so the OSD can name the reason.
 
 module plus_cartridge_loader
 (
@@ -18,6 +19,7 @@ module plus_cartridge_loader
 	input      [7:0]  ioctl_dout,
 	input             cro_use_cart,
 	input             cro_use_rom_set,
+	input             cro_needs_classic,
 	output            download,
 	output            ioctl_wait,
 
@@ -29,6 +31,7 @@ module plus_cartridge_loader
 	output            load_commit,
 	output            load_abort,
 	output            load_refused,
+	output reg        load_refused_classic,
 	output            load_valid,
 	output     [5:0]  load_page,
 	output     [14:0] load_offset,
@@ -133,6 +136,7 @@ initial begin
 	cro_offset = 14'd0;
 	cro_data = 8'd0;
 	load_skipped = 1'b0;
+	load_refused_classic = 1'b0;
 end
 
 always @(posedge clk) begin
@@ -140,6 +144,7 @@ always @(posedge clk) begin
 	cro_commit <= 1'b0;
 	cro_abort <= 1'b0;
 	cro_refused <= 1'b0;
+	load_refused_classic <= 1'b0;
 	load_skipped <= 1'b0;
 	if (reset) begin
 		cro_download_d <= 1'b0;
@@ -159,6 +164,7 @@ always @(posedge clk) begin
 			else begin
 				cro_abort <= 1'b1;
 				cro_refused <= !cro_use_rom_set;
+				load_refused_classic <= cro_needs_classic;
 			end
 		end
 		else if (cro_download && load_error) begin

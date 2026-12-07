@@ -23,8 +23,9 @@ struct Bench {
  void ticks(int n=10) { while(n--) tick(); }
  // Explicit reset (OSD Reset, status[0] at boot, user button).
  void reset() { d.reset_apply=1; tick(); d.reset_apply=0; tick(); }
- bool pending_menu() { return (d.status_menumask>>7 & 1) && !(d.status_menumask>>8 & 1); }
- bool reset_menu() { return !(d.status_menumask>>7 & 1) && (d.status_menumask>>8 & 1); }
+ // Bit 7 shows Reset & apply changes; the plain Reset row lives only in the main menu.
+ bool pending_menu() { return d.status_menumask>>7 & 1; }
+ bool reset_menu() { return !(d.status_menumask>>7 & 1); }
  void byte(int a, int v) { d.sna_addr=a; d.sna_data=v; d.sna_header_wr=1; tick(); d.sna_header_wr=0; }
  void start(int machine, int version=3) {
   d.sna_download=1; tick(); byte(0x10, version); byte(0x6d,machine);

@@ -28,8 +28,8 @@ A ROM without `RTYP` counts as BANKABLE. Otherwise the file is a classic ROM set
 
 A cartridge load selects 6128+ only while the running Plus model is Off.
 A classic ROM set applies to the selected classic model. On a Plus machine,
-a classic set shows **Cartridge refused** and the previous cartridge stays
-available. A cartridge load preserves any applied classic ROM set. MiSTer
+a classic set shows **ROM set needs classic CPC** and the previous cartridge
+stays available. A cartridge load preserves any applied classic ROM set. MiSTer
 does not remember files loaded from this menu entry.
 
 A CRO cartridge can hold up to eight 512 KiB groups. It starts with the first
@@ -73,19 +73,21 @@ appear only when the selected machine has them) and these pages:
 - **Hardware**: Plus model, Model, Firmware language, CRTC, Distributor,
   FDC and CPU timings.
 - **Expansions**: Playcity, Multiface 2 (off by default), mice, and the
-  Dandanator loader.
+  Dandanator loader (classic machines only).
 - **Audio & Video**: picture, display, stereo and tape sound settings.
 - **Input**: joystick swap, SNAC and keyboard mapping.
-- **ROMs**: load individual ROMs into a selected classic slot.
+- **ROMs**: load individual ROMs into a selected classic slot. The page is
+  hidden while a Plus machine runs.
 - **Developer**: sync filter, SSM markers and snapshot saving, which are
   development aids.
 
 Plus model, Model, Firmware language, CRTC and Distributor take effect
 only at a reset. After
-changing one, the Hardware page offers **Reset & apply changes** instead of
-**Reset**; browsing the options never changes the running machine. Saved
+changing one, the Hardware page offers **Reset & apply changes**; use the
+main menu's **Reset** otherwise. Browsing the options never changes the
+running machine. Saved
 settings apply at the next core launch. Model, Firmware language and CRTC
-are classic-only and are hidden while Plus model is set to anything but Off. **Reset & detach Dandanator**
+are classic-only and are hidden while Plus model is set to anything but Off. Distributor is hidden for the GX4000, which has no firmware to read it. **Reset & detach Dandanator**
 appears under Expansions while a Dandanator ROM is loaded.
 
 ### Classic CRTC selection

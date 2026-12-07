@@ -130,8 +130,8 @@ launcher that loads a set through index 2 keeps the earlier rule: a broken
 file leaves the model on its boot firmware without the previous set.) A CRO
 routed to the
 cartridge loader preserves the applied classic set. If a Plus machine is
-running, a CRO routed to the classic path shows **Cartridge refused** and
-keeps the previous cartridge. Load the file again after each core start.
+running, a CRO routed to the classic path shows **ROM set needs classic CPC**
+and keeps the previous cartridge. Load the file again after each core start.
 Old MGL launchers can still use index 2 to load a classic set directly.
 
 ### Load a Plus cartridge (.cro)
