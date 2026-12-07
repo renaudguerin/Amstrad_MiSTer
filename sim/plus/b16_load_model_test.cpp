@@ -46,14 +46,19 @@ int main(int argc,char**argv) {
  Verilated::commandArgs(argc,argv);
  // A Plus model leaving reset without a cartridge reads &FF and never
  // programs the video, so the stale screen hides the reset; flag it once on
- // release. Classic resets and Plus resets with a cartridge stay silent.
+ // release. Classic resets and Plus resets with a cartridge stay silent, and
+ // so does the core-start reset, which a GX4000 MGL follows with its CPR.
  for (int model=0; model<4; model++) for (int valid=0; valid<2; valid++) {
    Bench b; b.d.cpr_image_valid=valid; b.d.status=(uint64_t)model<<33; b.ticks();
-   int notices=0; b.d.reset_apply=1;
-   for (int i=0;i<4;i++) { b.tick(); notices+=b.d.no_cartridge; }
-   b.d.reset_apply=0;
-   for (int i=0;i<8;i++) { b.tick(); notices+=b.d.no_cartridge; }
-   check(notices==(model!=0 && !valid),"no-cartridge notice exactly once for a Plus reset without a cartridge");
+   int notices[2]={0,0};
+   for (int r=0;r<2;r++) {
+     b.d.reset_apply=1;
+     for (int i=0;i<4;i++) { b.tick(); notices[r]+=b.d.no_cartridge; }
+     b.d.reset_apply=0;
+     for (int i=0;i<8;i++) { b.tick(); notices[r]+=b.d.no_cartridge; }
+   }
+   check(notices[0]==0,"the core-start reset never shows the no-cartridge notice");
+   check(notices[1]==(model!=0 && !valid),"no-cartridge notice exactly once for a later Plus reset without a cartridge");
  }
  { Bench b; b.d.cpr_image_valid=0; b.d.cpr_apply=1; b.tick(); b.d.cpr_apply=0; b.ticks();
    check(b.d.plus_model==0 && b.requests.empty(),"invalid CPR must preserve classic mode"); }

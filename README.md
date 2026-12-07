@@ -27,7 +27,8 @@ known machine bits in the hint, a BANKABLE ROM selects the cartridge path.
 A ROM without `RTYP` counts as BANKABLE. Otherwise the file is a classic ROM set.
 
 A Plus machine runs only from a cartridge: resetting into a Plus model with
-none loaded shows **Plus needs a cartridge** and leaves the previous screen.
+none loaded shows **Plus needs a cartridge** and leaves the previous screen
+(not at core start, so a shortcut can load its cartridge first).
 A cartridge load selects 6128+ only while the running Plus model is Off.
 A classic ROM set applies to the selected classic model. On a Plus machine,
 a classic set shows **ROM set needs classic CPC** and the previous cartridge

@@ -35,6 +35,7 @@ module plus_load_model (
  localparam [63:0] OWNED_FIELDS = (64'h3 << 33) | (64'h1 << 32) | (64'h1 << 20);
  reg old_fn = 1'b0;
  reg old_reset_apply = 1'b0;
+ reg booted = 1'b0;
  reg old_sna_download = 1'b0;
  reg [7:0] sna_version = 8'd0;
  reg [1:0] sna_plus_model = 2'd0;
@@ -56,8 +57,12 @@ module plus_load_model (
   old_reset_apply <= reset_apply;
   // Without a cartridge a Plus model reads &FF and never programs the video,
   // so the previous screen stays up and the reset looks ignored. Pulse once
-  // on release for the OSD notice.
-  no_cartridge <= old_reset_apply && !reset_apply && plus_model != 2'd0 && !cpr_image_valid;
+  // on release for the OSD notice. The first release after configuration is
+  // the core-start reset (status[0] also holds the boot ROM load); skip it so
+  // a GX4000 MGL that loads its cartridge afterwards does not flash the notice.
+  no_cartridge <= old_reset_apply && !reset_apply && booted &&
+                  plus_model != 2'd0 && !cpr_image_valid;
+  if (old_reset_apply && !reset_apply) booted <= 1'b1;
   old_sna_download <= sna_download;
   // A newly started or aborted restore must not reuse an older header.
   if (sna_download && !old_sna_download) begin
