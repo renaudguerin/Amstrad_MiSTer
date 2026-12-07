@@ -126,7 +126,7 @@ localparam CONF_STR = {
 	"-;",
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
-	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC;",
+	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge;",
 	"V,v",`BUILD_ID
 };
 
@@ -768,6 +768,7 @@ plus_sna_apply sna_apply
 
 // Model selection precedes owner reset release and sna_load. Do not wait for
 // Main's asynchronous status echo: the local model feeds every Plus consumer.
+wire plus_no_cartridge;
 plus_load_model load_model
 (
  .clk(clk_sys),
@@ -784,7 +785,8 @@ plus_load_model load_model
  .plus_model(plus_model),
  .plus_model_requested(plus_model_requested),
  .status_in(load_status_in),
- .status_set(load_status_set)
+ .status_set(load_status_set),
+ .no_cartridge(plus_no_cartridge)
 );
 
 
@@ -2201,7 +2203,8 @@ sna_ddr_mux save_ddr_mux
 // refused, cancelled; cartridge refused (a refused CRO keeps the previous
 // cartridge, a refused CPR leaves none), cartridge loaded with ROMs it
 // cannot hold, or a classic ROM set loaded with ROMs it did not place;
-// a CRO routed to the classic path on a Plus machine names that reason.
+// a CRO routed to the classic path on a Plus machine names that reason;
+// a Plus model released from reset without a cartridge says so.
 // CONF_STR text must not contain ';' or ','. hps_io latches `info` on the
 // rising edge of `info_req`.
 always @(posedge clk_sys) begin
@@ -2228,6 +2231,10 @@ always @(posedge clk_sys) begin
 	end
 	else if (rom_set_skipped) begin
 		save_info     <= 8'd6;
+		save_info_req <= 1'b1;
+	end
+	else if (plus_no_cartridge) begin
+		save_info     <= 8'd8;
 		save_info_req <= 1'b1;
 	end
 end

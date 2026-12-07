@@ -21,7 +21,8 @@ module plus_load_model (
  output reg [1:0] plus_model = 2'd0,
  output [1:0] plus_model_requested,
  output reg [63:0] status_in = 64'd0,
- output reg status_set = 1'b0
+ output reg status_set = 1'b0,
+ output reg no_cartridge = 1'b0
 );
  reg [1:0] selected = 2'd0;
  reg model_pending = 1'b0;
@@ -33,6 +34,7 @@ module plus_load_model (
  // cannot acknowledge a newer selection that happens to equal the old status.
  localparam [63:0] OWNED_FIELDS = (64'h3 << 33) | (64'h1 << 32) | (64'h1 << 20);
  reg old_fn = 1'b0;
+ reg old_reset_apply = 1'b0;
  reg old_sna_download = 1'b0;
  reg [7:0] sna_version = 8'd0;
  reg [1:0] sna_plus_model = 2'd0;
@@ -51,6 +53,11 @@ module plus_load_model (
                                ~((64'h1 << 38) | 64'h1);
  always @(posedge clk) begin
   old_fn <= fn_toggle;
+  old_reset_apply <= reset_apply;
+  // Without a cartridge a Plus model reads &FF and never programs the video,
+  // so the previous screen stays up and the reset looks ignored. Pulse once
+  // on release for the OSD notice.
+  no_cartridge <= old_reset_apply && !reset_apply && plus_model != 2'd0 && !cpr_image_valid;
   old_sna_download <= sna_download;
   // A newly started or aborted restore must not reuse an older header.
   if (sna_download && !old_sna_download) begin
