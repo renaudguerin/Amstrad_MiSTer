@@ -35,7 +35,7 @@
 // download rising edge aborts a pending older apply (finish/countdown/load
 // clear) so a stale pulse can never fire into the new image's drain.
 
-module plus_sna_apply
+module sna_apply
 (
 	input            clk,
 	input            sna_download,

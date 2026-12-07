@@ -46,7 +46,7 @@ classic_crtc_select crtc_selector
 wire unused_finish_pending, unused_owner_reset_hold, unused_sna_start, unused_sna_busy;
 wire [2:0] unused_apply_cnt;
 
-plus_sna_apply snapshot_apply
+sna_apply snapshot_apply
 (
     .clk(clk),
     .sna_download(sna_download),

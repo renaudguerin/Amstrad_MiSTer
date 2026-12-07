@@ -67,7 +67,7 @@ module CRTC
 	input      [7:0] DI,
 	output reg [7:0] DO,
 
-	// Restore contract (rtl/plus/plus_sna_apply.v): SNA_LOAD applies the
+	// Restore contract (rtl/sna_apply.v): SNA_LOAD applies the
 	// register file. With SNA_V3 it falls on the saved character edge
 	// (CLKEN) and the counters and every other timing flop take their
 	// post-edge values, replacing that edge's tick. SNA_EXT carries the

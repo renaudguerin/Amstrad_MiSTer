@@ -35,7 +35,7 @@ module syncgen_sync (
 	input  VSYNC_I,
 	input  irq_reset,
 
-	// Restore contract (rtl/plus/plus_sna_apply.v): sna_seed is a v3
+	// Restore contract (rtl/sna_apply.v): sna_seed is a v3
 	// restore on the character edge the saved counters describe. Every
 	// flop below takes its post-edge value from the core extension
 	// (SNA_SYNC_EXT, produced by SNAP_SYNC_EXT on save) or, for a foreign

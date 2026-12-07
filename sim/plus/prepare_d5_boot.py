@@ -61,7 +61,7 @@ if not ioctl_wait_expr:
     raise SystemExit('Cannot locate production ioctl_wait assignment')
 sna_decl = sna_decl.replace(ioctl_wait_expr[0], '')
 walker = between(amstrad, 'reg         romdl_wait = 0;', '\told_cart_download <= cart_download;') + 'end\n'
-apply_inst = instance(amstrad, 'plus_sna_apply sna_apply')
+apply_inst = instance(amstrad, 'sna_apply sna_apply')
 parser_inst = instance(amstrad, 'plus_sna_parser plus_sna_parser')
 select_inst = instance(amstrad, 'classic_crtc_select classic_crtc_selector')
 parser_reset = re.search(r'^wire sna_parser_reset = ((?:.|\n)*?);$', amstrad, re.M)

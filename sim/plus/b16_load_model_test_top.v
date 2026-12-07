@@ -23,7 +23,7 @@ module b16_load_model_test_top (
 );
  wire [2:0] apply_cnt;
  wire [1:0] plus_model_requested;
- plus_sna_apply apply_sequence (
+ sna_apply apply_sequence (
   .clk(clk), .sna_download(sna_download), .romdl_wait(drain_busy),
   .boot_wr(1'b0), .sna_rle_count(8'd0), .plus_sna_busy(1'b0),
   .phase_ready(1'b1), .lead(6'd0),

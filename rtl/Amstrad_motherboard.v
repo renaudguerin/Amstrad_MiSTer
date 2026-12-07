@@ -67,7 +67,7 @@ module Amstrad_motherboard #(
 	input   [1:0] sync_filter,
 	input         no_wait,
 
-	// Restore contract (plus_sna_apply): sna_start starts the CPU at M1/T1
+	// Restore contract (sna_apply): sna_start starts the CPU at M1/T1
 	// and applies the memory map; sna_load, on the saved character edge,
 	// applies every other owner. sna_v3 enables the classic CRTC / GA
 	// counter seeds; without it (v1/v2 images) their counters run on.

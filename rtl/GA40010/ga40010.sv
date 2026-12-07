@@ -80,7 +80,7 @@ module ga40010 (
 	input  [4:0] SNA_INKSEL,
 	input [135:0] SNA_PALETTE,
 	input  [7:0] SNA_CONFIG,
-	// Restore contract (rtl/plus/plus_sna_apply.v): SNA_MAP applies the ROM
+	// Restore contract (rtl/sna_apply.v): SNA_MAP applies the ROM
 	// enables ahead of the restored opcode fetch. SNA_LOAD, on the saved
 	// character edge, applies the registers above, restarts the video
 	// pipeline and, with SNA_V3, seeds the sync/IRQ counters with their

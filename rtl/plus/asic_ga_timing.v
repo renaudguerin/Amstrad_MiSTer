@@ -156,7 +156,7 @@ module asic_ga_timing
 
 	// ---- B8-5 snapshot apply ----
 	//
-	// SNA_LOAD is the plus_sna_apply pulse and every input is a
+	// SNA_LOAD is the sna_apply pulse and every input is a
 	// SETTLED header value. Restoring the register file here deliberately
 	// does NOT raise LEGACY_PAL_WR: a snapshot must not impersonate an
 	// ordinary I/O write, so a CPC+ 12-bit palette survives the apply.

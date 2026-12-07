@@ -166,7 +166,7 @@ module asic_video #(
 
 	// ---- B8-5 snapshot apply (SNA v1 register file + v3 counters) ----
 	//
-	// SNA_LOAD is the shared plus_sna_apply pulse. Every input here is a
+	// SNA_LOAD is the shared sna_apply pulse. Every input here is a
 	// SETTLED header value: the drain finished several clocks earlier, so
 	// nothing sampled on this edge can be a same-edge owner output. The
 	// registered owner reset released one clock before the pulse, so this

@@ -236,7 +236,7 @@ module plus_p8_test_top (
 		.snap_mode()
 	);
 
-	plus_sna_apply sna_ctl
+	sna_apply sna_ctl
 	(
 		.clk(clk),
 		.sna_download(sna_download),

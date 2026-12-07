@@ -379,7 +379,7 @@ sna_cpu_header sna_cpu_header
         assign save_cart_ack = cart_ack;
     end
 
-    plus_sna_apply apply_controller (
+    sna_apply apply_controller (
         .clk(clk), .sna_download(sna_admitted), .romdl_wait(1'b0),
         .boot_wr(load_mem_wr), .sna_rle_count(8'd0), .plus_sna_busy(plus_sna_busy),
         .phase_ready(plus_cclk), .lead(sna_lead),

@@ -763,7 +763,7 @@ always @(posedge clk_sys) begin
 	else if(cart_apply_cnt) cart_apply_cnt <= cart_apply_cnt - 1'd1;
 end
 
-plus_sna_apply sna_apply
+sna_apply sna_apply
 (
 	.clk(clk_sys),
 	.sna_download(sna_download),
