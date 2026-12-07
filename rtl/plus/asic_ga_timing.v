@@ -433,11 +433,38 @@ module asic_ga_timing
 	wire hcnt_res0 = ~RESET_N | (hcnt_cnt & hcnt_next[2] & hcnt_next[3] & hcnt_next[4]);
 	wire hcnt_res1 = VSYNC_I & ~vsync_d;
 
+	// FR §15.2.2 p149 and §16.2.2 p166: on CRTC 3/4 the GA-side HSYNC is
+	// deferred by 1 us relative to C0 from VSYNC, so with R0=63, R2=50,
+	// R3l=14 the delayed HSYNC overflows onto C0=0 of the C4=R7 line and
+	// ends at C0=1, right after VSYNC resets V26. C-VSYNC and the §27.2
+	// p283 / §27.3.2 p284 R52 resync therefore come one line earlier ("si
+	// R2=50 ... et que R3l=14, alors l'image descend d'une ligne"); pHx's
+	// Plus Disto Scroller depends on it. With R3l=13 the delayed HSYNC ends
+	// at C0=0 (like classic CRTC 0/1/2 R2=51, R3l=13) and does NOT count.
+	//
+	// Because asic_video exports the undelayed CRTC-internal HSYNC (starting
+	// at C0=R2) and hcnt still runs on raw HSYNC_I rather than pri_hs_d, the
+	// R2=50/R3l=14 HSYNC fall arrives on the same CCLK_EN_N edge as VSYNC_I
+	// rising (inside hcnt_res1). The parked 1E lookup holds bit 0 low and
+	// would absorb that fall, so counting a coincident raw fall here moves
+	// parked 1E -> 01 (and matches the ordinary path from every unparked
+	// state). The rest of the hcnt_res1 window keeps 01 because zeroing
+	// [4:1] leaves it unchanged.
+	// MODEL LIMIT (B26): raw-HSYNC compensation for hcnt until raw/delayed
+	// HSYNC unification with pri_hs_d/intcnt (below). Fixes every normal
+	// frame (parked 1E, >=26 lines between VSYNCs) and even unparked states;
+	// an unparked odd hcnt retrigger (<26 lines, R2+R3l == R0+1) still
+	// clears to 00 inside the 1-character hcnt_res1 window instead of
+	// advancing 01 -> 06 on C0=1, and C-VSYNC itself stays 1 character early.
+	// Classic ga40010/syncgen_sync must NOT copy this term: its undelayed
+	// CRTC 0/1/2 HSYNC already ends at C0=1 for R2=51/R3l=14 and rightly
+	// absorbs the coincident C0=0 fall for R2=51/R3l=13.
 	reg [4:0] hcnt_comb;
 	always @(*) begin
 		hcnt_comb = hcnt_comb_base;
 		if (hcnt_res0) hcnt_comb[0]   = 1'b0;
 		if (hcnt_res1) hcnt_comb[4:1] = 4'd0;
+		if (hcnt_res1 & hcnt_cnt & RESET_N) hcnt_comb = {4'd0, ~hcnt_reg[0]};
 	end
 
 	wire VSYNC_O_int = hcnt_comb[2] & ~hcnt_comb[3] & ~hcnt_comb[4];
