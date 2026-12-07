@@ -35,6 +35,22 @@ module syncgen_sync (
 	input  VSYNC_I,
 	input  irq_reset,
 
+	// Restore contract (rtl/sna_apply.v): sna_seed is a v3
+	// restore on the character edge the saved counters describe. Every
+	// flop below takes its post-edge value from the core extension
+	// (SNA_SYNC_EXT, produced by SNAP_SYNC_EXT on save) or, for a foreign
+	// image, from the v3 fields.
+	input  sna_seed,
+	input  SNA_EXT_VALID,
+	input  [47:0] SNA_SYNC_EXT,
+	input  SNA_HS,
+	input  SNA_VS,
+	input  [3:0] SNA_HSC,
+	input  [1:0] SNA_VSDELAY,
+	input  [5:0] SNA_INTCNT,
+	input  SNA_INT_PENDING,
+	output [47:0] SNAP_SYNC_EXT,
+
 	output HSYNC_O,
 	output VSYNC_O,
 	output SYNC_N,
@@ -62,10 +78,53 @@ reg        hsync_n_d;
 reg        vsync_o_d; // u812
 wire       irqack_rst;
 
+// Snapshot seeds. A foreign image derives hcnt from the B2 VSYNC delay
+// (2 -> 00, 1 -> 01, otherwise the idle terminal state) and hdelay from
+// the CRTC HSYNC width count; the remaining edge detectors take the
+// levels the v3 flags imply.
+function [3:0] hdelay_after;
+	input [3:0] chars;
+	case (chars)
+	4'd0: hdelay_after = 4'h0;
+	4'd1: hdelay_after = 4'h1;
+	4'd2: hdelay_after = 4'h6;
+	4'd3: hdelay_after = 4'h7;
+	4'd4: hdelay_after = 4'h4;
+	4'd5: hdelay_after = 4'h5;
+	default: hdelay_after = 4'h8;
+	endcase
+endfunction
+wire [4:0] sna_hcnt = SNA_VSDELAY == 2'd2 ? 5'h00 :
+                      SNA_VSDELAY == 2'd1 ? 5'h01 : 5'h1E;
+wire [3:0] sna_hdelay = SNA_HS ? hdelay_after(SNA_HSC) : 4'h0;
+wire [47:0] sna_ga_derived = {25'd0,
+	~SNA_INT_PENDING, SNA_INTCNT[5], sna_hdelay[2], ~SNA_HS | sna_hdelay[3],
+	sna_hcnt[2] & ~sna_hcnt[3] & ~sna_hcnt[4], SNA_VS, ~SNA_HS,
+	1'b0, 1'b0, sna_hdelay,
+	sna_hcnt == 5'h00 ? 5'h01 : sna_hcnt == 5'h01 ? 5'h06 : sna_hcnt,
+	sna_hcnt};
+wire [47:0] gx = SNA_EXT_VALID ? SNA_SYNC_EXT : sna_ga_derived;
+wire [4:0] gx_hcnt          = gx[4:0];
+wire [4:0] gx_hcnt_next     = gx[9:5];
+wire [3:0] gx_hdelay        = gx[13:10];
+wire       gx_intcntclr_52  = gx[14];
+wire       gx_irqack_rst    = gx[15];
+wire       gx_hsync_n_d     = gx[16];
+wire       gx_vsync_d       = gx[17];
+wire       gx_vsync_o_d     = gx[18];
+wire       gx_hdelay_res0_d = gx[19];
+wire       gx_hdelay2d      = gx[20];
+wire       gx_cnt5          = gx[21];
+wire       gx_int_n         = gx[22];
+
 // edge detectors
 always @(posedge clk) begin
-	hsync_n_d <= hsync_n;
-	if (CCLK_EN_N) begin
+	hsync_n_d <= sna_seed ? gx_hsync_n_d : hsync_n;
+	if (sna_seed) begin
+		vsync_d <= gx_vsync_d;
+		vsync_o_d <= gx_vsync_o_d;
+	end
+	else if (CCLK_EN_N) begin
 		vsync_d <= VSYNC_I;
 		vsync_o_d <= VSYNC_O;
 	end
@@ -89,8 +148,9 @@ always @(*) begin
 end
 
 always @(posedge clk) begin
-	hcnt_reg <= hcnt;
-	case (hcnt)
+	hcnt_reg <= sna_seed ? gx_hcnt : hcnt;
+	if (sna_seed) hcnt_next <= gx_hcnt_next;
+	else case (hcnt)
 	5'h00: hcnt_next <= 5'h01;
 	5'h01: hcnt_next <= 5'h06;
 	5'h06: hcnt_next <= 5'h07;
@@ -131,8 +191,8 @@ wire hdelay_res1 = hsync_n | HSYNC_RESTART_I; // u822
 
 reg hdelay_res0_d, hdelay2d;
 always @(posedge clk) begin
-	hdelay_res0_d <= hdelay_res0;
-	hdelay2d <= hdelay[2];
+	hdelay_res0_d <= sna_seed ? gx_hdelay_res0_d : hdelay_res0;
+	hdelay2d <= sna_seed ? gx_hdelay2d : hdelay[2];
 end
 
 always @(*) begin
@@ -143,7 +203,8 @@ always @(*) begin
 end
 
 always @(posedge clk) begin
-	if (hdelay_res0 | hdelay_res1) hdelay_reg <= hdelay;
+	if (sna_seed) hdelay_reg <= gx_hdelay;
+	else if (hdelay_res0 | hdelay_res1) hdelay_reg <= hdelay;
 	else if (CCLK_EN_N) begin
 		case (hdelay)
 		4'h0: hdelay_reg <= 4'h1;
@@ -166,7 +227,10 @@ assign SYNC_N = ~(VSYNC_O ^ HSYNC_O);
 // interrupt counter
 wire intcntclr_52; // set when intcnt=52, reset when hsync=1
 wire intcnt52 = hcnt_cnt & intcnt_next[2] & intcnt_next[4] & intcnt_next[5];
-rslatch #(0) intcntclr_52_l(clk, intcnt52, ~hsync_n, intcntclr_52);
+// rslatch #(0) (reset priority), inlined so a snapshot can seed it.
+reg intcntclr_52_r;
+assign intcntclr_52 = ~hsync_n ? 1'b0 : intcnt52 ? 1'b1 : intcntclr_52_r;
+always @(posedge clk) intcntclr_52_r <= sna_seed ? gx_intcntclr_52 : intcntclr_52;
 
 wire intcntclr_4  = VSYNC_O & ~vsync_o_d; // u817
 wire intcnt_res0 = intcntclr_52 | intcntclr_4 | irq_reset; // u831
@@ -180,22 +244,30 @@ always @(*) begin
 end
 
 always @(posedge clk) begin
-	intcnt_reg <= intcnt;
-	intcnt_next <= intcnt + 1'd1;
+	intcnt_reg <= sna_seed ? SNA_INTCNT : intcnt;
+	intcnt_next <= sna_seed ? SNA_INTCNT + 1'd1 : intcnt + 1'd1;
 end
 
 // interrupt ack/reset
-rslatch irqack_rst_l(clk, ~(INT_N | IORQ_N | M1_N), M1_N, irqack_rst);
+// rslatch (set priority), inlined so a snapshot can seed it.
+reg irqack_rst_r;
+wire irqack_set = ~(INT_N | IORQ_N | M1_N);
+assign irqack_rst = irqack_set ? 1'b1 : M1_N ? 1'b0 : irqack_rst_r;
+always @(posedge clk) irqack_rst_r <= sna_seed ? gx_irqack_rst : irqack_rst;
 wire int_reset = irq_reset | irqack_rst;
 
+reg cnt5;
 always @(posedge clk)  begin
-	reg cnt5;
-	cnt5 <= intcnt[5];
+	cnt5 <= sna_seed ? gx_cnt5 : intcnt[5];
 	// instead of async tricks, register INT_N in the main clk domain
-	if (int_reset) INT_N <= 1; else if (~intcnt[5] & cnt5) INT_N <= 0; // u836
+	if (sna_seed) INT_N <= gx_int_n;
+	else if (int_reset) INT_N <= 1; else if (~intcnt[5] & cnt5) INT_N <= 0; // u836
 end
 
 assign SNAP_INTCNT = intcnt_reg;
 assign SNAP_HCNT = hcnt_reg;
+assign SNAP_SYNC_EXT = {25'd0, INT_N, cnt5, hdelay2d, hdelay_res0_d,
+                      vsync_o_d, vsync_d, hsync_n_d, irqack_rst_r,
+                      intcntclr_52_r, hdelay_reg, hcnt_next, hcnt_reg};
 
 endmodule

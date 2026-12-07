@@ -70,6 +70,7 @@ module sna_lifecycle_top(input clk,reset_n,raw_hs,sna_load,display,
  .VSYNC_I(1'b0),
  .DISPEN(display), .VIDEO_DISPEN(display), .DISPEN_SAMPLE_NEXT(1'b0),
  .SNA_LOAD(sna_load),
+ .SNA_MAP(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_GA_EXT(168'd0), .SNA_HS(1'b0), .SNA_VS(1'b0), .SNA_HSC(4'd0), .SNA_VSDELAY(2'd0), .SNA_INTCNT(6'd0), .SNA_INT_PENDING(1'b0), .SNAP_GA_EXT(),
  .SNA_INKSEL(5'd0),
  .SNA_PALETTE(palette),
  .SNA_CONFIG({6'b100011,sna_mode})

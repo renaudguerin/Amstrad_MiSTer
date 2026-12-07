@@ -982,9 +982,20 @@ void test_header_cpu_bytes() {
                               hex(want, 2) + ", got " + hex(hdr[o], 2));
   }
 
-  // Trailing unused 0xB5..0xFF
+  // Core extension (rtl/sna_save_capture.v): "MiST", version 1 at 0xE8..0xEC,
+  // the T1-to-edge lead at 0xED, owner state at 0xB8..0xCF and 0xEE..0xFF.
+  // This top ties ext to zero, so the state bytes stay zero; the lead
+  // depends on the tied M1/edge inputs and is only range-checked.
+  static const uint8_t tag[5] = {0x4D, 0x69, 0x53, 0x54, 0x01};
+  for (unsigned i = 0; i < 5; ++i) {
+    check(hdr[0xE8 + i] == tag[i], "extension tag at 0x" + hex(0xE8 + i, 2) + " mismatch: expected " +
+                                       hex(tag[i], 2) + ", got " + hex(hdr[0xE8 + i], 2));
+  }
+  check(hdr[0xED] < 64, "extension lead at 0xED out of range: " + hex(hdr[0xED], 2));
+  // Remaining bytes 0xB5..0xFF: unused or tied-zero extension state.
   for (unsigned o = 0xB5; o <= 0xFF; ++o) {
-    check(hdr[o] == 0x00, "trailing unused byte at 0x" + hex(o, 2) + " nonzero: " + hex(hdr[o], 2));
+    if (o >= 0xE8 && o <= 0xED) continue;
+    check(hdr[o] == 0x00, "trailing byte at 0x" + hex(o, 2) + " nonzero: " + hex(hdr[o], 2));
   }
 }
 

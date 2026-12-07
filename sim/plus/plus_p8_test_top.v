@@ -236,7 +236,7 @@ module plus_p8_test_top (
 		.snap_mode()
 	);
 
-	plus_sna_apply sna_ctl
+	sna_apply sna_ctl
 	(
 		.clk(clk),
 		.sna_download(sna_download),
@@ -244,11 +244,14 @@ module plus_p8_test_top (
 		.boot_wr(1'b0),
 		.sna_rle_count(8'd0),
 		.plus_sna_busy(sna_busy),
-		.phase_ready(1'b1),
+		.phase_ready(1'b1), .lead(6'd0),
 		.finish_pending(ctl_finish_pending),
 		.apply_cnt(ctl_apply_cnt),
+		.sna_start(),
 		.sna_load(ctl_sna_load),
+		.sna_load_armed(),
 		.sna_hold(ctl_sna_hold),
+		.sna_busy(),
 		.owner_reset_hold(ctl_owner_hold)
 	);
 
@@ -313,7 +316,8 @@ module plus_p8_test_top (
 		.crtc_adj(hdr_crtc_adj),
 		.ga_vsdelay(hdr_ga_vsdelay),
 		.ga_intcnt(hdr_ga_intcnt),
-		.int_pending(hdr_int_pending)
+		.int_pending(hdr_int_pending),
+		.ext_valid(), .lead(), .ext_state()
 	);
 
 	// Same B4 attribution rule as Amstrad_motherboard: a pending flag the
@@ -595,6 +599,7 @@ module plus_p8_test_top (
 		.LEGACY_PAL_DATA(ga_leg_pal_data),
 
 		.SNA_LOAD(sna_load_src),
+		.SNA_EXT_VALID(1'b0), .SNA_GA_EXT(48'd0), .SNAP_GA_EXT(),
 		.SNA_INKSEL(hdr_inksel),
 		.SNA_PALETTE(hdr_palette),
 		.SNA_CONFIG(hdr_ga_config),
@@ -661,6 +666,7 @@ module plus_p8_test_top (
 		.PAL_RGB(aregs_pal_rdata),
 
 		.SNA_LOAD(sna_load_src),
+		.SNA_EXT_VALID(1'b0), .SNA_EXT(168'd0), .SNAP_EXT(),
 		.SNA_ADDR(hdr_crtc_addr),
 		.SNA_REGS(hdr_crtc_regs),
 		.SNA_HCC(hdr_crtc_hcc),

@@ -150,6 +150,7 @@ module p1_video_test_top (
 		.INKR_O(inkr),
 		.GAMODE_O(gamode),
         .SNA_LOAD(pri_sna_load), .SNA_HS(pri_sna_hs), .SNA_VS(1'b0),
+        .SNA_EXT_VALID(1'b0), .SNA_GA_EXT(48'd0), .SNAP_GA_EXT(),
         .SNA_INKSEL(5'd0), .SNA_PALETTE(136'd0), .SNA_CONFIG(8'd0),
         .SNA_INTCNT(6'd0), .SNA_INT(1'b0), .SNA_VSDELAY(2'd0),
         .SNAP_INKSEL(), .SNAP_HROMEN(), .SNAP_LROMEN(),
@@ -203,6 +204,7 @@ module p1_video_test_top (
 		.PAL_ADDR(),
 		.PAL_RGB(12'd0),
         .SNA_LOAD(pri_sna_load), .SNA_REGS(pri_sna_regs), .SNA_ADDR(5'd0),
+        .SNA_EXT_VALID(1'b0), .SNA_EXT(168'd0), .SNAP_EXT(),
         .SNA_HCC(8'd1), .SNA_LINE({1'b0, pri_sna_line[8:3]}),
         .SNA_RASTER({2'b0, pri_sna_line[2:0]}), .SNA_VTA(5'd0),
         .SNA_HSW(4'd3), .SNA_VSW(4'd0), .SNA_HS(pri_sna_hs),
@@ -282,6 +284,7 @@ module p1_video_test_top (
 		.ENABLE(vid_enable), .WRITE_HELD(1'b0), .nCS(vid_nCS), .R_nW(vid_R_nW), .RS(vid_RS),
 		.DI(vid_di), .DO(c_crtc_dout),
 		.SNA_LOAD(1'b0), .SNA_ADDR(5'b0), .SNA_REGS(144'b0),
+		.SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_EXT(96'd0), .SNAP_EXT(),
 		.VSYNC(c_crtc_vs), .HSYNC(c_crtc_hs), .HSYNC_WRAP_DISPLAY(), .HSYNC_RESTART(c_crtc_hsync_restart), .DE(c_crtc_de), .DE_SAMPLE_NEXT(de_sample_next),
 		.FIELD(c_field), .CURSOR(c_cursor),
 		.MA(c_ma), .RA(c_ra)
@@ -318,6 +321,7 @@ module p1_video_test_top (
 		.BLUE_OE_N(), .BLUE(), .GREEN_OE_N(), .GREEN(),
 		.RED_OE_N(), .RED(),
 		.SNA_LOAD(1'b0), .SNA_INKSEL(5'b0), .SNA_PALETTE(136'b0),
+		.SNA_MAP(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_GA_EXT(168'd0), .SNA_HS(1'b0), .SNA_VS(1'b0), .SNA_HSC(4'd0), .SNA_VSDELAY(2'd0), .SNA_INTCNT(6'd0), .SNA_INT_PENDING(1'b0), .SNAP_GA_EXT(),
 		.SNA_CONFIG(8'b0)
 	);
 	// ga_din mux analogue: e244 path unused here, feed vram byte directly.

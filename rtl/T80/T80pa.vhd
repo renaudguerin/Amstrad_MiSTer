@@ -160,11 +160,11 @@ begin
                 DI_Reg  <= "00000000";
                 CEN_pol <= '0';
             elsif DIRSet = '1' and DIRSetM1 = '1' and TState = "000" then
-                -- T80 presents the restored PC in M1/T1 on this edge.
-                -- Assert the ordinary opcode-read strobes with that address.
-                RD_n    <= '0';
-                MREQ_n  <= '0';
-                IORQ_n  <= '1';
+                -- T80 enters the restored PC's M1/T1 on this edge, which the
+                -- apply controller places on a positive CPU enable. Take the
+                -- same half-cycle state as an ordinary T1 entry, so the
+                -- following negative enable asserts the opcode-read strobes.
+                CEN_pol <= '1';
             elsif CEN_p = '1' and CEN_pol = '0' then
                 CEN_pol <= '1';
                 if MCycle = "001" then

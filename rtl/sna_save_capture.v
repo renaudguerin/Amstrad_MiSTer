@@ -3,9 +3,24 @@
 //
 //  Reference: the SNA save design, "Freeze point", "Header fields and their
 //  sources (classic)".
+//
+//  Capture policy. CPU registers freeze at the M1/T2 observer (insn_start),
+//  but the timing bytes (A9-B4 and the core extension) describe the machine
+//  just after the first CRTC character edge at or after that instruction's
+//  M1/T1 entry: the CPCSE convention of live post-tick counters at an
+//  instruction boundary. An instruction whose predecessor ends with an
+//  internal tail (ADD HL,BC, INC HL) enters T1 up to 56 clocks before that
+//  edge, so T2 can still fall in the previous character. The extension
+//  records the T1-to-edge lead; the apply controller restarts T1 that many
+//  clocks before it seeds the counters on the same edge.
 //============================================================================
 
-module sna_save_capture
+module sna_save_capture #(
+	parameter EXT_BASE  = 8'hE8,   // "MiST" magic, then version, lead, state
+	parameter EXT_BYTES = 18,      // state bytes after the lead byte
+	parameter EXT2_BASE = 8'hB8,   // further state bytes, unused by v3/CPCSE
+	parameter EXT2_BYTES = 24
+)
 (
 	input          clk,
 	input          reset,          // core reset: cancels everything, hold released
@@ -20,6 +35,10 @@ module sna_save_capture
 	input          halt_n,         // T80pa halt_n
 	input  [211:0] cpu_reg,        // T80pa REG
 	input  [8*135-1:0] hw_hdr,     // sna_hw_header output, offsets 0x2E..0xB4
+	input          m1,             // CPU M1 (active high)
+	input          char_edge,      // selected CCLK_EN_N
+	input  [8*(EXT_BYTES+EXT2_BYTES)-1:0] ext, // core timing extension:
+	                               // low bytes at EXT_BASE+6.., rest at EXT2_BASE..
 	output reg     hold,           // gates both T80pa enables (motherboard save_hold)
 	output reg     captured,       // one-clock pulse when header is latched
 	output reg     refused,        // one-clock pulse: request refused (rampage_ok low or !admit)
@@ -33,8 +52,50 @@ module sna_save_capture
 	localparam [1:0] S_ARMED = 2'd1;
 	localparam [1:0] S_HELD  = 2'd2;
 
+	localparam [1:0] S_ALIGN = 2'd3;
+
 	reg [1:0] state;
 	reg       insn_start_d;
+
+	// Timing sample at the first character edge at or after M1/T1. M1 is
+	// first observed low one clock after the T1 entry edge, so an edge on
+	// that entry clock is lead 0 and is visible here through edge_d.
+	localparam DYN_LO = 8'hA9, DYN_HI = 8'hB4;
+	localparam DYN_BYTES = DYN_HI - DYN_LO + 1;
+	reg        m1_d, edge_d, edge_seen, sample_valid;
+	reg  [5:0] lead_cnt, lead;
+	reg  [8*DYN_BYTES-1:0] dyn_sample;
+	reg  [8*(EXT_BYTES+EXT2_BYTES)-1:0] ext_sample;
+	wire       launch = m1 && !m1_d;
+	wire [8*DYN_BYTES-1:0] dyn_live = hw_hdr[(DYN_LO - 8'h2E)*8 +: 8*DYN_BYTES];
+
+	always @(posedge clk) begin
+		m1_d   <= m1;
+		edge_d <= char_edge;
+		if (launch) begin
+			sample_valid <= edge_d;
+			edge_seen    <= edge_d | char_edge;
+			lead         <= {5'd0, char_edge & ~edge_d};
+			lead_cnt     <= 6'd2;
+			if (edge_d) begin
+				dyn_sample <= dyn_live;
+				ext_sample <= ext;
+			end
+		end else begin
+			if (!edge_seen) begin
+				if (char_edge) begin
+					edge_seen <= 1'b1;
+					lead      <= lead_cnt;
+				end
+				if (lead_cnt != 6'd63) lead_cnt <= lead_cnt + 1'd1;
+			end
+			if (edge_seen && !sample_valid) begin
+				dyn_sample   <= dyn_live;
+				ext_sample   <= ext;
+				sample_valid <= 1'b1;
+			end
+		end
+	end
 
 	wire insn_start_rising = insn_start && !insn_start_d;
 
@@ -99,6 +160,17 @@ module sna_save_capture
 		for (i = 0; i < 135; i = i + 1) begin
 			assembled_header[(32'h2E + i)*8 +: 8] = hw_hdr[i*8 +: 8];
 		end
+		assembled_header[DYN_LO*8 +: 8*DYN_BYTES] = dyn_sample;
+
+		// Core extension: magic, version 1, lead, then owner state.
+		assembled_header[(EXT_BASE + 0)*8 +: 8] = 8'h4D; // 'M'
+		assembled_header[(EXT_BASE + 1)*8 +: 8] = 8'h69; // 'i'
+		assembled_header[(EXT_BASE + 2)*8 +: 8] = 8'h53; // 'S'
+		assembled_header[(EXT_BASE + 3)*8 +: 8] = 8'h54; // 'T'
+		assembled_header[(EXT_BASE + 4)*8 +: 8] = 8'h01;
+		assembled_header[(EXT_BASE + 5)*8 +: 8] = {2'b00, lead};
+		assembled_header[(EXT_BASE + 6)*8 +: 8*EXT_BYTES] = ext_sample[0 +: 8*EXT_BYTES];
+		assembled_header[EXT2_BASE*8 +: 8*EXT2_BYTES] = ext_sample[8*EXT_BYTES +: 8*EXT2_BYTES];
 	end
 
 	always @(posedge clk) begin
@@ -139,6 +211,20 @@ module sna_save_capture
 						state   <= S_IDLE;
 					end else if (insn_start_rising && snapshot_ready) begin
 						hold     <= 1'b1;
+						state    <= S_ALIGN;
+						if (sample_valid) begin
+							captured <= 1'b1;
+							header   <= assembled_header;
+							if (plus_mode) plus_state <= plus_live;
+							state    <= S_HELD;
+						end
+					end
+				end
+
+				// The CPU is frozen in M1/T2, before this instruction's
+				// character edge. Capture once its timing sample is taken.
+				S_ALIGN: begin
+					if (sample_valid) begin
 						captured <= 1'b1;
 						header   <= assembled_header;
 						// No formatter on this path. An aborted save never reads
@@ -171,6 +257,14 @@ module sna_save_capture
 		cancelled    = 1'b0;
 		header       = {2048{1'b0}};
 		insn_start_d = 1'b0;
+		m1_d         = 1'b0;
+		edge_d       = 1'b0;
+		edge_seen    = 1'b0;
+		sample_valid = 1'b0;
+		lead_cnt     = 6'd0;
+		lead         = 6'd0;
+		dyn_sample   = {8*DYN_BYTES{1'b0}};
+		ext_sample   = {8*(EXT_BYTES+EXT2_BYTES){1'b0}};
 	end
 
 endmodule

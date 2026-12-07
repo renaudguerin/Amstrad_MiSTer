@@ -30,7 +30,7 @@ module b18_snapshot_top #(
     output [1:0] cart_bank,
     output [28:0] ddram_addr,
     output [63:0] ddram_din,
-    output ddram_we, captured, save_hold, save_done, sna_load, sna_hold,
+    output ddram_we, captured, save_hold, save_done, sna_start, sna_load, sna_hold,
     output reg owner_reset = 1'b0,
     output [211:0] cpu_reg,
     output [15:0] cpu_addr,
@@ -62,7 +62,10 @@ module b18_snapshot_top #(
     input cart_load, cart_grant,
     output cart_wr, cart_load_ready, cart_service_busy, cart_owned,
     output [7:0] cart_wdata,
-    output sna_wait, snap_dma_idle
+    output sna_wait, snap_dma_idle,
+    // Passive per-clock state for the SNA round-trip bench: CPU bus,
+    // selected CRTC counters and pins, Gate Array sync counters, video.
+    output [63:0] obs_cpu, obs_crtc, obs_ga, obs_video
 );
     // Production 64 MHz divider; neither phase is reset by a snapshot.
     reg [2:0] div = 3'd0;
@@ -74,6 +77,7 @@ module b18_snapshot_top #(
     end
 
     wire owner_reset_hold;
+    wire sna_v3, sna_busy, sna_load_armed;
     wire [1:0] sna_hdr_model;
     wire [1:0] active_crtc;
     wire sna_admitted, sna_unavailable;
@@ -84,17 +88,17 @@ module b18_snapshot_top #(
         .clk(clk), .reset_apply(reset_btn),
         .requested({crtc_type[1], crtc_type[0] ^ !crtc_type[1]}),
         .plus_mode(PLUS_MODE),
-        .sna_download_request(sna_download), .sna_hold(sna_hold),
+        .sna_download_request(sna_download), .sna_hold(sna_busy),
         .crtc_type(active_crtc), .applied_request(),
         .sna_unavailable(sna_unavailable),
         .sna_download(sna_admitted)
     );
     always @(posedge clk) begin
         owner_reset <= reset_btn | owner_reset_hold;
-        if (sna_load) active_model <= sna_hdr_model;
+        if (sna_start) active_model <= sna_hdr_model;
         else if (owner_reset) active_model <= model;
     end
-    assign mem_bank = PLUS_SAVE ? 2'd0 : (sna_load ? sna_hdr_model : active_model);
+    assign mem_bank = PLUS_SAVE ? 2'd0 : (sna_start ? sna_hdr_model : active_model);
     wire plus_ram128, plus_has_fdc, plus_has_tape;
     plus_model_select capabilities (
         .plus_model(PLUS_SAVE ? model : 2'd0),
@@ -199,6 +203,11 @@ module b18_snapshot_top #(
     wire [127:0] snap_psg_regs;
     wire [7:0] snap_printer_data;
 
+wire         sna_ext_valid;
+wire   [5:0] sna_lead;
+wire [335:0] sna_ext;
+wire [335:0] snap_ext;
+
 plus_sna_header sna_header
 (
 	.clk(clk),
@@ -208,7 +217,7 @@ plus_sna_header sna_header
 	.data(load_data),
 
 	.version(),
-	.v3(),
+	.v3(sna_v3),
 
 	.ga_inksel(sna_ga_inksel),
 	.ga_palette(sna_ga_palette),
@@ -228,7 +237,10 @@ plus_sna_header sna_header
 	.crtc_adj(sna_crtc_adj),
 	.ga_vsdelay(sna_ga_vsdelay),
 	.ga_intcnt(sna_ga_intcnt),
-	.int_pending(sna_int_pending)
+	.int_pending(sna_int_pending),
+	.ext_valid(sna_ext_valid),
+	.lead(sna_lead),
+	.ext_state(sna_ext)
 );
 
 sna_cpu_header sna_cpu_header
@@ -317,7 +329,7 @@ sna_cpu_header sna_cpu_header
             .cart_ready(ready), .cart_granted(granted), .cart_data(data), .cart_busy(cart_service_busy),
             .cart_own(cart_owned), .cart_stall(plus_cart_stall), .cart_dout(plus_cart_dout),
             .asic_page_on(plus_aspage_on), .asic_unlocked(plus_unlocked),
-            .sna_load(sna_load), .sna_rmr2(plus_sna_rmr2), .sna_unlock(plus_sna_unlock),
+            .sna_load(sna_start), .sna_rmr2(plus_sna_rmr2), .sna_unlock(plus_sna_unlock),
             .sna_ga_config(sna_ga_config), .sna_romsel(sna_rom_select),
             .sna_seq_state(plus_sna_seq_state), .snap_romsel(snap_plus_romsel),
             .snap_mapping(snap_plus_mapping)
@@ -367,12 +379,13 @@ sna_cpu_header sna_cpu_header
         assign save_cart_ack = cart_ack;
     end
 
-    plus_sna_apply apply_controller (
+    sna_apply apply_controller (
         .clk(clk), .sna_download(sna_admitted), .romdl_wait(1'b0),
         .boot_wr(load_mem_wr), .sna_rle_count(8'd0), .plus_sna_busy(plus_sna_busy),
-        .phase_ready(!PLUS_MODE || plus_cclk),
-        .finish_pending(), .apply_cnt(), .sna_load(sna_load),
-        .sna_hold(sna_hold), .owner_reset_hold(owner_reset_hold)
+        .phase_ready(plus_cclk), .lead(sna_lead),
+        .finish_pending(), .apply_cnt(), .sna_start(sna_start), .sna_load(sna_load),
+        .sna_load_armed(sna_load_armed), .sna_hold(sna_hold), .sna_busy(sna_busy),
+        .owner_reset_hold(owner_reset_hold)
     );
 
     Amstrad_motherboard motherboard (
@@ -405,7 +418,9 @@ sna_cpu_header sna_cpu_header
         .crtc_type(active_crtc),
         .sync_filter(filter_request),
         .no_wait('0),
-        .sna_load(sna_load),
+        .sna_start(sna_start),
+        .sna_load_armed(sna_load_armed),
+        .sna_v3(sna_v3),
         .sna_cpu_dir(sna_cpu_dir),
         .sna_crtc_addr(sna_crtc_addr),
         .sna_crtc_regs(sna_crtc_regs),
@@ -448,6 +463,7 @@ sna_cpu_header sna_cpu_header
         .sna_ga_vsdelay(sna_ga_vsdelay),
         .sna_ga_intcnt(sna_ga_intcnt),
         .sna_int_pending(sna_int_pending),
+        .sna_ext_valid(sna_ext_valid), .sna_ext(sna_ext), .snap_ext(snap_ext),
         .sna_plus_chunk(plus_sna_active),
         .plus_sna_wr(plus_sna_wr),
         .plus_sna_addr(plus_sna_addr),
@@ -607,6 +623,39 @@ sna_hw_header save_hw_header
                       !PLUS_MODE ? motherboard.GateArray.DISPEN : motherboard.asic_vid.eff_de;
 
     assign classic_hcc = active_crtc == 2'd2 ? motherboard.crtc2.hcc : motherboard.crtc.hcc;
+
+    // Round-trip observations. Integrated timing covers Plus and classic CRTC4.
+    wire obs_integrated = PLUS_MODE || active_crtc == 2'd3;
+    wire obs_asic4 = !PLUS_MODE && active_crtc == 2'd3;
+    assign obs_cpu = {32'd0, motherboard.INT_n, cpu_halt_n, motherboard.RFSH_n,
+                      motherboard.M1_n, motherboard.MREQ_n, motherboard.IORQ_n,
+                      motherboard.RD_n, motherboard.WR_n, motherboard.D, motherboard.A};
+    wire [7:0] obs_hcc = PLUS_MODE ? motherboard.asic_vid.hcc :
+                         obs_asic4 ? motherboard.crtc4_vid.hcc :
+                         active_crtc == 2'd2 ? motherboard.crtc2.hcc : motherboard.crtc.hcc;
+    wire [6:0] obs_row = PLUS_MODE ? motherboard.asic_vid.charline :
+                         obs_asic4 ? motherboard.crtc4_vid.charline :
+                         active_crtc == 2'd2 ? 7'd0 : motherboard.crtc.row;
+    wire [4:0] obs_line = PLUS_MODE ? motherboard.asic_vid.raster :
+                          obs_asic4 ? motherboard.crtc4_vid.raster :
+                          active_crtc == 2'd2 ? 5'd0 : motherboard.crtc.line;
+    wire obs_adj = PLUS_MODE ? motherboard.asic_vid.in_adj :
+                   obs_asic4 ? motherboard.crtc4_vid.in_adj :
+                   active_crtc == 2'd2 ? 1'b0 : motherboard.crtc.in_adj;
+    assign obs_crtc = {21'd0, motherboard.ra_sel, motherboard.ma_sel,
+                       motherboard.de_sel, motherboard.vs_sel, motherboard.hs_sel,
+                       obs_adj, obs_line, obs_row, obs_hcc};
+    wire [4:0] obs_hcnt = obs_integrated ? motherboard.asic_ga.hcnt_reg :
+                          motherboard.GateArray.syncgen_sync.hcnt_reg;
+    wire [5:0] obs_intcnt = obs_integrated ? motherboard.asic_ga.intcnt_reg :
+                            motherboard.GateArray.syncgen_sync.intcnt_reg;
+    wire obs_ga_int = obs_integrated ? motherboard.plus_ga_int_n : motherboard.ga_int_n;
+    wire obs_ga_hs = obs_integrated ? motherboard.plus_hsync_o : motherboard.ga_hsync_o;
+    wire obs_ga_vs = obs_integrated ? motherboard.plus_vsync_o : motherboard.ga_vsync_o;
+    wire obs_ga_vbl = obs_integrated ? motherboard.plus_vblank : motherboard.ga_vblank_o;
+    assign obs_ga = {47'd0, motherboard.cclk_en_n, motherboard.phi_en_p, obs_ga_vbl,
+                     obs_ga_vs, obs_ga_hs, obs_ga_int, obs_intcnt, obs_hcnt};
+    assign obs_video = {49'd0, video_de, video_vs, video_hs, video_rgb};
     assign ga_mode_sync = motherboard.GateArray.mode_sync_en;
     assign ga_colour_mode = motherboard.GateArray.video_sync.colour_mode;
     assign ga_blank_sample = motherboard.GateArray.video_sync.blank_stage1;
@@ -616,7 +665,7 @@ sna_hw_header save_hw_header
     wire save_abort = owner_reset | sna_admitted | plus_asic_reset;
     sna_save_capture capture (
         .clk(clk), .reset(save_abort), .save_req(save_req),
-        .admit(!owner_reset && !sna_download && !sna_hold && !sna_load &&
+        .admit(!owner_reset && !sna_download && !sna_busy && !sna_load &&
                !sna_unavailable && !cart_service_busy),
         .snapshot_ready(!PLUS_SAVE || snap_dma_idle),
         .plus_mode(PLUS_SAVE), .plus_live({snap_asic, snap_plus_mapping}),
@@ -626,6 +675,7 @@ sna_hw_header save_hw_header
         .release_req(save_done),
         .insn_start(cpu_insn_start), .halt_n(cpu_halt_n),
         .cpu_reg(cpu_reg), .hw_hdr(hw_header), .hold(save_hold),
+        .m1(!motherboard.M1_n), .char_edge(plus_cclk), .ext(snap_ext),
         .captured(captured), .refused(), .cancelled(), .busy(), .header(save_header)
     );
     // This fixture is the sole DDR master. The physical SDRAM and DDR mux

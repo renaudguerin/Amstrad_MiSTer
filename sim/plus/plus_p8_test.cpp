@@ -5,7 +5,7 @@
 // 2. plus_sna_parser CPC+ chunk unpacking (sprite RAM nibbles, sprite attributes, palette, control regs, DMA, lock).
 // 3. plus_fdc_decode model gating, and the parser/asic_regs/MMU reset seam.
 // 4. B8-5 snapshot owner apply, run through the shared production
-//    plus_sna_apply controller and the production plus_sna_header decoder fed
+//    sna_apply controller and the production plus_sna_header decoder fed
 //    a real header byte stream:
 //      a1-a8  DMA live SAR/pause/loop restore, the HSYNC same-edge race, MMU
 //             ROM gates and unlock sequence state, controller sequencing,
@@ -859,7 +859,7 @@ void test_p8_sna_integration_seam(Vplus_p8_test_top& dut) {
 //   full header romsel byte alongside RMR2/unlock; 0x8F7 restores the
 //   detector (0 waits nonzero, 1 waits zero, 2..E wait FF..8A, F waits CD,
 //   10h waits terminal EE without replaying CD).
-// - The shared plus_sna_apply controller sequences drain/apply; sna_hold
+// - The shared sna_apply controller sequences drain/apply; sna_hold
 //   blocks CPU execution through the load pulse (motherboard gates both T80
 //   CENs; T80 RESET priority / DIRSet-independence verified in source:
 //   rtl/T80/T80pa.vhd CEN_pol machine, T80.vhd/T80_Reg.vhd DIRSet-before-

@@ -43,10 +43,11 @@ classic_crtc_select crtc_selector
     .sna_download(sna_download)
 );
 
-wire unused_finish_pending, unused_owner_reset_hold;
+wire unused_finish_pending, unused_owner_reset_hold, unused_sna_start, unused_sna_busy;
+wire unused_sna_load_armed;
 wire [2:0] unused_apply_cnt;
 
-plus_sna_apply snapshot_apply
+sna_apply snapshot_apply
 (
     .clk(clk),
     .sna_download(sna_download),
@@ -54,11 +55,14 @@ plus_sna_apply snapshot_apply
     .boot_wr(1'b0),
     .sna_rle_count(8'd0),
     .plus_sna_busy(1'b0),
-    .phase_ready(1'b1),
+    .phase_ready(1'b1), .lead(6'd0),
     .finish_pending(unused_finish_pending),
     .apply_cnt(unused_apply_cnt),
+    .sna_start(unused_sna_start),
     .sna_load(sna_load),
+    .sna_load_armed(unused_sna_load_armed),
     .sna_hold(sna_hold),
+    .sna_busy(unused_sna_busy),
     .owner_reset_hold(unused_owner_reset_hold)
 );
 

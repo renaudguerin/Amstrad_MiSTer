@@ -156,7 +156,7 @@ module asic_ga_timing
 
 	// ---- B8-5 snapshot apply ----
 	//
-	// SNA_LOAD is the shared plus_sna_apply pulse and every input is a
+	// SNA_LOAD is the sna_apply pulse and every input is a
 	// SETTLED header value. Restoring the register file here deliberately
 	// does NOT raise LEGACY_PAL_WR: a snapshot must not impersonate an
 	// ordinary I/O write, so a CPC+ 12-bit palette survives the apply.
@@ -185,10 +185,25 @@ module asic_ga_timing
 	output        SNAP_HROMEN,
 	output        SNAP_LROMEN,
 	output [5:0]  SNAP_INTCNT,
-	output [4:0]  SNAP_HCNT
+	output [4:0]  SNAP_HCNT,
+
+	// Core snapshot extension: exact post-edge sync/IRQ state (SNAP_GA_EXT
+	// on save, SNA_GA_EXT on restore). Without it (foreign images) the
+	// seeds below derive each field from the v3 counters.
+	input         SNA_EXT_VALID,
+	input  [47:0] SNA_GA_EXT,
+	output [47:0] SNAP_GA_EXT
 );
 
 	wire reset = ~RESET_N;
+
+	// Snapshot seeds: the extension or, without it, the v3 derivation
+	// assembled at the end of this module (same layout as SNAP_GA_EXT).
+	wire [47:0] gx;
+	wire [47:0] sna_ga_derived;
+	assign gx = SNA_EXT_VALID ? SNA_GA_EXT : sna_ga_derived;
+	wire unused_sna_ga_reserved = |gx[47:45];
+
 
 //----------------------------------------------------------------------
 // Sequencer S: eight-phase ring advanced by cen_16. U204 restarts the
@@ -402,8 +417,10 @@ module asic_ga_timing
 			pri_valid <= 1'b0;
 		end
 		else if (SNA_LOAD) begin
-			pri_hs_d  <= SNA_HS;
-			pri_valid <= 1'b0;
+			pri_hs_d   <= gx[19];
+			pri_valid  <= gx[20];
+			pri_line_d <= gx[29:21];
+			pri_adj_d  <= gx[30];
 		end
 		else if (CCLK_EN_N) begin
 			pri_hs_d   <= HSYNC_I;
@@ -462,9 +479,9 @@ module asic_ga_timing
 	// cannot manufacture a spurious falling edge.
 	always @(posedge clk) begin
 		if (SNA_LOAD) begin
-			hsync_n_d <= ~SNA_HS;
-			vsync_d   <= SNA_VS;
-			vsync_o_d <= sna_vsync_o_seed;
+			hsync_n_d <= gx[16];
+			vsync_d   <= gx[17];
+			vsync_o_d <= gx[18];
 		end
 		else begin
 			hsync_n_d <= pri_valid ? hsync_n : ~HSYNC_I;
@@ -502,8 +519,8 @@ module asic_ga_timing
 
 	always @(posedge clk) begin
 		if (SNA_LOAD) begin
-			hcnt_reg  <= sna_hcnt_seed;
-			hcnt_next <= sna_hcnt_next_seed;
+			hcnt_reg  <= gx[4:0];
+			hcnt_next <= gx[9:5];
 		end
 		else begin
 		hcnt_reg <= hcnt_comb;
@@ -552,8 +569,8 @@ module asic_ga_timing
 		if (SNA_LOAD) begin
 			// Consistent with the hdelay_reg = 0 seed below: HSYNC_O low, so
 			// no mode-resync strobe and no shaped trailing edge next clock.
-			hdelay_res0_d <= ~SNA_HS;
-			hdelay2d      <= 1'b0;
+			hdelay_res0_d <= gx[14];
+			hdelay2d      <= gx[15];
 		end
 		else begin
 			hdelay_res0_d <= hdelay_res0;
@@ -574,7 +591,7 @@ module asic_ga_timing
 	always @(posedge clk) begin
 		// The monitor-side shaping phase is not serialized by the format:
 		// deterministic restart of the microsequence.
-		if (SNA_LOAD) hdelay_reg <= 4'd0;
+		if (SNA_LOAD) hdelay_reg <= gx[13:10];
 		else if (hdelay_res0 | hdelay_res1) hdelay_reg <= hdelay_comb;
 		else if (CCLK_EN_N) begin
 			case (hdelay_comb)
@@ -605,13 +622,19 @@ module asic_ga_timing
 	reg [2:0] mode_elapsed;
 	always @(posedge clk) begin
 		ASIC_MODE_SYNC_EN <= 1'b0;
-		if (reset | SNA_LOAD) begin
-			// The decoder separately restores settled SNA_MODE. No event
-			// may escape from the pre-restore or already-running pulse.
-			mode_hsync_d <= ~reset & SNA_LOAD & SNA_HS;
+		if (reset) begin
+			mode_hsync_d <= 1'b0;
 			mode_tracking <= 1'b0;
 			mode_fell <= 1'b0;
 			mode_elapsed <= 3'd0;
+		end
+		else if (SNA_LOAD) begin
+			// The decoder separately restores settled SNA_MODE. No event
+			// may escape from the pre-restore or already-running pulse.
+			mode_hsync_d  <= gx[31];
+			mode_tracking <= gx[32];
+			mode_fell     <= gx[33];
+			mode_elapsed  <= gx[36:34];
 		end
 		else begin
 			mode_hsync_d <= HSYNC_I;
@@ -654,7 +677,7 @@ module asic_ga_timing
 		else if (intcntclr_52_s) intcntclr_52 = 1'b1;
 		else                     intcntclr_52 = intcntclr_52_hold;
 	end
-	always @(posedge clk) intcntclr_52_hold <= SNA_LOAD ? 1'b0 : intcntclr_52;
+	always @(posedge clk) intcntclr_52_hold <= SNA_LOAD ? gx[37] : intcntclr_52;
 
 	wire intcntclr_4 = VSYNC_O_int & ~vsync_o_d; // u817
 	// A PRI raster fire clears counter bit 5 as an acknowledge would, so a
@@ -700,7 +723,7 @@ module asic_ga_timing
 		else if (irqack_r) irqack_rst = 1'b0;
 		else               irqack_rst = irqack_hold;
 	end
-	always @(posedge clk) irqack_hold <= SNA_LOAD ? 1'b0 : irqack_rst;
+	always @(posedge clk) irqack_hold <= SNA_LOAD ? gx[38] : irqack_rst;
 
 	//------------------------------------------------------------------
 	// P3 programmable raster interrupt (reference §7, [ARNOLD-REV §2.4]).
@@ -833,7 +856,8 @@ module asic_ga_timing
 	reg  last_raster;
 	always @(posedge clk) begin
 		intack_d <= intack;
-		if (reset || SNA_LOAD) ack_raster <= 1'b0;
+		if (reset) ack_raster <= 1'b0;
+		else if (SNA_LOAD) ack_raster <= gx[44];
 		else if (intack && !intack_d) ack_raster <= !INT_N;
 
 		// Board shaping can produce two ASIC pulses within one CPU M1.
@@ -865,7 +889,7 @@ module asic_ga_timing
 		// set-on-fire rule. Resetting last_raster to 1 keeps classic and PRI
 		// raster sources uniform and matches all 190 bit-7 cells and B19.
 		if (reset)                                        last_raster <= 1'b1;
-		else if (SNA_LOAD)                                last_raster <= 1'b0;
+		else if (SNA_LOAD)                                last_raster <= gx[43];
 		else if (intack && !intack_d && !raster_ack_seen) last_raster <= !INT_N;
 	end
 	assign int_last_raster = last_raster;
@@ -875,7 +899,7 @@ module asic_ga_timing
 		// cnt5 is the delayed top counter bit and the classic overflow is
 		// its FALLING edge: seeding it from the restored counter is what
 		// stops the apply from manufacturing an interrupt on the next clock.
-			cnt5  <= SNA_INTCNT[5];
+			cnt5  <= gx[39];
 			// Header B4. It is an aggregate "an interrupt is pending" flag and
 			// cannot say whether the GA or the ASIC DMA raised it; the caller
 			// resolves that (see Amstrad_motherboard) and passes the part this
@@ -883,9 +907,9 @@ module asic_ga_timing
 			// The snapshot exposes only the delivered raster request, not a
 			// masked CPC latch. PRI has settled during the CPC+ drain before
 			// this apply pulse; attribute the request to that restored mechanism.
-			classic_int_n       <= ~(SNA_INT && (pri == 8'd0));
-			programmed_int_n    <= ~(SNA_INT && (pri != 8'd0));
-			raster_fire_pending <= 1'b0;
+			classic_int_n       <= gx[40];
+			programmed_int_n    <= gx[41];
+			raster_fire_pending <= gx[42];
 		end
 		else begin
 			cnt5 <= intcnt_comb[5];
@@ -915,5 +939,26 @@ module asic_ga_timing
 
 	assign VSYNC_O = VSYNC_O_int;
 	assign VBLANK  = VBLANK_comb;
+
+	// Foreign-image seeds (the derivations documented at each owner) and the
+	// extension layout. Bits 47:45 are zero.
+	assign sna_ga_derived = {3'd0,
+		1'b0, 1'b0,                                   // 44:43 ack_raster, last_raster
+		1'b0, ~(SNA_INT && (pri != 8'd0)),            // 42:41 raster pending, programmed
+		~(SNA_INT && (pri == 8'd0)), SNA_INTCNT[5],   // 40:39 classic_int_n, cnt5
+		1'b0, 1'b0,                                   // 38:37 irqack, intcntclr_52 holds
+		3'd0, 1'b0, 1'b0, SNA_HS,                     // 36:31 mode tracking
+		pri_adj_d, pri_line_d, 1'b0, SNA_HS,          // 30:19 PRI pipe (line kept)
+		sna_vsync_o_seed, SNA_VS, ~SNA_HS,            // 18:16 edge detectors
+		1'b0, ~SNA_HS, 4'd0,                          // 15:10 hdelay
+		sna_hcnt_next_seed, sna_hcnt_seed};           // 9:0 hcnt
+	assign SNAP_GA_EXT = {3'd0, ack_raster, last_raster,
+		raster_fire_pending, programmed_int_n, classic_int_n, cnt5,
+		irqack_hold, intcntclr_52_hold,
+		mode_elapsed, mode_fell, mode_tracking, mode_hsync_d,
+		pri_adj_d, pri_line_d, pri_valid, pri_hs_d,
+		vsync_o_d, vsync_d, hsync_n_d,
+		hdelay2d, hdelay_res0_d, hdelay_reg,
+		hcnt_next, hcnt_reg};
 
 endmodule

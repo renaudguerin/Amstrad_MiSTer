@@ -80,7 +80,8 @@ module p1_mobo_bench_top (
 		.sync_filter(2'd2),  // raw path: benches predate the filter modes
 		.no_wait(1'b0),
 
-		.sna_load(1'b0),
+		.sna_load_armed(1'b0),
+		.sna_start(1'b0), .sna_v3(1'b0), .sna_ext_valid(1'b0), .sna_ext(336'd0), .snap_ext(),
 		.sna_cpu_dir(212'd0),
 		.sna_crtc_addr(5'd0),
 		.sna_crtc_regs(144'd0),

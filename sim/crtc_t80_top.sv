@@ -201,6 +201,7 @@ module crtc_t80_top(
     .RED_OE_N(),
     .RED(),
     .SNA_LOAD(1'b0),
+    .SNA_MAP(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_GA_EXT(168'd0), .SNA_HS(1'b0), .SNA_VS(1'b0), .SNA_HSC(4'd0), .SNA_VSDELAY(2'd0), .SNA_INTCNT(6'd0), .SNA_INT_PENDING(1'b0), .SNAP_GA_EXT(),
     .SNA_INKSEL(5'd0),
     .SNA_PALETTE(136'd0),
     .SNA_CONFIG(8'd0)
@@ -221,6 +222,7 @@ module crtc_t80_top(
     .DI(DO),
     .DO(crtc_dout),
     .SNA_LOAD(sna_load),
+    .SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_EXT(96'd0), .SNAP_EXT(),
     .SNA_ADDR(sna_addr),
     .SNA_REGS(sna_regs),
     .VSYNC(vs),

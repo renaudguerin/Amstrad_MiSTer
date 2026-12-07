@@ -19,7 +19,7 @@ B6_MENU_TOP      := b6_menu_mask_test_top
 B6_MENU_TOP_SRC  := $(abspath b6_menu_mask_test_top.v)
 B6_MENU_RTL      := $(abspath ../../rtl/plus/plus_menu_capability_mask.v) \
 	$(abspath ../../rtl/plus/plus_model_select.v) \
-	$(abspath ../../rtl/classic_crtc_select.v ../../rtl/plus/plus_sna_apply.v)
+	$(abspath ../../rtl/classic_crtc_select.v ../../rtl/sna_apply.v)
 B6_MENU_OBJ_DIR  := obj_dir/b6_menu_mask
 B6_MENU_TEST_SRC := $(abspath b6_menu_mask_test.cpp)
 B6_MENU_TEST_BIN := $(B6_MENU_OBJ_DIR)/b6_menu_mask_tests
@@ -312,7 +312,7 @@ DMA_TEST_BIN := $(DMA_OBJ_DIR)/asic_dma_tests
 P8_OBJ_DIR  := obj_dir/plus_p8
 P8_TEST_SRC := $(abspath plus_p8_test.cpp)
 P8_TEST_BIN := $(P8_OBJ_DIR)/plus_p8_tests
-P8_RTL      := $(abspath plus_p8_test_top.v) $(abspath ../../rtl/plus/plus_sna_apply.v) $(abspath ../../rtl/plus/plus_sna_header.v) $(abspath ../../rtl/i8255.v) $(abspath ../../rtl/plus/plus_sna_parser.v) $(abspath ../../rtl/plus/plus_model_select.v) $(abspath ../../rtl/plus/plus_fdc_decode.v) $(abspath ../../rtl/plus/asic_regs.v) $(abspath ../../rtl/plus/plus_sprite_ram.v) $(abspath ../../rtl/plus/plus_mmu.v) $(abspath ../../rtl/plus/asic_unlock.v) \
+P8_RTL      := $(abspath plus_p8_test_top.v) $(abspath ../../rtl/sna_apply.v) $(abspath ../../rtl/plus/plus_sna_header.v) $(abspath ../../rtl/i8255.v) $(abspath ../../rtl/plus/plus_sna_parser.v) $(abspath ../../rtl/plus/plus_model_select.v) $(abspath ../../rtl/plus/plus_fdc_decode.v) $(abspath ../../rtl/plus/asic_regs.v) $(abspath ../../rtl/plus/plus_sprite_ram.v) $(abspath ../../rtl/plus/plus_mmu.v) $(abspath ../../rtl/plus/asic_unlock.v) \
 	$(abspath ../../rtl/plus/asic_dma.v) $(abspath ../../rtl/plus/asic_video.v) $(abspath ../../rtl/plus/asic_ga_timing.v)
 
 # P10a real-T80 production CPR boot harness
@@ -954,7 +954,7 @@ lint: motherboard-lint
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module plus_sna_parser -Wall $(abspath ../../rtl/plus/plus_sna_parser.v)
 	$(VERILATOR) --lint-only --language 1364-2001 \
-		--top-module plus_sna_apply -Wall $(abspath ../../rtl/plus/plus_sna_apply.v)
+		--top-module sna_apply -Wall $(abspath ../../rtl/sna_apply.v)
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module plus_sna_header -Wall $(abspath ../../rtl/plus/plus_sna_header.v)
 	$(VERILATOR) --lint-only --language 1364-2001 \
@@ -993,7 +993,7 @@ clean:
 D5_SRC_DIR := $(abspath obj_dir/d5_sources)
 D5_OBJ_DIR := $(abspath obj_dir/d5_boot)
 D5_PREPARED := $(D5_SRC_DIR)/.prepared
-D5_RTL = $(D5_SRC_DIR)/Amstrad_motherboard.v $(filter-out $(abspath ../../rtl/Amstrad_motherboard.v) $(P10BOOT_TV80),$(P10BOOT_RTL)) $(abspath ../obj_dir/t80/T80pa.v) $(abspath ../../rtl/YM2149.sv) $(abspath ../../rtl/hid.sv) $(abspath ../../rtl/classic_crtc_select.v ../../rtl/sna_cpu_header.v ../../rtl/plus/plus_sna_apply.v ../../rtl/plus/plus_sna_header.v ../../rtl/plus/plus_sna_parser.v)
+D5_RTL = $(D5_SRC_DIR)/Amstrad_motherboard.v $(filter-out $(abspath ../../rtl/Amstrad_motherboard.v) $(P10BOOT_TV80),$(P10BOOT_RTL)) $(abspath ../obj_dir/t80/T80pa.v) $(abspath ../../rtl/YM2149.sv) $(abspath ../../rtl/hid.sv) $(abspath ../../rtl/classic_crtc_select.v ../../rtl/sna_cpu_header.v ../../rtl/sna_apply.v ../../rtl/plus/plus_sna_header.v ../../rtl/plus/plus_sna_parser.v)
 D5_EN ?= ../../local/test_media/cartridges/06_System/Plus_EN.cpr
 D5_FR ?= ../../local/test_media/cartridges/06_System/6128_FR.cpr
 # All D5 consumers share one preparation in this make graph. Reuse the
@@ -1128,7 +1128,7 @@ $(B6_DYNAMIC_BIN) $(B6_LAYERS_BIN): $(P10BOOT_TEST_TOP) $(B7_RTL) $(B6_VIDEO_RTL
 $(B6_DYNAMIC_BIN): b6_dynamic_test.cpp
 $(B6_LAYERS_BIN): b6_plus_layers_test.cpp
 
-B16_RTL := $(abspath b16_load_model_test_top.v) $(abspath ../../rtl/plus/plus_load_model.v) $(abspath ../../rtl/plus/plus_sna_apply.v) \
+B16_RTL := $(abspath b16_load_model_test_top.v) $(abspath ../../rtl/plus/plus_load_model.v) $(abspath ../../rtl/sna_apply.v) \
 	$(abspath ../../rtl/plus/plus_model_select.v) $(abspath ../../rtl/classic_crtc_select.v) \
 	$(abspath ../../rtl/hardware_apply_pending.v) $(abspath ../../rtl/plus/plus_legacy_cart_gate.v) \
 	$(abspath ../../rtl/plus/plus_menu_capability_mask.v)

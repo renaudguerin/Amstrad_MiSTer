@@ -151,7 +151,16 @@ static void run_case(unsigned model,unsigned type) {
     d.save_req=1;b.tick();d.save_req=0;
     b.until([&]{return d.captured;},10000,"save not captured");
     require(d.save_hold,"capture did not hold CPU");
-    for(unsigned i=0;i<256;++i)bytecheck(i,bits(d.saved_header,i*8),p.header[i],"capture");
+    // Core extension (rtl/sna_save_capture.v): "MiST", version 1 and a lead
+    // below one character; its owner state at B8-CF and EE-FF is opaque here
+    // (sna-round-trip-test replays it).
+    const uint8_t ext_tag[]={'M','i','S','T',1};
+    for(unsigned i=0;i<256;++i) {
+        const unsigned got=bits(d.saved_header,i*8);
+        if(i>=0xe8&&i<0xed) bytecheck(i,got,ext_tag[i-0xe8],"capture extension tag");
+        else if(i==0xed) require(got<64,"capture extension lead");
+        else if(!((i>=0xb8&&i<0xd0)||i>=0xee)) bytecheck(i,got,p.header[i],"capture");
+    }
     b.until([&]{return b.writes>20;},100000,"no partial publication");
     require(b.word(0)==UINT64_MAX,"host must see invalid generation during stream");
     // Capture a host read begun under the old header and copying mid-publication.
@@ -160,7 +169,9 @@ static void run_case(unsigned model,unsigned type) {
     require(b.stalls>100,"DDR stall stimulus did not exercise writer");
     require(b.word(0)==1 && b.word(8)==(ram_size+256)/4,"final publication words");
     require(!std::equal(before.begin(),before.begin()+16,b.slot.begin()),"overlapping host read was not invalidated");
-    for(unsigned i=0;i<256;++i)bytecheck(i,b.slot[16+i],p.header[i],"published header");
+    for(unsigned i=0;i<256;++i)bytecheck(i,b.slot[16+i],i>=0xe8&&i<0xed?ext_tag[i-0xe8]:
+                                          (i>=0xb8&&i<0xd0)||i>=0xed?bits(d.saved_header,i*8):p.header[i],
+                                          "published header");
     for(unsigned i=0;i<ram_size;++i)bytecheck(i,b.slot[272+i],expected[i],"published RAM");
     // Preserve real RTL publication samples for the production Python host reader.
     const std::string stem="obj_dir/b18_snapshot/model"+std::to_string(model)+"-type"+std::to_string(type);
@@ -172,7 +183,7 @@ static void run_case(unsigned model,unsigned type) {
     d.sna_download=1;b.run(4);
     for(unsigned i=0;i<ram_size+256;++i) {d.load_wr=1;d.load_addr=i;d.load_data=b.slot[16+i];b.tick();d.load_wr=0;b.tick();}
     d.sna_download=0;
-    b.until([&]{return d.sna_load;},100,"no apply pulse");
+    b.until([&]{return d.sna_start;},256,"no apply pulse");
     require(!d.owner_reset&&d.sna_hold,"production apply must release reset and hold execution");b.tick();
     // SNA field -> architectural REG mapping from T80pa interface; every bit.
     std::array<uint32_t,7> cpu{};
@@ -180,6 +191,9 @@ static void run_case(unsigned model,unsigned type) {
     const std::array<unsigned,29> regbits={8,0,80,88,96,104,112,120,40,32,210,211,128,136,192,200,48,56,64,72,208,24,16,144,152,160,168,176,184};
     for(unsigned i=0;i<29;++i)put(regbits[i],i==10||i==11?1:i==20?2:8,p.header[0x11+i]);
     for(unsigned i=0;i<212;++i)require(bits(d.cpu_reg,i,1)==bits(cpu,i,1),"restored CPU bit "+std::to_string(i));
+    // The other owners apply on the saved character edge, within one
+    // character of the CPU start.
+    b.until([&]{return d.sna_load;},64,"no owner apply pulse");b.tick();
     // Classic owners consume GA/CRTC registers, MMU and PPI/PSG, but not
     // printer/FDC/CRTC counters/GA IRQ phase. Compare only consumed fields.
     for(unsigned i=0x2e;i<=0x6a;++i)bytecheck(i,bits(d.hw_header,(i-0x2e)*8),p.header[i],"restored owner");
@@ -219,7 +233,7 @@ static void first_fetch_after_cold_restore() {
     for(unsigned i=0;i<sna.size();++i) {
         d.load_wr=1;d.load_addr=i;d.load_data=sna[i];b.tick();d.load_wr=0;b.tick();
     }
-    d.sna_download=0;b.until([&]{return d.sna_load;},100,"cold restore apply");b.tick();
+    d.sna_download=0;b.until([&]{return d.sna_start;},256,"cold restore apply");b.tick();
     require(bits(d.cpu_reg,64,16)==0x4195,"cold restore PC");
     bool first=false,fallthrough=false,old_start=false;
     for(unsigned n=0;n<10000&&d.cpu_halt_n;++n) {
