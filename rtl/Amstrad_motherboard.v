@@ -536,10 +536,15 @@ wire [167:0] classic_snap_ga_ext;
 wire [167:0] plus_snap_crtc_ext;
 wire  [47:0] plus_snap_ga_ext;
 // CRTC 2 and 4 restores stay outside the contract (Amstrad.sv refuses them),
-// so their video owners export no extension.
-assign snap_ext = plus_mode ? {100'd0, plus_vid_de, plus_vidword, plus_snap_ga_ext,
-                               plus_snap_crtc_ext} :
-                  {classic_snap_ga_ext, 72'd0, classic_snap_crtc_ext};
+// so their video owners export no extension. Bits 335:333 tag the owner
+// profile ({plus_mode, classic crtc_type}) so an image saved on one machine
+// family or CRTC type falls back to v3 derivation if loaded on another.
+assign snap_ext = plus_mode ? {1'b1, 2'd0, 97'd0, plus_vid_de, plus_vidword,
+                               plus_snap_ga_ext, plus_snap_crtc_ext} :
+                  {1'b0, crtc_type, classic_snap_ga_ext[164:0], 72'd0,
+                   classic_snap_crtc_ext};
+wire sna_ext_match = sna_ext_valid && (sna_ext[335] == plus_mode) &&
+                     (plus_mode || (sna_ext[334:333] == crtc_type));
 
 wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset && !sna_load;
 wire classic_r4_write = classic_r4_write_context && io_wr && !A[14] && !A[9] &&
@@ -583,7 +588,7 @@ CRTC crtc
 	.SNA_HS(sna_hsync),
 	.SNA_ADJ(sna_crtc_adj),
 	.SNA_V3(sna_v3),
-	.SNA_EXT_VALID(sna_ext_valid),
+	.SNA_EXT_VALID(sna_ext_match),
 	.SNA_EXT(sna_ext[95:0]),
 	.SNAP_EXT(classic_snap_crtc_ext),
 
@@ -805,7 +810,7 @@ asic_ga_timing asic_ga
 	.SNAP_LROMEN(plus_snap_ga_lromen),
 	.SNAP_INTCNT(plus_snap_ga_intcnt),
 	.SNAP_HCNT(plus_snap_ga_hcnt),
-	.SNA_EXT_VALID(sna_ext_valid),
+	.SNA_EXT_VALID(sna_ext_match),
 	.SNA_GA_EXT(sna_ext[215:168]),
 	.SNAP_GA_EXT(plus_snap_ga_ext)
 );
@@ -906,7 +911,7 @@ asic_video #(.BYTE_DISPLAY_METADATA(1'b1), .EXTERNAL_VIDEO_HSYNC(1'b1)) asic_vid
 	.SNAP_REGS(plus_snap_crtc_regs),
 	.SNAP_HSC(plus_snap_crtc_hsc),
 	.SNAP_VSC(plus_snap_crtc_vsc),
-	.SNA_EXT_VALID(sna_ext_valid),
+	.SNA_EXT_VALID(sna_ext_match),
 	.SNA_EXT(sna_ext[167:0]),
 	.SNAP_EXT(plus_snap_crtc_ext)
 );
@@ -1264,7 +1269,7 @@ asic_sprites #(
 // the p1_video integration bench (test p1a).
 // A Plus restore seeds the word the seeding edge latched (extension bits
 // 235:216): its fetch used the pre-restore video pointer.
-wire plus_vid_seed = sna_load && plus_mode && sna_ext_valid;
+wire plus_vid_seed = sna_load && plus_mode && sna_ext_match;
 always @(posedge clk) begin
 	if (reset) plus_vidword <= 16'd0;
 	else if (plus_vid_seed) plus_vidword <= sna_ext[231:216];
@@ -1977,7 +1982,7 @@ ga40010 GateArray (
 	.SNA_CONFIG(sna_ga_config),
 	.SNA_MAP(sna_start),
 	.SNA_V3(sna_v3),
-	.SNA_EXT_VALID(sna_ext_valid),
+	.SNA_EXT_VALID(sna_ext_match),
 	.SNA_GA_EXT(sna_ext[335:168]),
 	.SNA_HS(sna_hsync),
 	.SNA_VS(sna_crtc_vs),

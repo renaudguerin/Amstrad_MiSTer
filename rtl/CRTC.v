@@ -174,7 +174,8 @@ wire        sna_vde    = !SNA_ADJ && (SNA_ROW < SNA_REGS[48 +: 7]);
 wire        sna_ll     = SNA_LINE == SNA_REGS[72 +: 5];
 wire        sna_rl     = SNA_ROW == SNA_REGS[32 +: 7];
 wire        sna_t1_hs  = CRTC_TYPE && SNA_HS;
-wire  [3:0] sna_vsc    = SNA_VS ? SNA_REGS[28 +: 4] - SNA_VSW : 4'd0;
+wire  [3:0] sna_vsc_load = CRTC_TYPE ? 4'd15 : (SNA_REGS[28 +: 4] - 4'd1);
+wire  [3:0] sna_vsc      = SNA_VS ? (sna_vsc_load - SNA_VSW) : 4'd0;
 wire [95:0] sna_ext_derived = {25'd0,
 	2'd0, 1'b0,
 	sna_t1_hs ? 7'd4 : 7'd0, sna_t1_hs,

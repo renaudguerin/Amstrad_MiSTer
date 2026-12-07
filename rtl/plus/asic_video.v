@@ -1357,12 +1357,15 @@ generate
 if (BYTE_DISPLAY_METADATA) begin : g_byte_display_metadata
     reg [1:0] even_display, odd_display;
     always @(posedge CLOCK) begin
-        if (!nRESET || VIDEO_BYTE_CLEAR) begin
+        if (!nRESET) begin
             even_display <= 2'd0;
             odd_display <= 2'd0;
         end else if (SNA_LOAD) begin
             even_display <= sx[93:92];
             odd_display <= sx[95:94];
+        end else if (VIDEO_BYTE_CLEAR) begin
+            even_display <= 2'd0;
+            odd_display <= 2'd0;
         end else if (PIXEN) begin
             if (CLKEN) even_display <= VIDEO_BYTE_DE[1:0];
             else if (pix_cnt == 4'd7) odd_display <= VIDEO_BYTE_DE[3:2];
