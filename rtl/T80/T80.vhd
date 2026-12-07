@@ -126,6 +126,7 @@ entity T80 is
 		REG        : out std_logic_vector(211 downto 0); -- IFF2, IFF1, IM, IY, HL', DE', BC', IX, HL, DE, BC, PC, SP, R, I, F', A', F, A
 
 		DIRSet     : in  std_logic := '0';
+		DIRSetM1   : in  std_logic := '0'; -- start M1/T1 on a phased snapshot load
 		DIR        : in  std_logic_vector(211 downto 0) := (others => '0') -- IFF2, IFF1, IM, IY, HL', DE', BC', IX, HL, DE, BC, PC, SP, R, I, F', A', F, A
 	);
 end T80;
@@ -1276,6 +1277,12 @@ begin
 			if DIRSet = '1' then
 				IntE_FF2 <= DIR(211);
 				IntE_FF1 <= DIR(210);
+				-- A cold snapshot supplies the address of an instruction to fetch.
+				-- Present its M1/T1 immediately, without the reset-only T0 cycle.
+				if DIRSetM1 = '1' and TState = 0 then
+					TState <= "001";
+					M1_n <= '0';
+				end if;
 			else
 				if NMI_n = '0' and OldNMI_n = '1' then
 					NMI_s <= '1';

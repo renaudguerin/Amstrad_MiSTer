@@ -188,6 +188,7 @@ module Amstrad_motherboard #(
 	output        phi_n,
 	output        phi_en_n,
 	output        phi_en_p,
+	output        cclk_en_n,       // counter advance edge, also used for Plus SNA apply
 	output [15:0] cpu_addr,
 	output  [7:0] cpu_dout,
 	input   [7:0] cpu_din,
@@ -463,6 +464,7 @@ assign snap_printer_data = printer_data;
 	.INSN_START(cpu_insn_start),
 	.OPCODE_VALID(cpu_opcode_valid),
 	.DIRSet(sna_load),
+	.DIRSetM1(plus_mode),
 	.DIR(sna_cpu_dir)
 );
 
@@ -1307,7 +1309,7 @@ end
 wire ga_video_de = !plus_mode && !crtc_type[1] && !filter_h_clear &&
                    vram_d_shifted_low ? vram_d_de : crtc_de;
 
-wire cclk_en_n, cclk_en_p;
+wire cclk_en_p;
 wire ga_cclk_en_n, ga_cclk_en_p;
 assign cclk_en_p = integrated_timing ? plus_cclk_en_p : ga_cclk_en_p;
 assign cclk_en_n = integrated_timing ? plus_cclk_en_n : ga_cclk_en_n;

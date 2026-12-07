@@ -35,6 +35,7 @@ module T80pa #(
   output         INSN_START,
   output         OPCODE_VALID,
   input          DIRSet,
+  input          DIRSetM1, // phased SNA restore uses the production T80pa
   input  [211:0] DIR
 );
 

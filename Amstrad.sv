@@ -758,6 +758,7 @@ plus_sna_apply sna_apply
 	.boot_wr(boot_wr),
 	.sna_rle_count(sna_rle_count),
 	.plus_sna_busy(plus_sna_busy),
+	.phase_ready(!plus_mode || cclk_en_n),
 	.finish_pending(sna_finish_pending),
 	.apply_cnt(sna_apply_cnt),
 	.sna_load(sna_load),
@@ -1337,7 +1338,7 @@ amx_mouse amx_mouse
 
 wire [15:0] cpu_addr;
 wire  [7:0] cpu_dout;
-wire        phi_n, phi_en_p, phi_en_n;
+wire        phi_n, phi_en_p, phi_en_n, cclk_en_n;
 wire        m1, key_nmi, key_reset;
 wire        ssm_m1_fetch;
 wire  [7:0] ssm_bus_data;
@@ -1739,6 +1740,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.phi_n(phi_n),
 	.phi_en_n(phi_en_n),
 	.phi_en_p(phi_en_p),
+	.cclk_en_n(cclk_en_n),
 	.cpu_addr(cpu_addr),
 	.cpu_dout(cpu_dout),
 	.cpu_din(cpu_din),

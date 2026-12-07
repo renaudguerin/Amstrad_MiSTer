@@ -219,8 +219,10 @@ bool exercise(const Case& c) {
 bool zero_exit_transport() {
     // FR §13.6.3 p125 includes old R0=0 ->10. This exact synthetic SNA
     // was independently run in AmSpirit.
-    // Those software-reference CPU boundary states, not an assumed raw
-    // register-write phase, pin this degenerate zero-line transition.
+    // Start the program one character into the restored R0=0 raster to
+    // reproduce the software-reference OUT boundary states. The aligned
+    // loader would otherwise issue the OUT one raster earlier. B18 separately
+    // checks the phase of an unpaused restore.
     auto s=Program(cases[0]).snapshot();
     std::fill(s.begin()+0x100,s.end(),0); // construct input before loading
     s[0x43]=0;
@@ -228,6 +230,11 @@ bool zero_exit_transport() {
                           0x3e,10,0xed,0x79,0x76};
     std::copy(std::begin(code),std::end(code),s.begin()+0x8100);
     Bench b;b.load(s);auto& d=b.d;
+    d.pause=1;
+    b.run(64);
+    d.pause=0;
+    require(d.plus_hcc==0&&d.plus_row==0&&d.plus_raster==1,
+            "zero-exit reference start position");
     bool old_start=false,before=false,after=false;
     std::array<unsigned,4> pre{},post{};
     for(unsigned n=0;n<5000&&d.cpu_halt_n;++n) {

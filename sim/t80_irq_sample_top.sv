@@ -56,6 +56,7 @@ module t80_irq_sample_top(
     .REG(regs),
     .INSN_START(insn),
     .DIRSet(dirset),
+    .DIRSetM1(1'b0),
     .DIR(dir)
   );
 

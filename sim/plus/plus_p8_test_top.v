@@ -244,6 +244,7 @@ module plus_p8_test_top (
 		.boot_wr(1'b0),
 		.sna_rle_count(8'd0),
 		.plus_sna_busy(sna_busy),
+		.phase_ready(1'b1),
 		.finish_pending(ctl_finish_pending),
 		.apply_cnt(ctl_apply_cnt),
 		.sna_load(ctl_sna_load),

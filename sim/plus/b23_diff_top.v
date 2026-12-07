@@ -85,6 +85,7 @@ module b23_diff_top (
         .REG(t80_reg),
         .INSN_START(t80_insn_start),
         .DIRSet(1'b0),
+        .DIRSetM1(1'b0),
         .DIR(212'b0)
     );
 
@@ -116,6 +117,7 @@ module b23_diff_top (
         .REG(tv80_reg),
         .INSN_START(tv80_insn_start),
         .DIRSet(1'b0),
+        .DIRSetM1(1'b0),
         .DIR(212'b0)
     );
 
@@ -147,6 +149,7 @@ module b23_diff_top (
         .REG(tv80_noiowait_reg),
         .INSN_START(tv80_noiowait_insn_start),
         .DIRSet(1'b0),
+        .DIRSetM1(1'b0),
         .DIR(212'b0)
     );
 
