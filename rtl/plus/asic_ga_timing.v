@@ -202,6 +202,7 @@ module asic_ga_timing
 	wire [47:0] gx;
 	wire [47:0] sna_ga_derived;
 	assign gx = SNA_EXT_VALID ? SNA_GA_EXT : sna_ga_derived;
+	wire unused_sna_ga_reserved = |gx[47:45];
 
 
 //----------------------------------------------------------------------

@@ -51,6 +51,7 @@ module sna_apply
 
 	output wire      sna_start,         // CPU and memory map, lead before E
 	output wire      sna_load,          // every other owner, on E
+	output wire      sna_load_armed,    // qualify with the owner's character edge
 	output wire      sna_hold,          // CPU execution hold through start
 	output wire      sna_busy,          // hold through sna_load
 	output wire      owner_reset_hold   // combinational owner reset term
@@ -59,14 +60,14 @@ module sna_apply
 	reg       old_sna_download;
 	reg       aligning;
 	reg [5:0] align_cnt;
-	reg       load_pending;
+	reg       load_on_edge;
 
 	wire immediate = (lead == 6'd0);
 	assign sna_start = (apply_cnt == 3'd1) && !sna_download &&
 	                   (immediate ? phase_ready : (aligning && align_cnt == 6'd0));
-	assign sna_load  = !sna_download && phase_ready &&
-	                   (load_pending || (sna_start && immediate));
-	assign sna_busy  = sna_hold | load_pending;
+	assign sna_load_armed = !sna_download && load_on_edge;
+	assign sna_load  = phase_ready && sna_load_armed;
+	assign sna_busy  = sna_hold | load_on_edge;
 	assign sna_hold         = sna_download | old_sna_download |
 	                          finish_pending | (apply_cnt != 3'd0);
 	assign owner_reset_hold = sna_download | old_sna_download |
@@ -79,7 +80,7 @@ module sna_apply
 			finish_pending <= 1'b0;
 			apply_cnt <= 3'd0;
 			aligning <= 1'b0;
-			load_pending <= 1'b0;
+			load_on_edge <= 1'b0;
 		end
 		else begin
 			if (old_sna_download & ~sna_download)
@@ -92,8 +93,12 @@ module sna_apply
 			else if (apply_cnt > 3'd1 || sna_start)
 				apply_cnt <= apply_cnt - 1'd1;
 
-			if (sna_load) load_pending <= 1'b0;
-			else if (sna_start) load_pending <= 1'b1;
+			// Lead is settled by the drain. Arm lead zero as the countdown
+			// enters 1, even if that first cycle is already the character edge.
+			// For nonzero lead, sna_start still precedes the load edge.
+			if (sna_load) load_on_edge <= 1'b0;
+			else if ((apply_cnt == 3'd2 && immediate) || sna_start)
+				load_on_edge <= 1'b1;
 
 			if (sna_start) aligning <= 1'b0;
 			else if (apply_cnt == 3'd1 && !immediate && !aligning && phase_ready) begin
@@ -110,7 +115,7 @@ module sna_apply
 		old_sna_download = 1'b0;
 		aligning         = 1'b0;
 		align_cnt        = 6'd0;
-		load_pending     = 1'b0;
+		load_on_edge     = 1'b0;
 	end
 
 endmodule

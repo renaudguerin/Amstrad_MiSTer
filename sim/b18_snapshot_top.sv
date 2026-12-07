@@ -77,7 +77,7 @@ module b18_snapshot_top #(
     end
 
     wire owner_reset_hold;
-    wire sna_v3, sna_busy;
+    wire sna_v3, sna_busy, sna_load_armed;
     wire [1:0] sna_hdr_model;
     wire [1:0] active_crtc;
     wire sna_admitted, sna_unavailable;
@@ -384,7 +384,8 @@ sna_cpu_header sna_cpu_header
         .boot_wr(load_mem_wr), .sna_rle_count(8'd0), .plus_sna_busy(plus_sna_busy),
         .phase_ready(plus_cclk), .lead(sna_lead),
         .finish_pending(), .apply_cnt(), .sna_start(sna_start), .sna_load(sna_load),
-        .sna_hold(sna_hold), .sna_busy(sna_busy), .owner_reset_hold(owner_reset_hold)
+        .sna_load_armed(sna_load_armed), .sna_hold(sna_hold), .sna_busy(sna_busy),
+        .owner_reset_hold(owner_reset_hold)
     );
 
     Amstrad_motherboard motherboard (
@@ -418,7 +419,7 @@ sna_cpu_header sna_cpu_header
         .sync_filter(filter_request),
         .no_wait('0),
         .sna_start(sna_start),
-        .sna_load(sna_load),
+        .sna_load_armed(sna_load_armed),
         .sna_v3(sna_v3),
         .sna_cpu_dir(sna_cpu_dir),
         .sna_crtc_addr(sna_crtc_addr),

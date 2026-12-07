@@ -325,7 +325,7 @@ assign sna_model = sna_chunk_force_128k ? 2'd0 : sna_hdr_model;
 wire  [2:0] sna_apply_cnt;
 wire        sna_finish_pending;
 wire        sna_start;
-wire        sna_load;
+wire        sna_load, sna_load_armed;
 wire        sna_hold;
 wire        sna_busy;
 wire        sna_v3;
@@ -777,6 +777,7 @@ sna_apply sna_apply
 	.apply_cnt(sna_apply_cnt),
 	.sna_start(sna_start),
 	.sna_load(sna_load),
+	.sna_load_armed(sna_load_armed),
 	.sna_hold(sna_hold),
 	.sna_busy(sna_busy),
 	.owner_reset_hold(sna_owner_reset_hold)
@@ -1661,7 +1662,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.plus_full_vblank(plus_full_vblank),
 
 	.sna_start(sna_start),
-	.sna_load(sna_load),
+	.sna_load_armed(sna_load_armed),
 	.sna_v3(sna_v3),
 	.sna_cpu_dir(sna_cpu_dir),
 	.sna_crtc_addr(sna_crtc_addr),

@@ -422,6 +422,8 @@ wire [167:0] sna_ext_derived = {54'd0,
 	2'b00, 1'b1, 2'b00,                    // 33:29 dde, vde_reseed, vde, hde
 	1'b0, sna_r12r13, sna_r12r13};         // 28:0 split_held, pointers
 wire [167:0] sx = SNA_EXT_VALID ? SNA_EXT : sna_ext_derived;
+// Reserved fields and byte metadata in instances with metadata disabled.
+wire unused_sna_ext = |{sx[167:114], sx[95:92], sx[69:68]};
 
 wire        hcc_equal = (hcc == r0_live);
 // Original Plus SHAKER AI/008D needs the zero stretch when an R0=0

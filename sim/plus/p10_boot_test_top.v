@@ -545,7 +545,7 @@ module p10_boot_test_top #(
             SYNC_FILTER
 `endif
         ),
-		.sna_load(1'b0),
+		.sna_load_armed(1'b0),
 		.sna_cpu_dir(212'd0),
 		.sna_crtc_addr(5'd0),
 		.sna_crtc_regs(144'd0),

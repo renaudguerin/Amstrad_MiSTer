@@ -141,8 +141,8 @@ prod_mmu = re.search(r"\t\.sna_load\(sna_start\),\n\t\.sna_rmr2\(plus_sna_rmr2\)
 if not mmu or not prod_mmu:
     raise SystemExit('Cannot locate MMU SNA port blocks')
 s = s.replace(mmu[0], '\t\t' + prod_mmu[0].strip())
-mb = re.search(r"\t\t\.sna_load\(1'b0\),\n\t\t\.sna_cpu_dir(?:.|\n)*?\.plus_asic_reset\(sys_reset\),", s)
-prod_mb = re.search(r"\t\.sna_start\(sna_start\),\n\t\.sna_load\(sna_load\),\n\t\.sna_v3\(sna_v3\),\n\t\.sna_cpu_dir(?:.|\n)*?\.plus_asic_reset\(plus_asic_reset\),", amstrad)
+mb = re.search(r"\t\t\.sna_load_armed\(1'b0\),\n\t\t\.sna_cpu_dir(?:.|\n)*?\.plus_asic_reset\(sys_reset\),", s)
+prod_mb = re.search(r"\t\.sna_start\(sna_start\),\n\t\.sna_load_armed\(sna_load_armed\),\n\t\.sna_v3\(sna_v3\),\n\t\.sna_cpu_dir(?:.|\n)*?\.plus_asic_reset\(plus_asic_reset\),", amstrad)
 if not mb or not prod_mb:
     raise SystemExit('Cannot locate motherboard SNA port blocks')
 # The P10 top already ties off the snapshot-save ports; the harness never saves.

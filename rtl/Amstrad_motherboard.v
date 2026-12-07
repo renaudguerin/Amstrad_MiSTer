@@ -68,11 +68,11 @@ module Amstrad_motherboard #(
 	input         no_wait,
 
 	// Restore contract (sna_apply): sna_start starts the CPU at M1/T1
-	// and applies the memory map; sna_load, on the saved character edge,
-	// applies every other owner. sna_v3 enables the classic CRTC / GA
+	// and applies the memory map; sna_load_armed requests a load on the
+	// next selected character edge. sna_v3 enables the classic CRTC / GA
 	// counter seeds; without it (v1/v2 images) their counters run on.
 	input         sna_start,
-	input         sna_load,
+	input         sna_load_armed,
 	input         sna_v3,
 	input [211:0] sna_cpu_dir,
 	input   [4:0] sna_crtc_addr,
@@ -405,7 +405,8 @@ wire classic_cpu_int_n = classic_irq_clear || ga_int_n || classic_irq_assertion[
 // pre-restore counters; present the saved request (header B4) to the CPU.
 // MODEL LIMIT: an /INT edge the original run produced inside this lead
 // window (at most 63 master clocks) moves to its start.
-reg sna_lead_window = 1'b0;
+reg sna_lead_window;
+initial sna_lead_window = 1'b0;
 always @(posedge clk)
 	if (reset || sna_load) sna_lead_window <= 1'b0;
 	else if (sna_start) sna_lead_window <= 1'b1;
@@ -546,16 +547,20 @@ assign snap_ext = plus_mode ? {1'b1, 2'd0, 97'd0, plus_vid_de, plus_vidword,
 wire sna_ext_match = sna_ext_valid && (sna_ext[335] == plus_mode) &&
                      (plus_mode || (sna_ext[334:333] == crtc_type));
 
-wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset && !sna_load;
-wire classic_r4_write = classic_r4_write_context && io_wr && !A[14] && !A[9] &&
-                       A[8] && (classic_snap_crtc_addr == 5'd4);
+// Type 0 always uses the discrete GA edge. Qualify the restore locally
+// so the selected character-edge mux stays out of the CRTC write path.
+wire classic_r4_restore = sna_load_armed && ga_cclk_en_n;
+wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset && !classic_r4_restore;
+wire classic_r4_bus_write = io_wr && !A[14] && !A[9] && A[8] &&
+                           (classic_snap_crtc_addr == 5'd4);
+wire classic_r4_write = classic_r4_write_context && classic_r4_bus_write;
 reg classic_r4_write_q;
 reg [7:0] classic_r4_data_q;
 always @(posedge clk) begin
     classic_r4_write_q <= classic_r4_write;
     if (classic_r4_write) classic_r4_data_q <= D;
 end
-wire classic_r4_store = classic_r4_write_context && classic_r4_write_q && !classic_r4_write;
+wire classic_r4_store = classic_r4_write_context && classic_r4_write_q && !classic_r4_bus_write;
 wire classic_crtc_enable = (io_rd | io_wr) & ~crtc_wr_deferred;
 wire [7:0] classic_crtc_di = ~RD_n ? 8'hFF : D;
 CRTC crtc
@@ -1381,6 +1386,7 @@ wire cclk_en_p;
 wire ga_cclk_en_n, ga_cclk_en_p;
 assign cclk_en_p = integrated_timing ? plus_cclk_en_p : ga_cclk_en_p;
 assign cclk_en_n = integrated_timing ? plus_cclk_en_n : ga_cclk_en_n;
+wire sna_load = sna_load_armed && cclk_en_n;
 
 // Classic CRTC write acceptance (French ACCC v1.11 section 4.4.3 p26 and
 // section 4.4.4 Diagram B p31). OUTI/OUTD update a CRTC register in their
