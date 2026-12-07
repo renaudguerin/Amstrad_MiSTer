@@ -40,7 +40,7 @@ PORTS = {
     # Companion PA7 overlap: observe full ACK clear interval and attribution.
     'g_ack': (1, 'mb.asic_ga.intack'),
     'g_clear': (1, 'mb.asic_ga.int_ack_active'),
-    'g_delivery': (1, 'mb.asic_ga.classic_delivery_n'),
+    'g_delivery': (1, 'mb.asic_ga.classic_int_n'),
     'g_m1n': (1, 'mb.M1_n'),
     'g_vector': (8, 'mb.plus_vec_byte'),
     'g_dcsr': (8, 'mb.asic_page.dcsr'),

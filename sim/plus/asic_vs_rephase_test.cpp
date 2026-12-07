@@ -12,6 +12,7 @@ struct Bench {
  Vasic_ga_timing d;
  uint64_t ticks=0; unsigned h=0,line=0; bool rst=true;
  unsigned vs_start=8, vs_length=16; bool enable_vs=true;
+ unsigned vs2_start=0, vs2_length=0;
  unsigned hs_on=46, hs_off=50;
  int first_irq_line=-1; unsigned first_irq_h=0; uint64_t first_irq_tick=0;
  bool last_int=true;
@@ -23,8 +24,12 @@ struct Bench {
   d.SNA_VSDELAY=0; d.SNA_INTCNT=0; d.SNA_INT=0; d.SNA_VS=0; d.SNA_HS=0;
  }
  unsigned count() { return d.rootp->asic_ga_timing__DOT__intcnt_reg; }
- bool clear() { return d.rootp->asic_ga_timing__DOT__intcntclr_4; }
- bool delayed() { return d.rootp->asic_ga_timing__DOT__intcnt_cnt; }
+ bool clear() { return d.VSYNC_O && !d.rootp->asic_ga_timing__DOT__vsync_o_d; }
+ bool delayed() {
+  return d.rootp->asic_ga_timing__DOT__pri_valid &&
+         !d.rootp->asic_ga_timing__DOT__hsync_n_d &&
+         !d.rootp->asic_ga_timing__DOT__pri_hs_d;
+ }
  bool tick() {
   d.clk=0; d.cen_16=(ticks%4==0); d.RESET_N=!rst; d.eval();
   bool ce=d.CCLK_EN_N; bool old_int=d.INT_N;
@@ -36,7 +41,8 @@ struct Bench {
    if(++h==64) {h=0;++line;}
    if(h==hs_on) d.HSYNC_I=1;
    if(h==hs_off) d.HSYNC_I=0;
-   if(h==0) d.VSYNC_I=enable_vs && line>=vs_start && line<vs_start+vs_length;
+   if(h==0) d.VSYNC_I=enable_vs && ((line>=vs_start && line<vs_start+vs_length) ||
+                                    (vs2_length>0 && line>=vs2_start && line<vs2_start+vs2_length));
    d.crtc_line=line&511;
   }
   d.eval(); ++ticks;
@@ -113,8 +119,74 @@ void coincident(unsigned r3l, unsigned vso_line, unsigned vso_h, unsigned irq_li
  check(clr_line==got_line && clr_h==got_h,"R52_resync_with_C-VSYNC",r3l,clr_line*64+clr_h,got_line*64+got_h);
  check(b.first_irq_line==(int)irq_line && b.first_irq_h==irq_h,"resync_IRQ_position",r3l,b.first_irq_line*64+b.first_irq_h,irq_line*64+irq_h);
 }
+// FR §9.3.3 p53, §15.2.2 p149 and §16.2.2 pp165-166: on CRTC 3/4 the GA-side
+// HSYNC is deferred by +1 us (one character clock) relative to C0 from VSYNC.
+// On an ordinary R0=63, R2=46, R3l=14 frame (raw HSYNC C0 46..59, GA-side
+// HSYNC C0 47..60):
+//  - C-HSYNC (HSYNC_O) sits at C0=49..52 (rises at C0=49, falls at C0=53);
+//  - C-VSYNC (VSYNC_O) rises on the 2nd delayed HSYNC end at (vs+1, 61) and
+//    falls on the 6th at (vs+5, 61);
+//  - VBLANK rises at VSYNC_I start (vs, 0) and falls on the 26th delayed HSYNC
+//    end at (vs+25, 61).
+void crtc34_sync_phase() {
+ Bench b; b.vs_start=40; b.vs_length=16; b.hs_on=46; b.hs_off=60; b.boot();
+ int hso_rise=-1, hso_fall=-1;
+ int vso_rise=-1, vso_fall=-1;
+ int vbl_rise=-1, vbl_fall=-1;
+ bool old_hso=false, old_vso=false, old_vbl=true;
+ while(b.line<70) {
+  b.tick();
+  if(b.line==38) {
+   if(!old_hso && b.d.HSYNC_O && hso_rise<0) hso_rise=b.h;
+   if(old_hso && !b.d.HSYNC_O && hso_rise>=0 && hso_fall<0) hso_fall=b.h;
+  }
+  if(b.line>=39) {
+   if(!old_vbl && b.d.VBLANK && vbl_rise<0) vbl_rise=b.line*64+b.h;
+   if(old_vbl && !b.d.VBLANK && vbl_rise>=0 && vbl_fall<0) vbl_fall=b.line*64+b.h;
+   if(!old_vso && b.d.VSYNC_O && vso_rise<0) vso_rise=b.line*64+b.h;
+   if(old_vso && !b.d.VSYNC_O && vso_rise>=0 && vso_fall<0) vso_fall=b.line*64+b.h;
+  }
+  old_hso=b.d.HSYNC_O; old_vso=b.d.VSYNC_O; old_vbl=b.d.VBLANK;
+ }
+ check(hso_rise==49,"crtc34_C-HSYNC_rise",38,hso_rise,49);
+ check(hso_fall==53,"crtc34_C-HSYNC_fall",38,hso_fall,53);
+ check(vso_rise==41*64+61,"crtc34_C-VSYNC_rise",41,vso_rise,41*64+61);
+ check(vso_fall==45*64+61,"crtc34_C-VSYNC_fall",45,vso_fall,45*64+61);
+ check(vbl_rise==40*64+0,"crtc34_VBLANK_rise",40,vbl_rise,40*64+0);
+ check(vbl_fall==65*64+61,"crtc34_VBLANK_fall",65,vbl_fall,65*64+61);
+}
+// FR §15.2.2 p149, §16.2.2 p166 and §16.2.5 p167: when a second VSYNC arrives
+// fewer than 26 lines after the first while hcnt sits at an unparked odd state
+// (e.g. 0B after 7 delayed HSYNC ends) and R2+R3l == R0+1 (R0=63, R2=50,
+// R3l=14), VSYNC_I rising at C0=0 clears hcnt[4:1] while preserving bit 0
+// (0B -> 01) because the delayed HSYNC is still high through C0=0. On C0=1,
+// after the 1-character hcnt_res1 window ends, the delayed HSYNC falls and
+// advances hcnt 01 -> 06, immediately raising C-VSYNC (VSYNC_O) and firing
+// the R52 resync at (retrigger_line, 1). A raw-HSYNC compensation term fails
+// here by clearing 0B -> 00 inside the C0=0 hcnt_res1 window.
+void unparked_odd_retrigger() {
+ Bench b; b.vs_start=40; b.vs_length=4; b.vs2_start=47; b.vs2_length=4;
+ b.hs_on=50; b.hs_off=0; b.boot();
+ b.until(46,55);
+ check(b.d.rootp->asic_ga_timing__DOT__hcnt_reg==0x0b,"odd_retrigger_pre_state",46,
+       b.d.rootp->asic_ga_timing__DOT__hcnt_reg,0x0b);
+ check(!b.d.VSYNC_O,"odd_retrigger_pre_vso_low",46,b.d.VSYNC_O,0);
+ b.until(47,0);
+ b.run(2);
+ check(b.d.rootp->asic_ga_timing__DOT__hcnt_reg==0x01,"odd_retrigger_c0_preserves_b0",47,
+       b.d.rootp->asic_ga_timing__DOT__hcnt_reg,0x01);
+ int vso2_pos=-1, clr2_pos=-1; bool old_vso=b.d.VSYNC_O;
+ while(b.line<51) {
+  b.tick();
+  if(!old_vso && b.d.VSYNC_O && vso2_pos<0) vso2_pos=b.line*64+b.h;
+  if(b.clear() && clr2_pos<0) clr2_pos=b.line*64+b.h;
+  old_vso=b.d.VSYNC_O;
+ }
+ check(vso2_pos==47*64+1,"odd_retrigger_vso_on_c0_1",47,vso2_pos,47*64+1);
+ check(clr2_pos==47*64+1,"odd_retrigger_clr_on_c0_1",47,clr2_pos,47*64+1);
+}
 // Coincident VSYNC rise and HSYNC fall while RESET_N is low must stay cleared
-// to 00 (the & RESET_N guard in asic_ga_timing.v hcnt_comb).
+// to 00 (hcnt_res0 forces bit 0 low and hcnt_res1 forces [4:1] low).
 void reset_coincident_guard() {
  Bench b; b.vs_start=40; b.hs_on=50; b.hs_off=0; b.boot();
  b.until(39,55); // hcnt parked at 1E, HSYNC_I high, VSYNC_I low
@@ -125,6 +197,6 @@ void reset_coincident_guard() {
  check(b.d.rootp->asic_ga_timing__DOT__hcnt_reg==0,"reset_guard_hcnt_zero",39,b.d.rootp->asic_ga_timing__DOT__hcnt_reg,0);
 }
 int main(int argc,char** argv){Verilated::commandArgs(argc,argv);natural();
- coincident(13,41,63,42,0); coincident(14,41,0,41,1); coincident(15,41,1,41,2);
- reset_coincident_guard();
+ coincident(13,42,0,42,0); coincident(14,41,1,41,1); coincident(15,41,2,41,2);
+ crtc34_sync_phase(); unparked_odd_retrigger(); reset_coincident_guard();
  std::printf("proof: %s errors=%d\n",errors?"FAIL":"PASS",errors);return errors?1:0;}
