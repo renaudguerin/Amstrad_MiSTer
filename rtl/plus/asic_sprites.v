@@ -203,24 +203,29 @@ end
 //----------------------------------------------------------------------
 
 reg  [9:0]   hp;
+reg          hp_zero;
 reg  [15:0]  sx_on;
 reg  [111:0] sx_cnt;   // 7 bits per sprite: dots consumed (up to 64)
 reg  [159:0] xs_q;      // X shadows (rewrite detection)
+reg  [15:0]  xs_hit;   // positive start comparison of hp against xs_q
 
 reg [3:0] blank_cnt [0:15];
 
 localparam [9:0] HP_SEAM = 10'd0 - H_ORIGIN_DOTS;
+wire seam = CLKEN && HWRAP;
+wire [9:0] hp_next = seam ? HP_SEAM : hp + 10'd1;
 
 // Combinational window terms shared by emission, next-state and snapshots.
 reg [15:0] c_xeq;       // hp hits stored X this dot
 reg [15:0] c_xleft;     // negative X overlaps the visible left edge
 reg [15:0] c_chg;       // X rewritten since the shadow was sampled
+reg [15:0] c_keep;      // current window can advance
 reg [15:0] c_wact;      // emission window open this dot
 reg [3:0]  c_spix [0:15];// source pixel index after magnification
 reg [15:0] n_on;        // next-state window enables
 reg [111:0] n_cnt;
 
-// Select the source pixel before the late hp equality/window mux. Keeping
+// Select the source pixel before the window mux. Keeping
 // magnification on the data arms removes that mux from the shifter input
 // without changing the dot phase. Six-bit offsets retain the old c_t
 // truncation; code zero keeps the same x4 decode while c_ena disables it.
@@ -239,47 +244,52 @@ endfunction
 always @(*) begin
 	for (i = 0; i < 16; i = i + 1) begin
 		c_xeq[i] = !c_xneg[i] && (hp == c_xa[i]);
-		c_xleft[i] = (hp == 10'd0) && c_xneg[i] &&
+		c_xleft[i] = hp_zero && c_xneg[i] &&
 		               ({2'b00, c_xmag[i]} < {4'b0000, c_wid[i]});
 		c_chg[i] = (xs_q[i*10 +: 10] != c_xa[i]);
+		c_keep[i] = sx_on[i] && !c_chg[i] &&
+		            ({1'b0, sx_cnt[i*7 +: 7]} != c_wid[i]);
+		// Emission rejects any live X/shadow mismatch. On an emitted dot,
+		// xs_hit therefore gives the same answer as the live comparison.
+		// Window updates below still sample live X even during a mismatch.
 		c_spix[i]= c_xleft[i] ? source_pixel(c_xmag[i][5:0], c_xc[i]) :
-		             c_xeq[i] ? 4'd0 :
+		             xs_hit[i] ? 4'd0 :
 		             source_pixel(sx_cnt[i*7 +: 6], c_xc[i]);
-		n_on[i]  = c_xleft[i] || c_xeq[i] ||
-		           (sx_on[i] && !c_chg[i] &&
-		            ({1'b0, sx_cnt[i*7 +: 7]} != c_wid[i]));
+		n_on[i]  = c_xleft[i] || c_xeq[i] || c_keep[i];
 		if (c_xleft[i])
 			n_cnt[i*7 +: 7] = {1'b0, c_xmag[i][5:0]} + 7'd1;
 		else if (c_xeq[i])
 			n_cnt[i*7 +: 7] = 7'd1;
-		else if (sx_on[i] && !c_chg[i] &&
-		         ({1'b0, sx_cnt[i*7 +: 7]} != c_wid[i]))
+		else if (c_keep[i])
 			n_cnt[i*7 +: 7] = sx_cnt[i*7 +: 7] + 7'd1;
 		else
 			n_cnt[i*7 +: 7] = sx_cnt[i*7 +: 7];
 	end
-	c_wact = n_on & ~c_chg;
+	c_wact = (c_xleft | xs_hit | c_keep) & ~c_chg;
 end
 
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
 		hp     <= HP_SEAM;
+		hp_zero <= (HP_SEAM == 10'd0);
 		sx_on  <= 16'd0;
 		sx_cnt <= 112'd0;
 		xs_q   <= 160'd0;
+		xs_hit <= {16{HP_SEAM == 10'd0}};
 	end
 	else if (PIXEN) begin
-		if (CLKEN && HWRAP) begin
-			hp     <= HP_SEAM;     // seams close every window
+		hp <= hp_next;
+		hp_zero <= (hp_next == 10'd0);
+		xs_q <= SPR_X;
+		for (i = 0; i < 16; i = i + 1)
+			xs_hit[i] <= !c_xneg[i] && (hp_next == c_xa[i]);
+		if (seam) begin          // seams close every window
 			sx_on  <= 16'd0;
 			sx_cnt <= 112'd0;
-			xs_q   <= SPR_X;
 		end
 		else begin
-			hp    <= hp + 10'd1;
 			sx_on <= n_on;
 			sx_cnt<= n_cnt;
-			xs_q  <= SPR_X;
 		end
 	end
 end

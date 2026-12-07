@@ -296,6 +296,10 @@ SPRREGS_TEST_SRC := $(abspath p4_sprites_regs_test.cpp)
 SPRREGS_TEST_BIN := $(SPRREGS_OBJ_DIR)/p4_sprites_regs_tests
 SPRMULTI_OBJ_DIR := obj_dir/p4_multiplex
 SPRMULTI_TEST_BIN := $(SPRMULTI_OBJ_DIR)/p4_multiplex_tests
+SPRRGB_OBJ_DIR := obj_dir/sprite_rgb_phase
+SPRRGB_TEST_SRC := $(abspath sprite_rgb_phase_test.sv)
+SPRRGB_TEST_BIN := $(SPRRGB_OBJ_DIR)/sprite_rgb_phase_tests
+SPRRGB_RTL := $(SPRREGS_RTL) $(ASICVID_RTL)
 
 # P7 3-channel DMA sound engine leaf
 DMA_TOP      := asic_dma
@@ -412,6 +416,7 @@ TEST_BINS := $(ASIC_TEST_BIN) $(ASICVID_TEST_BIN) $(B6_MENU_TEST_BIN) $(DAN_BOUN
 TEST_BINS += $(P10INPUT_TEST_BIN) $(P10DMA_TEST_BIN) $(P10DMAMOBO_TEST_BIN)
 TEST_BINS += $(MODE_TEST_BIN)
 TEST_BINS += $(B8FIELD_TEST_BIN) $(B8PAL_TEST_BIN)
+TEST_BINS += $(SPRRGB_TEST_BIN)
 TEST_BINS += $(SNA_STREAM_TEST_BIN) obj_dir/b16_load_model/b16_load_model_tests
 
 VERILATOR_FLAGS := --cc --exe --build --language 1364-2001
@@ -759,6 +764,25 @@ $(SPRREGS_TEST_BIN): $(SPRREGS_TOP_SRC) $(SPRREGS_RTL) $(SPRREGS_TEST_SRC) Makef
 		--Mdir $(SPRREGS_OBJ_DIR) -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o $(notdir $(SPRREGS_TEST_BIN)) $(SPRREGS_TOP_SRC) $(SPRREGS_RTL) \
 		$(SPRREGS_TEST_SRC)
+
+$(SPRRGB_TEST_BIN): $(SPRRGB_TEST_SRC) $(SPRRGB_RTL) Makefile | $(OBJ_DIR)
+	$(VERILATOR) --binary --timing --top-module sprite_rgb_phase_test -Wno-PINMISSING \
+		--Mdir $(SPRRGB_OBJ_DIR) -o $(notdir $(SPRRGB_TEST_BIN)) $(SPRRGB_TEST_SRC) $(SPRRGB_RTL)
+
+# Optional lockstep against an earlier sprite engine with the same public ports.
+# The page and video caller are identical in both lanes.
+.PHONY: sprite-rgb-lockstep
+sprite-rgb-lockstep:
+	@test -n "$(SPRITE_RGB_REF)" || { echo 'Set SPRITE_RGB_REF to the baseline Git revision'; exit 1; }
+	@mkdir -p $(SPRRGB_OBJ_DIR)/reference
+	git show '$(SPRITE_RGB_REF):rtl/plus/asic_sprites.v' > $(SPRRGB_OBJ_DIR)/reference/original.v
+	sed 's/^module asic_sprites$$/module asic_sprites_ref/' $(SPRRGB_OBJ_DIR)/reference/original.v > $(SPRRGB_OBJ_DIR)/reference/asic_sprites_ref.v
+	sed -n '1,/^endmodule/p' $(SPRRGB_TEST_SRC) | sed -e 's/module sprite_rgb_phase_lane (/module sprite_rgb_phase_lane_ref (/' \
+		-e 's/asic_sprites #/asic_sprites_ref #/' > $(SPRRGB_OBJ_DIR)/reference/sprite_rgb_phase_lane_ref.sv
+	$(VERILATOR) --binary --timing --top-module sprite_rgb_phase_test -Wno-PINMISSING -DSPRITE_RGB_REFERENCE \
+		--Mdir $(SPRRGB_OBJ_DIR)/reference $(SPRRGB_TEST_SRC) $(SPRRGB_RTL) \
+		$(SPRRGB_OBJ_DIR)/reference/asic_sprites_ref.v $(SPRRGB_OBJ_DIR)/reference/sprite_rgb_phase_lane_ref.sv
+	./$(SPRRGB_OBJ_DIR)/reference/Vsprite_rgb_phase_test
 
 $(DMA_TEST_BIN): $(DMA_RTL) $(DMA_TEST_SRC) Makefile | $(OBJ_DIR)
 	$(VERILATOR) $(VERILATOR_FLAGS) --top-module $(DMA_TOP) \
