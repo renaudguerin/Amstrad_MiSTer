@@ -79,8 +79,20 @@ module ga40010 (
 	output wire        SNAP_LROMEN,
 	output wire [1:0]  SNAP_MODE,
 	output wire [5:0]  SNAP_INTCNT,
-	output wire [4:0]  SNAP_HCNT
+	output wire [4:0]  SNAP_HCNT,
+	input  wire        SNA_MAP,
+	input  wire        SNA_V3,
+	input  wire        SNA_EXT_VALID,
+	input  wire [167:0] SNA_GA_EXT,
+	input  wire        SNA_HS,
+	input  wire        SNA_VS,
+	input  wire [3:0]  SNA_HSC,
+	input  wire [1:0]  SNA_VSDELAY,
+	input  wire [5:0]  SNA_INTCNT,
+	input  wire        SNA_INT_PENDING,
+	output wire [167:0] SNAP_GA_EXT
 );
+	assign SNAP_GA_EXT = 168'd0;
 	initial begin
 		PHI_N = 1'b1; PHI_EN_N = 1'b0; PHI_EN_P = 1'b0;
 		RAS_N = 1'b1; CASAD_N = 1'b1; INT_N = 1'b1;

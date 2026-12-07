@@ -102,6 +102,7 @@ struct Bench {
    d.fetch,d.bs,d.video_addr,word,d.byte_out,0,0,0,0,0,0,0,0};
   bool clear=d.owner_reset||d.sna_load||d.filter_commit||d.applied_mode!=0;
   bool reset=d.owner_reset||d.sna_load;
+  bool sna=d.sna_load&&!d.owner_reset;
   // Filter END is capture eligibility only. No RGB-sidecar equations/state
   // are copied: qualify a complete actual source pulse after the context.
   if(clear){rawPast.fill(0);clean=false;postRise=postFall=false;probe=pendingDirect?Direct:None;}
@@ -120,7 +121,10 @@ struct Bench {
   d.clk=1;d.eval();
   p.after=d.byte_out;p.buf=d.video_buf;p.ga=d.classic_rgb;p.rgb=d.public_rgb;
   p.applied=d.applied_mode;p.mode=d.requested_mode;p.decode=d.effective_decode;p.ready=d.ready;
-  if(reset)need(p.rgb==0,"public reset/SNA must discard prior nonzero RGB");
+  // A core image's extension restores the saved post-edge GA pixel on the
+  // SNA edge (sna-round-trip-test); only a pre-restore pixel is forbidden.
+  if(reset&&!sna)need(p.rgb==0,"public reset must discard prior nonzero RGB");
+  else if(sna)need(p.rgb==0||p.rgb==p.ga,"public SNA must discard prior nonzero RGB");
   else if(p.applied!=0||probe==Direct)need(p.rgb==p.ga,"raw or restored6 public bypass");
   else if(probe==Delayed)need(p.rgb==rawPast[7],"public4 must follow prior raw pixels by8 M2");
   modeEvents+=d.mode_sync;readyLow+=!d.ready;d.clk=0;d.eval();ticks++;return p;

@@ -35,7 +35,7 @@ module asic_r3_position_top (
  .cart_dout(8'hff), .cart_ack(1'b0), .ddram_busy(1'b0),
  .mem_addr(mem_addr), .mem_dout(mem_dout), .mem_rd(mem_rd), .mem_wr(mem_wr),
  .load_mem_wr(load_mem_wr), .load_mem_addr(load_mem_addr),
- .sna_load(sna_load), .sna_hold(sna_hold), .owner_reset(owner_reset),
+ .sna_start(), .sna_load(sna_load), .sna_hold(sna_hold), .owner_reset(owner_reset),
  .cpu_addr(cpu_addr), .cpu_insn_start(cpu_insn_start), .cpu_halt_n(cpu_halt_n),
  .video_word(video_word), .video_addr(video_addr)
  );

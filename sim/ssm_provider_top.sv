@@ -71,6 +71,7 @@ module ssm_provider_top #(parameter CRTC_KIND=0) (
  .sync_filter('0),
  .no_wait('0),
  .sna_load('0),
+ .sna_start(1'b0), .sna_v3(1'b0), .sna_ext_valid(1'b0), .sna_ext(336'd0), .snap_ext(),
  .sna_cpu_dir('0),
  .sna_crtc_addr('0),
  .sna_crtc_regs('0),

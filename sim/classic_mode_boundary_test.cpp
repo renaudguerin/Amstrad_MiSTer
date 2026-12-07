@@ -271,7 +271,8 @@ CaseResult run_case(const TestCase& c) {
         d.load_wr = 0; tick();
     }
     d.sna_download = 0;
-    for (int i = 0; i < 100 && !d.sna_load; ++i) tick();
+    // The apply waits for the saved character edge (up to two characters).
+    for (int i = 0; i < 256 && !d.sna_load; ++i) tick();
     if (!d.sna_load) throw std::runtime_error("SNA apply absent " + std::string(c.name));
     tick();
 

@@ -40,7 +40,9 @@ module video (
  input [1:0] MODE, input SHAPED_HSYNC, MODE_SYNC_EN,
  input [7:0] VIDEO, input [4:0] BORDER, input [4:0] INKR[16],
  input FORCE_BLANK, input MODEL_RESET, PHASE_P, PHASE_N,
- input [1:0] MODEL_MODE, input VIDEO_VALID,
+ input VIDEO_VALID,
+ // Snapshot restore (ga40010 SNA_LOAD): load the post-edge state below.
+ input SNA_SEED, input [64:0] SNA_STATE, output [64:0] SNAP_STATE,
  output reg BLUE_OE_N, BLUE, GREEN_OE_N, GREEN, RED_OE_N, RED
 );
 reg load=0, u1005=0;
@@ -108,16 +110,18 @@ wire loaded_pending_mode=colour_mode!=blank_mode&&colour_mode==pending_mode;
 always @(posedge clk) begin
  if(MODEL_RESET) begin
   byte_reg<=0;byte_valid<=0;cursor<=0;age<=0;
-  // Snapshot mode is an explicit settled-header normalization, as in Plus.
-  // The caller supplies zero for hardware reset and SNA_CONFIG for apply.
-  // A later HSYNC is not guaranteed (e.g. R3=0).
-  colour_mode<=MODEL_MODE;blank_mode<=MODEL_MODE;pending_mode<=MODEL_MODE;mode_pending<=0;
+  colour_mode<=0;blank_mode<=0;pending_mode<=0;mode_pending<=0;
   anchor_valid<=0;anchor_cursor<=0;anchor_age<=0;anchor_owns_byte<=0;
   colour<=0;
   mode2_ink0<=0;mode2_ink1<=0;mode2_border<=0;
   colour_in_phase<=0;
   permit<=0;blank_stage1<=1;blank_stage2<=1;
   BLUE_OE_N<=0;BLUE<=0;GREEN_OE_N<=0;GREEN<=0;RED_OE_N<=0;RED<=0;
+ end else if(SNA_SEED) begin
+  {BLUE_OE_N,BLUE,GREEN_OE_N,GREEN,RED_OE_N,RED,blank_stage2,blank_stage1,
+   permit,colour_in_phase,mode2_border,mode2_ink1,mode2_ink0,colour,
+   anchor_age,anchor_cursor,anchor_owns_byte,anchor_valid,mode_pending,
+   pending_mode,blank_mode,colour_mode,age,cursor,byte_valid,byte_reg}<=SNA_STATE[63:0];
  end else begin
   if(cen_16) begin
    // Volatile colour samples refill while reset/SNA blanking waits for
@@ -162,5 +166,10 @@ always @(posedge clk) begin
  end
  // These are the unchanged endogenous load/display pipeline decisions.
  if(cen_16) begin load<=S[5]^S[6];u1005<=u1008;end
+ if(SNA_SEED) u1005<=SNA_STATE[64];
 end
+assign SNAP_STATE={u1005,BLUE_OE_N,BLUE,GREEN_OE_N,GREEN,RED_OE_N,RED,
+ blank_stage2,blank_stage1,permit,colour_in_phase,mode2_border,mode2_ink1,
+ mode2_ink0,colour,anchor_age,anchor_cursor,anchor_owns_byte,anchor_valid,
+ mode_pending,pending_mode,blank_mode,colour_mode,age,cursor,byte_valid,byte_reg};
 endmodule

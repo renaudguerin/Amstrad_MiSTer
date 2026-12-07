@@ -69,6 +69,7 @@ module sprite_rgb_phase_lane (
 		.RGB_B(rgb[3:0]), .PEN(pen), .HWRAP(hwrap), .SPR_EN(spr_en), .SPR_RGB(spr_rgb),
 		.PAL_EN(1'b1), .PAL_ADDR(pal_addr), .PAL_RGB(pal_rgb),
 		.SNA_LOAD(sna_load), .SNA_REGS(sna_regs), .SNA_ADDR(5'd0), .SNA_HCC(8'd0),
+		.SNA_EXT_VALID(1'b0), .SNA_EXT(168'd0), .SNAP_EXT(),
 		.SNA_LINE(7'd0), .SNA_RASTER(5'd0), .SNA_VTA(5'd0), .SNA_HSW(4'd0), .SNA_VSW(4'd0),
 		.SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_MODE(2'd0),
 		.SNAP_ADDR(snap_addr), .SNAP_REGS(snap_regs), .SNAP_HSC(snap_hsc), .SNAP_VSC(snap_vsc)
