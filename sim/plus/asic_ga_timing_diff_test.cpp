@@ -97,7 +97,7 @@ public:
 
 	void step_synthetic_crtc(bool allow_vsync = true) {
 		// HSYNC_I: active-low pulse of 8 clks every kLineClks; VSYNC_I an
-		// active-low burst of three whole lines every frame_lines lines.
+		// active-low burst of three lines every frame_lines lines.
 		if (hcount == 0) {
 			in_hsync = true;
 			if (vsync_lines_left > 0) {
@@ -112,7 +112,13 @@ public:
 		}
 		if (in_hsync && hcount >= 8) in_hsync = false;
 		hsync_i = !in_hsync;
-		vsync_i = !(vsync_lines_left > 0);
+		// VSYNC edges land one clock after the HSYNC edge. ga40010's
+		// syncgen_sync correctly absorbs a classic same-edge HSYNC end
+		// (CRTC 0/1/2 R2=51, R3l=13: FR §15.2.1 p149, §16.2.2 p166), whereas
+		// asic_ga_timing counts a raw coincident fall to compensate for
+		// CRTC 3/4's +1 us deferred HSYNC while hcnt still runs on raw
+		// HSYNC_I (FR §15.2.2 p149, §16.2.2 p166; owned by asic-vs-rephase).
+		if (hcount != 0) vsync_i = !(vsync_lines_left > 0);
 		dispen = (hcount >= 16 && hcount < 48);
 		hcount = (hcount + 1) % kLineClks;
 	}
