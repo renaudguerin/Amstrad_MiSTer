@@ -25,7 +25,7 @@ constexpr std::array<ModelCase, 4> kModels = {{
     // Classic keeps both media controls and the classic-only options.
     {0, 0, 0x38, 0x3a, "classic"},
     // Plus-only visibility is independent of the selected media capability.
-    {1, 0, 0x04, 0x06, "GX4000"},
+    {1, 0, 0x104, 0x106, "GX4000"},
     {2, 1, 0x14, 0x16, "6128+"},
     {3, 0, 0x24, 0x26, "464+"},
 }};
@@ -33,7 +33,7 @@ constexpr std::array<ModelCase, 4> kModels = {{
 // This bench drives the machine-capability bits [6:0] only. The reset-apply
 // and Dandanator bits [7:9] and bit 12 are tied off here and covered with
 // their real sources by b16_load_model_tests.
-std::uint16_t b6_bits(std::uint16_t mask) { return mask & 0x007f; }
+std::uint16_t b6_bits(std::uint16_t mask) { return mask & 0x017f; }  // bit 8: GX4000 hides Distributor
 
 bool check(const char* name, std::uint16_t actual, std::uint16_t expected) {
     if (actual == expected) {

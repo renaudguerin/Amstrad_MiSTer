@@ -60,14 +60,14 @@ localparam CONF_STR = {
 	"h4S0,DSK,Mount A:;",
 	"h4S1,DSK,Mount B:;",
 	"h5F4,CDT,Load tape;",
-	"F8,CPRCRO,Load cartridge or ROM set;",
+	"F8,CPRCRO,Load cart/ROM set;",
 	"H6F6,SNA,Load snapshot;",
 	"-;",
 	"P1,Hardware;",
 	"P2,Expansions;",
 	"P3,Audio & Video;",
 	"P4,Input;",
-	"P5,ROMs;",
+	"h3P5,ROMs;",
 	"P6,Developer;",
 
 	"P1-;",
@@ -75,9 +75,8 @@ localparam CONF_STR = {
 	"hCP1O[5:4],Model,CPC 6128,CPC 664,CPC 464;",
 	"hCP1O[40:39],Firmware language,English,French,Spanish,Danish;",
 	"hCP1O[3:2],CRTC,Type 1,Type 0,Type 2 (experimental),Type 4 (experimental);",
-	"P1oAC,Distributor,Amstrad,Orion,Schneider,Awa,Solavox,Saisho,Triumph,Isp;",
+	"H8P1oAC,Distributor,Amstrad,Orion,Schneider,Awa,Solavox,Saisho,Triumph,Isp;",
 	"h7P1R0,Reset & apply changes;",
-	"h8P1R0,Reset;",
 	"P1-;",
 	"h4P1OGH,FDC,Original,Fast,Disabled;",
 	"P1O6,CPU timings,Original,Fast;",
@@ -88,7 +87,7 @@ localparam CONF_STR = {
 	"P2OJ,Mouse (Kempston/SF2/MP),On,Off;",
 	"P2OL,AMX Mouse,Disabled,Joystick 1;",
 	"P2-;",
-	"P2F5,ROM,Load Dandanator ROM;",
+	"h3P2F5,ROM,Load Dandanator ROM;",
 	"h9P2R[32],Reset & detach Dandanator;",
 
 	"P3-;",
@@ -111,9 +110,9 @@ localparam CONF_STR = {
 	"P4OM,Right Shift,Backslash,Shift;",
 	"P4ON,Keypad,Numbers,Symbols;",
 
-	"P5-;",
+	"h3P5-;",
 	"h3P5O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
-	"h3P5F9,ROME??,Load into selected slot;",
+	"h3P5F9,ROME??,Load into slot;",
 
 	"P6-;",
 `ifdef V1_CRT_RESPONSE_PRIVATE
@@ -127,7 +126,7 @@ localparam CONF_STR = {
 	"-;",
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
-	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped);",
+	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge;",
 	"V,v",`BUILD_ID
 };
 
@@ -504,6 +503,7 @@ wire [15:0] rom_set_upper;
 wire        rom_set_skipped;
 wire        cro_use_cart;
 wire        cro_use_rom_set;
+wire        cro_needs_classic;
 wire [13:0] rom_route_dest_a_lo;
 wire        rom_route_valid;
 wire  [1:0] rom_route_initial_bank;
@@ -543,6 +543,7 @@ classic_rom_loader classic_rom_loader
 	.rom_set_skipped(rom_set_skipped),
 	.cro_use_cart(cro_use_cart),
 	.cro_use_rom_set(cro_use_rom_set),
+	.cro_needs_classic(cro_needs_classic),
 	.rom_download(rom_download),
 	.addr_valid(rom_route_valid),
 	.initial_bank(rom_route_initial_bank),
@@ -767,6 +768,7 @@ plus_sna_apply sna_apply
 
 // Model selection precedes owner reset release and sna_load. Do not wait for
 // Main's asynchronous status echo: the local model feeds every Plus consumer.
+wire plus_no_cartridge;
 plus_load_model load_model
 (
  .clk(clk_sys),
@@ -783,7 +785,8 @@ plus_load_model load_model
  .plus_model(plus_model),
  .plus_model_requested(plus_model_requested),
  .status_in(load_status_in),
- .status_set(load_status_set)
+ .status_set(load_status_set),
+ .no_cartridge(plus_no_cartridge)
 );
 
 
@@ -1397,6 +1400,7 @@ plus_menu_capability_mask menu_capability_mask
 	.apply_pending(apply_pending),
 	.dandanator_attached(dan_eeprom_loaded),
 	.classic_requested(plus_model_requested == 2'd0),
+	.gx4000_requested(plus_model_requested == 2'd1),
 	.status_menumask(status_menumask)
 );
 
@@ -1501,6 +1505,7 @@ wire        cart_load_preserve;
 wire        cart_load_commit;
 wire        cart_load_abort;
 wire        cart_load_refused;
+wire        cart_load_refused_classic;
 wire        cart_load_valid;
 wire [5:0]  cart_load_page;
 wire [14:0] cart_load_offset;
@@ -1525,6 +1530,7 @@ plus_cartridge_loader cartridge_loader
 	.ioctl_dout(ioctl_dout),
 	.cro_use_cart(cro_use_cart),
 	.cro_use_rom_set(cro_use_rom_set),
+	.cro_needs_classic(cro_needs_classic),
 	.ioctl_wait(cart_ioctl_wait),
 
 	.load_begin(cart_load_begin),
@@ -1535,6 +1541,7 @@ plus_cartridge_loader cartridge_loader
 	.load_commit(cart_load_commit),
 	.load_abort(cart_load_abort),
 	.load_refused(cart_load_refused),
+	.load_refused_classic(cart_load_refused_classic),
 	.load_valid(cart_load_valid),
 	.load_page(cart_load_page),
 	.load_offset(cart_load_offset),
@@ -2195,7 +2202,9 @@ sna_ddr_mux save_ddr_mux
 // OSD feedback, 1-based into the CONF_STR "I," entry: snapshot saved,
 // refused, cancelled; cartridge refused (a refused CRO keeps the previous
 // cartridge, a refused CPR leaves none), cartridge loaded with ROMs it
-// cannot hold, or a classic ROM set loaded with ROMs it did not place.
+// cannot hold, or a classic ROM set loaded with ROMs it did not place;
+// a CRO routed to the classic path on a Plus machine names that reason;
+// a Plus model released from reset without a cartridge says so.
 // CONF_STR text must not contain ';' or ','. hps_io latches `info` on the
 // rising edge of `info_req`.
 always @(posedge clk_sys) begin
@@ -2213,7 +2222,7 @@ always @(posedge clk_sys) begin
 		save_info_req <= 1'b1;
 	end
 	else if (cart_load_refused) begin
-		save_info     <= 8'd4;
+		save_info     <= cart_load_refused_classic ? 8'd7 : 8'd4;
 		save_info_req <= 1'b1;
 	end
 	else if (cart_load_commit && cart_load_skipped) begin
@@ -2222,6 +2231,10 @@ always @(posedge clk_sys) begin
 	end
 	else if (rom_set_skipped) begin
 		save_info     <= 8'd6;
+		save_info_req <= 1'b1;
+	end
+	else if (plus_no_cartridge) begin
+		save_info     <= 8'd8;
 		save_info_req <= 1'b1;
 	end
 end

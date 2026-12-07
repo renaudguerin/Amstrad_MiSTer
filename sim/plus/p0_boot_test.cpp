@@ -99,6 +99,7 @@ public:
         ++cycles;
         publications += dut.load_published;
         refusals += dut.cartridge_refused;
+        classic_refusals += dut.cartridge_refused && dut.cartridge_refused_classic;
         rom_set_notices += dut.rom_set_skipped;
         if (dut.model_request) {
             ++model_requests;
@@ -199,6 +200,7 @@ public:
     size_t physical_cart_reads = 0;
     unsigned publications = 0;
     unsigned refusals = 0;
+    unsigned classic_refusals = 0;
     unsigned rom_set_notices = 0;
     unsigned model_requests = 0;
 
@@ -529,14 +531,17 @@ void test_cro_entry_routing() {
         bool cart_published;
         bool refused;
         bool truncated = false;
+        // The OSD names the reason only for a classic set refused by a Plus
+        // machine; a broken file of either family keeps the generic notice.
+        bool needs_classic = false;
     };
     const RouteCase cases[] = {
         {"classic LOW/HIGH", 0, false, 0, true, false, false},
         {"classic implicit BANKABLE", 0, true, 0x80000008, false, true, false},
-        {"Plus LOW/HIGH", 1, false, 0, false, false, true},
+        {"Plus LOW/HIGH", 1, false, 0, false, false, true, false, true},
         {"mixed GTGT on classic", 0, true, 0x14, true, false, false},
         {"mixed GTGT on Plus", 1, true, 0x14, false, true, false},
-        {"classic-only GTGT on Plus", 3, true, 0x02, false, false, true},
+        {"classic-only GTGT on Plus", 3, true, 0x02, false, false, true, false, true},
         {"Plus-only GTGT on classic", 0, false, 0x20, false, false, true},
         {"truncated BANKABLE on classic", 0, true, 0, false, false, true, true},
         // The second staging slot keeps the active set, so a broken ROM-set
@@ -564,6 +569,7 @@ void test_cro_entry_routing() {
                         h.cpu_read(1, 0x3fff) == (test.cart_published ? 0x79 : old_cart_tail),
                     "wrong cartridge publication or SDRAM contents");
             require(h.refusals == test.refused, "wrong cartridge refusal notice");
+            require(h.classic_refusals == test.needs_classic, "wrong classic-machine refusal reason");
             require(h.rom_set_notices == rom_set_notices + test.classic_applied,
                     "wrong ROM-set skip notice");
             require(h.dut.plus_model == (selects_plus ? 2U : test.start_model) &&

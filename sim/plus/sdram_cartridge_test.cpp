@@ -1,6 +1,7 @@
 #include "Vsdram_cartridge_test_top.h"
 #include "verilated.h"
 
+#include <cctype>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -1403,6 +1404,48 @@ void test_tape_image_placement_outside_model_maps(TestState &test) {
     for (int i = 0; i < 16; ++i) h.tick();
 }
 
+// MiSTer Main (menu.cpp, MENU_GENERIC_MAIN2) draws 28-column rows and clips
+// the rest. F/S rows are " " + label + " *." + the extension list split into
+// three-character groups joined by ','; R/T rows are " " + label. O rows are
+// left out because Main shortens their label to fit the value.
+void test_osd_row_width(TestState &test, const std::string &source) {
+    const auto begin = source.find("localparam CONF_STR");
+    const auto end = source.find("`BUILD_ID", begin);
+    test.check(begin != std::string::npos && end != std::string::npos,
+               "CONF_STR must be locatable for the OSD width check");
+    if (begin == std::string::npos || end == std::string::npos) return;
+    std::size_t pos = begin;
+    while ((pos = source.find('"', pos)) != std::string::npos && pos < end) {
+        const auto close = source.find('"', pos + 1);
+        std::string entry = source.substr(pos + 1, close - pos - 1);
+        pos = close + 1;
+        if (!entry.empty() && entry.back() == ';') entry.pop_back();
+        std::size_t i = 0;
+        while (i + 1 < entry.size() && std::string("hHdD").find(entry[i]) != std::string::npos) i += 2;
+        if (i < entry.size() && entry[i] == 'P') {
+            ++i;
+            while (i < entry.size() && std::isdigit(static_cast<unsigned char>(entry[i]))) ++i;
+        }
+        std::vector<std::string> fields;
+        std::stringstream split(entry.substr(i));
+        for (std::string field; std::getline(split, field, ',');) fields.push_back(field);
+        if (fields.empty() || fields[0].empty()) continue;
+        std::string row;
+        const char type = fields[0][0];
+        if ((type == 'F' || type == 'S') && fields.size() >= 3 && !fields[2].empty()) {
+            std::string exts;
+            for (std::size_t e = 0; e < fields[1].size(); e += 3)
+                exts += (e ? "," : "") + fields[1].substr(e, 3);
+            row = " " + fields[2] + " *." + exts;
+        }
+        else if ((type == 'R' || type == 'T' || type == 'r' || type == 't') && fields.size() >= 2) {
+            row = " " + fields[1];
+        }
+        else continue;
+        test.check(row.size() <= 28, "OSD row must fit 28 columns: '" + row + "'");
+    }
+}
+
 void test_top_level_wiring(TestState &test) {
     // The P-1 tie-off pin became obsolete when P0 production-connected the
     // cartridge service (the Plus architecture contract, "Cartridge SDRAM
@@ -1500,7 +1543,7 @@ void test_top_level_wiring(TestState &test) {
                "the production Dandanator lifecycle and both SDRAM overrides must pass through the Plus isolation gate");
     // The unmasked F entry supports both extensions on every model and
     // retains index 8 for MGL. A 6128+ has both disk entries and no tape row.
-    const std::string entry = "\"F8,CPRCRO,Load cartridge or ROM set;\"";
+    const std::string entry = "\"F8,CPRCRO,Load cart/ROM set;\"";
     const auto mount_a = source.find("\"h4S0,DSK,Mount A:;\"");
     const auto mount_b = source.find("\"h4S1,DSK,Mount B:;\"");
     const auto tape = source.find("\"h5F4,CDT,Load tape;\"");
@@ -1512,6 +1555,7 @@ void test_top_level_wiring(TestState &test) {
                "the OSD must offer an unmasked and unremembered CPR/CRO entry in media order");
     test.check(source.find("FC2,CRO,") == std::string::npos,
                "the ROMs page must no longer offer a remembered CRO entry");
+    test_osd_row_width(test, source);
 }
 
 } // namespace

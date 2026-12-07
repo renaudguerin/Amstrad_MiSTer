@@ -62,7 +62,7 @@ English (default) firmware.
 ### Load a ROM into a slot
 
 Select the classic machine under **Hardware → Model** and apply it with
-**Reset & apply changes**, then use **ROMs → Load into selected slot**. The load writes that model's bank
+**Reset & apply changes**, then use **ROMs → Load into slot**. The load writes that model's bank
 only and resets into the model. It survives a core reset and is cleared
 when you reload the FPGA core; use the startup filenames below for
 persistent overrides.
@@ -98,7 +98,7 @@ startup loads use indexes 0 and 0x40/0x80/0xC0 and are unaffected.
 
 A [CRO file](https://github.com/Logon-System/CRO-Format) bundles several
 ROMs with their slots. Select and apply a classic machine, then use
-**Load cartridge or ROM set** from the main menu. The core routes the CRO at
+**Load cart/ROM set** from the main menu. The core routes the CRO at
 the end of the download. The first group's four-byte little-endian `GTGT`
 hint selects the classic or Plus path when its known bits name one family.
 If it names both families, the running machine decides. If there is no usable
@@ -130,13 +130,13 @@ launcher that loads a set through index 2 keeps the earlier rule: a broken
 file leaves the model on its boot firmware without the previous set.) A CRO
 routed to the
 cartridge loader preserves the applied classic set. If a Plus machine is
-running, a CRO routed to the classic path shows **Cartridge refused** and
-keeps the previous cartridge. Load the file again after each core start.
+running, a CRO routed to the classic path shows **ROM set needs classic CPC**
+and keeps the previous cartridge. Load the file again after each core start.
 Old MGL launchers can still use index 2 to load a classic set directly.
 
 ### Load a Plus cartridge (.cro)
 
-Use **Load cartridge or ROM set** on the main menu. The first group's
+Use **Load cart/ROM set** on the main menu. The first group's
 `GTGT` hint or BANKABLE ROMs select the cartridge path under the rules
 above. A successful cartridge load selects 6128+ when **Plus model** is Off
 and keeps the running Plus model otherwise. The core loads up to eight

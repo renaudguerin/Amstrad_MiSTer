@@ -11,7 +11,7 @@ The core is in active development. Many games run, but compatibility is incomple
 1. Download the latest `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases).
 2. Copy it to `/media/fat/_Computer/` on the MiSTer SD card.
 3. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. The core needs this file to boot. It holds English, French, Spanish and Danish firmware for the classic models, chosen under **Hardware → Firmware language** (applied by **Reset & apply changes**); an older 160 KiB `boot.rom` still works with English only.
-4. Put disk images (`.DSK`), cartridges (`.CPR` or `.CRO`), and CRO ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`. Mount disks from the core menu and use **Load cartridge or ROM set** for the other files. For a classic CPC, set **Hardware → Plus model** to **Off**, choose a **Model**, and select **Reset & apply changes**. To run a cartridge on a specific Plus model, select and apply it before loading. With **Plus model** Off, a successful cartridge load selects 6128+.
+4. Put disk images (`.DSK`), cartridges (`.CPR` or `.CRO`), and CRO ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`. Mount disks from the core menu and use **Load cart/ROM set** for the other files. For a classic CPC, set **Hardware → Plus model** to **Off**, choose a **Model**, and select **Reset & apply changes**. To run a cartridge on a specific Plus model, select and apply it before loading. With **Plus model** Off, a successful cartridge load selects 6128+.
 
 For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports up to 3.5 MiB of a `.CDT` file with `|TAPE` and `RUN"`. Tape seek and rewind are not supported. **Audio & Video → Tape sound** plays the tape signal, loading and saving, through the audio output; it is off by default.
 
@@ -19,17 +19,20 @@ See [ROM setup and expansion slots](roms/README.md) for firmware overrides, load
 
 ### Plus cartridges
 
-**Load cartridge or ROM set** is available on every model. A `.CPR` always
+**Load cart/ROM set** is available on every model. A `.CPR` always
 loads as a Plus cartridge. For a `.CRO`, the core decides at the end of the
 download using the first group. A `GTGT` hint for one machine family selects
 that family. A hint for both families follows the running machine. With no
 known machine bits in the hint, a BANKABLE ROM selects the cartridge path.
 A ROM without `RTYP` counts as BANKABLE. Otherwise the file is a classic ROM set.
 
+A Plus machine runs only from a cartridge: resetting into a Plus model with
+none loaded shows **Plus needs a cartridge** and leaves the previous screen
+(not at core start, so a shortcut can load its cartridge first).
 A cartridge load selects 6128+ only while the running Plus model is Off.
 A classic ROM set applies to the selected classic model. On a Plus machine,
-a classic set shows **Cartridge refused** and the previous cartridge stays
-available. A cartridge load preserves any applied classic ROM set. MiSTer
+a classic set shows **ROM set needs classic CPC** and the previous cartridge
+stays available. A cartridge load preserves any applied classic ROM set. MiSTer
 does not remember files loaded from this menu entry.
 
 A CRO cartridge can hold up to eight 512 KiB groups. It starts with the first
@@ -44,7 +47,7 @@ for placement and validation.
 
 Copy [GX4000.mgl](docs/GX4000.mgl) into `/media/fat/_Console/`. It uses the
 Amstrad bitstream in `_Computer`, shares the Amstrad games directory, and
-has its own saved settings. Open the shortcut, then use **Load cartridge or ROM set** to
+has its own saved settings. Open the shortcut, then use **Load cart/ROM set** to
 select a `.CPR` or `.CRO`.
 
 Each release also attaches `GX4000.mgl`. MiSTer resolves its
@@ -73,19 +76,21 @@ appear only when the selected machine has them) and these pages:
 - **Hardware**: Plus model, Model, Firmware language, CRTC, Distributor,
   FDC and CPU timings.
 - **Expansions**: Playcity, Multiface 2 (off by default), mice, and the
-  Dandanator loader.
+  Dandanator loader (classic machines only).
 - **Audio & Video**: picture, display, stereo and tape sound settings.
 - **Input**: joystick swap, SNAC and keyboard mapping.
-- **ROMs**: load individual ROMs into a selected classic slot.
+- **ROMs**: load individual ROMs into a selected classic slot. The page is
+  hidden while a Plus machine runs.
 - **Developer**: sync filter, SSM markers and snapshot saving, which are
   development aids.
 
 Plus model, Model, Firmware language, CRTC and Distributor take effect
 only at a reset. After
-changing one, the Hardware page offers **Reset & apply changes** instead of
-**Reset**; browsing the options never changes the running machine. Saved
+changing one, the Hardware page offers **Reset & apply changes**; use the
+main menu's **Reset** otherwise. Browsing the options never changes the
+running machine. Saved
 settings apply at the next core launch. Model, Firmware language and CRTC
-are classic-only and are hidden while Plus model is set to anything but Off. **Reset & detach Dandanator**
+are classic-only and are hidden while Plus model is set to anything but Off. Distributor is hidden for the GX4000, which has no firmware to read it. **Reset & detach Dandanator**
 appears under Expansions while a Dandanator ROM is loaded.
 
 ### Classic CRTC selection

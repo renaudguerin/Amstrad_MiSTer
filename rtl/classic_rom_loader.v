@@ -4,7 +4,7 @@
 //
 // Owns the download-time state of ROM-like ioctl transfers (the .eXX page
 // parsed from the file extension, the .eZ0 combined-image flag and the
-// model and slot latched for "Load into selected slot", which accepts .ROM
+// model and slot latched for "Load into slot", which accepts .ROM
 // and .E?? files) and decodes each streamed byte into an SDRAM destination
 // through rom_loader_route.
 // The write executor in Amstrad.sv performs the SDRAM write and reports each
@@ -78,6 +78,7 @@ module classic_rom_loader
 	output reg        rom_set_skipped, // commit that left some ROMs unplaced
 	output            cro_use_cart,
 	output            cro_use_rom_set,
+	output            cro_needs_classic, // routed to the classic path on a Plus machine
 
 	output            rom_download,
 	output            addr_valid,
@@ -149,6 +150,7 @@ assign cro_use_cart = |first_group_families ?
 // staging slot keeps the active set, so a broken file is refused (the
 // cartridge loader raises the notice) and the active set stays in place.
 assign cro_use_rom_set = !cro_use_cart && classic_mode && rom_set_ok;
+assign cro_needs_classic = !cro_use_cart && !classic_mode;
 
 classic_cro_parser classic_cro_parser
 (

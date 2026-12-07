@@ -5,6 +5,7 @@ module b16_load_model_test_top (
  input clk,
  input [63:0] status,
  input reset_apply,
+ output no_cartridge,
  input cpr_image_valid,
  input fn_toggle, cpr_apply, sna_download, sna_header_wr,
  input [7:0] sna_addr, sna_data,
@@ -34,7 +35,8 @@ module b16_load_model_test_top (
   .sna_download(sna_download), .sna_header_wr(sna_header_wr),
   .sna_addr(sna_addr), .sna_data(sna_data), .sna_prepare(apply_cnt == 3'd5),
   .plus_model(plus_model), .plus_model_requested(plus_model_requested),
-  .status_in(status_in), .status_set(status_set)
+  .status_in(status_in), .status_set(status_set),
+  .no_cartridge(no_cartridge)
  );
  wire plus_mode, plus_has_fdc, plus_has_tape;
  plus_model_select model_decode (
@@ -72,6 +74,7 @@ module b16_load_model_test_top (
   .plus_has_tape(plus_has_tape), .sna_unavailable(sna_unavailable),
   .apply_pending(apply_pending), .dandanator_attached(dan_loaded),
   .classic_requested(plus_model_requested == 2'd0),
+	.gx4000_requested(plus_model_requested == 2'd1),
   .status_menumask(status_menumask)
  );
 endmodule

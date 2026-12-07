@@ -208,7 +208,7 @@ void test_manual_lower_override() {
     download(0, "OM", tagged_bundle(28));
     apply_reset(kFrench);
     std::vector<uint8_t> rom(kPage, 0xee);
-    download(9, "OM", rom, k6128, 0);  // Load into selected slot: Lower OS
+    download(9, "OM", rom, k6128, 0);  // Load into slot: Lower OS
     expect("loaded lower ROM wins over the language", cpu_rom_read(k6128, 0x0000), 0xee);
     expect("French BASIC still mapped", cpu_rom_read(k6128, 0xc000, 0),
            bundle_chunk(kFrench, k6128, true) + 1);
@@ -220,7 +220,7 @@ std::vector<uint8_t> filled(unsigned pages, uint8_t tag) {
     return std::vector<uint8_t>(pages * kPage, tag);
 }
 
-// "Load into selected slot" with a .E?? file: the extension names the slot,
+// "Load into slot" with a .E?? file: the extension names the slot,
 // the selected classic model names the bank (index 0x49: F9, extension 1).
 void test_extension_slot() {
     sdram.clear();

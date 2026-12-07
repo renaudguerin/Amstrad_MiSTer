@@ -26,6 +26,7 @@ module p0_boot_test_top
 	output      [1:0] requested_plus_model,
 	output            model_request,
 	output            cartridge_refused,
+	output            cartridge_refused_classic,
 	output            rom_set_skipped,
 
 	input             cpu_valid,
@@ -61,7 +62,7 @@ module p0_boot_test_top
 wire        load_begin, load_preserve, load_commit, load_abort;
 wire        load_valid, load_ready, load_error;
 wire        cart_wait;
-wire        cro_use_cart, cro_use_rom_set;
+wire        cro_use_cart, cro_use_rom_set, cro_needs_classic;
 wire  [5:0] load_page;
 wire [14:0] load_offset;
 wire  [7:0] load_data;
@@ -140,6 +141,7 @@ plus_cartridge_loader loader
 	.ioctl_wait(cart_wait),
 	.cro_use_cart(cro_use_cart),
 	.cro_use_rom_set(cro_use_rom_set),
+	.cro_needs_classic(cro_needs_classic),
 
 	.load_begin(load_begin),
 	.load_preserve(load_preserve),
@@ -149,6 +151,7 @@ plus_cartridge_loader loader
 	.load_commit(load_commit),
 	.load_abort(load_abort),
 	.load_refused(cartridge_refused),
+	.load_refused_classic(cartridge_refused_classic),
 	.load_valid(load_valid),
 	.load_page(load_page),
 	.load_offset(load_offset),
@@ -216,6 +219,7 @@ classic_rom_loader classic_loader (
 	.classic_mode(classic_mode), .rom_set_upper(), .rom_set_ignored(),
 	.rom_set_skipped(rom_set_skipped),
 	.cro_use_cart(cro_use_cart), .cro_use_rom_set(cro_use_rom_set),
+	.cro_needs_classic(cro_needs_classic),
 	.rom_download(rom_download), .addr_valid(rom_valid),
 	.initial_bank(rom_bank), .dest_a_hi(rom_page), .dest_a_lo(rom_offset), .promote()
 );

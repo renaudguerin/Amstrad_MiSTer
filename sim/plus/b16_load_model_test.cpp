@@ -23,8 +23,9 @@ struct Bench {
  void ticks(int n=10) { while(n--) tick(); }
  // Explicit reset (OSD Reset, status[0] at boot, user button).
  void reset() { d.reset_apply=1; tick(); d.reset_apply=0; tick(); }
- bool pending_menu() { return (d.status_menumask>>7 & 1) && !(d.status_menumask>>8 & 1); }
- bool reset_menu() { return !(d.status_menumask>>7 & 1) && (d.status_menumask>>8 & 1); }
+ // Bit 7 shows Reset & apply changes; the plain Reset row lives only in the main menu.
+ bool pending_menu() { return d.status_menumask>>7 & 1; }
+ bool reset_menu() { return !(d.status_menumask>>7 & 1); }
  void byte(int a, int v) { d.sna_addr=a; d.sna_data=v; d.sna_header_wr=1; tick(); d.sna_header_wr=0; }
  void start(int machine, int version=3) {
   d.sna_download=1; tick(); byte(0x10, version); byte(0x6d,machine);
@@ -43,6 +44,22 @@ struct Bench {
 };
 int main(int argc,char**argv) {
  Verilated::commandArgs(argc,argv);
+ // A Plus model leaving reset without a cartridge reads &FF and never
+ // programs the video, so the stale screen hides the reset; flag it once on
+ // release. Classic resets and Plus resets with a cartridge stay silent, and
+ // so does the core-start reset, which a GX4000 MGL follows with its CPR.
+ for (int model=0; model<4; model++) for (int valid=0; valid<2; valid++) {
+   Bench b; b.d.cpr_image_valid=valid; b.d.status=(uint64_t)model<<33; b.ticks();
+   int notices[2]={0,0};
+   for (int r=0;r<2;r++) {
+     b.d.reset_apply=1;
+     for (int i=0;i<4;i++) { b.tick(); notices[r]+=b.d.no_cartridge; }
+     b.d.reset_apply=0;
+     for (int i=0;i<8;i++) { b.tick(); notices[r]+=b.d.no_cartridge; }
+   }
+   check(notices[0]==0,"the core-start reset never shows the no-cartridge notice");
+   check(notices[1]==(model!=0 && !valid),"no-cartridge notice exactly once for a later Plus reset without a cartridge");
+ }
  { Bench b; b.d.cpr_image_valid=0; b.d.cpr_apply=1; b.tick(); b.d.cpr_apply=0; b.ticks();
    check(b.d.plus_model==0 && b.requests.empty(),"invalid CPR must preserve classic mode"); }
  // B16 contract: Off -> 6128+ before CPR reset countdown releases; no Main echo.
