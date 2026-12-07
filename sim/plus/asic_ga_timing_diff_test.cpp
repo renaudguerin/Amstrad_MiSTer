@@ -97,7 +97,7 @@ public:
 
 	void step_synthetic_crtc(bool allow_vsync = true) {
 		// HSYNC_I: active-low pulse of 8 clks every kLineClks; VSYNC_I an
-		// active-low burst of three whole lines every frame_lines lines.
+		// active-low burst of three lines every frame_lines lines.
 		if (hcount == 0) {
 			in_hsync = true;
 			if (vsync_lines_left > 0) {
@@ -112,7 +112,10 @@ public:
 		}
 		if (in_hsync && hcount >= 8) in_hsync = false;
 		hsync_i = !in_hsync;
-		vsync_i = !(vsync_lines_left > 0);
+		// VSYNC edges land one clock after the HSYNC edge. An HSYNC end on
+		// the VSYNC edge itself counts on the Plus (FR §16.2.2 p165) and is
+		// owned by asic-vs-rephase; ga40010's syncgen_sync still absorbs it.
+		if (hcount != 0) vsync_i = !(vsync_lines_left > 0);
 		dispen = (hcount >= 16 && hcount < 48);
 		hcount = (hcount + 1) % kLineClks;
 	}

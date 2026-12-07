@@ -433,11 +433,28 @@ module asic_ga_timing
 	wire hcnt_res0 = ~RESET_N | (hcnt_cnt & hcnt_next[2] & hcnt_next[3] & hcnt_next[4]);
 	wire hcnt_res1 = VSYNC_I & ~vsync_d;
 
+	// FR §16.2.2 p165: an HSYNC that ends at C0=0 of the C4=R7 line counts
+	// right after the VSYNC reset, so C-VSYNC and the §27.2 p283 R52 resync
+	// come one line earlier ("R2=50 ... R3l=14, l'image descend d'une
+	// ligne"); pHx's Plus Disto Scroller depends on it. HSYNC_I and VSYNC_I
+	// change on the same character edge, and hcnt_res1 stays high until the
+	// next CCLK_EN_N sample, so that fall lands inside the reset window.
+	// In the decap netlist (rtl/GA40010/syncgen.v, u805/u810) the VSYNC edge
+	// clears only bits [4:1]; bit 0 toggles on every HSYNC fall unless
+	// ~HCNTLT28 holds it. Clearing [4:1] releases that hold, so the fall
+	// toggles bit 0 from the parked 1E and hcnt becomes 01 (V26 = 1). The
+	// registered lookup parks at 1E with bit 0 forced low and would absorb
+	// the fall, so the coincident count is taken here instead. The rest of
+	// the window keeps the result because zeroing [4:1] leaves it unchanged.
+	// From an unparked state the result equals the ordinary path's.
+	// MODEL LIMIT: in the netlist the hold release races the bit-0 clock;
+	// the ACCC one-line observation resolves it in favour of the count.
 	reg [4:0] hcnt_comb;
 	always @(*) begin
 		hcnt_comb = hcnt_comb_base;
 		if (hcnt_res0) hcnt_comb[0]   = 1'b0;
 		if (hcnt_res1) hcnt_comb[4:1] = 4'd0;
+		if (hcnt_res1 & hcnt_cnt & RESET_N) hcnt_comb = {4'd0, ~hcnt_reg[0]};
 	end
 
 	wire VSYNC_O_int = hcnt_comb[2] & ~hcnt_comb[3] & ~hcnt_comb[4];

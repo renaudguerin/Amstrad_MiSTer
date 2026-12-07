@@ -1,5 +1,6 @@
 // Technical information sourced from the Amstrad CPC CRTC Compendium
-// by Longshot (CC BY-NC-ND 4.0). FR §§27.1-27.2 p283, §27.3.2 p284.
+// by Longshot (CC BY-NC-ND 4.0). FR §§27.1-27.2 p283, §27.3.2 p284,
+// §16.2.2 p165 (HSYNC end coincident with the VSYNC start).
 #include "Vasic_ga_timing.h"
 #include "Vasic_ga_timing___024root.h"
 #include "verilated.h"
@@ -11,6 +12,7 @@ struct Bench {
  Vasic_ga_timing d;
  uint64_t ticks=0; unsigned h=0,line=0; bool rst=true;
  unsigned vs_start=8, vs_length=16; bool enable_vs=true;
+ unsigned hs_on=46, hs_off=50;
  int first_irq_line=-1; unsigned first_irq_h=0; uint64_t first_irq_tick=0;
  bool last_int=true;
  Bench() {
@@ -32,8 +34,8 @@ struct Bench {
   if(rst) {h=0;line=0;d.HSYNC_I=0;d.VSYNC_I=0;d.crtc_line=0;}
   else if(ce) {
    if(++h==64) {h=0;++line;}
-   if(h==46) d.HSYNC_I=1;
-   if(h==50) d.HSYNC_I=0;
+   if(h==hs_on) d.HSYNC_I=1;
+   if(h==hs_off) d.HSYNC_I=0;
    if(h==0) d.VSYNC_I=enable_vs && line>=vs_start && line<vs_start+vs_length;
    d.crtc_line=line&511;
   }
@@ -79,4 +81,28 @@ void natural() {
  check(b.first_irq_h>=50 && b.first_irq_h<64,"first_wrap_IRQ_in_line",61,b.first_irq_h,50);
  check(falls==63,"producer_complete_lines",63,falls,63);
 }
-int main(int argc,char** argv){Verilated::commandArgs(argc,argv);natural();std::printf("proof: %s errors=%d\n",errors?"FAIL":"PASS",errors);return errors?1:0;}
+// FR §16.2.2 p165: when the HSYNC that started on the line before C4=R7
+// ends exactly at C0=0 of the VSYNC line, the GA counts that end right after
+// its VSYNC reset, so C-VSYNC (and the §27.2 p283 R52 resync tied to the
+// second HSYNC end) arrives one line earlier: "si R2=50 ... et que R3l=14,
+// alors l'image descend d'une ligne". pHx's Plus Disto Scroller relies on it
+// (R2=50, R3=0x8E). R3l=13 ends one character before the VSYNC edge and
+// keeps the ordinary two-HSYNC delay. VSYNC starts at line 40, after hcnt
+// has parked at 1E as it does in every real frame. The counter then holds
+// more than 32 lines, so the resync itself raises the interrupt (§27.2 p283).
+void coincident(unsigned r3l, unsigned vso_line, unsigned vso_h, unsigned irq_line) {
+ Bench b; b.vs_start=40; b.hs_on=50; b.hs_off=(50+r3l)&63; b.boot();
+ int got_line=-1; unsigned got_h=0; int clr_line=-1; unsigned clr_h=0; bool old_vso=true;
+ while(b.line<100) {
+  b.tick();
+  if(b.line>=b.vs_start && !old_vso && b.d.VSYNC_O && got_line<0) {got_line=b.line;got_h=b.h;}
+  if(b.line>=b.vs_start && b.clear() && clr_line<0) {clr_line=b.line;clr_h=b.h;}
+  old_vso=b.d.VSYNC_O;
+ }
+ std::printf("R3l=%u C-VSYNC line=%d character=%u clear line=%d character=%u\n",r3l,got_line,got_h,clr_line,clr_h);
+ check(got_line==(int)vso_line && got_h==vso_h,"C-VSYNC_start_line",r3l,got_line*64+got_h,vso_line*64+vso_h);
+ check(clr_line==got_line && clr_h==got_h,"R52_resync_with_C-VSYNC",r3l,clr_line*64+clr_h,got_line*64+got_h);
+ check(b.first_irq_line==(int)irq_line,"resync_IRQ_physical_line",r3l,b.first_irq_line,irq_line);
+}
+int main(int argc,char** argv){Verilated::commandArgs(argc,argv);natural();
+ coincident(13,41,63,42); coincident(14,41,0,41);std::printf("proof: %s errors=%d\n",errors?"FAIL":"PASS",errors);return errors?1:0;}
