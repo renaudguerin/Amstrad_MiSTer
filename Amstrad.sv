@@ -60,7 +60,7 @@ localparam CONF_STR = {
 	"h4S0,DSK,Mount A:;",
 	"h4S1,DSK,Mount B:;",
 	"h5F4,CDT,Load tape;",
-	"F8,CPRCRO,Load cartridge or ROM set;",
+	"F8,CPRCRO,Load cart/ROM set;",
 	"H6F6,SNA,Load snapshot;",
 	"-;",
 	"P1,Hardware;",
@@ -113,7 +113,7 @@ localparam CONF_STR = {
 
 	"P5-;",
 	"h3P5O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
-	"h3P5F9,ROME??,Load into selected slot;",
+	"h3P5F9,ROME??,Load into slot;",
 
 	"P6-;",
 `ifdef V1_CRT_RESPONSE_PRIVATE

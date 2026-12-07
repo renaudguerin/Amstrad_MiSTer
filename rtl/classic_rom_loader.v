@@ -4,7 +4,7 @@
 //
 // Owns the download-time state of ROM-like ioctl transfers (the .eXX page
 // parsed from the file extension, the .eZ0 combined-image flag and the
-// model and slot latched for "Load into selected slot", which accepts .ROM
+// model and slot latched for "Load into slot", which accepts .ROM
 // and .E?? files) and decodes each streamed byte into an SDRAM destination
 // through rom_loader_route.
 // The write executor in Amstrad.sv performs the SDRAM write and reports each

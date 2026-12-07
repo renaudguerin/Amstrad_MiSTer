@@ -11,7 +11,7 @@ The core is in active development. Many games run, but compatibility is incomple
 1. Download the latest `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases).
 2. Copy it to `/media/fat/_Computer/` on the MiSTer SD card.
 3. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. The core needs this file to boot. It holds English, French, Spanish and Danish firmware for the classic models, chosen under **Hardware → Firmware language** (applied by **Reset & apply changes**); an older 160 KiB `boot.rom` still works with English only.
-4. Put disk images (`.DSK`), cartridges (`.CPR` or `.CRO`), and CRO ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`. Mount disks from the core menu and use **Load cartridge or ROM set** for the other files. For a classic CPC, set **Hardware → Plus model** to **Off**, choose a **Model**, and select **Reset & apply changes**. To run a cartridge on a specific Plus model, select and apply it before loading. With **Plus model** Off, a successful cartridge load selects 6128+.
+4. Put disk images (`.DSK`), cartridges (`.CPR` or `.CRO`), and CRO ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`. Mount disks from the core menu and use **Load cart/ROM set** for the other files. For a classic CPC, set **Hardware → Plus model** to **Off**, choose a **Model**, and select **Reset & apply changes**. To run a cartridge on a specific Plus model, select and apply it before loading. With **Plus model** Off, a successful cartridge load selects 6128+.
 
 For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports up to 3.5 MiB of a `.CDT` file with `|TAPE` and `RUN"`. Tape seek and rewind are not supported. **Audio & Video → Tape sound** plays the tape signal, loading and saving, through the audio output; it is off by default.
 
@@ -19,7 +19,7 @@ See [ROM setup and expansion slots](roms/README.md) for firmware overrides, load
 
 ### Plus cartridges
 
-**Load cartridge or ROM set** is available on every model. A `.CPR` always
+**Load cart/ROM set** is available on every model. A `.CPR` always
 loads as a Plus cartridge. For a `.CRO`, the core decides at the end of the
 download using the first group. A `GTGT` hint for one machine family selects
 that family. A hint for both families follows the running machine. With no
@@ -44,7 +44,7 @@ for placement and validation.
 
 Copy [GX4000.mgl](docs/GX4000.mgl) into `/media/fat/_Console/`. It uses the
 Amstrad bitstream in `_Computer`, shares the Amstrad games directory, and
-has its own saved settings. Open the shortcut, then use **Load cartridge or ROM set** to
+has its own saved settings. Open the shortcut, then use **Load cart/ROM set** to
 select a `.CPR` or `.CRO`.
 
 Each release also attaches `GX4000.mgl`. MiSTer resolves its

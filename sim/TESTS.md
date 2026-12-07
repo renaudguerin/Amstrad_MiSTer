@@ -77,7 +77,7 @@ Mac, including the Verilator build.
 | `sim/plus run/plus_legacy_cart_gate_tests` | fast | `rtl/plus/plus_legacy_cart_gate.v` | Dandanator mapping lifecycle against a later Plus cartridge load |
 | `sim/plus run/plus_cartridge_memory_tests` | fast | `rtl/plus/plus_cartridge_memory.v` | Cartridge memory service handshakes, aborts and image replacement |
 | `sim/plus run/plus_cartridge_memory_min_tests` | fast | `rtl/plus/plus_cartridge_memory.v` | Same bench at the minimum image size |
-| `sim/plus run/sdram_cartridge_tests` | fast | `Amstrad.sv` `rtl/sdram.v` `rtl/tape_write_queue.v` `sim/plus/sdram_cartridge_test*` | SDRAM slot arbitration and refresh deferral with the cartridge port, tape writes bounded below CRO storage, and main-menu CPR/CRO entry visibility, order and persistence |
+| `sim/plus run/sdram_cartridge_tests` | fast | `Amstrad.sv` `rtl/sdram.v` `rtl/tape_write_queue.v` `sim/plus/sdram_cartridge_test*` | SDRAM slot arbitration and refresh deferral with the cartridge port, tape writes bounded below CRO storage, main-menu CPR/CRO entry visibility, order and persistence, and 28-column OSD fit for every file and trigger row |
 | `sim/plus run/plus_cpr_parser_tests` | fast | `rtl/plus/plus_cpr_parser.v` | CPR RIFF parser, including empty and short chunks |
 | `sim/plus run/plus_cro_parser_tests` | fast | `rtl/classic_cro_parser.v` `rtl/plus/plus_cartridge_loader.v` `sim/plus/plus_cro_parser_test.cpp` | CRO cartridge validation, including physical pages across groups, omitted ROMs and groups, duplicate GNUMs, stalled payload and RIFF bounds |
 | `sim/plus run/plus_mmu_tests` | fast | `rtl/plus/plus_mmu.v` | Plus MMU request/acknowledge port and I/O read-write aliasing |

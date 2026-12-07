@@ -17,7 +17,7 @@ module rom_loader_route
 	output             promote_bank0_to_bank1
 );
 
-	// "Load into selected slot" (F9): a .ROM file (extension index 0) goes to
+	// "Load into slot" (F9): a .ROM file (extension index 0) goes to
 	// the selected slot; a .E?? file (extension index 1) takes its slot from
 	// the extension, both in the selected classic model's bank.
 	wire numbered_slot = ioctl_index == 8'd9;
