@@ -1414,7 +1414,11 @@ wire crt_pixel_invalidate = reset | sna_load | sync_filter_commit | ~rgb_owner_m
 // through the next short raw HS interval. SHAKER DT 02EF at three R9
 // phases needs this visual handoff in AmSpirit. The physical ASIC blank
 // count and the alternate video profiles retain their original timing.
+// The ASIC blank tag releases on the GA-side HSYNC fall, which trails the
+// raw CRTC HS fall by one character on CRTC 3/4 (asic_ga_timing, FR
+// §15.2.2 p.149), so the hold qualifies 16 dots after the raw fall.
 localparam [6:0] FULL_TAIL_AGE_LIMIT = 7'd65;
+localparam [6:0] FULL_TAIL_RELEASE_AGE = 7'd16;
 reg full_tail_old_hs, full_tail_old_tag, full_tail_short_pair, full_tail_pending;
 reg [6:0] full_tail_age, full_tail_period;
 wire full_tail_hfall = full_tail_old_hs && !hs_sel;
@@ -1424,7 +1428,7 @@ wire [6:0] full_tail_age_next = full_tail_age == FULL_TAIL_AGE_LIMIT ?
 // At the next pixel sample, one elapsed interval is still age zero.
 wire full_tail_in_period = !full_tail_hfall && full_tail_age_next < full_tail_period;
 wire full_tail_begin = full_tail_old_tag && !source_pixel_vblank &&
-                       full_tail_short_pair && full_tail_age == 0;
+                       full_tail_short_pair && full_tail_age == FULL_TAIL_RELEASE_AGE;
 wire full_tail_blank = plus_full_video && full_tail_in_period &&
                        (full_tail_begin || full_tail_pending);
 always @(posedge clk) begin
