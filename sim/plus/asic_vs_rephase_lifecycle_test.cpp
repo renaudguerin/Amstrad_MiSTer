@@ -22,7 +22,7 @@ void restored_delay(bool active_hs) {
  check(b.first_irq_line==57,"B2_one_first_IRQ",b.first_irq_line,b.first_irq_line,57);
 }
 void pending_import(unsigned b2) {
- Bench b;b.boot();b.until(9,50);b.run(2);
+ Bench b;b.boot();b.until(9,51);b.run(2);
  check(b.clear(),"import_inside_VS_clear",9,b.clear(),1);
  b.enable_vs=false;
  // Replace an already in-flight rephase by a real snapshot apply.
@@ -41,7 +41,7 @@ void expired_delay_active_hs() {
  b.until(6,52);check(b.count()==9,"B2_zero_next_line",6,b.count(),9);
 }
 void pending_reset() {
- Bench b;b.boot();b.until(9,50);b.run(2);
+ Bench b;b.boot();b.until(9,51);b.run(2);
  check(b.clear(),"reset_inside_VS_clear",9,b.clear(),1);
  b.enable_vs=false;b.rst=true;
  b.d.M1_N=0;b.d.IORQ_N=0;b.d.RD_N=0;b.d.intack=1;b.run(256);

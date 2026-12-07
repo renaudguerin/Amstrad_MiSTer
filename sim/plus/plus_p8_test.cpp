@@ -2010,18 +2010,26 @@ void test_b8_ga_vsync_delay(Vplus_p8_test_top& dut) {
 			     " restored an already-shaped VSYNC");
 		for (int i = 1; i < c.falls_to_shaped; ++i) {
 			b8_wait_hsync_falls(dut, tick, 1, "GA delay");
-			if (dut.ga_vsync_o)
-				fail(std::string("B8-5 GA delay: ") + c.name +
-				     " shaped VSYNC rose one HSYNC early");
+			for (int d = 0; d < 20; ++d) {
+				if (dut.ga_vsync_o)
+					fail(std::string("B8-5 GA delay: ") + c.name +
+					     " shaped VSYNC rose one HSYNC early");
+				tick();
+			}
 		}
 		b8_wait_hsync_falls(dut, tick, 1, "GA delay");
-		// The shaped level follows the combinational hcnt, so it is up within
-		// a couple of clocks of the edge.
-		bool up = false;
-		for (int i = 0; i < 8 && !up; ++i) { if (dut.ga_vsync_o) up = true; tick(); }
-		if (!up)
+		// FR §15.2.2 p.149, §16.2.2 p.166: CRTC 3/4 GA-side HSYNC is
+		// deferred by 1 character (16 clocks at cen_16=1 here), so the
+		// shaped VSYNC must stay low across the raw fall and rise at +16.
+		int rise_at = -1;
+		for (int i = 0; i < 20; ++i) {
+			if (dut.ga_vsync_o) { rise_at = i; break; }
+			tick();
+		}
+		if (rise_at != 16)
 			fail(std::string("B8-5 GA delay: ") + c.name +
-			     " shaped VSYNC did not rise on its owed HSYNC");
+			     " shaped VSYNC rose at +" + std::to_string(rise_at) +
+			     " clocks after raw HSYNC fall, expected +16 (1 char)");
 	}
 
 	// B2=0 with an active raw VSYNC: the re-sync already happened, so the
@@ -2051,8 +2059,11 @@ void test_b8_ga_vsync_delay(Vplus_p8_test_top& dut) {
 		fail("B8-5 GA delay: B2=0 without VSYNC shaped a pulse anyway");
 	for (int i = 0; i < 3; ++i) {
 		b8_wait_hsync_falls(dut, tick, 1, "GA delay parked");
-		if (dut.ga_vsync_o)
-			fail("B8-5 GA delay: parked state shaped a VSYNC from HSYNCs alone");
+		for (int d = 0; d < 20; ++d) {
+			if (dut.ga_vsync_o)
+				fail("B8-5 GA delay: parked state shaped a VSYNC from HSYNCs alone");
+			tick();
+		}
 	}
 
 	std::printf("PASS b8_5_b2: GA VSYNC-delay phase for B2 = 2/1/0\n");

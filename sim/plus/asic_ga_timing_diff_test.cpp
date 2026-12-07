@@ -3,19 +3,28 @@
 // decision 2026-08-24: Plus-mode CPU/SDRAM timing is reproduced behaviourally
 // and pinned cycle-exact to the synthesised classic contract here).
 //
+// Technical information sourced from the "Amstrad CPC CRTC Compendium"
+// by Longshot (CC BY-NC-ND 4.0): FR v1.11 §9.3.1 p.52, §15.2.1-15.2.2 p.149,
+// §16.2.2 pp.165-166.
+//
 // d01-d04 drive BOTH modules inside sim/plus/asic_ga_diff_top.v with identical
-// randomised bus/sync/reset traffic (fixed seed schedule). All common timing,
-// memory/bus, monitor sync, mode and ROM outputs agree on every clock edge.
+// randomised bus/sync/reset traffic (fixed seed schedule). All 17 shared bus,
+// clock, memory, ROM and mode outputs agree cycle-exact on every clock edge.
+//
+// Monitor sync shaping (HSYNC_O, VSYNC_O, SYNC_N, VBLANK) intentionally differs
+// from ga40010 because CRTC 3/4 defers the Gate-Array-side HSYNC by +1 us (one
+// character clock = 64 master clocks) relative to C0 from VSYNC (FR §15.2.2
+// p.149, §16.2.2 p.166). d05 and d06 feed identical character-aligned active-high
+// CRTC HSYNC_I/VSYNC_I to both modules and explicitly assert that +1-character
+// offset (and the R2+R3l == R0+1 VSYNC/HSYNC coincidence divergence) rather than
+// tolerating or masking it.
+//
 // Compatible IRQ accounting on the Plus has independent hardware constraints;
-// neither delivered INT_N nor a private pending latch is a classic phase oracle.
-// The 64-master-tick synthetic HS period here also aliases to the character
-// sampler. asic_pri pr01/pr14 own IRQ cadence, VS rephase, ACK and MRER through
-// a legal active-high post-CCLK producer and delivered INT_N. V5/MRER/H1 program
-// owners retain tight software phase and source-retention constraints.
-// Register payload decoding (BORDER/INKR/mode/ROM map/INT semantics) cannot be compared against
-// ga40010, which does not export those registers, so r01/r03/r04 pin them
-// directly on the replica with expectations derived from the published Gate
-// Array port description cited in the RTL header.
+// asic_pri pr01/pr14 and asic_vs_rephase own IRQ cadence, VS rephase, ACK and
+// MRER. Register payload decoding (BORDER/INKR/mode/ROM map) cannot be compared
+// against ga40010, which does not export those registers, so r01/r03/r04 pin
+// them directly on the replica with expectations derived from the published
+// Gate Array port description cited in the RTL header.
 
 #include <cstdint>
 #include <cstdio>
@@ -112,13 +121,7 @@ public:
 		}
 		if (in_hsync && hcount >= 8) in_hsync = false;
 		hsync_i = !in_hsync;
-		// VSYNC edges land one clock after the HSYNC edge. ga40010's
-		// syncgen_sync correctly absorbs a classic same-edge HSYNC end
-		// (CRTC 0/1/2 R2=51, R3l=13: FR §15.2.1 p149, §16.2.2 p166), whereas
-		// asic_ga_timing counts a raw coincident fall to compensate for
-		// CRTC 3/4's +1 us deferred HSYNC while hcnt still runs on raw
-		// HSYNC_I (FR §15.2.2 p149, §16.2.2 p166; owned by asic-vs-rephase).
-		if (hcount != 0) vsync_i = !(vsync_lines_left > 0);
+		vsync_i = !(vsync_lines_left > 0);
 		dispen = (hcount >= 16 && hcount < 48);
 		hcount = (hcount + 1) % kLineClks;
 	}
@@ -183,8 +186,7 @@ public:
 		CMP(RAS_N); CMP(CASAD_N); CMP(CAS_N);
 		CMP(READY); CMP(CPU_N); CMP(MWE_N); CMP(E244_N);
 		CMP(ROMEN_N); CMP(RAMRD_N); CMP(ROM);
-		CMP(HSYNC_O); CMP(VSYNC_O); CMP(SYNC_N);
-		CMP(VBLANK); CMP(MODE);
+		CMP(MODE);
 	}
 #undef CMP
 
@@ -538,17 +540,177 @@ void r04_unlocked_rmr2_is_not_legacy_rmr(DiffBench& b) {
 		fail("r04: unlocked RMR2 altered legacy lower-ROM enable");
 }
 
+//----------------------------------------------------------------------
+// Character-aligned CRTC helper for d05/d06: advances C0/line on the
+// module's own CCLK_EN_N (matching asic_video) and feeds identical raw
+// active-high HSYNC_I and VSYNC_I to both ga40010 and asic_ga_timing.
+//----------------------------------------------------------------------
+struct CharCrtc {
+	unsigned h = 0, line = 0;
+	unsigned hs_on = 46, hs_off = 60;
+	unsigned vs_start = 40, vs_length = 16;
+
+	void reset(DiffBench& b) {
+		h = 0; line = 0;
+		b.hsync_i = false;
+		b.vsync_i = false;
+		b.mreq_n = b.m1_n = b.rd_n = b.iorq_n = true;
+		b.reset_n = false;
+		b.m1_n = b.iorq_n = b.rd_n = false; // U204 restart to deterministic S
+		b.run(256, false);
+		b.m1_n = b.iorq_n = b.rd_n = true;
+		b.reset_n = true;
+	}
+
+	void tick(DiffBench& b) {
+		b.apply_inputs();
+		b.dut.eval();
+		b.compare("negedge");
+		const bool ce = b.dut.ga_CCLK_EN_N;
+		b.dut.clk = 1;
+		b.dut.eval();
+		b.compare("posedge");
+		++b.cyc;
+		b.cen_phase = (b.cen_phase + 1) % kCenPeriod;
+		if (ce) {
+			if (++h == 64) { h = 0; ++line; }
+			if (h == hs_on) b.hsync_i = true;
+			if (h == hs_off) b.hsync_i = false;
+			if (h == 0) b.vsync_i = (line >= vs_start && line < vs_start + vs_length);
+			// Mirror CRTC NBA ordering: outputs change immediately after the
+			// CCLK_EN_N posedge that sampled the previous character.
+			b.dut.HSYNC_I = b.hsync_i;
+			b.dut.VSYNC_I = b.vsync_i;
+			b.dut.eval();
+		}
+	}
+};
+
+//----------------------------------------------------------------------
+// d05: explicit +1-character (64-master-clock) Plus/classic sync offset
+// on an ordinary R0=63, R2=46, R3l=14 frame through VSYNC and 26-line
+// lost-sync park (FR §9.3.1 p.52, §15.2.1-15.2.2 p.149, §16.2.2 p.166).
+// Both chips receive identical raw HSYNC_I/VSYNC_I:
+//  - HSYNC_O, VSYNC_O and SYNC_N on asic_ga_timing equal ga40010 delayed
+//    by exactly 64 master clocks (1 character) on every clock edge.
+//  - VBLANK rises at the SAME clock (VSYNC_I start) on both chips and
+//    falls 64 master clocks later on asic_ga_timing (26th delayed fall).
+//----------------------------------------------------------------------
+void d05_diff_sync_one_char_offset(DiffBench& b) {
+	constexpr unsigned kCharClks = 64;
+	CharCrtc crtc;
+	crtc.hs_on = 46; crtc.hs_off = 60; crtc.vs_start = 40; crtc.vs_length = 16;
+	crtc.reset(b);
+
+	struct SyncHist { uint8_t hs_o, vs_o, sync_n, vbl; };
+	std::array<SyncHist, kCharClks> ring{};
+	uint64_t step = 0;
+	unsigned hs_edges = 0, vs_edges = 0, vbl_rises = 0, vbl_falls = 0;
+	uint8_t prev_as_hs = 0, prev_as_vs = 0, prev_ga_vbl = 0, prev_as_vbl = 0;
+	uint64_t ga_vbl_rise_step = 0, as_vbl_rise_step = 0;
+	uint64_t ga_vbl_fall_step = 0, as_vbl_fall_step = 0;
+
+	while (crtc.line < 72) {
+		crtc.tick(b);
+		const uint8_t ga_hs = b.dut.ga_HSYNC_O;
+		const uint8_t ga_vs = b.dut.ga_VSYNC_O;
+		const uint8_t ga_sn = b.dut.ga_SYNC_N;
+		const uint8_t ga_vb = b.dut.ga_VBLANK;
+		const uint8_t as_hs = b.dut.as_HSYNC_O;
+		const uint8_t as_vs = b.dut.as_VSYNC_O;
+		const uint8_t as_sn = b.dut.as_SYNC_N;
+		const uint8_t as_vb = b.dut.as_VBLANK;
+
+		if (crtc.line >= 35) {
+			const SyncHist& d1 = ring[step % kCharClks];
+			if (as_hs != d1.hs_o || as_vs != d1.vs_o || as_sn != d1.sync_n) {
+				char buf[256];
+				snprintf(buf, sizeof buf,
+				         "d05: line %u C%u expected +64-clk offset ga(t-64)=(HS=%u VS=%u SN=%u) "
+				         "got as=(HS=%u VS=%u SN=%u)",
+				         crtc.line, crtc.h, d1.hs_o, d1.vs_o, d1.sync_n,
+				         as_hs, as_vs, as_sn);
+				fail(buf);
+			}
+			// VBLANK rises synchronously with VSYNC_I on both chips, and
+			// falls 1 character (64 clocks) later on asic_ga_timing.
+			if (!prev_ga_vbl && ga_vb) { ga_vbl_rise_step = step; ++vbl_rises; }
+			if (!prev_as_vbl && as_vb) as_vbl_rise_step = step;
+			if (prev_ga_vbl && !ga_vb) { ga_vbl_fall_step = step; ++vbl_falls; }
+			if (prev_as_vbl && !as_vb) as_vbl_fall_step = step;
+			if (!prev_as_hs && as_hs) ++hs_edges;
+			if (!prev_as_vs && as_vs) ++vs_edges;
+		}
+		ring[step % kCharClks] = {ga_hs, ga_vs, ga_sn, ga_vb};
+		prev_as_hs = as_hs; prev_as_vs = as_vs;
+		prev_ga_vbl = ga_vb; prev_as_vbl = as_vb;
+		++step;
+	}
+	if (hs_edges < 30 || vs_edges != 1 || vbl_rises != 1 || vbl_falls != 1)
+		fail("d05: expected active HSYNC/VSYNC/VBLANK transitions during comparison window");
+	if (as_vbl_rise_step != ga_vbl_rise_step)
+		fail("d05: VBLANK rise diverged between ga40010 and asic_ga_timing");
+	if (as_vbl_fall_step != ga_vbl_fall_step + kCharClks)
+		fail("d05: VBLANK fall did not trail ga40010 by exactly 64 clocks (1 character)");
+}
+
+//----------------------------------------------------------------------
+// d06: explicit classic vs Plus divergence on R0=63, R2=50, R3l=14 vs
+// R3l=13 (FR §15.2.1-15.2.2 p.149, §16.2.2 p.166). Identical raw inputs:
+//  - R3l=14 (raw fall at C0=0): ga40010 absorbs the coincident fall
+//    (VSYNC_O at line 42 C0=0); asic_ga_timing's deferred HSYNC ends at
+//    C0=1 and counts (VSYNC_O one line earlier at line 41 C0=1).
+//  - R3l=13 (raw fall at C0=63, delayed fall at C0=0): ga40010 raises
+//    VSYNC_O at line 41 C0=63; asic_ga_timing absorbs the coincident
+//    delayed fall at C0=0 and raises VSYNC_O at line 42 C0=0 (+1 char).
+//----------------------------------------------------------------------
+void d06_diff_coincident_vsync_hsync(DiffBench& b) {
+	struct Case { unsigned r3l, ga_pos, as_pos; };
+	const Case cases[] = {
+		{14, 42 * 64 + 0, 41 * 64 + 1},
+		{13, 41 * 64 + 63, 42 * 64 + 0},
+	};
+	for (const auto& c : cases) {
+		CharCrtc crtc;
+		crtc.hs_on = 50; crtc.hs_off = (50 + c.r3l) & 63;
+		crtc.vs_start = 40; crtc.vs_length = 16;
+		crtc.reset(b);
+		int ga_pos = -1, as_pos = -1;
+		uint8_t prev_ga = 1, prev_as = 1;
+		while (crtc.line < 45) {
+			crtc.tick(b);
+			if (crtc.line >= crtc.vs_start) {
+				if (!prev_ga && b.dut.ga_VSYNC_O && ga_pos < 0)
+					ga_pos = int(crtc.line * 64 + crtc.h);
+				if (!prev_as && b.dut.as_VSYNC_O && as_pos < 0)
+					as_pos = int(crtc.line * 64 + crtc.h);
+			}
+			prev_ga = b.dut.ga_VSYNC_O;
+			prev_as = b.dut.as_VSYNC_O;
+		}
+		if (ga_pos != int(c.ga_pos) || as_pos != int(c.as_pos)) {
+			char buf[256];
+			snprintf(buf, sizeof buf,
+			         "d06: R3l=%u VSYNC_O mismatch ga=%d (want %u) as=%d (want %u)",
+			         c.r3l, ga_pos, c.ga_pos, as_pos, c.as_pos);
+			fail(buf);
+		}
+	}
+}
+
 struct TestCase {
 	const char* name;
 	bool differential; // true = lockstep comparison active throughout
 	void (*fn)(DiffBench&);
 };
 
-const std::array<TestCase, 7> kTests = {{
+const std::array<TestCase, 9> kTests = {{
 	{"d01 lockstep mixed traffic",            true,  d01_lockstep_mixed},
 	{"d02 lockstep reset/ack storm",          true,  d02_lockstep_reset_ack_storm},
 	{"d03 lockstep lost-sync park",           true,  d03_lockstep_lost_sync},
 	{"d04 lockstep directed U204 restart",    true,  d04_lockstep_u204_restart},
+	{"d05 diff sync +1-char Plus/classic offset", true, d05_diff_sync_one_char_offset},
+	{"d06 diff R2=50 R3l=14/13 VSYNC coincidence", true, d06_diff_coincident_vsync_hsync},
 	{"r01 legacy register payloads",          false, r01_register_payloads},
 	{"r03 defined power-up state",            false, r03_powerup_state},
 	{"r04 unlocked RMR2 does not update legacy GA", false, r04_unlocked_rmr2_is_not_legacy_rmr},
