@@ -32,6 +32,7 @@ module T80pa (
 	input  wire        nmi_n,
 	input  wire        wait_n,
 	input  wire        DIRSet,
+	input  wire        DIRSetM1,
 	input  wire [211:0] DIR
 );
 	localparam [1:0] S_GAP = 2'd0, S_CYCLE = 2'd1, S_DONE = 2'd2;
@@ -274,5 +275,5 @@ module T80pa (
 
 	// Keep the unused CPU inputs live in strict Verilator lint runs.
 	wire unused = &{1'b0, clk, cen_p, cen_n, di, busrq_n, int_n, nmi_n,
-		wait_n, DIRSet, DIR, cycle_read, stall_count, phase_error_count};
+		wait_n, DIRSet, DIRSetM1, DIR, cycle_read, stall_count, phase_error_count};
 endmodule

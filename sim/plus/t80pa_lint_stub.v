@@ -37,6 +37,7 @@ module T80pa (
 	input  wire         nmi_n,
 	input  wire         wait_n,
 	input  wire         DIRSet,
+	input  wire         DIRSetM1,
 	input  wire [211:0] DIR
 );
 	assign a          = 16'h0000;
@@ -52,5 +53,5 @@ module T80pa (
 	assign INSN_START = 1'b0;
 	assign OPCODE_VALID = 1'b0;
 	wire unused = &{1'b0, reset_n, clk, cen_p, cen_n, di, busrq_n,
-			int_n, nmi_n, wait_n, DIRSet, DIR, 1'b0};
+			int_n, nmi_n, wait_n, DIRSet, DIRSetM1, DIR, 1'b0};
 endmodule

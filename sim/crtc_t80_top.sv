@@ -154,6 +154,7 @@ module crtc_t80_top(
     .R800_mode(1'b0),
     .REG(),
     .DIRSet(1'b0),
+    .DIRSetM1(1'b0),
     .DIR(212'd0)
   );
 

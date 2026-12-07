@@ -137,6 +137,7 @@ module classic_irq_phase_top(
     .REG(reg_state),
     .INSN_START(insn_start),
     .DIRSet(1'b0),
+    .DIRSetM1(1'b0),
     .DIR(212'd0)
   );
 

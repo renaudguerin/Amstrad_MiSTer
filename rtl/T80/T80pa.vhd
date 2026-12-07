@@ -88,6 +88,7 @@ entity T80pa is
         INSN_START  : out std_logic; -- B18: REG is a representable instruction-boundary state (T80.vhd InsnStart)
         OPCODE_VALID: out std_logic; -- passive memory-opcode eligibility throughout M1
         DIRSet      : in  std_logic := '0';
+        DIRSetM1    : in  std_logic := '0'; -- start M1/T1 on a phased snapshot load
         DIR         : in  std_logic_vector(211 downto 0) := (others => '0') -- IFF2, IFF1, IM, IY, HL', DE', BC', IX, HL, DE, BC, PC, SP, R, I, F', A', F, A
     );
 end T80pa;
@@ -143,6 +144,7 @@ begin
             InsnStart => INSN_START,
             OpcodeValid => OPCODE_VALID,
             DIRSet  => DIRSet,
+            DIRSetM1 => DIRSetM1,
             DIR     => DIR
         );
 
@@ -157,6 +159,12 @@ begin
                 IntCycleD_n <= "11";
                 DI_Reg  <= "00000000";
                 CEN_pol <= '0';
+            elsif DIRSet = '1' and DIRSetM1 = '1' and TState = "000" then
+                -- T80 presents the restored PC in M1/T1 on this edge.
+                -- Assert the ordinary opcode-read strobes with that address.
+                RD_n    <= '0';
+                MREQ_n  <= '0';
+                IORQ_n  <= '1';
             elsif CEN_p = '1' and CEN_pol = '0' then
                 CEN_pol <= '1';
                 if MCycle = "001" then

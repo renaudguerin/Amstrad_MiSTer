@@ -21,6 +21,7 @@ class DdrSlot:
 
 def main():
     bench = sys.argv[1]
+    subprocess.run([bench, "phase"], check=True)
     with TemporaryDirectory() as tmp:
         slot = Path(tmp) / "ddr.bin"
         snapshot = Path(tmp) / "guest.sna"

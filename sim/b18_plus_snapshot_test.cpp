@@ -271,8 +271,9 @@ public:
     uint64_t stalled_data = 0;
     unsigned latency = 0;
 
-    explicit Bench(const Program& p) : slot(16 + p.ram_size + header_size + 8 + chunk_size, 0xa7) {
-        dut.model = p.model;
+    explicit Bench(unsigned model, unsigned ram_size)
+        : slot(16 + ram_size + header_size + 8 + chunk_size, 0xa7) {
+        dut.model = model;
         dut.reset_btn = 1;
         dut.filter_request = 1;
         dut.pause = 0;
@@ -280,6 +281,9 @@ public:
         dut.sna_download = 0;
         dut.load_wr = 0;
         dut.cart_load = 0;
+    }
+
+    explicit Bench(const Program& p) : Bench(p.model, p.ram_size) {
         tick_many(4);
         dut.cart_load = 1;
         tick_many(2);
@@ -467,6 +471,27 @@ void save(Program& program, const std::filesystem::path& file) {
     std::cout << "PASS Plus model " << program.model << " save, DMA idle and held cartridge fetch\n";
 }
 
+void load_image(Bench& b, const std::vector<uint8_t>& image, unsigned tail_delay = 0) {
+    auto& d = b.dut;
+    d.reset_btn = 0;
+    d.sna_download = 1;
+    b.tick_many(4);
+    for (unsigned i = 0; i < image.size(); ++i) {
+        d.load_wr = 0;
+        b.until([&] { return !d.sna_wait; }, 32, "CPC+ parser backpressure");
+        d.load_addr = i;
+        d.load_data = image[i];
+        d.load_wr = 1;
+        b.tick();
+    }
+    d.load_wr = 0;
+    b.tick_many(tail_delay);
+    d.sna_download = 0;
+    b.until([&] { return d.sna_load; }, 256, "drain and apply snapshot");
+    b.tick();
+    require(!d.sna_hold, "release load hold");
+}
+
 void reload(const Program& program, const std::filesystem::path& file) {
     std::ifstream input(file, std::ios::binary);
     const std::vector<uint8_t> payload{std::istreambuf_iterator<char>(input), {}};
@@ -474,23 +499,8 @@ void reload(const Program& program, const std::filesystem::path& file) {
     Bench b(program);
     auto& d = b.dut;
     const auto load = [&] {
-        d.reset_btn = 0;
-        d.sna_download = 1;
-        b.tick_many(4);
-        for (unsigned i = 0; i < payload.size(); ++i) {
-            d.load_wr = 0;
-            b.until([&] { return !d.sna_wait; }, 32, "CPC+ parser backpressure");
-            d.load_addr = i;
-            d.load_data = payload[i];
-            d.load_wr = 1;
-            b.tick();
-        }
-        d.load_wr = 0;
-        d.sna_download = 0;
-        b.until([&] { return d.sna_load; }, 128, "drain and apply snapshot");
-        b.tick();
+        load_image(b, payload);
         compare(b.ram.data(), program.ram.data(), program.ram_size, "restored RAM");
-        b.until([&] { return !d.sna_hold; }, 32, "release load hold");
         // Recapture before the next HSYNC. It exercises every restored CPC+
         // field (including pixel RAM) through production interfaces.
         b.press_save();
@@ -535,9 +545,74 @@ void reload(const Program& program, const std::filesystem::path& file) {
     std::cout << "PASS Plus model " << program.model << " host-file reload and continuation\n";
 }
 
+unsigned r0_write_position(Bench& b) {
+    auto& d = b.dut;
+    constexpr unsigned r0 = 0x43 - 0x2e; // hardware header starts at 0x2E
+    const auto stored_r0 = [&] { return (d.hw_header[r0 / 4] >> (8 * (r0 % 4))) & 0xff; };
+    require(stored_r0() == 63, "expected restored R0 before guest write");
+    b.until([&] { return stored_r0() == 62; }, 4096, "guest R0 write");
+    return d.plus_hcc;
+}
+
+void round_trip_phase() {
+    constexpr unsigned addr = 0x8000, ram_size = 0x20000;
+    std::vector<uint8_t> initial(header_size + ram_size, 0);
+    std::copy_n("MV - SNA", 8, initial.begin());
+    initial[0x10] = 3;
+    le16(initial, 0x21, 0xbff0);
+    le16(initial, 0x23, addr);
+    initial[0x40] = 0x8e; // ROMs disabled
+    const uint8_t crtc[] = {63, 40, 46, 0x8e, 38, 0, 25, 30, 0, 7};
+    std::copy(std::begin(crtc), std::end(crtc), initial.begin() + 0x43);
+    initial[0x59] = 0x82;
+    initial[0x6b] = 128;
+    initial[0x6d] = 4;
+    initial[0xa4] = 3;
+    initial[0xa9] = 20;
+
+    // DI; LD BC,BD00; LD A,62; NOP; OUT (C),A; HALT. Arm during the NOP
+    // so the saved PC is a character-aligned instruction that writes R0.
+    const uint8_t code[] = {0xf3, 0x01, 0x00, 0xbd, 0x3e, 62, 0x00, 0xed, 0x79, 0x76};
+    std::copy(std::begin(code), std::end(code), initial.begin() + header_size + addr);
+    Bench continuous(2, ram_size), saving(2, ram_size);
+    for (auto b : {&continuous, &saving}) {
+        load_image(*b, initial);
+        b->until([&] { return b->dut.cpu_insn_start && b->dut.cpu_addr == addr + 6; },
+                 4096, "pre-write instruction boundary");
+    }
+    const unsigned expected = r0_write_position(continuous);
+    saving.press_save();
+    saving.until([&] { return saving.dut.captured; }, 4096, "capture before OUT");
+    saving.until([&] { return saving.dut.save_done; }, 3000000, "publish phase snapshot");
+    const std::vector<uint8_t> snapshot(saving.slot.begin() + 16, saving.slot.end());
+    require(snapshot[0x23] == 7 && snapshot[0x24] == 0x80, "snapshot PC must point to OUT");
+    std::array<unsigned, 256> positions{};
+    constexpr unsigned clocks_per_character = 64;
+    for (unsigned delay = 0; delay < clocks_per_character; ++delay) {
+        Bench replay(2, ram_size);
+        // Let the CPC+ parser drain before varying the end of the upload.
+        load_image(replay, snapshot, clocks_per_character + delay);
+        ++positions[r0_write_position(replay)];
+    }
+    std::cout << "B18 Plus R0 write after NOP: continuous C0=" << expected
+              << " saved=" << unsigned(snapshot[0xa9]) << " replay";
+    for (unsigned c0 = 0; c0 < positions.size(); ++c0)
+        if (positions[c0]) std::cout << ' ' << c0 << '=' << positions[c0];
+    std::cout << '\n';
+    require(positions[expected] == clocks_per_character, "snapshot reload moved the R0 write horizontally");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "phase") {
+        try { round_trip_phase(); }
+        catch (const std::exception& error) {
+            std::cerr << "FAIL B18 Plus phase: " << error.what() << '\n';
+            return 1;
+        }
+        return 0;
+    }
     if (argc != 4) return 2;
     const unsigned model = std::stoul(argv[2]);
     try {
@@ -549,4 +624,5 @@ int main(int argc, char** argv) {
         std::cerr << "FAIL Plus model " << model << ' ' << argv[1] << ": " << error.what() << '\n';
         return 1;
     }
+    return 0;
 }

@@ -144,6 +144,7 @@ module b8_field_bench_top (
 		.phi_n(),
 		.phi_en_n(),
 		.phi_en_p(),
+		.cclk_en_n(),
 		.cpu_addr(cpu_addr),
 		.cpu_dout(),
 		.cpu_din(cpu_din),

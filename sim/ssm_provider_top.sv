@@ -155,7 +155,7 @@ module ssm_provider_top #(parameter CRTC_KIND=0) (
  .romen(romen),
  .phi_n(),
  .phi_en_n(),
- .phi_en_p(),
+ .phi_en_p(), .cclk_en_n(),
  .cpu_addr(cpu_addr),
  .cpu_dout(cpu_dout),
  .cpu_din(cpu_din),

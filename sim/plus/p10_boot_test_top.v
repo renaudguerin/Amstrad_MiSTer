@@ -220,6 +220,7 @@ module p10_boot_test_top #(
 		production_ce_u765 <= (production_div == 3'd0);
 	end
 	wire ce_16 = production_clocking ? production_ce_16 : fixture_ce_16;
+	wire cclk_en_n;
 	wire clkref_int = production_clocking ? production_ce_u765 : clkref;
 
 	// Model capabilities
@@ -639,6 +640,7 @@ module p10_boot_test_top #(
 		.phi_n(),
 		.phi_en_n(),
 		.phi_en_p(),
+		.cclk_en_n(cclk_en_n),
 		.cpu_addr(cpu_addr),
 		.cpu_dout(cpu_dout),
 		.cpu_din(cpu_din),
@@ -833,7 +835,7 @@ module p10_boot_test_top #(
 	assign dbg_sdram_vram_req     = sdram_inst.vram_req;
 	assign dbg_video_ce16         = ce_16;
 	assign dbg_video_cclk_p       = mb.cclk_en_p;
-	assign dbg_video_cclk_n       = mb.cclk_en_n;
+	assign dbg_video_cclk_n       = cclk_en_n;
 	assign dbg_video_vid_even     = mb.asic_vid.vid_even;
 	assign dbg_video_pixcnt       = mb.asic_vid.pix_cnt;
 	assign dbg_video_modeq        = mb.asic_vid.mode_q;

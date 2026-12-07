@@ -37,6 +37,7 @@ module T80pa (
 	input  wire         nmi_n,
 	input  wire         wait_n,
 	input  wire         DIRSet,
+	input  wire         DIRSetM1,
 	input  wire [211:0] DIR
 );
 	// Bench-only observation state, read from C++ via --public-flat-rw.
@@ -335,5 +336,5 @@ module T80pa (
 
 	// Silence unused-input warnings without touching behaviour.
 	wire unused = &{1'b0, cen_p, cen_n, di, busrq_n, nmi_n, wait_n,
-			DIRSet, DIR, 1'b0};
+			DIRSet, DIRSetM1, DIR, 1'b0};
 endmodule

@@ -370,6 +370,7 @@ sna_cpu_header sna_cpu_header
     plus_sna_apply apply_controller (
         .clk(clk), .sna_download(sna_admitted), .romdl_wait(1'b0),
         .boot_wr(load_mem_wr), .sna_rle_count(8'd0), .plus_sna_busy(plus_sna_busy),
+        .phase_ready(!PLUS_MODE || plus_cclk),
         .finish_pending(), .apply_cnt(), .sna_load(sna_load),
         .sna_hold(sna_hold), .owner_reset_hold(owner_reset_hold)
     );
@@ -487,7 +488,7 @@ sna_cpu_header sna_cpu_header
         .romen(romen),
         .phi_n(),
         .phi_en_n(),
-        .phi_en_p(),
+        .phi_en_p(), .cclk_en_n(plus_cclk),
         .cpu_addr(cpu_addr),
         .cpu_dout(mem_dout),
         .cpu_din(cpu_din),
@@ -590,7 +591,6 @@ sna_hw_header save_hw_header
     assign plus_r0 = PLUS_MODE ? motherboard.asic_vid.r0_live : 8'd0;
     assign plus_row = PLUS_MODE ? motherboard.asic_vid.charline : 7'd0;
     assign plus_raster = PLUS_MODE ? motherboard.asic_vid.raster : 5'd0;
-    assign plus_cclk = PLUS_MODE ? motherboard.plus_cclk_en_n : 1'b0;
 
     // CRTC2 observes the discrete GA pins. CRTC4 checks the active
     // board-level RGB and its selected CRTC sync and display pins.

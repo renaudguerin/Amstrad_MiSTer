@@ -54,6 +54,7 @@ plus_sna_apply snapshot_apply
     .boot_wr(1'b0),
     .sna_rle_count(8'd0),
     .plus_sna_busy(1'b0),
+    .phase_ready(1'b1),
     .finish_pending(unused_finish_pending),
     .apply_cnt(unused_apply_cnt),
     .sna_load(sna_load),
