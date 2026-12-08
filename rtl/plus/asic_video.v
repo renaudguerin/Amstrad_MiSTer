@@ -1503,14 +1503,16 @@ wire [1:0] serializer_mode = type4_mode_start ? type4_requested_mode : mode_q;
 wire [2:0] mixed_mode2_position = s - (type4_previous_mode == 2'd1 ? 3'd1 : 3'd2);
 
 // HARDWARE VERIFIED (CPC 6128 Plus / Type 3 ASIC): on short mode handoffs
-// (!ASIC_40226 && short_mode_handoff && mode_q != GAMODE), the outgoing mode
-// consumes the first 4 dots (s[2]=0) stepping one shift per outgoing pixel,
-// then the incoming mode consumes the remaining byte shifted past all
-// outgoing pixels and stepping once per incoming pixel (s[2]=1), matching
-// French ACCC v1.11 s9.3.4.5 and 32/32 single-bit bands (0->2, 2->0 in
-// IMG_4431.HEIC; 2->1, 1->0 in IMG_4432.HEIC; AR 0x55/0xAA; BI 0xF6/0x28).
+// (!ASIC_40226 && short_mode_handoff && mode_q != GAMODE), any single visible
+// dot at the end of horizontal blank uses the outgoing decoder; within the next
+// byte (s=0..7) the incoming pen decoder reads the shift-register taps for all
+// 8 dots while only the shift rate follows the outgoing mode for dots 0..3
+// (s[2]=0) before stepping past type3_base_shift at the incoming rate for
+// dots 4..7 (s[2]=1), matching French ACCC v1.11 s9.3.4.5, 32/32 single-bit
+// bands (0->2, 2->0 in IMG_4431.HEIC; 2->1, 1->0 in IMG_4432.HEIC; AR
+// 0x55/0xAA; BI 0xF6/0x28), and sim/plus plus-followup-hardware.
 // MODEL LIMIT (B26): generalized from Mode 0<->2 and Mode 2->1->0 to
-// Mode 0<->1, Mode 1->2, and Mode 3 pairs, which remain unverified on Plus.
+// Mode 0->1, Mode 1->2, and Mode 3 pairs, which remain unverified on Plus.
 wire [2:0] type3_base_shift =
 	(type3_previous_mode == 2'd2) ? 3'd4 :
 	(type3_previous_mode == 2'd1) ? 3'd2 : 3'd1;
