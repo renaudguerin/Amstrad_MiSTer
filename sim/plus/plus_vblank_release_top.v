@@ -4,7 +4,7 @@
 // I/O bus writes by b8_field_cpu (module T80pa).
 //
 // Exposes the final pixel-rate RGB/blank outputs (ce_pix, r_out/g_out/b_out)
-// plus motherboard pixel_vblank, plus_full_vblank, and cclk_en_n so C++ can
+// plus motherboard pixel_vblank and cclk_en_n so C++ can
 // measure exact border dashes on the P1/9 02EF 2 us burst and ordinary 64 us
 // release without altering any production RTL.
 
@@ -20,8 +20,6 @@ module plus_vblank_release_top (
 	output       hblank_out,
 	output       vblank_out,
 	output       pixel_vblank_o,
-	output       plus_full_video_o,
-	output       plus_full_vblank_o,
 	output       cclk_en_n_o,
 	output       raw_hs_o,
 	output       raw_vs_o,
@@ -44,13 +42,13 @@ module plus_vblank_release_top (
 	wire        mb_field, mb_frame_field, mb_raw_crt, mb_native_cadence;
 	wire [11:0] mb_full_phase_rgb;
 	wire        mb_full_phase_valid;
-	wire        mb_pixel_vblank, mb_plus_full_video, mb_plus_full_vblank;
+	wire        mb_pixel_vblank;
 	wire        mb_cclk_en_n;
 
 	wire [1:0]  view_mode;
 	wire [3:0]  view_r4, view_g4, view_b4;
 	wire        view_plus_mode, view_raw_crt, view_native_cadence, view_pixel_vblank;
-	wire        view_plus_full, view_hs, view_vs, view_hbl, view_vbl;
+	wire        view_hs, view_vs, view_hbl, view_vbl;
 
 	Amstrad_motherboard mb
 	(
@@ -167,8 +165,6 @@ module plus_vblank_release_top (
 
 		.raw_crt(mb_raw_crt),
 		.pixel_vblank(mb_pixel_vblank),
-		.plus_full_video(mb_plus_full_video),
-		.plus_full_vblank(mb_plus_full_vblank),
 		.native_cadence(mb_native_cadence),
 
 		.vram_din(16'd0),
@@ -258,8 +254,6 @@ module plus_vblank_release_top (
 		.raw_crt_in(mb_raw_crt),
 		.native_cadence_in(mb_native_cadence),
 		.pixel_vblank_in(mb_pixel_vblank),
-		.plus_full_in(mb_plus_full_video),
-		.plus_full_out(view_plus_full),
 		.field_in(mb_field),
 		.frame_field_in(mb_frame_field),
 		.progress_in(1'b0),
@@ -290,8 +284,6 @@ module plus_vblank_release_top (
 		.pixel_rate_select(1'b0),
 		.plus_mode(view_plus_mode),
 		.pixel_vblank(view_pixel_vblank),
-		.plus_full_pixel(view_plus_full),
-		.plus_full_vblank(mb_plus_full_vblank),
 		.mode(view_mode),
 		.mix(3'd0),
 		.r4(view_r4),
@@ -312,8 +304,6 @@ module plus_vblank_release_top (
 	);
 
 	assign pixel_vblank_o = mb_pixel_vblank;
-	assign plus_full_video_o = mb_plus_full_video;
-	assign plus_full_vblank_o = mb_plus_full_vblank;
 	assign cclk_en_n_o = mb_cclk_en_n;
 	assign raw_hs_o = mb.hs_sel;
 	assign raw_vs_o = mb.vs_sel;

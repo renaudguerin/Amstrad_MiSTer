@@ -36,7 +36,7 @@ module sprite_rgb_phase_lane (
 		.leg_border(5'd16), .leg_inkr(80'd0), .pal_raddr(pal_addr), .pal_rdata(pal_rgb),
 		.sscr(sscr), .splt(splt), .ssa_hi(ssa_hi), .ssa_lo(ssa_lo),
 		.intack_raster(1'b0), .intack(1'b0), .intack_m1(1'b0), .int_pending(1'b0),
-		.dma_int_set(3'd0), .dcsr_ena_clr(3'd0),
+		.dma_int_set(3'd0), .dma_exec(1'b0), .dcsr_ena_clr(3'd0),
 		.sprq_req(fq_req), .sprq_addr(fq_addr), .sprq_ack(fq_ack), .sprq_data(fq_data),
 		.spr_acc_en(acc_en), .spr_acc_idx(acc_idx),
 		.spr_wr_en(wr_en), .spr_wr_addr(wr_addr), .spr_wr_data(wr_data),

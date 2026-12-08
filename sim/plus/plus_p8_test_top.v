@@ -407,6 +407,7 @@ module plus_p8_test_top (
 		.vec_valid(ack_vec_valid),
 
 		.dma_int_set(dma_int_set),
+		.dma_exec(dma_exec),
 
 		.sprq_req(1'b0),
 		.sprq_addr(11'd0),
@@ -454,6 +455,7 @@ module plus_p8_test_top (
 	wire [2:0]  dma_dcsr_ena;
 	wire [2:0]  dma_dcsr_ena_clr;
 	wire [2:0]  dma_int_set;
+	wire        dma_exec;
 	wire        plus_cclk_en_p;
 	wire        plus_cclk_en_n;
 	assign dma_cclk_en_p = plus_cclk_en_p;
@@ -511,6 +513,7 @@ module plus_p8_test_top (
 		.dcsr_ena(dma_dcsr_ena),
 		.dcsr_ena_clr(dma_dcsr_ena_clr),
 		.dma_int_set(dma_int_set),
+		.dma_exec(dma_exec),
 
 		.sar0_addr(dma_sar0_addr),
 		.sar1_addr(dma_sar1_addr),

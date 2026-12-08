@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Replay the photographed 2026-12-08 6128+ follow-up probe (P1-P3) on production T80."""
 import argparse
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from pathlib import Path
@@ -17,6 +16,7 @@ from plus_hw_probes_sim import build_model  # noqa: E402
 # HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Follow-up Probe
 # local/inbox/: IMG_4431.HEIC (P1/3: 0->2 and 2->0), IMG_4432.HEIC (P2/3: 2->1
 # and 1->0), IMG_4433.HEIC (P3/3: DCSR bit-3 STOP sweep & DI polling).
+# DCSR bit 3 is exact since the Open-items Probe P5/6 (IMG_4439.HEIC).
 #
 # P1/P2 check displayed RGB (x=330..384) across every split scanline of all 32
 # single-bit bands: 6 pre-blank outgoing dots (330..335), 32 blank dots
@@ -76,16 +76,15 @@ RGB_MAP = {
 }
 
 P3_SEC_B = (
-    ('01 B20PAUSE 00 PAUSE 0 (EXACT)', 15, 'C0 C0 80  00', False),
-    ('02 B20PAUSE 00 NOP     (CTRL)',  16, 'C0 C0 80  00', False),
-    ('03 B20PAUSE 00 PAUSE 0 (+2US)',  17, 'C8 C0 80  02', True),
-    ('04 B20PAUSE 00 PAUSE 0 (IX+0)',  18, 'C0 C0 80  00', False),
-    ('05 B20PPR PPR0=0F      (EXACT)', 19, 'C0 C0 80  00', False),
-    ('06 B20PPR PPR0=07      (CTRL)',  20, 'C0 C0 80  00', False),
+    ('01 B20PAUSE 00 PAUSE 0 (EXACT)', 15, 'C0 C0 80  00'),
+    ('02 B20PAUSE 00 NOP     (CTRL)',  16, 'C0 C0 80  00'),
+    ('03 B20PAUSE 00 PAUSE 0 (+2US)',  17, 'C8 C0 80  02'),
+    ('04 B20PAUSE 00 PAUSE 0 (IX+0)',  18, 'C0 C0 80  00'),
+    ('05 B20PPR PPR0=0F      (EXACT)', 19, 'C0 C0 80  00'),
+    ('06 B20PPR PPR0=07      (CTRL)',  20, 'C0 C0 80  00'),
 )
 
-P3_SEC_A_SUMMARY_HW = '02   FIRST T05- VALC8-'
-P3_SEC_A_SUMMARY_OPEN = '00   FIRST T=-- VAL=--'
+P3_SEC_A_SUMMARY = '02   FIRST T05- VALC8-'
 
 PAGES = (1, 2, 3)
 
@@ -146,80 +145,36 @@ def check_seam_page(page: int, ppm_path: Path) -> int:
 
 def check_p3(vram: bytes) -> int:
     errors = 0
-    open_diffs = Counter()
     checks = 0
 
-    # Section A: 64 1-us bins (T=00..63)
+    # Section A: 64 1-us bins (T=00..63). DCSR bit 3 is the DMA execute
+    # flag (Open-items P5/6, IMG_4439), so T=05 reads C8 exactly.
     for t in range(64):
         checks += 1
         row = 4 + t // 8
         col = 14 + (t % 8) * 5
         got = batch_probe.decode_vram_text(vram, row, col, 2)
-        if t != 5:
-            want = '81' if t < 5 else 'C0'
-            if got != want:
-                errors += 1
-                print(f'FAIL P3 Sec-A T={t:02d}: hardware={want!r} rtl={got!r}', flush=True)
-        else:
-            try:
-                got_val = int(got, 16)
-            except ValueError:
-                errors += 1
-                print(f'FAIL P3 Sec-A T=05: non-hex rtl={got!r}', flush=True)
-                continue
-            if (got_val ^ 0xC8) & ~0x08:
-                errors += 1
-                print(f'FAIL P3 Sec-A T=05: hardware=C8 rtl={got!r}', flush=True)
-            elif got_val & 0x08:
-                errors += 1
-                print(f'XPASS P3 Sec-A T=05 DCSR bit 3: rtl={got!r}', flush=True)
-            else:
-                open_diffs['Sec-A T=05 DCSR bit 3'] += 1
+        want = '81' if t < 5 else 'C8' if t == 5 else 'C0'
+        if got != want:
+            errors += 1
+            print(f'FAIL P3 Sec-A T={t:02d}: hardware={want!r} rtl={got!r}', flush=True)
 
     # Section A summary line (Row 12)
     checks += 1
-    summary = batch_probe.decode_vram_text(vram, 12, 23, len(P3_SEC_A_SUMMARY_HW))
-    if summary == P3_SEC_A_SUMMARY_HW:
+    summary = batch_probe.decode_vram_text(vram, 12, 23, len(P3_SEC_A_SUMMARY))
+    if summary != P3_SEC_A_SUMMARY:
         errors += 1
-        print(f'XPASS P3 Sec-A summary DCSR bit 3: rtl={summary!r}', flush=True)
-    elif summary == P3_SEC_A_SUMMARY_OPEN:
-        open_diffs['Sec-A summary DCSR bit 3'] += 1
-    else:
-        errors += 1
-        print(f'FAIL P3 Sec-A summary: hardware={P3_SEC_A_SUMMARY_HW!r} rtl={summary!r}', flush=True)
+        print(f'FAIL P3 Sec-A summary: hardware={P3_SEC_A_SUMMARY!r} rtl={summary!r}', flush=True)
 
     # Section B: 6 exact B20PAUSE/B20PPR rows (OR1 OR2 POST DF)
-    for label, row, want, bit3_open in P3_SEC_B:
+    for label, row, want in P3_SEC_B:
         checks += 1
         got = batch_probe.decode_vram_text(vram, row, 40, 12)
-        if not bit3_open:
-            if got != want:
-                errors += 1
-                print(f'FAIL P3 {label}: hardware={want!r} rtl={got!r}', flush=True)
-        else:
-            parts = got.split()
-            if len(parts) != 4 or len(got) != 12:
-                errors += 1
-                print(f'FAIL P3 {label}: malformed rtl={got!r}', flush=True)
-                continue
-            try:
-                or1, or2, post, df = (int(p, 16) for p in parts)
-            except ValueError:
-                errors += 1
-                print(f'FAIL P3 {label}: non-hex rtl={got!r}', flush=True)
-                continue
-            if ((or1 ^ 0xC8) & ~0x08) or or2 != 0xC0 or post != 0x80:
-                errors += 1
-                print(f'FAIL P3 {label}: hardware={want!r} rtl={got!r}', flush=True)
-            elif (or1 & 0x08) or df != 0:
-                errors += 1
-                print(f'XPASS P3 {label} DCSR bit 3: rtl={got!r}', flush=True)
-            else:
-                open_diffs['Sec-B row 03 DCSR bit 3+DF'] += 1
+        if got != want:
+            errors += 1
+            print(f'FAIL P3 {label}: hardware={want!r} rtl={got!r}', flush=True)
 
-    summary_txt = ', '.join(f'{k}={v}' for k, v in open_diffs.items()) or 'none'
-    print(f'P3/3: {checks - errors}/{checks} checks ok, {errors} failures (expected bit-3 diffs: {summary_txt})',
-          flush=True)
+    print(f'P3/3: {checks - errors}/{checks} checks ok, {errors} failures', flush=True)
     return errors
 
 

@@ -37,6 +37,13 @@ int main(int argc, char **argv) {
 		h.download(read_cpr_file(argv[1]));
 		wait_for_cpr_apply(h);
 		std::vector<uint16_t> cur(1024 * 400), last(1024 * 400);
+#ifdef PLUS_HW_PRESENT
+		// Presented frame (production presentation delay and colour
+		// converter, Full profile): one text line per raw HSYNC period,
+		// three hex digits (4-bit R, G, B) per converter pixel enable.
+		std::vector<std::string> present_cur, present_last;
+		bool old_present_hs = false;
+#endif
 		std::ostringstream ev_cur, ev_last, acquisition, navigation;
 		std::ofstream overlap_events;
 		if (overlap) overlap_events.open(std::string(argv[2]) + "-overlap-events.txt");
@@ -78,6 +85,10 @@ int main(int argc, char **argv) {
 				if (d.g_vc == 0 && d.g_rc == 0 && !d.g_adj) {
 					last.swap(cur);
 					std::fill(cur.begin(), cur.end(), 0);
+#ifdef PLUS_HW_PRESENT
+					present_last.swap(present_cur);
+					present_cur.clear();
+#endif
 					if (overlap) overlap_events << ev_cur.str();
 					ev_last.str(ev_cur.str());
 					ev_cur.str("");
@@ -93,6 +104,17 @@ int main(int argc, char **argv) {
 				const unsigned x = hcc * 16 + d.dbg_video_pixcnt;
 				if (x < 1024 && line < 400) cur[line * 1024 + x] = d.dbg_video_rgb;
 			}
+#ifdef PLUS_HW_PRESENT
+			if (d.dbg_raw_hsync && !old_present_hs) present_cur.emplace_back();
+			old_present_hs = d.dbg_raw_hsync;
+			if (d.g_present_ce && !present_cur.empty()) {
+				static const char hex[] = "0123456789abcdef";
+				const unsigned rgb = d.g_present_rgb;
+				present_cur.back() += hex[rgb >> 20 & 15];
+				present_cur.back() += hex[rgb >> 12 & 15];
+				present_cur.back() += hex[rgb >> 4 & 15];
+			}
+#endif
 			const bool wr = d.dbg_asic_wr;
 			if (wr && !old_wr) {
 				const unsigned a = 0x4000 | d.dbg_asic_addr;
@@ -223,6 +245,12 @@ int main(int argc, char **argv) {
 			const char c[3] = {char((v >> 8 & 15) * 17), char((v >> 4 & 15) * 17), char((v & 15) * 17)};
 			img.write(c, 3);
 		}
+#ifdef PLUS_HW_PRESENT
+		{
+			std::ofstream present(std::string(argv[2]) + "-present.txt");
+			for (const auto &l : present_last) present << l << '\n';
+		}
+#endif
 		std::ofstream(std::string(argv[2]) + "-events.txt") << "Complete CRTC origin " << last_origin << '\n' << ev_last.str();
 		std::ofstream(std::string(argv[2]) + "-acquisition.txt") << acquisition.str();
 		std::ofstream(std::string(argv[2]) + "-navigation.txt") << navigation.str();

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Replay the five photographed B20 cartridges on production T80."""
 import argparse
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
@@ -16,7 +15,7 @@ from plus_hw_probes_sim import build_model
 # local/captures/hardware-session-2026-12-06/plus-6128plus/:
 # IMG_4395 (PPR), IMG_4396 and IMG_4397 (identical PAUSE runs),
 # IMG_4398 (REPEAT), IMG_4399 (DCSR), IMG_4400 (COLLIDE).
-# The stopped enable/INT bits are checked even on rows with open DCSR bits.
+# Every DCSR bit is exact except bit 3 in three ST cells (BIT3_EXPECTED).
 TIMING = {
     'ppr': (
         ('RAM 07',        '00 81 81 C0 00 57'),
@@ -44,6 +43,20 @@ TIMING = {
         ('REPEAT 2 THEN 1', '00 80 81 C0 00 13'),
     ),
 }
+# DCSR bit 3 is the 1 us DMA execute flag (Open-items P5/6). ST is the first
+# poll that sees the channel stopped; it reads C8 only if that poll lands in
+# the STOP's execute bin. In these three cells the replay's read falls in the
+# other microsecond than the photographed one, although the poll counts
+# match; the follow-up P3/3 DI copies of the PPR and PAUSE lists (IMG_4433
+# Sec-B rows 01, 05) read C0, and moving the PAUSE poll path by 2 us flips
+# row 03 between C8 and C0. Bit 3 alone is excused here; the other seven
+# bits stay exact. An XPASS means the replay now reproduces the read phase
+# and the entry can go. Every other ST cell, bit 3 included, is exact.
+BIT3_EXPECTED = {
+    ('ppr', 'PPR0 0F', 'ST'),        # hardware C8, replay C0
+    ('ppr', 'RAM 07 REPEAT', 'ST'),  # hardware C0, replay C8
+    ('pause', '00 PAUSE 0', 'ST'),   # hardware C8, replay C0
+}
 DCSR = (
     ('AUTO', '80 80 C0 C0 C0 00 00 00 40 00 01'),
     ('MAN',  '00 00 40 40 40 40 40 00 40 00 01'),
@@ -70,21 +83,15 @@ def check(name, ram):
     if len(ram) != 0x200 or ram[0x30] != 0xa5:
         raise RuntimeError(f'{name}: incomplete or invalid guest RAM result')
     errors = 0
-    open_cells = Counter()
     for i, (label, columns, photo, observed) in enumerate(rows(name, ram)):
         for col, want, got in zip(columns.split(), photo, observed):
-            # Only the photographed bit-3 C8 cells remain expected failures.
-            # Bit 7 and all other DCSR bits must match the original photographs.
-            open_bits = (want & 0x08) if col not in ('ER', 'CT') else 0
-            if open_bits:
-                if got & open_bits:
-                    errors += 1
-                    print(f'XPASS {name} {label} {col} bit {open_bits:02X}')
-                else:
-                    open_cells['DCSR bit 3'] += 1
-            if (got ^ want) & ~open_bits:
+            expected = (name, label, col) in BIT3_EXPECTED
+            mask = 0xF7 if expected else 0xFF
+            if (got ^ want) & mask:
                 errors += 1
                 print(f'FAIL {name} {label} {col}: hardware={want:02X} rtl={got:02X}')
+            elif expected and got == want:
+                print(f'XPASS {name} {label} {col}: bit 3 now matches; drop it from BIT3_EXPECTED')
         if name not in TIMING:
             continue
         got_count = int.from_bytes(observed[4:], 'big')
@@ -99,8 +106,7 @@ def check(name, ram):
         if abs(got_delta - want_delta) > tolerance:
             errors += 1
             print(f'FAIL {name} {label}: poll delta hardware={want_delta:+d} rtl={got_delta:+d}')
-    open_summary = ', '.join(f'{count} {label}' for label, count in open_cells.items()) or 'none'
-    print(f'B20{name.upper()}: {errors} failures, expected differences: {open_summary}', flush=True)
+    print(f'B20{name.upper()}: {errors} failures', flush=True)
     return errors
 
 

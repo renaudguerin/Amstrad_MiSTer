@@ -191,6 +191,7 @@ module p10_dma_ppi_test_top (
 
 	wire [2:0] dma_ena_clr;
 	wire [2:0] dma_int_set;
+	wire       dma_exec_unused;
 	wire [15:0] sar0_addr_unused;
 	wire [15:0] sar1_addr_unused;
 	wire [15:0] sar2_addr_unused;
@@ -239,6 +240,7 @@ module p10_dma_ppi_test_top (
 		.dcsr_ena(dma_ena_i),
 		.dcsr_ena_clr(dma_ena_clr),
 		.dma_int_set(dma_int_set),
+		.dma_exec(dma_exec_unused),
 		.sar0_addr(sar0_addr_unused),
 		.sar1_addr(sar1_addr_unused),
 		.sar2_addr(sar2_addr_unused),
@@ -398,7 +400,7 @@ module p10_dma_ppi_test_top (
 	// deliberately not part of the production path.
 	wire unused = &{1'b0, cpu_m1_n, cpu_mreq_n, cpu_rd_n, cpu_wr_n, cpu_iorq_n,
 		cpu_addr, cpu_do, ce_16, phi_en_p, phi_en_n, cclk_en_n, dma_ena_clr,
-		dma_int_set, sar0_addr_unused, sar1_addr_unused, sar2_addr_unused,
+		dma_int_set, dma_exec_unused, sar0_addr_unused, sar1_addr_unused, sar2_addr_unused,
 		psg_bdir_o, psg_bc1_o, psg_di_o, dma_ram_req_o, dma_ram_addr_o,
 		ppi_cs_o, ppi_port_a_o, ppi_port_c_o, psg_addr_o, psg_do_o,
 		joy2_selected_o};
