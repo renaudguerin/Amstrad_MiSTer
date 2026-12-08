@@ -517,15 +517,22 @@ module asic_ga_timing
 		if (hcnt_res1) hcnt_comb[4:1] = 4'd0;
 	end
 
-	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
-	// P4/9 (IMG_4421.HEIC), P5/9 (IMG_4422.HEIC) and P6/9 (IMG_4413.HEIC) under
-	// local/inbox/; ACCC FR v1.11 §16.2.2 p.165, §16.2.3 p.167. C-VSYNC pin
-	// output VSYNC_O (and its R52 resync edge intcntclr_4 and SYNC_N XOR) is
-	// gated by live VSYNC_I: R3h=1 never raises C-VSYNC and wraps at 0044
-	// (P4/9, P5 scrolls slowly), while R3h=2 truncates at VSYNC_I fall (P4/9
-	// R2=40/R3l=13 & R2=46/R3l=14 resync 000C; P6 R2=40/R3l=15 emits 8 us and
-	// scrolls slowly). VBLANK continues across 26 delayed HSYNC falls.
-	// Regressions: sim/plus asic-vs-rephase, run/asic_ga_timing_diff_tests (d07).
+	// HARDWARE VERIFIED: original CPC 6128 Plus (CRTC Type 3), 2026-12-07,
+	// Plus Probe Batch P4/9 (IMG_4421.HEIC), P5/9 (IMG_4422.HEIC) and P6/9
+	// (IMG_4413.HEIC) under local/inbox/; ACCC FR v1.11 §16.2.2 p.165,
+	// §16.2.3 p.167. C-VSYNC pin output VSYNC_O (and its R52 resync edge
+	// intcntclr_4 and SYNC_N XOR) is gated by live VSYNC_I: R3h=1 never
+	// raises C-VSYNC and wraps at 0044 (P4/9, P5 scrolls slowly), while
+	// R3h=2 truncates at VSYNC_I fall (P4/9 R2=40/R3l=13 & R2=46/R3l=14
+	// resync 000C; P6 R2=40/R3l=15 scrolls slowly). VBLANK continues across
+	// 26 delayed HSYNC falls. Classic Type 4 selects this same timing block
+	// (rtl/Amstrad_motherboard.v); the French source includes Type 4.
+	// MODEL LIMIT (B26): pin width below 3 lines is derived from deferred
+	// pri_hs_d (10 us at R2=40/R3l=13, 8 us at R2=40/R3l=15 vs 11 us in FR
+	// §16.2.2 p.165); P4-P6 observe R52 resync and CRT scroll, not exact pin
+	// microseconds.
+	// Regressions: sim/plus asic-vs-rephase, run/asic_ga_timing_diff_tests (d07),
+	// sim/plus plus-batch-hardware (P4).
 	wire VSYNC_O_int = hcnt_comb[2] & ~hcnt_comb[3] & ~hcnt_comb[4] & VSYNC_I;
 	wire VBLANK_comb = ~(hcnt_comb[2] & hcnt_comb[3] & hcnt_comb[4]);
 
@@ -889,11 +896,13 @@ module asic_ga_timing
 		// (IMG_4398), B20COLLIDE (IMG_4400) under
 		// local/captures/hardware-session-2026-12-06/plus-6128plus/, and
 		// 2026-12-07 Plus Probe Batch P7/9 Part 1 (IMG_4424.HEIC) under
-		// local/inbox/. P7/9 reads DCSR <1 line after cold reset (COLD0=80),
-		// after a pre-52-line PRI match without ack (COLD1=80), and after 52
-		// lines (COLD2=80), settling POR=1 directly without classic 52-line
-		// overflow dependency. Only an interrupt acknowledge updates it (B19).
-		// Regression: sim/plus b20-dma-hardware, asic_pri_tests (pr01, pr06, pr15).
+		// local/inbox/. P7/9 reads DCSR ~3 lines after cold reset (after the
+		// 17-byte ASIC unlock loop, COLD0=80), after a pre-52-line PRI match
+		// without ack (COLD1=80), and after 52 lines (COLD2=80), settling POR=1
+		// directly without classic 52-line overflow dependency. Only an
+		// interrupt acknowledge updates it (B19).
+		// Regressions: sim/plus b20-dma-hardware, sim/plus plus-batch-hardware,
+		// asic_pri_tests (pr01, pr06, pr15).
 		if (reset)                                        last_raster <= 1'b1;
 		else if (SNA_LOAD)                                last_raster <= gx[43];
 		else if (intack && !intack_d && !raster_ack_seen) last_raster <= !INT_N;

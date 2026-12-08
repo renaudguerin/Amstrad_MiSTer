@@ -254,8 +254,12 @@ module asic_regs
 	// lives in asic_ga_timing.v (last_raster), with dcsr_stat carrying a
 	// snapshot-restored bit 7 until the first acknowledge.
 	// MODEL LIMIT (B26): DCSR bit 3 is open on original CPC 6128 Plus
-	// (IMG_4395 B20PPR PPR0 0F and IMG_4396-4397 B20PAUSE 00 PAUSE 0 both
-	// read STOP=C8). Checked by sim/plus b20-dma-hardware.
+	// (IMG_4395 B20PPR PPR0 0F and IMG_4396-4397 B20PAUSE 00 PAUSE 0 both read
+	// STOP=C8). Follow-up probe P3/3 (2026-12-08, IMG_4433.HEIC) narrows it to
+	// a 1 us transient ASIC pulse at the STOP execution microsecond (Section A
+	// T=05: 81 -> C8 -> C0, 2/2 hits; Section B Row 03 +2US: OR1=C8, OR2=C0,
+	// DF=02), ruling out bus float and retained status; STOP-only vs INT-only vs
+	// ST_DONE and channels 1..2 remain open. Checked by sim/plus b20-dma-hardware.
 	assign dcsr   = {dcsr_stat | intack_raster, dcsr_flags[0], dcsr_flags[1], dcsr_flags[2], 1'b0, dcsr_ena};
 
 	wire        eff_cs   = (asic_cs && mem_wr) || sna_wr;

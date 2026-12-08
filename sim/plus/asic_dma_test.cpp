@@ -1031,13 +1031,13 @@ void test_d21_sar_window_and_exec_edge(TestBench& tb) {
 	std::printf("PASS d21: SAR window redirects once and exec-edge release never skips the new word\n");
 }
 
-// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
-// P8/9 (IMG_4425.HEIC under local/inbox/). Replays all 9 DMA lists on
-// channels 0..2: REPEAT N performs N-1 backward branches (N=0..4 -> LN=1,1,3,5,7),
-// and combined REPEAT|LOOP executes LOOP against the prior loop_cnt/loop_addr
-// in parallel (NBA) with REPEAT reloading loop_cnt=N-1 and loop_addr=next_word
-// from pre-edge sar_cur (CMB1=0004, CMB2=0003, CMB3=0000), plus INT|REPEAT|LOOP
-// (0x6011).
+// HARDWARE VERIFIED (DMA0 P8/9 CMB1..3) / MODEL LIMIT (B26, post-taken loop
+// context): original CPC 6128 Plus, 2026-12-07, Plus Probe Batch P8/9
+// (IMG_4425.HEIC under local/inbox/). Replays all 9 DMA lists on channels
+// 0..2 asserting STOP + terminal INT (DCSR=C0), and adds an independent
+// SAR-redirect-to-standalone-LOOP discriminator distinguishing the parallel-NBA
+// reload model (loop_cnt=N-1, loop_addr=next_word) from clear-count-without-
+// reload on a taken combined REPEAT|INT|LOOP (0x6013).
 void test_d22_repeat_and_combined_repeat_loop(TestBench& tb) {
 	struct Case {
 		const char* name;
@@ -1072,6 +1072,11 @@ void test_d22_repeat_and_combined_repeat_loop(TestBench& tb) {
 				tb.run_scanline();
 				++lines;
 				if (tb.last_ena_clr & (1u << ch)) {
+					if (tb.last_int_set != (1u << ch)) {
+						fail("d22 ch" + std::to_string(ch) + " " + c.name +
+						     ": STOP without terminal INT (last_int_set=" +
+						     std::to_string(tb.last_int_set) + ")");
+					}
 					stopped = true;
 					break;
 				}
@@ -1084,33 +1089,36 @@ void test_d22_repeat_and_combined_repeat_loop(TestBench& tb) {
 			}
 		}
 
-		// Verify REPEAT|INT|LOOP (0x6011): INT fires on the combined word,
-		// LOOP jumps to prior loop_addr, and REPEAT reloads loop_addr to the
-		// pre-edge next word (0x9006) with loop_cnt=16 so the second pass
-		// branches straight to INT|STOP at 0x9006.
+		// Discriminator (MODEL LIMIT, post-taken loop context): redirect SAR
+		// right after the taken REPEAT 19|INT|LOOP (0x6013) to a standalone LOOP
+		// at 0x9020 whose fall-through (0x9022 STOP without INT) differs from
+		// the NBA-reloaded target (0x9006 INT|STOP). Clearing count without
+		// reload falls through to 0x9022; NBA reload branches to 0x9006.
 		tb.pulse_reset();
 		tb.set_sar(ch, 0x9000);
 		tb.set_ppr(ch, 0);
 		tb.write_instruction(0x9000, 0x2002); // REPEAT 2
 		tb.write_instruction(0x9002, 0x4000); // NOP
-		tb.write_instruction(0x9004, 0x6011); // REPEAT 17 | INT | LOOP
-		tb.write_instruction(0x9006, 0x4030); // INT | STOP
+		tb.write_instruction(0x9004, 0x6013); // REPEAT 19 | INT | LOOP
+		tb.write_instruction(0x9006, 0x4030); // INT | STOP (NBA reloaded target)
+		tb.write_instruction(0x9020, 0x4001); // standalone LOOP (redirected target)
+		tb.write_instruction(0x9022, 0x4020); // STOP without INT (fall-through)
 		tb.set_dcsr_ena(1u << ch);
 
 		tb.run_scanline(); // 0x9000 -> loop_cnt=1, loop_addr=0x9002
 		tb.run_scanline(); // 0x9002 -> NOP
-		tb.run_scanline(); // 0x9004 -> 0x6011: INT + jump to 0x9002 + reload loop_addr=0x9006
+		tb.run_scanline(); // 0x9004 -> taken LOOP to 0x9002 + INT + NBA reload(cnt=18, addr=0x9006)
 		if (tb.last_int_set != (1u << ch) || sar() != 0x9002)
-			fail("d22 0x6011 ch" + std::to_string(ch) + ": pass 1 INT or LOOP/REPEAT reload mismatch");
-		tb.run_scanline(); // 0x9002 -> NOP
-		tb.run_scanline(); // 0x9004 -> 0x6011: INT + LOOP jumps to 0x9006!
-		if (tb.last_int_set != (1u << ch) || sar() != 0x9006)
-			fail("d22 0x6011 ch" + std::to_string(ch) + ": pass 2 did not branch to pre-edge loop_addr=0x9006");
+			fail("d22 0x6013 ch" + std::to_string(ch) + ": taken combined word mismatch");
+		tb.set_sar(ch, 0x9020);
+		tb.run_scanline(); // 0x9020 -> standalone LOOP must branch to 0x9006
+		if (tb.last_ena_clr != 0 || sar() != 0x9006)
+			fail("d22 0x6013 ch" + std::to_string(ch) + ": redirected LOOP did not branch to 0x9006");
 		tb.run_scanline(); // 0x9006 -> INT | STOP
 		if (tb.last_ena_clr != (1u << ch) || tb.last_int_set != (1u << ch) || sar() != 0x9008)
-			fail("d22 0x6011 ch" + std::to_string(ch) + ": failed at redirected INT|STOP");
+			fail("d22 0x6013 ch" + std::to_string(ch) + ": failed at NBA-reloaded INT|STOP");
 	}
-	std::printf("PASS d22: P8/9 REPEAT N=0..4 and REPEAT|LOOP (LOOP then REPEAT NBA) across all channels\n");
+	std::printf("PASS d22: P8/9 REPEAT N=0..4 (STOP+INT) and REPEAT|LOOP SAR-redirect discriminator\n");
 }
 
 } // namespace

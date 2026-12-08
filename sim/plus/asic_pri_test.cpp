@@ -1134,17 +1134,17 @@ void pr14_classic_delivery() {
 }
 
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
-// P7/9 Part 1 (IMG_4424.HEIC): replays the cartridge ROM boot read sequence
-// COLD0 (<1 line after reset), COLD1 (after PRI match before 52 lines), and
-// COLD2 (after 52 lines) with zero intervening interrupts acknowledged.
-// All three must report DCSR bit 7 = 1 until the first non-raster acknowledge.
+// P7/9 Part 1 (IMG_4424.HEIC): leaf model check for the cartridge boot
+// DCSR reads at COLD0 (~3 lines pre-52 after ASIC unlock), COLD1 (after PRI
+// match before 52 lines), and COLD2 (after 52 lines) with zero intervening acks
+// (full cartridge replay lives in sim/plus plus-batch-hardware).
 void pr15_cold_por_pre52() {
 	PriBench b;
 	b.vsync_i = false; // no VSYNC reset during pre-52-line cold window
 	b.power_on();
-	// COLD0 (<1 line from POR): settles last_raster POR=1 directly.
+	// COLD0 (pre-52 lines from POR): settles last_raster POR=1 directly.
 	if (b.dut.int_last_raster != 1)
-		fail("pr15 COLD0 (<1 line): last-raster should reset to 1 at POR");
+		fail("pr15 COLD0 (pre-52): last-raster should reset to 1 at POR");
 	// Clear zero-initialized INT_N without acking via MRER, then fire PRI at line 10 (<20 lines).
 	b.ga_mrer_clear();
 	if (b.dut.int_last_raster != 1)
@@ -1165,7 +1165,7 @@ void pr15_cold_por_pre52() {
 	b.empty_ack();
 	if (b.dut.int_last_raster != 0)
 		fail("pr15: first non-raster ack should clear POR last_raster to 0");
-	std::printf("PASS pr15: cold POR bit7 stays 1 at COLD0 (<1L), COLD1 (<20L), COLD2 (>52L)\n");
+	std::printf("PASS pr15: cold POR bit7 stays 1 at COLD0 (pre-52), COLD1 (<20L), COLD2 (>52L)\n");
 }
 
 int main(int argc, char** argv) {
