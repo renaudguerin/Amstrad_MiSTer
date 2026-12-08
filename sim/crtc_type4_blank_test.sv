@@ -294,32 +294,36 @@ module crtc_type4_blank_test;
 		verify_ink_change(1, 0);
 		verify_ink_change(0, 1);
 		verify_ink_change(1, 1);
-		verify_mode_change(2, 1, 2, 0, 8'h29, MODE1_DOTS, 12'h0f0);
-		verify_mode_change(2, 1, 2, 1, 8'h29, MODE1_DOTS, 12'h0f0);
+		// HARDWARE VERIFIED (`IMG_4432.HEIC` P2/3, Mode 2 -> 1): at the 40226
+		// aperture (`s == 1`) the 40489 decodes `8'h29 << 1 = 8'h52` -> `{sr[3],sr[7]} = 0`.
+		verify_mode_change(2, 1, 2, 0, 8'h29, MODE1_DOTS, TEST_RGB[0]);
+		verify_mode_change(2, 1, 2, 1, 8'h29, MODE1_DOTS, TEST_RGB[0]);
 		verify_mode_change(2, 1, 3, 1, 8'h29, MODE1_DOTS, 12'h0f0);
 
 		// Independent bit patterns make b0, b1, b2, b3 and b4 distinguishable.
 		// Next byte 6C emits 6,6,6 in Mode 0, 2,2,3 in Mode 1 and 2,2,2 in Mode 3.
-		// At the 40226 aperture the 40489 is already on its second
-		// mixed dot. Distinct inks in the original Plus BI peer distinguish
-		// its residual pen here from each 40226 first-dot expectation.
-		verify_mode_change(2, 0, 2, 0, 8'ha6, '{1,4,4,4,4,4,4,6,6,6}, TEST_RGB[4]);
-		verify_mode_change(2, 0, 2, 0, 8'h51, '{0,3,3,0,0,0,0,6,6,6}, TEST_RGB[3]);
-		verify_mode_change(2, 0, 2, 0, 8'h2b, '{1,2,2,5,5,5,5,6,6,6}, TEST_RGB[2]);
-		verify_mode_change(2, 3, 2, 0, 8'ha6, '{1,0,0,0,0,0,0,2,2,2}, 12'h00f);
-		verify_mode_change(2, 3, 2, 0, 8'h51, '{0,3,3,0,0,0,0,2,2,2}, 12'hf00);
-		verify_mode_change(2, 3, 2, 0, 8'h2b, '{1,2,2,1,1,1,1,2,2,2}, 12'h0f0);
+		// HARDWARE VERIFIED (`IMG_4431.HEIC` P1/3, Mode 2 -> 0): at the 40226
+		// aperture (`s == 1`) the 40489 decodes `vbyte << 1` as Mode 0 (`2, 13, 8`).
+		verify_mode_change(2, 0, 2, 0, 8'ha6, '{1,4,4,4,4,4,4,6,6,6}, TEST_RGB[2]);
+		verify_mode_change(2, 0, 2, 0, 8'h51, '{0,3,3,0,0,0,0,6,6,6}, TEST_RGB[13]);
+		verify_mode_change(2, 0, 2, 0, 8'h2b, '{1,2,2,5,5,5,5,6,6,6}, TEST_RGB[8]);
+		// MODEL LIMIT (B26): Mode 2 -> 3 extends the verified Type 3 shift-register
+		// rule (`vbyte << 1` at `s == 1`); untested directly on Plus hardware.
+		verify_mode_change(2, 3, 2, 0, 8'ha6, '{1,0,0,0,0,0,0,2,2,2}, TEST_RGB[2]);
+		verify_mode_change(2, 3, 2, 0, 8'h51, '{0,3,3,0,0,0,0,2,2,2}, TEST_RGB[1]);
+		verify_mode_change(2, 3, 2, 0, 8'h2b, '{1,2,2,1,1,1,1,2,2,2}, TEST_RGB[0]);
 
 		// FR §9.3.4.5.2 p.70: Mode 0 supplies its full first pen.
 		verify_mode_change(0, 1, 2, 0, 8'h2b, '{14,2,2,0,0,3,3,2,2,3}, 12'h0f0);
-		// The original Plus AR probe places A6 bit 5 on this second
-		// mixed dot. The 40226 still starts with the full Mode 0 pen.
+		// HARDWARE VERIFIED (`IMG_4431.HEIC` P1/3, Mode 0 -> 2): the 40489 keeps
+		// bit 7 (`A6[7] = 1`) through the first half before shifting on `s[2]`.
 		verify_mode_change(0, 2, 2, 0, 8'ha6, '{13,1,0,1,0,0,0,1,1,0}, TEST_RGB[1]);
 		verify_mode_change(0, 3, 2, 0, 8'ha6, '{13,1,1,2,2,2,2,2,2,2}, 12'h00f);
 		// FR §9.3.4.5.3 p.71: Mode 1 reuses the second pair, then
 		// takes later pens from the portion of the byte still shifting.
 		verify_mode_change(1, 0, 2, 0, 8'hb7, '{1,14,14,3,3,3,3,6,6,6}, 12'hf6f);
-		verify_mode_change(1, 2, 2, 0, 8'hb7, '{1,0,1,1,0,1,0,1,1,0}, 12'hf00);
+		// MODEL LIMIT (B26): Mode 1 -> 2 extends `pre_shift = 0` (`sr[7] = b7`) at `s == 1`.
+		verify_mode_change(1, 2, 2, 0, 8'hb7, '{1,0,1,1,0,1,0,1,1,0}, TEST_RGB[1]);
 		verify_mode_change(1, 3, 2, 0, 8'hb7, '{1,2,2,3,3,3,3,2,2,2}, 12'h00f);
 		// FR §9.3.4.5.4 p.73: Mode 3 starts with its two-bit first
 		// pen, then shares the Mode 0 rearrangement of the remaining bits.

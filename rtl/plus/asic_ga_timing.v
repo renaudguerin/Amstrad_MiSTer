@@ -496,13 +496,16 @@ module asic_ga_timing
 	wire intcnt_cnt = hcnt_cnt;
 
 	// Combinational hcnt with reset overrides, registered form follows.
-	// FR §15.2.2 p.149 and §16.2.2 p.166: because hcnt counts falls of the
-	// 1-character-delayed GA-side HSYNC (pri_hs_d), R0=63/R2=50/R3l=14
-	// (pHx Disto Scroller) overflows onto C0=0 of C4=R7 and falls at C0=1
-	// after the 1-character hcnt_res1 window ends — counting naturally from
-	// both parked 1E (00 -> 01) and unparked odd states (01 -> 06). With
-	// R3l=13 the delayed HSYNC falls at C0=0 inside hcnt_res1 and is
-	// absorbed, matching classic CRTC 0/1/2 R2=51/R3l=13.
+	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe
+	// Batch P2/9 (IMG_4419.HEIC) and P3/9 (IMG_4420.HEIC) under local/inbox/;
+	// ACCC FR v1.11 §15.2.2 p.149, §16.2.2 p.166, §16.2.5 p.167.
+	// - P2/9: 8/8 cases (R2=50 R3l=12..15, R2=51 R3l=11..14) confirm +1 line
+	//   (+08 8us ticks) between R3l=13/14 (R2=50) and R3l=12/13 (R2=51),
+	//   settling the +1 us CRTC 3/4 deferred GA-side HSYNC (pri_hs_d).
+	// - P3/9: 6/6 cases (R2=50, R3l=14/13, gaps 7/8/28) confirm +1 line for
+	//   EVEN8 vs ODD7 and PARK28 == EVEN8 on both R3l=14 and R3l=13, settling
+	//   hcnt[0] preservation across the 1-character hcnt_res1 reset window.
+	// Regressions: sim/plus asic-vs-rephase, asic_ga_timing_diff_tests.
 	wire [4:0] hcnt_comb_base = hcnt_cnt ? hcnt_next : hcnt_reg;
 	wire hcnt_res0 = ~RESET_N | (hcnt_cnt & hcnt_next[2] & hcnt_next[3] & hcnt_next[4]);
 	wire hcnt_res1 = VSYNC_I & ~vsync_d;
@@ -514,7 +517,23 @@ module asic_ga_timing
 		if (hcnt_res1) hcnt_comb[4:1] = 4'd0;
 	end
 
-	wire VSYNC_O_int = hcnt_comb[2] & ~hcnt_comb[3] & ~hcnt_comb[4];
+	// HARDWARE VERIFIED: original CPC 6128 Plus (CRTC Type 3), 2026-12-07,
+	// Plus Probe Batch P4/9 (IMG_4421.HEIC), P5/9 (IMG_4422.HEIC) and P6/9
+	// (IMG_4413.HEIC) under local/inbox/; ACCC FR v1.11 §16.2.2 p.165,
+	// §16.2.3 p.167. C-VSYNC pin output VSYNC_O (and its R52 resync edge
+	// intcntclr_4 and SYNC_N XOR) is gated by live VSYNC_I: R3h=1 never
+	// raises C-VSYNC and wraps at 0044 (P4/9, P5 scrolls slowly), while
+	// R3h=2 truncates at VSYNC_I fall (P4/9 R2=40/R3l=13 & R2=46/R3l=14
+	// resync 000C; P6 R2=40/R3l=15 scrolls slowly). VBLANK continues across
+	// 26 delayed HSYNC falls. Classic Type 4 selects this same timing block
+	// (rtl/Amstrad_motherboard.v); the French source includes Type 4.
+	// MODEL LIMIT (B26): pin width below 3 lines is derived from deferred
+	// pri_hs_d (10 us at R2=40/R3l=13, 8 us at R2=40/R3l=15 vs 11 us in FR
+	// §16.2.2 p.165); P4-P6 observe R52 resync and CRT scroll, not exact pin
+	// microseconds.
+	// Regressions: sim/plus asic-vs-rephase, run/asic_ga_timing_diff_tests (d07),
+	// sim/plus plus-batch-hardware (P4).
+	wire VSYNC_O_int = hcnt_comb[2] & ~hcnt_comb[3] & ~hcnt_comb[4] & VSYNC_I;
 	wire VBLANK_comb = ~(hcnt_comb[2] & hcnt_comb[3] & hcnt_comb[4]);
 
 	always @(posedge clk) begin
@@ -872,22 +891,18 @@ module asic_ga_timing
 		// state, so no SNA-scoped term is needed here: a restored pending
 		// raster holds INT_N low exactly like a live one.
 		//
-		// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-06, B20DCSR
+		// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-06 B20DCSR
 		// (IMG_4399), B20PPR (IMG_4395), B20PAUSE (IMG_4396-4397), B20REPEAT
-		// (IMG_4398) and B20COLLIDE (IMG_4400) under
-		// local/captures/hardware-session-2026-12-06/plus-6128plus/.
-		// Cold-boot reads before any CPU acknowledge report DCSR bit 7 high
-		// (80/81/C0), including B20DCSR AUTO PRE=80 after MRER cleared the
-		// pending raster request. AUTO's first DMA acknowledge clears bit 7
-		// to 0 (IS=00), and B20DCSR MAN stays 0 (PRE=00) across a PRI=200
-		// fire during VSYNC wait and MRER clear, confirming B19 (Copter 271):
-		// raster fire does not set bit 7; only an acknowledge updates it.
-		// Regression: sim/plus b20-dma-hardware, asic_pri_tests (pr01, pr06).
-		// MODEL LIMIT (B26): all five cold B20 cartridges experience classic
-		// 52-line raster overflows during boot before their first DCSR read,
-		// so they do not distinguish power-on reset=1 from a classic-only
-		// set-on-fire rule. Resetting last_raster to 1 keeps classic and PRI
-		// raster sources uniform and matches all 190 bit-7 cells and B19.
+		// (IMG_4398), B20COLLIDE (IMG_4400) under
+		// local/captures/hardware-session-2026-12-06/plus-6128plus/, and
+		// 2026-12-07 Plus Probe Batch P7/9 Part 1 (IMG_4424.HEIC) under
+		// local/inbox/. P7/9 reads DCSR ~3 lines after cold reset (after the
+		// 17-byte ASIC unlock loop, COLD0=80), after a pre-52-line PRI match
+		// without ack (COLD1=80), and after 52 lines (COLD2=80), settling POR=1
+		// directly without classic 52-line overflow dependency. Only an
+		// interrupt acknowledge updates it (B19).
+		// Regressions: sim/plus b20-dma-hardware, sim/plus plus-batch-hardware,
+		// asic_pri_tests (pr01, pr06, pr15).
 		if (reset)                                        last_raster <= 1'b1;
 		else if (SNA_LOAD)                                last_raster <= gx[43];
 		else if (intack && !intack_d && !raster_ack_seen) last_raster <= !INT_N;

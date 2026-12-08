@@ -406,9 +406,10 @@ always @(posedge CLOCK) begin
     else if (r0_write_now) r0_live <= DI;
 end
 
-// Extension layout (SNAP_EXT at the end of this module); bits 167:114 zero.
+// Extension layout (SNAP_EXT at the end of this module); bits 167:116 zero.
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
-wire [167:0] sna_ext_derived = {54'd0,
+wire [167:0] sna_ext_derived = {52'd0,
+	2'd0,                                  // 115:114 type3_previous_mode
 	1'b0, 5'd0, 12'd0,                     // 113:96 de_first_char, PEN, RGB
 	4'd0,                                  // 95:92 byte display tags
 	3'd0, SNA_MODE,                        // 91:87 mode decoder
@@ -423,7 +424,7 @@ wire [167:0] sna_ext_derived = {54'd0,
 	1'b0, sna_r12r13, sna_r12r13};         // 28:0 split_held, pointers
 wire [167:0] sx = SNA_EXT_VALID ? SNA_EXT : sna_ext_derived;
 // Reserved fields and byte metadata in instances with metadata disabled.
-wire unused_sna_ext = |{sx[167:114], sx[95:92], sx[69:68]};
+wire unused_sna_ext = |{sx[167:116], sx[95:92], sx[69:68]};
 
 wire        hcc_equal = (hcc == r0_live);
 // Original Plus SHAKER AI/008D needs the zero stretch when an R0=0
@@ -1389,6 +1390,7 @@ reg  [1:0] type4_previous_mode;
 reg  [1:0] type4_requested_mode;
 reg        type4_mode_pending;
 reg        type4_mixed_byte;
+reg  [1:0] type3_previous_mode;
 reg        type3_mixed_byte;
 wire       short_mode_handoff = mode_hsync_history == 4'b0110 && pix_cnt == 4'd0;
 wire       type4_mode_start = type4_mode_pending && PIXEN && pix_cnt == 4'd2;
@@ -1452,6 +1454,7 @@ always @(posedge CLOCK) begin
 		type4_requested_mode <= 2'b00;
 		type4_mode_pending <= 1'b0;
 		type4_mixed_byte <= 1'b0;
+		type3_previous_mode <= 2'b00;
 		type3_mixed_byte <= 1'b0;
 	end
 	else if (SNA_LOAD) begin
@@ -1460,13 +1463,14 @@ always @(posedge CLOCK) begin
 		mode_q <= sx[88:87];
 		type4_mode_pending <= sx[89];
 		type4_mixed_byte <= sx[90];
+		type3_previous_mode <= sx[115:114];
 		type3_mixed_byte <= sx[91];
 	end
 	else if (MODE_UPDATE_EN) begin
 		type4_mixed_byte <= 1'b0;
-		type3_mixed_byte <= !ASIC_40226 && short_mode_handoff &&
-		                    ((mode_q == 2'd2 && GAMODE == 2'd0) ||
-		                     (mode_q == 2'd0 && GAMODE == 2'd2));
+		type3_mixed_byte <= !ASIC_40226 && short_mode_handoff && (mode_q != GAMODE);
+		if (!ASIC_40226 && short_mode_handoff && (mode_q != GAMODE))
+			type3_previous_mode <= mode_q;
 		if (ASIC_40226 && mode_q != GAMODE && short_mode_handoff) begin
 			type4_previous_mode <= mode_q;
 			type4_requested_mode <= GAMODE;
@@ -1497,8 +1501,32 @@ wire [7:0] mode2_byte = ASIC_40226 && s == 3'd7 ?
 wire [2:0] mode2_position = ASIC_40226 ? s + 3'd1 : s;
 wire [1:0] serializer_mode = type4_mode_start ? type4_requested_mode : mode_q;
 wire [2:0] mixed_mode2_position = s - (type4_previous_mode == 2'd1 ? 3'd1 : 3'd2);
-wire [3:0] type3_first_residual = {1'b0, vbyte[2], vbyte[0], vbyte[4]};
-wire [2:0] type3_mode2_entry_bit = s[2] ? 3'd6 - {1'b0, s[1:0]} : 3'd5;
+
+// HARDWARE VERIFIED (CPC 6128 Plus / Type 3 ASIC): on short mode handoffs
+// (!ASIC_40226 && short_mode_handoff && mode_q != GAMODE), any single visible
+// dot at the end of horizontal blank uses the outgoing decoder; within the next
+// byte (s=0..7) the incoming pen decoder reads the shift-register taps for all
+// 8 dots while only the shift rate follows the outgoing mode for dots 0..3
+// (s[2]=0) before stepping past type3_base_shift at the incoming rate for
+// dots 4..7 (s[2]=1), matching French ACCC v1.11 s9.3.4.5, 32/32 single-bit
+// bands (0->2, 2->0 in IMG_4431.HEIC; 2->1, 1->0 in IMG_4432.HEIC; AR
+// 0x55/0xAA; BI 0xF6/0x28), and sim/plus plus-followup-hardware.
+// MODEL LIMIT (B26): generalized from Mode 0<->2 and Mode 2->1->0 to
+// Mode 0->1, Mode 1->2, and Mode 3 pairs, which remain unverified on Plus.
+wire [2:0] type3_base_shift =
+	(type3_previous_mode == 2'd2) ? 3'd4 :
+	(type3_previous_mode == 2'd1) ? 3'd2 : 3'd1;
+wire [2:0] type3_pre_shift =
+	(type3_previous_mode == 2'd2) ? {1'b0, s[1:0]} :
+	(type3_previous_mode == 2'd1) ? {2'b00, s[1]} : 3'd0;
+wire [2:0] type3_post_shift =
+	(serializer_mode == 2'd2) ? {1'b0, s[1:0]} :
+	(serializer_mode == 2'd1) ? {2'b00, s[1]} : 3'd0;
+wire [2:0] type3_shift = s[2] ? (type3_base_shift + type3_post_shift) : type3_pre_shift;
+// Only the odd shift-register taps (7, 5, 3, 1) feed the pen decoders.
+/* verilator lint_off UNUSEDSIGNAL */
+wire [7:0] type3_sr = vbyte << type3_shift;
+/* verilator lint_on UNUSEDSIGNAL */
 
 reg [3:0] pen_nib;
 always @(*) begin
@@ -1517,27 +1545,13 @@ always @(*) begin
 		2'b11: pen_nib = s[2] ? {2'b00, vbyte[2], vbyte[6]}
 		                      : {2'b00, vbyte[3], vbyte[7]};
 	endcase
-	// The first unblanked dot used the outgoing mode. The incoming
-	// decoder now sees the rest of an already shifting byte (FR §9.3.4.5).
 	if (type3_mixed_byte && !pix_cnt[3]) begin
-		if (serializer_mode == 2'd2) begin
-			// MODEL LIMIT (B26): the Plus AR one-hot peer probe
-			// yields B5 for four dots, then B6/B5/B4/B3. The
-			// 40226 has its own documented sequence (§9.3.4.5.2,
-			// pp.69–70). The Plus physical dot phase is unmeasured.
-			pen_nib = {3'b000, vbyte[type3_mode2_entry_bit]};
-		end else begin
-			// MODEL LIMIT (B26): the original BI peer retains
-			// Mode 2's cursor into the first Mode 0 byte. Its first
-			// dot also depends on the old Mode 2 bit. French ACCC
-			// v1.11 §9.3.4.1 p.54 leaves the Type 3 dot phase open.
-			case (s)
-				3'd0: pen_nib = vbyte[5] ?
-					(type3_first_residual == 0 ? 4'd1 : type3_first_residual) : 4'd0;
-				3'd1: pen_nib = type3_first_residual;
-				default: pen_nib = {1'b0, vbyte[1], 1'b0, vbyte[3]};
-			endcase
-		end
+		case (serializer_mode)
+			2'b00: pen_nib = {type3_sr[1], type3_sr[5], type3_sr[3], type3_sr[7]};
+			2'b01: pen_nib = {2'b00, type3_sr[3], type3_sr[7]};
+			2'b10: pen_nib = {3'b000, type3_sr[7]};
+			2'b11: pen_nib = {2'b00, type3_sr[3], type3_sr[7]};
+		endcase
 	end
 	if (type4_mode_start || type4_mixed_byte) begin
 		if (type4_previous_mode == 2'd2) begin
@@ -1751,7 +1765,7 @@ end
 
 // Snapshot extension (see sna_ext_derived for the foreign-image seeds).
 wire [16:0] blank_history_ext = horizontal_blank_history;
-assign SNAP_EXT = {54'd0, de_first_char, PEN, RGB_R, RGB_G, RGB_B,
+assign SNAP_EXT = {52'd0, type3_previous_mode, de_first_char, PEN, RGB_R, RGB_G, RGB_B,
                    byte_display_state, type3_mixed_byte, type4_mixed_byte,
                    type4_mode_pending, mode_q, de_hold, vid_odd, vid_even,
                    blank_history_ext, mode_hsync_history,

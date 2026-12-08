@@ -698,19 +698,72 @@ void d06_diff_coincident_vsync_hsync(DiffBench& b) {
 	}
 }
 
+//----------------------------------------------------------------------
+// d07: explicit classic vs Plus divergence on short VSYNC (R3h=1 and R3h=2;
+// FR v1.11 §16.2.2 p.165, §16.2.3 p.167; hardware verified 2026-12-07 on
+// original CPC 6128 Plus P4/9 IMG_4421, P5/9 IMG_4422, P6/9 IMG_4413).
+// Classic ga40010 leaves VSYNC_O ungated after entering the VSYNC counter, so
+// both R3h=1 and R3h=2 still emit a 256-us (4-line) C-VSYNC. Plus gates
+// VSYNC_O by live VSYNC_I: R3h=1 emits 0 us, and R3h=2 (R2=40, R3l=15) emits
+// 8 us at (41, 56)..(42, 0).
+//----------------------------------------------------------------------
+void d07_diff_short_r3h_gating(DiffBench& b) {
+	struct Case {
+		unsigned r3l, r3h, want_ga_clks, want_as_clks;
+		int want_as_rise, want_as_fall;
+	};
+	const Case cases[] = {
+		{13, 1, 256 * 64, 0,      -1,         -1},       // R3h=1: classic 256us vs Plus 0us
+		{15, 2, 256 * 64, 8 * 64, 41*64 + 56, 42*64 + 0}, // R3h=2 P6: classic 256us vs Plus 8us
+	};
+	for (const auto& c : cases) {
+		CharCrtc crtc;
+		crtc.hs_on = 40; crtc.hs_off = (40 + c.r3l) & 63;
+		crtc.vs_start = 40; crtc.vs_length = c.r3h;
+		crtc.reset(b);
+		unsigned ga_clks = 0, as_clks = 0;
+		int as_rise = -1, as_fall = -1;
+		uint8_t prev_as = 0;
+		while (crtc.line < 48) {
+			crtc.tick(b);
+			if (crtc.line >= crtc.vs_start) {
+				ga_clks += b.dut.ga_VSYNC_O ? 1u : 0u;
+				as_clks += b.dut.as_VSYNC_O ? 1u : 0u;
+				if (!prev_as && b.dut.as_VSYNC_O && as_rise < 0)
+					as_rise = int(crtc.line * 64 + crtc.h);
+				if (prev_as && !b.dut.as_VSYNC_O && as_rise >= 0 && as_fall < 0)
+					as_fall = int(crtc.line * 64 + crtc.h);
+			}
+			prev_as = b.dut.as_VSYNC_O;
+		}
+		if (ga_clks != c.want_ga_clks || as_clks != c.want_as_clks ||
+		    as_rise != c.want_as_rise || as_fall != c.want_as_fall) {
+			char buf[256];
+			snprintf(buf, sizeof buf,
+			         "d07: R3l=%u R3h=%u mismatch ga_clks=%u (want %u) "
+			         "as_clks=%u (want %u) as_span=[%d..%d] (want [%d..%d])",
+			         c.r3l, c.r3h, ga_clks, c.want_ga_clks,
+			         as_clks, c.want_as_clks, as_rise, as_fall,
+			         c.want_as_rise, c.want_as_fall);
+			fail(buf);
+		}
+	}
+}
+
 struct TestCase {
 	const char* name;
 	bool differential; // true = lockstep comparison active throughout
 	void (*fn)(DiffBench&);
 };
 
-const std::array<TestCase, 9> kTests = {{
+const std::array<TestCase, 10> kTests = {{
 	{"d01 lockstep mixed traffic",            true,  d01_lockstep_mixed},
 	{"d02 lockstep reset/ack storm",          true,  d02_lockstep_reset_ack_storm},
 	{"d03 lockstep lost-sync park",           true,  d03_lockstep_lost_sync},
 	{"d04 lockstep directed U204 restart",    true,  d04_lockstep_u204_restart},
 	{"d05 diff sync +1-char Plus/classic offset", true, d05_diff_sync_one_char_offset},
 	{"d06 diff R2=50 R3l=14/13 VSYNC coincidence", true, d06_diff_coincident_vsync_hsync},
+	{"d07 diff short R3h=1/2 VSYNC_O gating", true,  d07_diff_short_r3h_gating},
 	{"r01 legacy register payloads",          false, r01_register_payloads},
 	{"r03 defined power-up state",            false, r03_powerup_state},
 	{"r04 unlocked RMR2 does not update legacy GA", false, r04_unlocked_rmr2_is_not_legacy_rmr},

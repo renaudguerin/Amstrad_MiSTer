@@ -196,7 +196,126 @@ void reset_coincident_guard() {
  b.d.clk=1; b.d.eval();
  check(b.d.rootp->asic_ga_timing__DOT__hcnt_reg==0,"reset_guard_hcnt_zero",39,b.d.rootp->asic_ga_timing__DOT__hcnt_reg,0);
 }
+// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
+// P4/9 (IMG_4421.HEIC), P5/9 (IMG_4422.HEIC), P6/9 (IMG_4413.HEIC), ACCC FR
+// v1.11 §16.2.2 p.165 & §16.2.3 p.167: C-VSYNC (VSYNC_O) is gated by live
+// VSYNC_I (VSYNC_O_int = hcnt_comb[2] & ~hcnt_comb[3] & ~hcnt_comb[4] &
+// VSYNC_I), while VBLANK continues for 26 delayed HSYNC falls regardless of
+// R3h. Thus R3h=1 emits no C-VSYNC and triggers no R52 resync (P4=0044 wrap,
+// P5 rolls), and R3h=2 truncates C-VSYNC at VSYNC_I fall (10 us for R2=40/R3l=13,
+// 8 us for R2=40/R3l=15 P6 rolling, 3 us for R2=46/R3l=14) while still firing
+// intcntclr_4 at the 2nd delayed HSYNC fall (P4=000C).
+void short_r3h_gating() {
+ struct Case {
+  unsigned r2, r3l, r3h;
+  int want_vso_rise, want_vso_fall, want_clr, want_vbl_fall, want_irq_line;
+ };
+ const Case cases[] = {
+  // R2=40, R3l=13 (delayed HS fall at C0=54)
+  {40, 13, 1, -1,        -1,        -1,        65*64+54, 51}, // P4/P5: 0 us C-VSYNC, wraps at L51
+  {40, 13, 2, 41*64+54,  42*64+0,   41*64+54,  65*64+54, 41}, // P4: 10 us C-VSYNC, resyncs at (41,54)
+  {40, 13, 3, 41*64+54,  43*64+0,   41*64+54,  65*64+54, 41}, // 74 us C-VSYNC
+  {40, 13, 4, 41*64+54,  44*64+0,   41*64+54,  65*64+54, 41}, // 138 us C-VSYNC
+  {40, 13, 8, 41*64+54,  45*64+54,  41*64+54,  65*64+54, 41}, // 256 us C-VSYNC
+  // R2=40, R3l=15 (P6/9: delayed HS fall at C0=56)
+  {40, 15, 2, 41*64+56,  42*64+0,   41*64+56,  65*64+56, 41}, // P6: 8 us C-VSYNC -> rolls
+  // R2=46, R3l=14 (P4/9: delayed HS fall at C0=61)
+  {46, 14, 1, -1,        -1,        -1,        65*64+61, 51}, // P4: 0 us C-VSYNC, wraps at L51
+  {46, 14, 2, 41*64+61,  42*64+0,   41*64+61,  65*64+61, 41}, // P4: 3 us C-VSYNC, resyncs at (41,61)
+  {46, 14, 8, 41*64+61,  45*64+61,  41*64+61,  65*64+61, 41}, // P4: 256 us control
+ };
+ for (const auto& c : cases) {
+  Bench b; b.vs_start=40; b.vs_length=c.r3h; b.hs_on=c.r2; b.hs_off=(c.r2+c.r3l)&63; b.boot();
+  int vso_rise=-1, vso_fall=-1, clr_pos=-1, vbl_rise=-1, vbl_fall=-1;
+  bool old_vso=false, old_vbl=false;
+  while (b.line<70) {
+   b.tick();
+   if (b.line>=39) {
+    if (!old_vbl && b.d.VBLANK && vbl_rise<0) vbl_rise=b.line*64+b.h;
+    if (old_vbl && !b.d.VBLANK && vbl_rise>=0 && vbl_fall<0) vbl_fall=b.line*64+b.h;
+    if (!old_vso && b.d.VSYNC_O && vso_rise<0) vso_rise=b.line*64+b.h;
+    if (old_vso && !b.d.VSYNC_O && vso_rise>=0 && vso_fall<0) vso_fall=b.line*64+b.h;
+    if (b.clear() && clr_pos<0) clr_pos=b.line*64+b.h;
+   }
+   old_vso=b.d.VSYNC_O; old_vbl=b.d.VBLANK;
+  }
+  const unsigned tag=c.r2*1000+c.r3l*10+c.r3h;
+  check(vso_rise==c.want_vso_rise,"short_r3h_VSYNC_O_rise",tag,(unsigned)vso_rise,(unsigned)c.want_vso_rise);
+  check(vso_fall==c.want_vso_fall,"short_r3h_VSYNC_O_fall",tag,(unsigned)vso_fall,(unsigned)c.want_vso_fall);
+  check(clr_pos==c.want_clr,"short_r3h_intcntclr_4",tag,(unsigned)clr_pos,(unsigned)c.want_clr);
+  check(vbl_rise==40*64+0,"short_r3h_VBLANK_rise",tag,(unsigned)vbl_rise,40*64+0);
+  check(vbl_fall==c.want_vbl_fall,"short_r3h_VBLANK_fall",tag,(unsigned)vbl_fall,(unsigned)c.want_vbl_fall);
+  check(b.first_irq_line==c.want_irq_line,"short_r3h_first_irq",tag,(unsigned)b.first_irq_line,(unsigned)c.want_irq_line);
+ }
+}
+// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
+// P2/9 (IMG_4419.HEIC): replays all 8 cases across R2=50 (R3l=12..15) and
+// R2=51 (R3l=11..14) with R3h=8, pinning the +1 us CRTC 3/4 GA-HSYNC lag and
+// exact R2+R3l == R0+1 early-resync threshold.
+void phx_coincidence_full_sweep() {
+ struct Case { unsigned r2, r3l, vso_line, vso_h, irq_line, irq_h; };
+ const Case cases[] = {
+  {50, 12, 41, 63, 41, 63}, // late (~63 chars vs 41*64+1)
+  {50, 13, 42,  0, 42,  0}, // late (+1 char past 41*64+63)
+  {50, 14, 41,  1, 41,  1}, // early (-63 chars = -1 line)
+  {50, 15, 41,  2, 41,  2}, // early
+  {51, 11, 41, 63, 41, 63}, // late
+  {51, 12, 42,  0, 42,  0}, // late
+  {51, 13, 41,  1, 41,  1}, // early (-1 line vs R3l=12)
+  {51, 14, 41,  2, 41,  2}, // early
+ };
+ for (const auto& c : cases) {
+  Bench b; b.vs_start=40; b.vs_length=8; b.hs_on=c.r2; b.hs_off=(c.r2+c.r3l)&63; b.boot();
+  int got_pos=-1, clr_pos=-1; bool old_vso=false;
+  while (b.line<45) {
+   b.tick();
+   if (b.line>=40) {
+    if (!old_vso && b.d.VSYNC_O && got_pos<0) got_pos=b.line*64+b.h;
+    if (b.clear() && clr_pos<0) clr_pos=b.line*64+b.h;
+   }
+   old_vso=b.d.VSYNC_O;
+  }
+  const unsigned want=c.vso_line*64+c.vso_h;
+  const unsigned tag=c.r2*100+c.r3l;
+  check(got_pos==(int)want,"p2_phx_VSYNC_O",tag,(unsigned)got_pos,want);
+  check(clr_pos==(int)want,"p2_phx_clr",tag,(unsigned)clr_pos,want);
+  check(b.first_irq_line==(int)c.irq_line && b.first_irq_h==c.irq_h,"p2_phx_irq",tag,
+        b.first_irq_line*64+b.first_irq_h,c.irq_line*64+c.irq_h);
+ }
+}
+// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
+// P3/9 (IMG_4420.HEIC): replays all 6 cases (R2=50, R3l=14/13, gaps 7/8/28),
+// pinning hcnt[0] preservation across VSYNC_I reset and deferred GA-HSYNC.
+void p3_retrigger_sweep() {
+ struct Case { unsigned r3l, gap, vso2_line, vso2_h; };
+ const Case cases[] = {
+  {14,  7, 47, 1}, // ODD7:  +0L after VS2
+  {14,  8, 49, 1}, // EVEN8: +1L after VS2 (+1L delta vs ODD7)
+  {14, 28, 69, 1}, // PARK28:+1L after VS2
+  {13,  7, 48, 0}, // ODD7:  +1L after VS2 (63 chars later than R3l=14)
+  {13,  8, 50, 0}, // EVEN8: +2L after VS2 (+1L delta vs ODD7)
+  {13, 28, 70, 0}, // PARK28:+2L after VS2
+ };
+ for (const auto& c : cases) {
+  Bench b; b.vs_start=40; b.vs_length=4; b.vs2_start=40+c.gap; b.vs2_length=4;
+  b.hs_on=50; b.hs_off=(50+c.r3l)&63; b.boot();
+  int vso2_pos=-1, clr2_pos=-1; bool old_vso=false;
+  while (b.line<75) {
+   b.tick();
+   if (b.line>=b.vs2_start) {
+    if (!old_vso && b.d.VSYNC_O && vso2_pos<0) vso2_pos=b.line*64+b.h;
+    if (b.clear() && clr2_pos<0) clr2_pos=b.line*64+b.h;
+   }
+   old_vso=b.d.VSYNC_O;
+  }
+  const unsigned want=c.vso2_line*64+c.vso2_h;
+  const unsigned tag=c.r3l*100+c.gap;
+  check(vso2_pos==(int)want,"p3_retrigger_vso",tag,(unsigned)vso2_pos,want);
+  check(clr2_pos==(int)want,"p3_retrigger_clr",tag,(unsigned)clr2_pos,want);
+ }
+}
 int main(int argc,char** argv){Verilated::commandArgs(argc,argv);natural();
  coincident(13,42,0,42,0); coincident(14,41,1,41,1); coincident(15,41,2,41,2);
  crtc34_sync_phase(); unparked_odd_retrigger(); reset_coincident_guard();
+ short_r3h_gating(); phx_coincidence_full_sweep(); p3_retrigger_sweep();
  std::printf("proof: %s errors=%d\n",errors?"FAIL":"PASS",errors);return errors?1:0;}

@@ -237,6 +237,22 @@ B8PAL_OBJ_DIR  := obj_dir/b8_palette
 B8PAL_TEST_SRC := $(abspath b8_palette_test.cpp)
 B8PAL_TEST_BIN := $(B8PAL_OBJ_DIR)/b8_palette_tests
 
+# Plus Full VBLANK release (P1/9 02EF 2 us burst & 64 us line): production
+# motherboard in Full mode wired through amstrad_video_presentation to
+# amstrad_video_color.
+VBLANKREL_TOP      := plus_vblank_release_top
+VBLANKREL_TEST_TOP := $(abspath plus_vblank_release_top.v)
+VBLANKREL_CPU      := $(abspath b8_field_cpu.v)
+VBLANKREL_RTL      := $(MBOARD_CORE_RTL) \
+	$(abspath ../../rtl/GA40010/casgen_sync.v) \
+	$(abspath ../../rtl/GA40010/syncgen_sync.v) \
+	$(abspath ../../rtl/amstrad_video_presentation.v) \
+	$(abspath ../../rtl/amstrad_video_color.sv) \
+	$(abspath ../../rtl/color_mix.sv)
+VBLANKREL_OBJ_DIR  := obj_dir/plus_vblank_release
+VBLANKREL_TEST_SRC := $(abspath plus_vblank_release_test.cpp)
+VBLANKREL_TEST_BIN := $(VBLANKREL_OBJ_DIR)/plus_vblank_release_tests
+
 # P2 ASIC register page leaf (exhaustive decode/mask/mirror/open-bus).
 AREGS_TOP      := asic_regs
 AREGS_RTL      := $(abspath ../../rtl/plus/asic_regs.v) \
@@ -415,7 +431,7 @@ TEST_BINS := $(ASIC_TEST_BIN) $(ASICVID_TEST_BIN) $(B6_MENU_TEST_BIN) $(DAN_BOUN
 
 TEST_BINS += $(P10INPUT_TEST_BIN) $(P10DMA_TEST_BIN) $(P10DMAMOBO_TEST_BIN)
 TEST_BINS += $(MODE_TEST_BIN)
-TEST_BINS += $(B8FIELD_TEST_BIN) $(B8PAL_TEST_BIN)
+TEST_BINS += $(B8FIELD_TEST_BIN) $(B8PAL_TEST_BIN) $(VBLANKREL_TEST_BIN)
 TEST_BINS += $(SPRRGB_TEST_BIN)
 TEST_BINS += $(SNA_STREAM_TEST_BIN) obj_dir/b16_load_model/b16_load_model_tests
 
@@ -523,7 +539,7 @@ plus-sprite-ram-lint:
 # in SLOW_TESTS; `slow` runs only those; `full` runs both. The public targets
 # re-invoke make in parallel because GNU Make 3.81 (macOS) ignores -j set
 # inside a makefile; JOBS=1 gives serial, readable output.
-SLOW_TESTS := b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware
+SLOW_TESTS := b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware
 
 # Original-Plus photographs: unchanged four-page CPR, production T80/ASIC.
 .PHONY: pa7-dma-overlap
@@ -538,12 +554,18 @@ pa8-dma-aperture:
 .PHONY: pa9-write-phase
 pa9-write-phase:
 	python3 pa9_write_phase_test.py --cxx "$(CXX)"
-.PHONY: pa10-dma-phase b20-dma-hardware
+.PHONY: pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware
 pa10-dma-phase:
 	python3 pa10_dma_phase_test.py
 
 b20-dma-hardware:
 	python3 b20_dma_hardware_test.py
+
+plus-batch-hardware:
+	python3 plus_batch_hardware_test.py
+
+plus-followup-hardware:
+	python3 plus_followup_hardware_test.py
 
 FAST_BINS := $(filter-out $(B8FIELD_TEST_BIN) $(B7_TEST_BIN),$(TEST_BINS))
 FAST_TESTS := $(addprefix run/,$(notdir $(FAST_BINS))) asic-vs-rephase b6-response-consumer
@@ -820,6 +842,13 @@ $(B8PAL_TEST_BIN): $(B8PAL_TEST_TOP) $(B8PAL_RTL) $(B8PAL_CPU) $(B8PAL_TEST_SRC)
 		-o $(notdir $(B8PAL_TEST_BIN)) $(B8PAL_TEST_TOP) $(B8PAL_RTL) \
 		$(B8PAL_CPU) $(B8PAL_TEST_SRC)
 
+$(VBLANKREL_TEST_BIN): $(VBLANKREL_TEST_TOP) $(VBLANKREL_RTL) $(VBLANKREL_CPU) $(VBLANKREL_TEST_SRC) Makefile | $(OBJ_DIR)
+	$(VERILATOR) $(VERILATOR_FLAGS) +1800-2017ext+.sv -UVERILATOR --public-flat-rw \
+		--top-module $(VBLANKREL_TOP) \
+		--Mdir $(VBLANKREL_OBJ_DIR) -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
+		-o $(notdir $(VBLANKREL_TEST_BIN)) $(VBLANKREL_TEST_TOP) $(VBLANKREL_RTL) \
+		$(VBLANKREL_CPU) $(VBLANKREL_TEST_SRC)
+
 $(P10BOOT_TEST_BIN): $(P10BOOT_TEST_TOP) $(P10BOOT_RTL) $(P10BOOT_TEST_SRC) Makefile | $(OBJ_DIR)
 	$(VERILATOR) --cc --exe --build +1364-2001ext+.v +1800-2017ext+.sv \
 		-UVERILATOR \
@@ -1007,7 +1036,7 @@ d5-prepare: $(D5_PREPARED)
 
 # The diagnostic helper also consumes these sources through d5-prepare.
 # Finish preparation in this graph before its nested make checks the stamp.
-pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware: $(D5_PREPARED)
+pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware: $(D5_PREPARED)
 
 # Verilator may reuse a linked binary after preparation-only changes, so
 # successful recipes update its mtime for the outer make dependency graph.

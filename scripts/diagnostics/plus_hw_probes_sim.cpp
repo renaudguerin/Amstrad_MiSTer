@@ -9,14 +9,15 @@
 int main(int argc, char **argv) {
 	try {
 		Verilated::commandArgs(argc, argv);
-		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--b20 | --overlap [--contend] [--records=N] [tap_frame...]]");
+		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--b20 | --vram | --overlap [--contend] [--records=N] [tap_frame...]]");
 		const unsigned frames = std::stoul(argv[3]);
 		const bool overlap = argc > 4 && std::string(argv[4]) == "--overlap";
 		const bool b20 = argc > 4 && std::string(argv[4]) == "--b20";
+		const bool vram = argc > 4 && std::string(argv[4]) == "--vram";
 		bool contend = false;
 		unsigned records = 20;
 		std::vector<unsigned> taps;
-		for (int i = overlap || b20 ? 5 : 4; i < argc; ++i) {
+		for (int i = overlap || b20 || vram ? 5 : 4; i < argc; ++i) {
 			const std::string arg(argv[i]);
 			if (arg == "--contend") contend = true;
 			else if (arg.rfind("--records=", 0) == 0) {
@@ -202,12 +203,12 @@ int main(int argc, char **argv) {
 				if (b20 && byte(0x8030) == 0xa5) {
 					if (!done_frame) done_frame = frame;
 					if (frame >= done_frame + 2) break;
-				} else if (overlap && byte(0xbf01) == 0x80) {
+				} else if ((overlap || vram) && byte(0xbf01) == 0x80) {
 					if (!done_frame) done_frame = frame;
 					bool pending_key = key_down;
 					for (unsigned t : taps) pending_key |= t >= frame;
 					if (frame >= done_frame + 2 && !pending_key) break;
-				} else if (overlap) {
+				} else if (overlap || vram) {
 					done_frame = 0;
 				}
 				for (unsigned t : taps)
@@ -248,7 +249,12 @@ int main(int argc, char **argv) {
 			std::ofstream table(std::string(argv[2]) + "-b20-results.bin", std::ios::binary);
 			for (unsigned a = 0x8000; a < 0x8200; ++a) table.put(char(byte(a)));
 		}
-		const bool completed = b20 || overlap ? done_frame && frame >= done_frame + 2 : frame == frames;
+		if (vram) {
+			// Guest Mode 2 VRAM &C000–&FFFF in CPU RAM bank 0.
+			std::ofstream scr(std::string(argv[2]) + "-vram.bin", std::ios::binary);
+			for (unsigned a = 0xc000; a < 0x10000; ++a) scr.put(char(byte(a)));
+		}
+		const bool completed = b20 || overlap || vram ? done_frame && frame >= done_frame + 2 : frame == frames;
 		require(origin >= 2 && completed, "missing settled frame/VSYNC or completed probe page");
 		std::cout << "DONE frames=" << frame << " origin=" << last_origin << " test=" << byte(0xbf00)
 		          << " pc=" << std::hex << unsigned(h.dut.dbg_pc) << std::endl;

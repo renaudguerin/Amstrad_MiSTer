@@ -200,11 +200,11 @@ uint64_t wait_fire(PriBench& b, const char* who, uint64_t budget) {
 //----------------------------------------------------------------------
 void pr01_baseline(PriBench& b) {
 	b.power_on();
-	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-06, B20DCSR (IMG_4399)
-	// and B20PPR/PAUSE/REPEAT/COLLIDE (IMG_4395-4398, 4400). Cold-boot reads
-	// before any CPU interrupt acknowledge report DCSR bit 7 high, even after
-	// MRER clears a pending raster request; the first DMA/empty acknowledge
-	// clears it to 0.
+	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-06 B20DCSR (IMG_4399)
+	// and 2026-12-07 Plus Probe Batch P7/9 Part 1 (IMG_4424.HEIC): cold-boot
+	// reads captured <1 line after reset (COLD0=80), after a PRI match without
+	// ack (COLD1=80), and after 52 lines (COLD2=80) confirm POR=1 directly
+	// without classic 52-line prefill. The first DMA/empty ack clears it to 0.
 	if (b.dut.int_last_raster != 1)
 		fail("pr01: last-raster level should reset high before the first acknowledge");
 	// INT_N has no reset term and starts stuck low in simulation; the
@@ -1133,6 +1133,41 @@ void pr14_classic_delivery() {
     if (failures) fail("pr14: " + std::to_string(failures) + " independent subcases failed");
 }
 
+// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
+// P7/9 Part 1 (IMG_4424.HEIC): leaf model check for the cartridge boot
+// DCSR reads at COLD0 (~3 lines pre-52 after ASIC unlock), COLD1 (after PRI
+// match before 52 lines), and COLD2 (after 52 lines) with zero intervening acks
+// (full cartridge replay lives in sim/plus plus-batch-hardware).
+void pr15_cold_por_pre52() {
+	PriBench b;
+	b.vsync_i = false; // no VSYNC reset during pre-52-line cold window
+	b.power_on();
+	// COLD0 (pre-52 lines from POR): settles last_raster POR=1 directly.
+	if (b.dut.int_last_raster != 1)
+		fail("pr15 COLD0 (pre-52): last-raster should reset to 1 at POR");
+	// Clear zero-initialized INT_N without acking via MRER, then fire PRI at line 10 (<20 lines).
+	b.ga_mrer_clear();
+	if (b.dut.int_last_raster != 1)
+		fail("pr15 pre-COLD1: MRER clear must preserve POR last_raster=1");
+	b.pri = 10;
+	wait_fire(b, "pr15 COLD1 PRI", 25u * kLineClks);
+	b.run(2u * kLineClks);
+	if (b.dut.int_last_raster != 1)
+		fail("pr15 COLD1 (post-PRI, <52 lines): last-raster must remain 1 without ack");
+	// Disable PRI and advance past 52 lines without ack (COLD2).
+	b.ga_mrer_clear();
+	b.pri = 0;
+	b.run(60u * kLineClks);
+	if (b.dut.int_last_raster != 1)
+		fail("pr15 COLD2 (post-52 lines, unacked): last-raster must remain 1");
+	// Genuine empty acknowledge clears it; MRER before ack did not.
+	b.ga_mrer_clear();
+	b.empty_ack();
+	if (b.dut.int_last_raster != 0)
+		fail("pr15: first non-raster ack should clear POR last_raster to 0");
+	std::printf("PASS pr15: cold POR bit7 stays 1 at COLD0 (pre-52), COLD1 (<20L), COLD2 (>52L)\n");
+}
+
 int main(int argc, char** argv) {
 	Verilated::commandArgs(argc, argv);
 	try {
@@ -1151,6 +1186,7 @@ int main(int argc, char** argv) {
 		pr12_line_entry();
 		pr13_fire_clears_counter_bit5();
 		pr14_classic_delivery();
+		pr15_cold_por_pre52();
 	} catch (const TestFailure& e) {
 		std::printf("FAIL: %s\n", e.what());
 		return 1;

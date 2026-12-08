@@ -1484,52 +1484,15 @@ end
 // Its live owner mux still exposes one pre-edge stale dot to gamma/mixer;
 // Raw has that same consumer exposure. This limits it, not end-to-end removal.
 wire crt_pixel_invalidate = reset | sna_load | sync_filter_commit | ~rgb_owner_match;
-// MODEL LIMIT (B26): In Full Plus video, keep the aligned blank tag
-// through the next short raw HS interval. SHAKER DT 02EF at three R9
-// phases needs this visual handoff in AmSpirit. The physical ASIC blank
-// count and the alternate video profiles retain their original timing.
-// The ASIC blank tag releases on the GA-side HSYNC fall, which trails the
-// raw CRTC HS fall by one character on CRTC 3/4 (asic_ga_timing, FR
-// §15.2.2 p.149), so the hold qualifies 16 dots after the raw fall.
-localparam [6:0] FULL_TAIL_AGE_LIMIT = 7'd65;
-localparam [6:0] FULL_TAIL_RELEASE_AGE = 7'd16;
-reg full_tail_old_hs, full_tail_old_tag, full_tail_short_pair, full_tail_pending;
-reg [6:0] full_tail_age, full_tail_period;
-wire full_tail_hfall = full_tail_old_hs && !hs_sel;
-wire [6:0] full_tail_age_next = full_tail_age == FULL_TAIL_AGE_LIMIT ?
-                                FULL_TAIL_AGE_LIMIT : full_tail_age + 1'b1;
-// The blank tag is published after the same edge that captures HS.
-// At the next pixel sample, one elapsed interval is still age zero.
-wire full_tail_in_period = !full_tail_hfall && full_tail_age_next < full_tail_period;
-wire full_tail_begin = full_tail_old_tag && !source_pixel_vblank &&
-                       full_tail_short_pair && full_tail_age == FULL_TAIL_RELEASE_AGE;
-wire full_tail_blank = plus_full_video && full_tail_in_period &&
-                       (full_tail_begin || full_tail_pending);
-always @(posedge clk) begin
-    if (!plus_full_video) begin
-        full_tail_old_hs <= hs_sel;
-        full_tail_old_tag <= 0;
-        full_tail_short_pair <= 0;
-        full_tail_pending <= 0;
-        full_tail_age <= FULL_TAIL_AGE_LIMIT;
-        full_tail_period <= FULL_TAIL_AGE_LIMIT;
-    end else if (ce_16) begin
-        full_tail_old_hs <= hs_sel;
-        full_tail_old_tag <= source_pixel_vblank;
-        if (full_tail_hfall) begin
-            full_tail_age <= 0;
-            full_tail_period <= full_tail_age_next;
-            full_tail_short_pair <= full_tail_age_next != FULL_TAIL_AGE_LIMIT &&
-                                    full_tail_age_next == full_tail_period;
-        end else begin
-            full_tail_age <= full_tail_age_next;
-        end
-        if (!full_tail_in_period) full_tail_pending <= 0;
-        else if (full_tail_begin) full_tail_pending <= 1;
-    end
-end
+// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
+// P1/9 (IMG_4417.HEIC under local/inbox/). Band 1 replays the 29-HSYNC 2 us
+// 02EF burst and displays all three short green dashes after the 26th
+// GA-HSYNC fall (ACCC FR v1.11 §16.2.3 p.167), refuting both the
+// AmSpirit-derived short-interval hold (full_tail_blank) and a uniform
+// +16-dot release lag (M5).
+// Regression: sim/plus run/plus_vblank_release_tests.
 assign pixel_vblank = crt_response_active ? (crt_raw_vblank | crt_pixel_invalidate) :
-                                           (source_pixel_vblank | full_tail_blank);
+                                           source_pixel_vblank;
 
 // Sync filter modes.  crt_filter does two separable jobs: it regenerates a
 // stable HSYNC/VSYNC so the scaler can lock even when the CRTC emits
@@ -1591,10 +1554,12 @@ always @(posedge clk) filter_h_owner <= {plus_mode, crtc_type};
 wire filter_h_owner_changed = filter_h_owner != {plus_mode, crtc_type};
 wire filter_h_clear = reset | sna_load | sync_filter_commit | filter_h_owner_changed;
 
-// MODEL LIMIT (B26): Plus Full asserts the Gate Array blank before the
-// aligned pixel tag arrives. The 2 us and 3 us SHAKER DT bursts agree on
-// this onset in AmSpirit. The stock falling edge remains unmeasured, so
-// the converter also keeps the original aligned tag through release.
+// HARDWARE VERIFIED (release) / MODEL LIMIT (B26, Full onset): Plus Full
+// asserts the Gate Array blank before the aligned pixel tag arrives. The
+// 2 us and 3 us SHAKER DT bursts agree on this onset in AmSpirit. Real
+// 6128+ P1/9 (IMG_4417.HEIC) settles the falling edge at the 26th GA-HSYNC
+// fall without extra hold, so the converter keeps only the original aligned
+// tag through release.
 assign plus_full_video = plus_mode && sync_filter_applied == 2'd0 && !filter_h_clear;
 assign plus_full_vblank = plus_full_video && vblank_ga;
 
