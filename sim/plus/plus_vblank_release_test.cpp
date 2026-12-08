@@ -3,16 +3,19 @@
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
 // P1/9 (IMG_4417.HEIC under local/inbox/). Band 1 replays the SHAKER DT 02EF
 // 2 us burst (29 HSYNCs in 56 us followed by R0=45, R2=28, R3=0x86) and
-// displays all three short green dashes between the 26th..29th HSYNC blanks
-// before the continuous recovery bar (ACCC FR v1.11 §16.2.3 p.167). This
-// refutes both the AmSpirit-derived short-interval hold (M0 full_tail_blank,
-// which blanks the first dash leaving 2 dashes) and a uniform +16-dot release
-// lag (M5), while immediate VSYNC blank onset rules out symmetric +16-dot
-// VBLANK delay (M4, ACCC FR §14.3 p.134).
+// displays three distinct short green dashes before the continuous recovery
+// bar (ACCC FR v1.11 §16.2.3 p.167), refuting both the AmSpirit-derived
+// short-interval hold (M0 full_tail_blank, which blanks the first dash) and a
+// uniform +16-dot release lag (M5). Note: IMG_4417's torn scanlines do not
+// resolve exact native dot lengths or the Full onset step, so the immediate
+// onset checks and exact post-presentation dot counts below pin the current
+// RTL model (MODEL LIMIT (B26, Full onset)).
 //
 // Production boundary executed: real Amstrad_motherboard in Plus Full mode
-// (sync_filter=0) connected directly to amstrad_video_color, driven over real
-// I/O writes by b8_field_cpu (module T80pa).
+// (sync_filter=0) wired through amstrad_video_presentation (8x 64 MHz / 2-dot
+// delay matching Amstrad.sv:1906-1925) to amstrad_video_color (with live
+// plus_full_vblank bypassing presentation delay), driven over real I/O writes
+// by b8_field_cpu (module T80pa).
 
 #include <cstdint>
 #include <cstdio>
@@ -204,9 +207,11 @@ int main(int argc, char** argv) {
 		       !b.dots[vbl_fall_idx + green_after_vbl].green) {
 			++green_after_vbl;
 		}
-		if (green_after_vbl > 3) {
+		// Deterministic model check: with 2-dot presentation delay + 1-dot colour
+		// register, green must resume well inside one character (<< M5 +16-dot lag).
+		if (green_after_vbl > 5) {
 			fail("Case 2: VBLANK release delayed by " + std::to_string(green_after_vbl) +
-			     " dots after ga_vblank fall (expected <= 3 dots, M5 lag refuted)");
+			     " dots after ga_vblank fall (expected <= 5 dots, M5 lag refuted)");
 		}
 		std::printf("PASS Case 2 (64 us release): onset blanked, green returned %zu dots after ga_vblank fall\n",
 		            green_after_vbl);
@@ -257,16 +262,20 @@ int main(int argc, char** argv) {
 		while (b.cyc < vs_rise_cyc + 100ULL * 64ULL) b.tick();
 		b.recording = false;
 
-		// Check immediate onset at VS_RISE (dots 2..15 must be black, rules out M4).
-		for (size_t i = 2; i < 16 && i < b.dots.size(); ++i) {
-			if (b.dots[i].green)
-				fail("Case 1: border still green after VS_RISE (M4 onset delay)");
+		// Deterministic model check (MODEL LIMIT, Full onset): dots 2..15 after
+		// ga_vblank asserts must already be black.
+		size_t vbl_rise = 0;
+		while (vbl_rise < b.dots.size() && !b.dots[vbl_rise].ga_vblank) ++vbl_rise;
+		if (vbl_rise >= b.dots.size()) fail("Case 1: ga_vblank never asserted");
+		for (size_t i = 2; i < 16 && (vbl_rise + i) < b.dots.size(); ++i) {
+			if (b.dots[vbl_rise + i].green)
+				fail("Case 1: border still green after ga_vblank rise (model onset delay)");
 		}
 
-		// Find first dot where ga_vblank falls, then measure all green segments.
-		size_t start = 0;
+		// Bound the VBLANK fall search strictly AFTER ga_vblank rises.
+		size_t start = vbl_rise;
 		while (start < b.dots.size() && b.dots[start].ga_vblank) ++start;
-		if (start >= b.dots.size()) fail("Case 1: ga_vblank never released");
+		if (start >= b.dots.size()) fail("Case 1: ga_vblank never released after rise");
 
 		struct Seg { size_t start, len; };
 		std::vector<Seg> segs;
@@ -285,6 +294,10 @@ int main(int argc, char** argv) {
 		if (segs.size() < 4) {
 			fail("Case 1: expected 3 short dashes + continuous recovery bar (>=4 green segments), got " +
 			     std::to_string(segs.size()));
+		}
+		if (segs[0].start != 4) {
+			fail("Case 1: expected first dash at +4 dots after ga_vblank fall (2-dot presentation delay), got +" +
+			     std::to_string(segs[0].start));
 		}
 		if (segs[0].len != 15 || segs[1].len != 16 || segs[2].len != 16) {
 			fail("Case 1: unexpected dash lengths (" + std::to_string(segs[0].len) + "," +

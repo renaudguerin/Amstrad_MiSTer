@@ -238,13 +238,15 @@ B8PAL_TEST_SRC := $(abspath b8_palette_test.cpp)
 B8PAL_TEST_BIN := $(B8PAL_OBJ_DIR)/b8_palette_tests
 
 # Plus Full VBLANK release (P1/9 02EF 2 us burst & 64 us line): production
-# motherboard in Full mode connected directly to amstrad_video_color.
+# motherboard in Full mode wired through amstrad_video_presentation to
+# amstrad_video_color.
 VBLANKREL_TOP      := plus_vblank_release_top
 VBLANKREL_TEST_TOP := $(abspath plus_vblank_release_top.v)
 VBLANKREL_CPU      := $(abspath b8_field_cpu.v)
 VBLANKREL_RTL      := $(MBOARD_CORE_RTL) \
 	$(abspath ../../rtl/GA40010/casgen_sync.v) \
 	$(abspath ../../rtl/GA40010/syncgen_sync.v) \
+	$(abspath ../../rtl/amstrad_video_presentation.v) \
 	$(abspath ../../rtl/amstrad_video_color.sv) \
 	$(abspath ../../rtl/color_mix.sv)
 VBLANKREL_OBJ_DIR  := obj_dir/plus_vblank_release
