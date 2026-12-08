@@ -24,13 +24,27 @@ void restored_delay(bool active_hs) {
 void pending_import(unsigned b2) {
  Bench b;b.boot();b.until(9,51);b.run(2);
  check(b.clear(),"import_inside_VS_clear",9,b.clear(),1);
- b.enable_vs=false;
+ // ACCC FR v1.11 §16.2.3 p167 / P4/9 (IMG_4421.HEIC): intcntclr_4 is gated
+ // by live VSYNC_I, so b2=1 keeps VSYNC active across line 10 while b2=0
+ // keeps VSYNC_I=0.
+ b.enable_vs=(b2==1);
  // Replace an already in-flight rephase by a real snapshot apply.
  // B2=0 must not preserve its old token; B2=1 must get a fresh reset.
  apply(b,b2,7,false,b2==1);
  b.until(9,52);check(b.count()==7,"import_discards_old_line",9,b.count(),7);
  b.until(10,52);check(b.count()==(b2?0:8),"import_next_line_owner",10,b.count(),b2?0:8);
  b.until(11,52);check(b.count()==(b2?1:9),"import_following_line_owner",11,b.count(),b2?1:9);
+}
+void pending_import_short_vs_gated() {
+ Bench b;b.boot();b.until(9,51);b.run(2);
+ check(b.clear(),"import_short_vs_clear",9,b.clear(),1);
+ // Dropping VSYNC_I at (10,0) mirrors R3h=1: intcntclr_4 is suppressed at
+ // (10,51) so line 10 counts 8 instead of resetting.
+ b.enable_vs=false;
+ apply(b,1,7,false,true);
+ b.until(9,52);check(b.count()==7,"import_short_vs_discards_old_line",9,b.count(),7);
+ b.until(10,52);check(b.count()==8,"import_short_vs_gated_line",10,b.count(),8);
+ b.until(11,52);check(b.count()==9,"import_short_vs_following_line",11,b.count(),9);
 }
 void expired_delay_active_hs() {
  Bench b;b.enable_vs=false;b.boot();b.until(5,48);
@@ -60,6 +74,6 @@ void pending_reset() {
 int main(int argc,char**argv) {
  Verilated::commandArgs(argc,argv);
  restored_delay(false);restored_delay(true);expired_delay_active_hs();
- pending_import(0);pending_import(1);pending_reset();
+ pending_import(0);pending_import(1);pending_import_short_vs_gated();pending_reset();
  std::printf("lifecycle: %s errors=%d\n",errors?"FAIL":"PASS",errors);return errors?1:0;
 }
