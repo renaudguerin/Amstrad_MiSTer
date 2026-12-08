@@ -1001,6 +1001,7 @@ wire       dma_sar2_wr, dma_ppr2_wr;
 wire [2:0] dma_dcsr_ena;
 wire [2:0] dma_dcsr_ena_clr;
 wire [2:0] dma_int_set;
+wire       dma_exec;
 wire [15:0] dma_ram_addr;
 wire        dma_ram_req;
 // One register breaks the 64 MHz path from the SDRAM tag compare through
@@ -1060,6 +1061,7 @@ asic_regs asic_page
 	.intack(plus_mode & ~M1_n & asic_iorq),
 	.int_pending(~plus_ga_int_n),
 	.dma_int_set(dma_int_set),
+	.dma_exec(dma_exec),
 	.vec_byte(plus_vec_byte),
 	.vec_valid(plus_vec_valid),
 
@@ -1199,6 +1201,7 @@ asic_dma dma_sound
 	.dcsr_ena(dma_dcsr_ena),
 	.dcsr_ena_clr(dma_dcsr_ena_clr),
 	.dma_int_set(dma_int_set),
+	.dma_exec(dma_exec),
 
 	.sar0_addr(snap_dma_sar0),
 	.sar1_addr(snap_dma_sar1),

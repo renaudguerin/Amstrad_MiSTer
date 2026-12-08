@@ -73,6 +73,7 @@ module asic_dma (
 	// Feedback to asic_regs / DCSR
 	output reg  [2:0]  dcsr_ena_clr,   // Pulse to clear channel enable on STOP
 	output reg  [2:0]  dma_int_set,    // Pulse to set DCSR interrupt flag on INT
+	output reg         dma_exec,       // DCSR bit 3: an execute cycle is in progress
 
 	// Current SAR output for status/debug
 	output wire [15:0] sar0_addr,
@@ -991,6 +992,33 @@ module asic_dma (
 				end
 			end
 		end
+	end
+
+	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
+	// P5/6 (IMG_4439.HEIC under local/inbox/). DCSR bit 3 reads 1 in the
+	// 1 us bin after each executed instruction, whatever it does: INT+STOP,
+	// STOP, INT, NOP, PAUSE, REPEAT and a taken LOOP all give B3=02 at
+	// BINS 05-05 (two repetitions), channel 1 and 2 likewise (A8, 98), all
+	// three channels give 06 at 07-09, and LOAD R0 holds it for 16 reads
+	// over 05-0C, its eight execute cycles. It reads 0 outside those bins.
+	// Regressions: sim/plus plus-openitems-hardware (P5),
+	// sim/plus plus-followup-hardware (P3). Single polled reads (B20) catch
+	// the bin only at a poll phase the replay does not reproduce.
+	// MODEL LIMIT: CPU reads land at one phase of each microsecond, so the
+	// edges inside the bin are unobserved. Here the flag spans the CCLK
+	// period that follows each execute edge. A LOAD extended by a
+	// colliding PPI access is untested; the flag follows the extension.
+	wire exec_first = (state == ST_EXEC0_A && active_ch[0]) ||
+	                  (state == ST_EXEC1_A && active_ch[1]) ||
+	                  (state == ST_EXEC2_A && active_ch[2]);
+	wire exec_load = (state >= ST_EXEC0_B && state <= ST_EXEC0_H) ||
+	                 (state >= ST_EXEC1_B && state <= ST_EXEC1_H) ||
+	                 (state >= ST_EXEC2_B && state <= ST_EXEC2_H);
+	always @(posedge clk) begin
+		if (reset || sna_load)
+			dma_exec <= 1'b0;
+		else if (cclk_en_p)
+			dma_exec <= !hsync_rising && !(|slot_select) && (exec_first || exec_load);
 	end
 
 endmodule

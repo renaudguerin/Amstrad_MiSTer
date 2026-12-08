@@ -131,6 +131,7 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 		.vec_byte(vec_byte),
 		.vec_valid(vec_valid),
 		.dma_int_set(dma_int_set),
+		.dma_exec(1'b0),
 		.sprq_req(sprq_req),
 		.sprq_addr(sprq_addr),
 		.sprq_data(sprq_data),
