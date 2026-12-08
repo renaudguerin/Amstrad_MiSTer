@@ -185,7 +185,6 @@ module Amstrad_motherboard #(
 	// uses the sampled blank tag in Full.
 	output        raw_crt,
 	output        pixel_vblank,
-	output        plus_full_video, plus_full_vblank,
 	output        native_cadence,
 
 	input  [15:0] vram_din,
@@ -1561,11 +1560,6 @@ reg [2:0] filter_h_owner;
 always @(posedge clk) filter_h_owner <= {plus_mode, crtc_type};
 wire filter_h_owner_changed = filter_h_owner != {plus_mode, crtc_type};
 wire filter_h_clear = reset | sna_load | sync_filter_commit | filter_h_owner_changed;
-
-// The converter no longer consumes this live level: Plus Full blanks on the
-// aligned pixel_vblank tag at both edges (amstrad_video_color, P1/6).
-assign plus_full_video = plus_mode && sync_filter_applied == 2'd0 && !filter_h_clear;
-assign plus_full_vblank = plus_full_video && vblank_ga;
 
 // The optional receiver owns presentation only. The raw chip pins and
 // filtered horizontal timing remain the source for video and CPU logic.

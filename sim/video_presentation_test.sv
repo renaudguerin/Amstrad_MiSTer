@@ -8,17 +8,14 @@ module video_presentation_test;
     logic [1:0] mode = 0;
     logic [11:0] rgb = 0;
     logic override_valid = 0;
-    logic plus_full = 0, plus_full_vblank = 0;
     wire [1:0] out_mode;
     wire [11:0] out_rgb;
     wire out_plus, out_raw, out_native, out_tag, out_field, out_frame;
-    wire out_plus_full;
     wire out_hs, out_vs, out_hb, out_vb, out_progress;
     amstrad_video_presentation presentation (
         .clk(clk), .rgb_in(rgb), .full_phase_rgb(12'hd9a), .full_phase_valid(override_valid),
         .plus_in(plus), .mode_in(mode), .raw_crt_in(raw), .native_cadence_in(1'b0),
         .pixel_vblank_in(tag), .field_in(field), .frame_field_in(frame_field),
-        .plus_full_in(plus_full), .plus_full_out(out_plus_full),
         .hs_in(hs), .vs_in(vs), .hblank_in(hb), .vblank_in(vb), .progress_in(progress_pixel),
         .rgb_out(out_rgb), .plus_out(out_plus), .mode_out(out_mode), .raw_crt_out(out_raw),
         .native_cadence_out(out_native), .pixel_vblank_out(out_tag), .field_out(out_field),
@@ -40,8 +37,6 @@ module video_presentation_test;
         amstrad_video_output video (
             .CLK_VIDEO(clk), .ce_16(ce16), .raw_crt((lane == 1) ? out_raw : raw),
             .native_cadence((lane == 1) ? out_native : 1'b0), .pixel_vblank((lane == 1) ? out_tag : tag),
-            .plus_full_vblank(lane == 1 && plus_full_vblank),
-            .plus_full_pixel(lane == 1 ? out_plus_full : plus_full),
             .plus_mode((lane == 1) ? out_plus : plus), .mode((lane == 1) ? out_mode : mode),
             .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0), .plus_display(3'd0),
             .r4(lane_rgb[11:8]), .g4(lane_rgb[7:4]), .b4(lane_rgb[3:0]),
@@ -159,7 +154,6 @@ module video_presentation_test;
 
         // Plus Full blanks on the aligned tag alone (6128 Plus Open-items
         // P1/6, IMG_4435): the tag blanks the delayed pixel and releases it.
-        plus_full = 1;
         tag = 1;
         sample_clocks(48);
         if (path_output[1].obs_rgb !== 24'd0)

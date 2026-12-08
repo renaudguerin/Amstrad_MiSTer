@@ -8,7 +8,7 @@ module amstrad_video_color (
     // B6 raw vertical-blank tag, sampled by the motherboard on the native
     // dot enable beside the pixel it belongs to
     // (hardware observations).
-    input pixel_vblank, plus_full_pixel, plus_full_vblank,
+    input pixel_vblank,
     input [1:0] mode,
     input [2:0] mix,
     input [3:0] r4, g4, b4,
@@ -129,9 +129,6 @@ reg vbl_mask;
 always @(posedge CLK_VIDEO) begin
     if (ce_pix) vbl_mask <= pixel_vblank;
 end
-/* verilator lint_off UNUSEDSIGNAL */
-wire unused_plus_full = plus_full_pixel | plus_full_vblank;
-/* verilator lint_on UNUSEDSIGNAL */
 wire vertical_pixel_blank = vbl_mask;
 assign R_out = vertical_pixel_blank ? 8'd0 : (plus_mode ? plus_rgb[23:16] : R);
 assign G_out = vertical_pixel_blank ? 8'd0 : (plus_mode ? plus_rgb[15:8] : G);

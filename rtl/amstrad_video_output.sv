@@ -8,7 +8,6 @@
 // (hardware observations).
 module amstrad_video_output (
     input CLK_VIDEO, ce_16, raw_crt, native_cadence, pixel_vblank, plus_mode,
-    input plus_full_pixel, plus_full_vblank,
     input [1:0] mode, scale, ar, integer_scale,
     // Display has one OSD field per machine family. mix is the classic
     // field in color_mix encoding; plus_display is the Plus field's index
@@ -67,8 +66,7 @@ wire [2:0] display_mix = plus_mode ? ((plus_display == 3'd0) ? 3'd0 : plus_displ
 amstrad_video_color video_color (
     .CLK_VIDEO(CLK_VIDEO), .ce_16(ce_16),
     .hq2x(hq2x), .pixel_rate_select(pixel_rate_select & ~(raw_crt | native_cadence)),
-    .pixel_vblank(pixel_vblank), .plus_full_pixel(plus_full_pixel),
-    .plus_full_vblank(plus_full_vblank), .plus_mode(plus_mode),
+    .pixel_vblank(pixel_vblank), .plus_mode(plus_mode),
     .mode(mode), .mix(display_mix), .r4(r4), .g4(g4), .b4(b4),
     .hs(hs), .vs(vs), .hbl(hbl), .vbl(vbl), .ce_pix(ce_pix),
     .R_out(R), .G_out(G), .B_out(B),

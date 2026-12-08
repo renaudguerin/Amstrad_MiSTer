@@ -185,7 +185,6 @@ int main(int argc, char** argv) {
 
 		// Let crt_filter lock to the 312-line standard frame (~2.5 frames).
 		b.run(312 * 3 * 4096);
-		if (!b.dut.plus_full_video_o) fail("Plus Full mode did not become active");
 
 		// -----------------------------------------------------------------
 		// Case 2: Standard 64 us frame (R0=63, R2=46, R3=0x8E) — rules out M5.
