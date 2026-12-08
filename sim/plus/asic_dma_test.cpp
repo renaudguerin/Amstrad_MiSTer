@@ -803,7 +803,7 @@ void test_d15_repeated_pause_int_cadence(TestBench& tb) {
 
 // KT Extra CPC Plus Hardware Information, DMA opcode bit table; Quasar
 // L'ASIC "1 + 1 = ?" (Zik): independent operations, ignored bit15,
-// REPEAT|STOP retains its new context. REPEAT|LOOP remains reserved.
+// REPEAT|STOP retains its new context. REPEAT|LOOP runs LOOP then REPEAT (d22).
 void test_d16_combined_context(TestBench& tb) {
     for (unsigned ch=0; ch<3; ++ch) {
         auto sar = [&]() { return ch==0 ? tb.dut->sar0_addr : ch==1 ? tb.dut->sar1_addr : tb.dut->sar2_addr; };
@@ -1031,6 +1031,88 @@ void test_d21_sar_window_and_exec_edge(TestBench& tb) {
 	std::printf("PASS d21: SAR window redirects once and exec-edge release never skips the new word\n");
 }
 
+// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
+// P8/9 (IMG_4425.HEIC under local/inbox/). Replays all 9 DMA lists on
+// channels 0..2: REPEAT N performs N-1 backward branches (N=0..4 -> LN=1,1,3,5,7),
+// and combined REPEAT|LOOP executes LOOP against the prior loop_cnt/loop_addr
+// in parallel (NBA) with REPEAT reloading loop_cnt=N-1 and loop_addr=next_word
+// from pre-edge sar_cur (CMB1=0004, CMB2=0003, CMB3=0000), plus INT|REPEAT|LOOP
+// (0x6011).
+void test_d22_repeat_and_combined_repeat_loop(TestBench& tb) {
+	struct Case {
+		const char* name;
+		std::vector<uint16_t> words;
+		unsigned want_lines;
+	};
+	const std::vector<Case> cases = {
+		{"BASE", {0x4000, 0x4000, 0x4030},                 3}, // LN=0
+		{"REP0", {0x2000, 0x4000, 0x4001, 0x4030},         4}, // LN=1
+		{"REP1", {0x2001, 0x4000, 0x4001, 0x4030},         4}, // LN=1
+		{"REP2", {0x2002, 0x4000, 0x4001, 0x4030},         6}, // LN=3
+		{"REP3", {0x2003, 0x4000, 0x4001, 0x4030},         8}, // LN=5
+		{"REP4", {0x2004, 0x4000, 0x4001, 0x4030},        10}, // LN=7
+		{"CMB1", {0x2003, 0x4000, 0x6001, 0x4001, 0x4030}, 7}, // LN=4
+		{"CMB2", {0x2003, 0x4000, 0x6003, 0x4030},         6}, // LN=3
+		{"CMB3", {0x4000, 0x6001, 0x4030},                 3}, // LN=0
+	};
+	for (unsigned ch = 0; ch < 3; ++ch) {
+		auto sar = [&]() {
+			return ch == 0 ? tb.dut->sar0_addr : ch == 1 ? tb.dut->sar1_addr : tb.dut->sar2_addr;
+		};
+		for (const auto& c : cases) {
+			tb.pulse_reset();
+			tb.set_sar(ch, 0x9000);
+			tb.set_ppr(ch, 0);
+			for (size_t i = 0; i < c.words.size(); ++i)
+				tb.write_instruction(static_cast<uint16_t>(0x9000 + 2 * i), c.words[i]);
+			tb.set_dcsr_ena(1u << ch);
+			unsigned lines = 0;
+			bool stopped = false;
+			for (unsigned l = 0; l < 32; ++l) {
+				tb.run_scanline();
+				++lines;
+				if (tb.last_ena_clr & (1u << ch)) {
+					stopped = true;
+					break;
+				}
+			}
+			if (!stopped || lines != c.want_lines) {
+				fail("d22 ch" + std::to_string(ch) + " " + c.name +
+				     ": stopped=" + std::to_string(stopped) +
+				     " lines=" + std::to_string(lines) +
+				     " (expected " + std::to_string(c.want_lines) + ")");
+			}
+		}
+
+		// Verify REPEAT|INT|LOOP (0x6011): INT fires on the combined word,
+		// LOOP jumps to prior loop_addr, and REPEAT reloads loop_addr to the
+		// pre-edge next word (0x9006) with loop_cnt=16 so the second pass
+		// branches straight to INT|STOP at 0x9006.
+		tb.pulse_reset();
+		tb.set_sar(ch, 0x9000);
+		tb.set_ppr(ch, 0);
+		tb.write_instruction(0x9000, 0x2002); // REPEAT 2
+		tb.write_instruction(0x9002, 0x4000); // NOP
+		tb.write_instruction(0x9004, 0x6011); // REPEAT 17 | INT | LOOP
+		tb.write_instruction(0x9006, 0x4030); // INT | STOP
+		tb.set_dcsr_ena(1u << ch);
+
+		tb.run_scanline(); // 0x9000 -> loop_cnt=1, loop_addr=0x9002
+		tb.run_scanline(); // 0x9002 -> NOP
+		tb.run_scanline(); // 0x9004 -> 0x6011: INT + jump to 0x9002 + reload loop_addr=0x9006
+		if (tb.last_int_set != (1u << ch) || sar() != 0x9002)
+			fail("d22 0x6011 ch" + std::to_string(ch) + ": pass 1 INT or LOOP/REPEAT reload mismatch");
+		tb.run_scanline(); // 0x9002 -> NOP
+		tb.run_scanline(); // 0x9004 -> 0x6011: INT + LOOP jumps to 0x9006!
+		if (tb.last_int_set != (1u << ch) || sar() != 0x9006)
+			fail("d22 0x6011 ch" + std::to_string(ch) + ": pass 2 did not branch to pre-edge loop_addr=0x9006");
+		tb.run_scanline(); // 0x9006 -> INT | STOP
+		if (tb.last_ena_clr != (1u << ch) || tb.last_int_set != (1u << ch) || sar() != 0x9008)
+			fail("d22 0x6011 ch" + std::to_string(ch) + ": failed at redirected INT|STOP");
+	}
+	std::printf("PASS d22: P8/9 REPEAT N=0..4 and REPEAT|LOOP (LOOP then REPEAT NBA) across all channels\n");
+}
+
 } // namespace
 
 int main() {
@@ -1057,7 +1139,8 @@ int main() {
 		test_d19_snap_idle_waits_for_ram(tb);
 		test_d20_load_word_stays_whole(tb);
 		test_d21_sar_window_and_exec_edge(tb);
-		std::printf("All 21 asic_dma unit tests PASSED.\n");
+		test_d22_repeat_and_combined_repeat_loop(tb);
+		std::printf("All 22 asic_dma unit tests PASSED.\n");
 		return 0;
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "FAIL: %s\n", e.what());
