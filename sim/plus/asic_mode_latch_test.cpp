@@ -185,23 +185,51 @@ int main(int argc, char** argv) {
                 "after-short-fall", "no-hsync"})
             pass = exercise(name) && pass;
         pass = restore_running_pulse() && pass;
-        // Original Plus SHAKER BI supplies the short Mode 2 to 0 cases.
-        pass = mixed_byte(2, 2, 0, 0xf6, {5,5,4,4,4,4,4,4, 7,7,7,7,8,8,8,8}) && pass;
-        pass = mixed_byte(2, 2, 0, 0x28, {1,0,1,1,1,1,1,1, 7,7,7,7,8,8,8,8}) && pass;
+        // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Follow-up Probe
+        // P1/3 (IMG_4431.HEIC: 0->2 and 2->0) and P2/3 (IMG_4432.HEIC: 2->1 and
+        // 1->0) across all 32 single-bit bands (0x80..0x01) + multi-bit controls.
+        // Mode 2 -> 0 (tail 0xA9 -> {7,7,7,7, 8,8,8,8})
+        pass = mixed_byte(2, 2, 0, 0x80, {1,0,0,0,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 2, 0, 0x40, {0,1,0,0,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 2, 0, 0x20, {4,0,1,0,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 2, 0, 0x10, {0,4,0,1,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 2, 0, 0x08, {2,0,4,0,1,1,1,1, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 2, 0, 0x04, {0,2,0,4,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 2, 0, 0x02, {8,0,2,0,4,4,4,4, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 2, 0, 0x01, {0,8,0,2,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 2, 0, 0xf6, {13,7,3,5,4,4,4,4, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 2, 0, 0x28, {6,0,5,0,1,1,1,1, 7,7,7,7,8,8,8,8}) && pass;
         pass = mixed_byte(3, 2, 0, 0xf6, {13,13,13,13,7,7,7,7, 7,7,7,7,8,8,8,8}) && pass;
-        // The original Plus SHAKER AR right checker seam uses 55/AA on
-        // alternating rasters. The peer keeps the leading Mode 2 pen for
-        // four dots, then emits four mixed-byte pens before the next byte.
-        pass = mixed_byte(2, 0, 2, 0x55, {0,0,0,0,1,0,1,0, 1,0,1,0,1,0,0,1}) && pass;
-        pass = mixed_byte(2, 0, 2, 0xaa, {1,1,1,1,0,1,0,1, 1,0,1,0,1,0,0,1}) && pass;
-        // The peer's one-hot byte probe distinguishes B5 from B7, which
-        // the alternating checker alone cannot do.
-        pass = mixed_byte(2, 0, 2, 0x20, {1,1,1,1,0,1,0,0, 1,0,1,0,1,0,0,1}) && pass;
-        pass = mixed_byte(2, 0, 2, 0x80, {0,0,0,0,0,0,0,0, 1,0,1,0,1,0,0,1}) && pass;
+        // Mode 0 -> 2 (tail 0xA9 -> {1,0,1,0, 1,0,0,1})
+        pass = mixed_byte(2, 0, 2, 0x80, {1,1,1,1,0,0,0,0, 1,0,1,0,1,0,0,1}) && pass;
         pass = mixed_byte(2, 0, 2, 0x40, {0,0,0,0,1,0,0,0, 1,0,1,0,1,0,0,1}) && pass;
+        pass = mixed_byte(2, 0, 2, 0x20, {0,0,0,0,0,1,0,0, 1,0,1,0,1,0,0,1}) && pass;
         pass = mixed_byte(2, 0, 2, 0x10, {0,0,0,0,0,0,1,0, 1,0,1,0,1,0,0,1}) && pass;
         pass = mixed_byte(2, 0, 2, 0x08, {0,0,0,0,0,0,0,1, 1,0,1,0,1,0,0,1}) && pass;
+        pass = mixed_byte(2, 0, 2, 0x04, {0,0,0,0,0,0,0,0, 1,0,1,0,1,0,0,1}) && pass;
+        pass = mixed_byte(2, 0, 2, 0x02, {0,0,0,0,0,0,0,0, 1,0,1,0,1,0,0,1}) && pass;
+        pass = mixed_byte(2, 0, 2, 0x01, {0,0,0,0,0,0,0,0, 1,0,1,0,1,0,0,1}) && pass;
+        pass = mixed_byte(2, 0, 2, 0x55, {0,0,0,0,1,0,1,0, 1,0,1,0,1,0,0,1}) && pass;
+        pass = mixed_byte(2, 0, 2, 0xaa, {1,1,1,1,0,1,0,1, 1,0,1,0,1,0,0,1}) && pass;
         pass = mixed_byte(3, 0, 2, 0x55, {0,1,0,1,0,1,0,1, 1,0,1,0,1,0,0,1}) && pass;
+        // Mode 2 -> 1 (tail 0xA9 -> {3,3, 0,0, 1,1, 2,2})
+        pass = mixed_byte(2, 2, 1, 0x80, {1,0,0,0,0,0,0,0, 3,3,0,0,1,1,2,2}) && pass;
+        pass = mixed_byte(2, 2, 1, 0x40, {0,1,0,0,0,0,0,0, 3,3,0,0,1,1,2,2}) && pass;
+        pass = mixed_byte(2, 2, 1, 0x20, {0,0,1,0,0,0,0,0, 3,3,0,0,1,1,2,2}) && pass;
+        pass = mixed_byte(2, 2, 1, 0x10, {0,0,0,1,0,0,0,0, 3,3,0,0,1,1,2,2}) && pass;
+        pass = mixed_byte(2, 2, 1, 0x08, {2,0,0,0,1,1,0,0, 3,3,0,0,1,1,2,2}) && pass;
+        pass = mixed_byte(2, 2, 1, 0x04, {0,2,0,0,0,0,1,1, 3,3,0,0,1,1,2,2}) && pass;
+        pass = mixed_byte(2, 2, 1, 0x02, {0,0,2,0,0,0,0,0, 3,3,0,0,1,1,2,2}) && pass;
+        pass = mixed_byte(2, 2, 1, 0x01, {0,0,0,2,0,0,0,0, 3,3,0,0,1,1,2,2}) && pass;
+        // Mode 1 -> 0 (tail 0xA9 -> {7,7,7,7, 8,8,8,8})
+        pass = mixed_byte(2, 1, 0, 0x80, {1,1,0,0,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 1, 0, 0x40, {0,0,1,1,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 1, 0, 0x20, {4,4,0,0,1,1,1,1, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 1, 0, 0x10, {0,0,4,4,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 1, 0, 0x08, {2,2,0,0,4,4,4,4, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 1, 0, 0x04, {0,0,2,2,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 1, 0, 0x02, {8,8,0,0,2,2,2,2, 7,7,7,7,8,8,8,8}) && pass;
+        pass = mixed_byte(2, 1, 0, 0x01, {0,0,8,8,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
         std::cout << "asic-mode-latch: " << (pass ? "PASS" : "FAIL") << '\n';
         return pass ? 0 : 1;
     } catch (const std::exception& error) {
