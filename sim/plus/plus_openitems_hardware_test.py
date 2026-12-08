@@ -188,13 +188,13 @@ def check_p1(present: Path) -> int:
     errors = 0
     want_onset = f'{P1_ONSET_DOTS}.'
     want_border = f'{P1_BORDER_DOTS}B'
-    if want_onset not in seq or seq.index(want_onset) + 1 >= len(seq):
+    if want_onset not in seq:
         errors += 1
         print(f'FAIL P1 onset: hardware keeps {P1_ONSET_DOTS} code dots; rtl line states {states[:8]}', flush=True)
     else:
         i = seq.index(want_onset)
-        if states[i][1] != 1 or seq[i - 1] != 'code' or seq[i + 1] != 'black' or \
-                states[i + 1][1] != P1_BLACK_LINES or seq[i + 2] != 'code':
+        if i == 0 or i + 2 >= len(seq) or states[i][1] != 1 or seq[i - 1] != 'code' or \
+                seq[i + 1] != 'black' or states[i + 1][1] != P1_BLACK_LINES or seq[i + 2] != 'code':
             errors += 1
             print(f'FAIL P1 band: hardware 1 onset line + {P1_BLACK_LINES} black lines; rtl {states[:8]}',
                   flush=True)

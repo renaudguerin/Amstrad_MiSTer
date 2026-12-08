@@ -15,7 +15,7 @@ from plus_hw_probes_sim import build_model
 # local/captures/hardware-session-2026-12-06/plus-6128plus/:
 # IMG_4395 (PPR), IMG_4396 and IMG_4397 (identical PAUSE runs),
 # IMG_4398 (REPEAT), IMG_4399 (DCSR), IMG_4400 (COLLIDE).
-# Every DCSR bit is exact except bit 3 in ST cells (see check()).
+# Every DCSR bit is exact except bit 3 in three ST cells (BIT3_EXPECTED).
 TIMING = {
     'ppr': (
         ('RAM 07',        '00 81 81 C0 00 57'),
@@ -42,6 +42,20 @@ TIMING = {
         ('REPEAT 2 THEN 0', '00 80 81 C0 00 14'),
         ('REPEAT 2 THEN 1', '00 80 81 C0 00 13'),
     ),
+}
+# DCSR bit 3 is the 1 us DMA execute flag (Open-items P5/6). ST is the first
+# poll that sees the channel stopped; it reads C8 only if that poll lands in
+# the STOP's execute bin. In these three cells the replay's read falls in the
+# other microsecond than the photographed one, although the poll counts
+# match; the follow-up P3/3 DI copies of the PPR and PAUSE lists (IMG_4433
+# Sec-B rows 01, 05) read C0, and moving the PAUSE poll path by 2 us flips
+# row 03 between C8 and C0. Bit 3 alone is excused here; the other seven
+# bits stay exact. An XPASS means the replay now reproduces the read phase
+# and the entry can go. Every other ST cell, bit 3 included, is exact.
+BIT3_EXPECTED = {
+    ('ppr', 'PPR0 0F', 'ST'),        # hardware C8, replay C0
+    ('ppr', 'RAM 07 REPEAT', 'ST'),  # hardware C0, replay C8
+    ('pause', '00 PAUSE 0', 'ST'),   # hardware C8, replay C0
 }
 DCSR = (
     ('AUTO', '80 80 C0 C0 C0 00 00 00 40 00 01'),
@@ -71,19 +85,13 @@ def check(name, ram):
     errors = 0
     for i, (label, columns, photo, observed) in enumerate(rows(name, ram)):
         for col, want, got in zip(columns.split(), photo, observed):
-            # DCSR bit 3 is the 1 us DMA execute flag (Open-items P5/6). ST is
-            # the first poll that sees the channel stopped; it reads C8 only
-            # if that poll lands in the STOP's execute bin. The VSYNC sync
-            # and ~15 us poll loop leave that phase unreproduced: poll counts
-            # match only to +-1, the hardware's DI copies of these lists read
-            # C0 (follow-up P3/3 Sec-B rows 01 and 05, IMG_4433), and this
-            # replay's two identical RAM 07 trials differ. Bit 3 is asserted
-            # by the 1 us DI sweeps (plus-followup-hardware P3,
-            # plus-openitems-hardware P5) instead.
-            mask = 0xF7 if col == 'ST' else 0xFF
+            expected = (name, label, col) in BIT3_EXPECTED
+            mask = 0xF7 if expected else 0xFF
             if (got ^ want) & mask:
                 errors += 1
                 print(f'FAIL {name} {label} {col}: hardware={want:02X} rtl={got:02X}')
+            elif expected and got == want:
+                print(f'XPASS {name} {label} {col}: bit 3 now matches; drop it from BIT3_EXPECTED')
         if name not in TIMING:
             continue
         got_count = int.from_bytes(observed[4:], 'big')

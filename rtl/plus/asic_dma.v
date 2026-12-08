@@ -127,11 +127,15 @@ module asic_dma (
 	// P6/6 (IMG_4440.HEIC under local/inbox/). After a taken REPEAT 9|LOOP
 	// (6009) the CPU redirects SAR to LOOP, STOP; the LOOP branches back to
 	// INT+STOP on every channel (LN=0002, DCSR C0/A0/90, DF=00 over four
-	// repetitions), so the taken combined word installs the new context
-	// (count 8, next-word address) rather than clearing the count (80) or
-	// keeping the old address (FFFF). Control rows confirm a SAR rewrite
-	// keeps the loop state. Section B replays P8/9 BASE, REP3, CMB1, CMB2 on
-	// channels 0, 1 and 2 with identical counts (0000 0005 0004 0003).
+	// repetitions), so the taken combined word leaves a nonzero count and
+	// the next-word address as the loop context, rather than clearing the
+	// count (80) or keeping the old address (FFFF). Control rows confirm a
+	// SAR rewrite keeps the loop state. Section B replays P8/9 BASE, REP3,
+	// CMB1, CMB2 on channels 0, 1 and 2 with identical counts
+	// (0000 0005 0004 0003).
+	// MODEL LIMIT: the branch lands on INT+STOP, so P6 cannot tell a
+	// remaining count of 8 (the NBA reload below) from any other nonzero
+	// count; counting repeated branches after the redirect would.
 	// Keep loop_cnt in remaining backward branches, also its SNA format.
 	// Regressions: sim/plus b20-dma-hardware, sim/plus plus-batch-hardware,
 	// sim/plus plus-openitems-hardware (P6), sim/plus run/asic_dma_tests (d22).
@@ -621,8 +625,9 @@ module asic_dma (
 							// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07,
 							// Plus Probe Batch P8/9 DMA0 (IMG_4425.HEIC): CMB1=0004,
 							// CMB2=0003, CMB3=0000 exclude no-op and REPEAT-first order.
-							// Open-items P6/6 (IMG_4440.HEIC) settles the NBA reload
-							// below after a taken combined REPEAT|LOOP (see header).
+							// Open-items P6/6 (IMG_4440.HEIC) confirms the loop target
+							// and a nonzero count after a taken combined REPEAT|LOOP;
+							// the exact count from the NBA reload is MODEL LIMIT (header).
 							if (instr[0][14]) begin
 								if (instr[0][5]) dcsr_ena_clr[0] <= 1'b1;
 								if (instr[0][4]) dma_int_set[0] <= 1'b1;
@@ -760,8 +765,9 @@ module asic_dma (
 								pause_zero[1] <= (instr[1][11:0] == 12'd0);
 								pause_load_ppr[1] <= 1'b1;
 							end
-							// HARDWARE VERIFIED (P8/9 CMB1..3; Open-items P6/6 on
-							// channels 1 and 2): LOOP-before-REPEAT NBA reload on channel 1.
+							// HARDWARE VERIFIED (P8/9 CMB1..3; Open-items P6/6 target and
+							// nonzero count on channels 1 and 2): LOOP-before-REPEAT
+							// NBA reload on channel 1; exact count is MODEL LIMIT.
 							if (instr[1][14]) begin
 								if (instr[1][5]) dcsr_ena_clr[1] <= 1'b1;
 								if (instr[1][4]) dma_int_set[1] <= 1'b1;
@@ -885,8 +891,9 @@ module asic_dma (
 								pause_zero[2] <= (instr[2][11:0] == 12'd0);
 								pause_load_ppr[2] <= 1'b1;
 							end
-							// HARDWARE VERIFIED (P8/9 CMB1..3; Open-items P6/6 on
-							// channels 1 and 2): LOOP-before-REPEAT NBA reload on channel 2.
+							// HARDWARE VERIFIED (P8/9 CMB1..3; Open-items P6/6 target and
+							// nonzero count on channels 1 and 2): LOOP-before-REPEAT
+							// NBA reload on channel 2; exact count is MODEL LIMIT.
 							if (instr[2][14]) begin
 								if (instr[2][5]) dcsr_ena_clr[2] <= 1'b1;
 								if (instr[2][4]) dma_int_set[2] <= 1'b1;
@@ -1007,8 +1014,8 @@ module asic_dma (
 	// three channels give 06 at 07-09, and LOAD R0 holds it for 16 reads
 	// over 05-0C, its eight execute cycles. It reads 0 outside those bins.
 	// Regressions: sim/plus plus-openitems-hardware (P5),
-	// sim/plus plus-followup-hardware (P3). Single polled reads (B20) catch
-	// the bin only at a poll phase the replay does not reproduce.
+	// sim/plus plus-followup-hardware (P3), sim/plus b20-dma-hardware (ST
+	// cells exact except three listed read-phase differences).
 	// MODEL LIMIT: CPU reads land at one phase of each microsecond, so the
 	// edges inside the bin are unobserved. Here the flag spans the CCLK
 	// period that follows each execute edge. A LOAD extended by a
