@@ -1490,7 +1490,12 @@ wire crt_pixel_invalidate = reset | sna_load | sync_filter_commit | ~rgb_owner_m
 // GA-HSYNC fall (ACCC FR v1.11 §16.2.3 p.167), refuting both the
 // AmSpirit-derived short-interval hold (full_tail_blank) and a uniform
 // +16-dot release lag (M5).
-// Regression: sim/plus run/plus_vblank_release_tests.
+// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
+// P1/6 (IMG_4435.HEIC under local/inbox/). This same tag owns the Plus Full
+// onset: the first black line keeps 8 two-dot code pixels, 16 dots before
+// the C0=0 pixel, and the band is 26 lines tall although VSYNC lasts 1 line.
+// Regressions: sim/plus run/plus_vblank_release_tests,
+// sim/plus plus-openitems-hardware (P1).
 assign pixel_vblank = crt_response_active ? (crt_raw_vblank | crt_pixel_invalidate) :
                                            source_pixel_vblank;
 
@@ -1554,12 +1559,8 @@ always @(posedge clk) filter_h_owner <= {plus_mode, crtc_type};
 wire filter_h_owner_changed = filter_h_owner != {plus_mode, crtc_type};
 wire filter_h_clear = reset | sna_load | sync_filter_commit | filter_h_owner_changed;
 
-// HARDWARE VERIFIED (release) / MODEL LIMIT (B26, Full onset): Plus Full
-// asserts the Gate Array blank before the aligned pixel tag arrives. The
-// 2 us and 3 us SHAKER DT bursts agree on this onset in AmSpirit. Real
-// 6128+ P1/9 (IMG_4417.HEIC) settles the falling edge at the 26th GA-HSYNC
-// fall without extra hold, so the converter keeps only the original aligned
-// tag through release.
+// The converter no longer consumes this live level: Plus Full blanks on the
+// aligned pixel_vblank tag at both edges (amstrad_video_color, P1/6).
 assign plus_full_video = plus_mode && sync_filter_applied == 2'd0 && !filter_h_clear;
 assign plus_full_vblank = plus_full_video && vblank_ga;
 

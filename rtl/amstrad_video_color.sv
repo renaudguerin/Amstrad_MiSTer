@@ -114,19 +114,25 @@ end
 // pixel.  Masking after conversion is what makes this exact zero: a classic
 // force-blank DAC pair is a calibrated near-black entry, not 24-bit zero, and
 // the horizontal force blank deliberately keeps that native rendering.
-reg vbl_mask, plus_full_rgb;
+//
+// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
+// P1/6 (IMG_4435.HEIC under local/inbox/). A mid-frame Plus Full VBLANK
+// leaves the first 8 two-dot pixels of a 24-pixel code visible on its first
+// black line, 16 dots before the C0=0 pixel that the line-200 border edge
+// marks in the same photo. That is this aligned tag at both edges; the
+// former live Gate Array bypass blanked one pixel (2 dots) earlier.
+// Regressions: sim/plus plus-openitems-hardware (P1),
+// sim/plus run/plus_vblank_release_tests.
+// MODEL LIMIT: the photo resolves 2-dot pixels; the onset phase inside
+// that pixel is unobserved.
+reg vbl_mask;
 always @(posedge CLK_VIDEO) begin
     if (ce_pix) vbl_mask <= pixel_vblank;
-    if (!plus_full_pixel) plus_full_rgb <= 1'b0;
-    else if (ce_pix) plus_full_rgb <= 1'b1;
 end
-
-// Full eligibility belongs to the registered RGB sample. A live profile
-// commit can precede both the presentation delay and the adaptive RGB latch.
-// Invalidation also suppresses the old sample before the next pixel enable.
-// The aligned tag carries the established Gate Array release to the sink.
-wire vertical_pixel_blank = vbl_mask |
-    (plus_mode && plus_full_pixel && plus_full_rgb && plus_full_vblank);
+/* verilator lint_off UNUSEDSIGNAL */
+wire unused_plus_full = plus_full_pixel | plus_full_vblank;
+/* verilator lint_on UNUSEDSIGNAL */
+wire vertical_pixel_blank = vbl_mask;
 assign R_out = vertical_pixel_blank ? 8'd0 : (plus_mode ? plus_rgb[23:16] : R);
 assign G_out = vertical_pixel_blank ? 8'd0 : (plus_mode ? plus_rgb[15:8] : G);
 assign B_out = vertical_pixel_blank ? 8'd0 : (plus_mode ? plus_rgb[7:0] : B);

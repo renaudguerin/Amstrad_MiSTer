@@ -6,16 +6,21 @@
 // displays three distinct short green dashes before the continuous recovery
 // bar (ACCC FR v1.11 §16.2.3 p.167), refuting both the AmSpirit-derived
 // short-interval hold (M0 full_tail_blank, which blanks the first dash) and a
-// uniform +16-dot release lag (M5). Note: IMG_4417's torn scanlines do not
-// resolve exact native dot lengths or the Full onset step, so the immediate
-// onset checks and exact post-presentation dot counts below pin the current
-// RTL model (MODEL LIMIT (B26, Full onset)).
+// uniform +16-dot release lag (M5). IMG_4417's torn scanlines do not resolve
+// exact native dot lengths, so the exact post-presentation dot counts below
+// pin the current RTL model.
+//
+// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
+// P1/6 (IMG_4435.HEIC under local/inbox/): the Full onset sits 16 dots before
+// the C0=0 pixel, on the same aligned tag as the release, not 2 dots earlier
+// on the live GA blank. Case 2 asserts equal onset and release delays
+// (Case 1's onset falls inside HSYNC).
+// The full cartridge replay is sim/plus plus-openitems-hardware.
 //
 // Production boundary executed: real Amstrad_motherboard in Plus Full mode
 // (sync_filter=0) wired through amstrad_video_presentation (8x 64 MHz / 2-dot
-// delay matching Amstrad.sv:1906-1925) to amstrad_video_color (with live
-// plus_full_vblank bypassing presentation delay), driven over real I/O writes
-// by b8_field_cpu (module T80pa).
+// delay matching Amstrad.sv) to amstrad_video_color, driven over real I/O
+// writes by b8_field_cpu (module T80pa).
 
 #include <cstdint>
 #include <cstdio>
@@ -102,6 +107,19 @@ public:
 	}
 };
 
+// Dots from the first ga_vblank dot to the first non-green dot.
+size_t onset_lag_dots(const std::vector<DotSample>& dots, const char* name) {
+	size_t rise = 0;
+	while (rise < dots.size() && !dots[rise].ga_vblank) ++rise;
+	if (rise == 0 || rise >= dots.size())
+		fail(std::string(name) + ": no green dot before the ga_vblank rise");
+	if (!dots[rise - 1].green)
+		fail(std::string(name) + ": border was not green before the ga_vblank rise");
+	size_t lag = 0;
+	while (rise + lag < dots.size() && dots[rise + lag].green) ++lag;
+	return lag;
+}
+
 void wait_cclk_n(Bench& b) {
 	uint64_t guard = 0;
 	while (!b.dut.cclk_en_n_o) {
@@ -178,12 +196,12 @@ int main(int argc, char** argv) {
 			b.tick();
 			if (++guard > 2000000) fail("Case 2: timeout waiting raw VSYNC low");
 		}
+		b.dots.clear();
+		b.recording = true;
 		while (!b.dut.raw_vs_o) {
 			b.tick();
 			if (++guard > 2000000) fail("Case 2: timeout waiting raw VSYNC rise");
 		}
-		b.dots.clear();
-		b.recording = true;
 		while (b.dut.ga_vblank_o) {
 			b.tick();
 			if (++guard > 2000000) fail("Case 2: timeout waiting ga_vblank fall");
@@ -193,13 +211,10 @@ int main(int argc, char** argv) {
 		b.recording = false;
 
 		if (b.dots.size() < 20) fail("Case 2: insufficient dot samples");
-		// Immediate onset check: dots 2..15 after VSYNC rise must be blanked.
-		for (size_t i = 2; i < 16; ++i) {
-			if (b.dots[i].green)
-				fail("Case 2: border stayed green at VSYNC rise (expected immediate onset)");
-		}
+		const size_t onset_lag = onset_lag_dots(b.dots, "Case 2");
 		// Release check: find first dot where ga_vblank is 0, then count dots to green.
 		size_t vbl_fall_idx = 0;
+		while (vbl_fall_idx < b.dots.size() && !b.dots[vbl_fall_idx].ga_vblank) ++vbl_fall_idx;
 		while (vbl_fall_idx < b.dots.size() && b.dots[vbl_fall_idx].ga_vblank) ++vbl_fall_idx;
 		if (vbl_fall_idx >= b.dots.size()) fail("Case 2: ga_vblank fall missing in dots");
 		size_t green_after_vbl = 0;
@@ -213,7 +228,14 @@ int main(int argc, char** argv) {
 			fail("Case 2: VBLANK release delayed by " + std::to_string(green_after_vbl) +
 			     " dots after ga_vblank fall (expected <= 5 dots, M5 lag refuted)");
 		}
-		std::printf("PASS Case 2 (64 us release): onset blanked, green returned %zu dots after ga_vblank fall\n",
+		// P1/6: one aligned tag owns both edges, so the onset trails the GA
+		// blank by the same presentation delay as the release.
+		if (onset_lag != green_after_vbl) {
+			fail("Case 2: onset trails ga_vblank by " + std::to_string(onset_lag) +
+			     " dots but release by " + std::to_string(green_after_vbl) +
+			     " (P1/6: both edges follow the aligned tag)");
+		}
+		std::printf("PASS Case 2 (64 us frame): onset and release both %zu dots after ga_vblank\n",
 		            green_after_vbl);
 
 		// -----------------------------------------------------------------
@@ -262,15 +284,9 @@ int main(int argc, char** argv) {
 		while (b.cyc < vs_rise_cyc + 100ULL * 64ULL) b.tick();
 		b.recording = false;
 
-		// Deterministic model check (MODEL LIMIT, Full onset): dots 2..15 after
-		// ga_vblank asserts must already be black.
 		size_t vbl_rise = 0;
 		while (vbl_rise < b.dots.size() && !b.dots[vbl_rise].ga_vblank) ++vbl_rise;
 		if (vbl_rise >= b.dots.size()) fail("Case 1: ga_vblank never asserted");
-		for (size_t i = 2; i < 16 && (vbl_rise + i) < b.dots.size(); ++i) {
-			if (b.dots[vbl_rise + i].green)
-				fail("Case 1: border still green after ga_vblank rise (model onset delay)");
-		}
 
 		// Bound the VBLANK fall search strictly AFTER ga_vblank rises.
 		size_t start = vbl_rise;

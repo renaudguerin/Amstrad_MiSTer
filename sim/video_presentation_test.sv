@@ -157,50 +157,17 @@ module video_presentation_test;
         if (path_output[1].obs_rgb !== 24'h113355 || !path_output[1].vga_de)
             $fatal(1, "Plus blank edge control is not visible");
 
-        // Live Full eligibility can follow a Raw Pixels commit while the
-        // presentation delay and colour latch still hold the older pixel.
+        // Plus Full blanks on the aligned tag alone (6128 Plus Open-items
+        // P1/6, IMG_4435): the tag blanks the delayed pixel and releases it.
         plus_full = 1;
-        plus_full_vblank = 1;
-        sample_clocks(8);
-        #1;
-        if (!out_plus_full || path_output[1].obs_rgb !== 24'h113355)
-            $fatal(1, "Plus Full onset blacked an outgoing Raw Pixels sample");
-        plus_full_vblank = 0;
-        sample_clocks(48);
-
-        plus_full_vblank = 1;
-        #1;
-        if (path_output[1].obs_rgb !== 24'd0 || path_output[1].obs_vb)
-            $fatal(1, "Plus Full Gate Array blank onset missed the active pixel");
         tag = 1;
         sample_clocks(48);
-        plus_full_vblank = 0;
-        #1;
         if (path_output[1].obs_rgb !== 24'd0)
-            $fatal(1, "Plus Full Gate Array release lost the aligned trailing tag");
+            $fatal(1, "Plus Full aligned tag failed to blank");
         tag = 0;
         sample_clocks(48);
         if (path_output[1].obs_rgb !== 24'h113355)
             $fatal(1, "Plus blank release retained a stale mask");
-
-        // A one-clock invalidation can represent snapshot apply while
-        // staying in Full. The new GA blank must wait for the new pixel.
-        plus_full = 0;
-        ce16 = 0;
-        #1;
-        if (path_output[1].obs_ce)
-            $fatal(1, "Plus blank invalidation must fall between pixel enables");
-        clk = 1;
-        #1;
-        clk = 0;
-        plus_full = 1;
-        plus_full_vblank = 1;
-        #1;
-        if (path_output[1].obs_rgb !== 24'h113355)
-            $fatal(1, "Plus Full blank reused an invalidated RGB sample");
-        sample_clocks(48);
-        if (path_output[1].obs_rgb !== 24'd0)
-            $fatal(1, "Plus Full blank failed to rearm on a new RGB sample");
         $display("PASS fixed presentation through adaptive sampling, FIELD and Raw CRT");
         $finish;
     end
