@@ -237,6 +237,20 @@ B8PAL_OBJ_DIR  := obj_dir/b8_palette
 B8PAL_TEST_SRC := $(abspath b8_palette_test.cpp)
 B8PAL_TEST_BIN := $(B8PAL_OBJ_DIR)/b8_palette_tests
 
+# Plus Full VBLANK release (P1/9 02EF 2 us burst & 64 us line): production
+# motherboard in Full mode connected directly to amstrad_video_color.
+VBLANKREL_TOP      := plus_vblank_release_top
+VBLANKREL_TEST_TOP := $(abspath plus_vblank_release_top.v)
+VBLANKREL_CPU      := $(abspath b8_field_cpu.v)
+VBLANKREL_RTL      := $(MBOARD_CORE_RTL) \
+	$(abspath ../../rtl/GA40010/casgen_sync.v) \
+	$(abspath ../../rtl/GA40010/syncgen_sync.v) \
+	$(abspath ../../rtl/amstrad_video_color.sv) \
+	$(abspath ../../rtl/color_mix.sv)
+VBLANKREL_OBJ_DIR  := obj_dir/plus_vblank_release
+VBLANKREL_TEST_SRC := $(abspath plus_vblank_release_test.cpp)
+VBLANKREL_TEST_BIN := $(VBLANKREL_OBJ_DIR)/plus_vblank_release_tests
+
 # P2 ASIC register page leaf (exhaustive decode/mask/mirror/open-bus).
 AREGS_TOP      := asic_regs
 AREGS_RTL      := $(abspath ../../rtl/plus/asic_regs.v) \
@@ -415,7 +429,7 @@ TEST_BINS := $(ASIC_TEST_BIN) $(ASICVID_TEST_BIN) $(B6_MENU_TEST_BIN) $(DAN_BOUN
 
 TEST_BINS += $(P10INPUT_TEST_BIN) $(P10DMA_TEST_BIN) $(P10DMAMOBO_TEST_BIN)
 TEST_BINS += $(MODE_TEST_BIN)
-TEST_BINS += $(B8FIELD_TEST_BIN) $(B8PAL_TEST_BIN)
+TEST_BINS += $(B8FIELD_TEST_BIN) $(B8PAL_TEST_BIN) $(VBLANKREL_TEST_BIN)
 TEST_BINS += $(SPRRGB_TEST_BIN)
 TEST_BINS += $(SNA_STREAM_TEST_BIN) obj_dir/b16_load_model/b16_load_model_tests
 
@@ -819,6 +833,13 @@ $(B8PAL_TEST_BIN): $(B8PAL_TEST_TOP) $(B8PAL_RTL) $(B8PAL_CPU) $(B8PAL_TEST_SRC)
 		--Mdir $(B8PAL_OBJ_DIR) -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o $(notdir $(B8PAL_TEST_BIN)) $(B8PAL_TEST_TOP) $(B8PAL_RTL) \
 		$(B8PAL_CPU) $(B8PAL_TEST_SRC)
+
+$(VBLANKREL_TEST_BIN): $(VBLANKREL_TEST_TOP) $(VBLANKREL_RTL) $(VBLANKREL_CPU) $(VBLANKREL_TEST_SRC) Makefile | $(OBJ_DIR)
+	$(VERILATOR) $(VERILATOR_FLAGS) +1800-2017ext+.sv -UVERILATOR --public-flat-rw \
+		--top-module $(VBLANKREL_TOP) \
+		--Mdir $(VBLANKREL_OBJ_DIR) -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
+		-o $(notdir $(VBLANKREL_TEST_BIN)) $(VBLANKREL_TEST_TOP) $(VBLANKREL_RTL) \
+		$(VBLANKREL_CPU) $(VBLANKREL_TEST_SRC)
 
 $(P10BOOT_TEST_BIN): $(P10BOOT_TEST_TOP) $(P10BOOT_RTL) $(P10BOOT_TEST_SRC) Makefile | $(OBJ_DIR)
 	$(VERILATOR) --cc --exe --build +1364-2001ext+.v +1800-2017ext+.sv \
