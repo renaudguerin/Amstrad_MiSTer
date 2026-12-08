@@ -123,12 +123,18 @@ module asic_dma (
 	// and Plus Probe Batch P8/9 DMA0 (2026-12-07, local/inbox/IMG_4425.HEIC).
 	// P8/9 confirms DMA0 REPEAT N=0..4 -> LN=1,1,3,5,7 (N-1 backward branches)
 	// and excludes the old reserved no-op and REPEAT-first order on CMB1..3.
-	// MODEL LIMIT (B26): after a taken combined REPEAT|LOOP, NBA reload vs
-	// clearing loop_cnt without installing the new context gives identical
-	// CMB1..3 STOP counts; channels 1..2 rely on structural symmetry.
+	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
+	// P6/6 (IMG_4440.HEIC under local/inbox/). After a taken REPEAT 9|LOOP
+	// (6009) the CPU redirects SAR to LOOP, STOP; the LOOP branches back to
+	// INT+STOP on every channel (LN=0002, DCSR C0/A0/90, DF=00 over four
+	// repetitions), so the taken combined word installs the new context
+	// (count 8, next-word address) rather than clearing the count (80) or
+	// keeping the old address (FFFF). Control rows confirm a SAR rewrite
+	// keeps the loop state. Section B replays P8/9 BASE, REP3, CMB1, CMB2 on
+	// channels 0, 1 and 2 with identical counts (0000 0005 0004 0003).
 	// Keep loop_cnt in remaining backward branches, also its SNA format.
 	// Regressions: sim/plus b20-dma-hardware, sim/plus plus-batch-hardware,
-	// sim/plus run/asic_dma_tests (d22).
+	// sim/plus plus-openitems-hardware (P6), sim/plus run/asic_dma_tests (d22).
 	function [11:0] repeat_branches;
 		input [11:0] iterations;
 		begin
@@ -615,9 +621,8 @@ module asic_dma (
 							// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07,
 							// Plus Probe Batch P8/9 DMA0 (IMG_4425.HEIC): CMB1=0004,
 							// CMB2=0003, CMB3=0000 exclude no-op and REPEAT-first order.
-							// MODEL LIMIT (B26): post-taken combined REPEAT|LOOP loop
-							// context (NBA reload below vs clear without reload) is not
-							// distinguished by CMB1..3; NBA reload is pinned by d22.
+							// Open-items P6/6 (IMG_4440.HEIC) settles the NBA reload
+							// below after a taken combined REPEAT|LOOP (see header).
 							if (instr[0][14]) begin
 								if (instr[0][5]) dcsr_ena_clr[0] <= 1'b1;
 								if (instr[0][4]) dma_int_set[0] <= 1'b1;
@@ -755,8 +760,8 @@ module asic_dma (
 								pause_zero[1] <= (instr[1][11:0] == 12'd0);
 								pause_load_ppr[1] <= 1'b1;
 							end
-							// HARDWARE VERIFIED (DMA0 P8/9 CMB1..3) / MODEL LIMIT (B26):
-							// symmetric LOOP-before-REPEAT NBA reload on channel 1.
+							// HARDWARE VERIFIED (P8/9 CMB1..3; Open-items P6/6 on
+							// channels 1 and 2): LOOP-before-REPEAT NBA reload on channel 1.
 							if (instr[1][14]) begin
 								if (instr[1][5]) dcsr_ena_clr[1] <= 1'b1;
 								if (instr[1][4]) dma_int_set[1] <= 1'b1;
@@ -880,8 +885,8 @@ module asic_dma (
 								pause_zero[2] <= (instr[2][11:0] == 12'd0);
 								pause_load_ppr[2] <= 1'b1;
 							end
-							// HARDWARE VERIFIED (DMA0 P8/9 CMB1..3) / MODEL LIMIT (B26):
-							// symmetric LOOP-before-REPEAT NBA reload on channel 2.
+							// HARDWARE VERIFIED (P8/9 CMB1..3; Open-items P6/6 on
+							// channels 1 and 2): LOOP-before-REPEAT NBA reload on channel 2.
 							if (instr[2][14]) begin
 								if (instr[2][5]) dcsr_ena_clr[2] <= 1'b1;
 								if (instr[2][4]) dma_int_set[2] <= 1'b1;
