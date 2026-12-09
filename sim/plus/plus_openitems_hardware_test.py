@@ -21,11 +21,14 @@ from plus_hw_probes_sim import build_model  # noqa: E402
 
 # P1: Full presentation (presentation delay + colour converter, Full profile).
 # The 24-pixel mode 1 code at C0=62, 63, 0 (2 dots per pixel); the first
-# black line keeps WRKGWGWR (16 dots) and the last band line before the
-# line-200 border keeps WRKGWGWR GRWRWGRG (32 dots). The black band is 26
-# lines tall: the first black line plus 25 fully black lines.
+# black line keeps WRKGWGWR (8 pixels, read at 2-dot resolution) and the last
+# band line before the line-200 border keeps WRKGWGWR GRWRWGRG (32 dots). The
+# black band is 26 lines tall: the first black line plus 25 fully black lines.
+# Window-edge P2/4 (2026-12-09, IMG_4442.heic under
+# local/captures/plus-window-20261209-hardware/) blanks C0=62 dot 15, so the
+# eighth pixel keeps one of its two dots: 15 code dots.
 P1_CODE = 'WRKGWGWRGRWRWGRGWKWGKWKR'
-P1_ONSET_DOTS = 16
+P1_ONSET_DOTS = 15
 P1_BORDER_DOTS = 32
 P1_BLACK_LINES = 25
 P1_COLOURS = {'000': '.', 'fff': 'W', 'f00': 'R', '0f0': 'G', '555': 'K', '00a': 'B'}

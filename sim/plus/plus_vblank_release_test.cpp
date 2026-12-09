@@ -8,12 +8,16 @@
 // short-interval hold (M0 full_tail_blank, which blanks the first dash) and a
 // uniform +16-dot release lag (M5). IMG_4417's torn scanlines do not resolve
 // exact native dot lengths, so the exact post-presentation dot counts below
-// pin the current RTL model.
+// pin the current RTL model: the release follows the onset, which leads the
+// transported pixels by one dot (2026-12-09 window-edge P2-P4, IMG_4442-4444;
+// rtl/amstrad_video_presentation.v), so the first dash starts at +3 and is 16
+// dots long.
 //
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-// P1/6 (IMG_4435.HEIC under local/captures/plus-openitems-20261208-hardware/): the Full onset sits 16 dots before
-// the C0=0 pixel, on the same aligned tag as the release, not 2 dots earlier
-// on the live GA blank. Case 2 asserts equal onset and release delays
+// P1/6 (IMG_4435.HEIC under local/captures/plus-openitems-20261208-hardware/): the Full onset keeps the C0=62
+// code pixel (at 2-dot resolution), on the same tag as the release, not 2 dots
+// earlier on the live GA blank; window-edge P2/4 (IMG_4442.heic) places the
+// first black dot on C0=62 dot 15. Case 2 asserts equal onset and release delays
 // (Case 1's onset falls inside HSYNC).
 // The full cartridge replay is sim/plus plus-openitems-hardware.
 //
@@ -310,19 +314,19 @@ int main(int argc, char** argv) {
 			fail("Case 1: expected 3 short dashes + continuous recovery bar (>=4 green segments), got " +
 			     std::to_string(segs.size()));
 		}
-		if (segs[0].start != 4) {
-			fail("Case 1: expected first dash at +4 dots after ga_vblank fall (2-dot presentation delay), got +" +
+		if (segs[0].start != 3) {
+			fail("Case 1: expected first dash at +3 dots after ga_vblank fall (2-dot presentation delay, 1-dot Plus tag lead), got +" +
 			     std::to_string(segs[0].start));
 		}
-		if (segs[0].len != 15 || segs[1].len != 16 || segs[2].len != 16) {
+		if (segs[0].len != 16 || segs[1].len != 16 || segs[2].len != 16) {
 			fail("Case 1: unexpected dash lengths (" + std::to_string(segs[0].len) + "," +
 			     std::to_string(segs[1].len) + "," + std::to_string(segs[2].len) +
-			     "), expected (15,16,16)");
+			     "), expected (16,16,16)");
 		}
 		if (segs[3].len < 100) {
 			fail("Case 1: recovery bar too short (" + std::to_string(segs[3].len) + " dots)");
 		}
-		std::printf("PASS Case 1 (02EF 2 us burst): 3 short dashes (15,16,16 dots) + recovery bar (%zu dots)\n",
+		std::printf("PASS Case 1 (02EF 2 us burst): 3 short dashes (16,16,16 dots) + recovery bar (%zu dots)\n",
 		            segs[3].len);
 		return 0;
 	} catch (const TestFailure& e) {

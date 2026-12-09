@@ -7,7 +7,8 @@ readings below.
 
 HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-09, Window-edge Probe,
 RetroTINK output photographed (local/captures/plus-window-20261209-hardware/,
-SHA256SUMS there): IMG_4441.heic P1/4. Capture guide and reading method:
+SHA256SUMS there): IMG_4441.heic P1/4, IMG_4442-IMG_4444.heic P2/4-P4/4.
+Capture guide and reading method:
 local/dev/docs/plus/plus-probe-window-2026-12-09.md.
 """
 import argparse
@@ -38,11 +39,12 @@ P1_EXPECTED = {
     6: (1, 0),           # one trailing dot of C0=63, nothing of C0=49
 }
 
-# P2-P4: does the test dot survive on the first black line? MODEL PREDICTION:
-# the Full vertical blank starts at C0=63 dot 0, so 62.15 survives and 63.0,
-# 63.1 do not (rtl/amstrad_video_color.sv, MODEL LIMIT within the 2-dot
-# pixel; IMG_4435 keeps 16 dots before the C0=0 pixel).
-P2_EXPECTED = {2: True, 3: False, 4: False}
+# P2-P4: does the test dot survive on the first black line? HARDWARE
+# VERIFIED (IMG_4442-IMG_4444): 62.15, 63.0 and 63.1 all end with the C0=1
+# reference, one line above the bar. With IMG_4435 (the eighth 2-dot code
+# pixel, C0=62 dots 14-15, still shows) the Full vertical blank starts on
+# C0=62 dot 15 (rtl/amstrad_video_presentation.v).
+P2_EXPECTED = {2: False, 3: False, 4: False}
 P2_BLACK_LINES = 25   # fully black lines after the onset line (IMG_4435)
 
 PAGES = (1, 2, 3, 4)
@@ -112,7 +114,7 @@ def check_p1(present: Path) -> int:
             print(f'FAIL P1 L{n} ({label}): expected {want}, rtl {sorted(got)}', flush=True)
         else:
             print(f'P1 L{n} ({label}): {want}', flush=True)
-    print(f'P1/4: {len(P1_EXPECTED) - errors}/{len(P1_EXPECTED)} lines match the model prediction',
+    print(f'P1/4: {len(P1_EXPECTED) - errors}/{len(P1_EXPECTED)} lines match the expected readings',
           flush=True)
     return errors
 

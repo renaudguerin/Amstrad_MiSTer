@@ -1553,10 +1553,11 @@ wire crt_pixel_invalidate = reset | sna_load | sync_filter_commit | ~rgb_owner_m
 // +16-dot release lag (M5).
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
 // P1/6 (IMG_4435.HEIC under local/captures/plus-openitems-20261208-hardware/). This same tag owns the Plus Full
-// onset: the first black line keeps 8 two-dot code pixels, 16 dots before
-// the C0=0 pixel, and the band is 26 lines tall although VSYNC lasts 1 line.
+// onset, and the band is 26 lines tall although VSYNC lasts 1 line. Its
+// onset dot (C0=62 dot 15, window-edge P2/4-P4/4, IMG_4442-IMG_4444) is set
+// by the one-dot Plus lead in amstrad_video_presentation.
 // Regressions: sim/plus run/plus_vblank_release_tests,
-// sim/plus plus-openitems-hardware (P1).
+// sim/plus plus-openitems-hardware (P1), plus-window-probe (P2-P4).
 assign pixel_vblank = crt_response_active ? (crt_raw_vblank | crt_pixel_invalidate) :
                                            source_pixel_vblank;
 
