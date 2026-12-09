@@ -1512,7 +1512,7 @@ wire [2:0] mixed_mode2_position = s - (type4_previous_mode == 2'd1 ? 3'd1 : 3'd2
 // bands (0->2, 2->0 in IMG_4431.HEIC; 2->1, 1->0 in IMG_4432.HEIC; AR
 // 0x55/0xAA; BI 0xF6/0x28), and sim/plus plus-followup-hardware.
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-// P2/6-P4/6 (IMG_4436-IMG_4438.HEIC under local/inbox/): the same rule gives
+// P2/6-P4/6 (IMG_4436-IMG_4438.HEIC under local/captures/plus-openitems-20261208-hardware/): the same rule gives
 // all 48 single-bit bands of 0->1, 1->2, 1->3, 3->1, 2->3 and 3->2, with
 // Mode 3 shifting at the Mode 0 rate (e.g. 0->1 band 0x80 shows YYYY....,
 // 2->3 band 0x08 shows C...YYYY). Regression: sim/plus plus-openitems-hardware.

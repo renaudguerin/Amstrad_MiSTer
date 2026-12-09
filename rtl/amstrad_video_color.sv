@@ -116,7 +116,7 @@ end
 // the horizontal force blank deliberately keeps that native rendering.
 //
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-// P1/6 (IMG_4435.HEIC under local/inbox/). A mid-frame Plus Full VBLANK
+// P1/6 (IMG_4435.HEIC under local/captures/plus-openitems-20261208-hardware/). A mid-frame Plus Full VBLANK
 // leaves the first 8 two-dot pixels of a 24-pixel code visible on its first
 // black line, 16 dots before the C0=0 pixel that the line-200 border edge
 // marks in the same photo. That is this aligned tag at both edges; the

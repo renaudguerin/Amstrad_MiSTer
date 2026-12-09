@@ -14,7 +14,7 @@ import plus_followup_probe as probe  # noqa: E402
 from plus_hw_probes_sim import build_model  # noqa: E402
 
 # HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Follow-up Probe
-# local/inbox/: IMG_4431.HEIC (P1/3: 0->2 and 2->0), IMG_4432.HEIC (P2/3: 2->1
+# local/captures/plus-probe-20261207-hardware/: IMG_4431.HEIC (P1/3: 0->2 and 2->0), IMG_4432.HEIC (P2/3: 2->1
 # and 1->0), IMG_4433.HEIC (P3/3: DCSR bit-3 STOP sweep & DI polling).
 # DCSR bit 3 is exact since the Open-items Probe P5/6 (IMG_4439.HEIC).
 #

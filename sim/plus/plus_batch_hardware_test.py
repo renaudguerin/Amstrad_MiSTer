@@ -13,7 +13,7 @@ import plus_batch_probe as probe  # noqa: E402
 from plus_hw_probes_sim import build_model  # noqa: E402
 
 # HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
-# local/inbox/: IMG_4419 (P2), IMG_4420 (P3), IMG_4421 (P4), IMG_4424 (P7),
+# local/captures/plus-probe-20261207-hardware/: IMG_4419 (P2), IMG_4420 (P3), IMG_4421 (P4), IMG_4424 (P7),
 # IMG_4425 (P8). Every expected string below matches the guest VRAM table
 # columns in the photographs verbatim.
 P2_EXPECTATIONS = (

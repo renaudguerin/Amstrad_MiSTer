@@ -1,7 +1,7 @@
 // Plus Full vertical-blank release regression (fail-first, hardware-derived).
 //
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
-// P1/9 (IMG_4417.HEIC under local/inbox/). Band 1 replays the SHAKER DT 02EF
+// P1/9 (IMG_4417.HEIC under local/captures/plus-probe-20261207-hardware/). Band 1 replays the SHAKER DT 02EF
 // 2 us burst (29 HSYNCs in 56 us followed by R0=45, R2=28, R3=0x86) and
 // displays three distinct short green dashes before the continuous recovery
 // bar (ACCC FR v1.11 §16.2.3 p.167), refuting both the AmSpirit-derived
@@ -11,7 +11,7 @@
 // pin the current RTL model.
 //
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-// P1/6 (IMG_4435.HEIC under local/inbox/): the Full onset sits 16 dots before
+// P1/6 (IMG_4435.HEIC under local/captures/plus-openitems-20261208-hardware/): the Full onset sits 16 dots before
 // the C0=0 pixel, on the same aligned tag as the release, not 2 dots earlier
 // on the live GA blank. Case 2 asserts equal onset and release delays
 // (Case 1's onset falls inside HSYNC).

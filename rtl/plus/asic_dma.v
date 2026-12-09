@@ -120,11 +120,11 @@ module asic_dma (
 
 	// HARDWARE VERIFIED: original CPC 6128 Plus, B20REPEAT (2026-12-06,
 	// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4398)
-	// and Plus Probe Batch P8/9 DMA0 (2026-12-07, local/inbox/IMG_4425.HEIC).
+	// and Plus Probe Batch P8/9 DMA0 (2026-12-07, local/captures/plus-probe-20261207-hardware/IMG_4425.HEIC).
 	// P8/9 confirms DMA0 REPEAT N=0..4 -> LN=1,1,3,5,7 (N-1 backward branches)
 	// and excludes the old reserved no-op and REPEAT-first order on CMB1..3.
 	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-	// P6/6 (IMG_4440.HEIC under local/inbox/). After a taken REPEAT 9|LOOP
+	// P6/6 (IMG_4440.HEIC under local/captures/plus-openitems-20261208-hardware/). After a taken REPEAT 9|LOOP
 	// (6009) the CPU redirects SAR to LOOP, STOP; the LOOP branches back to
 	// INT+STOP on every channel (LN=0002, DCSR C0/A0/90, DF=00 over four
 	// repetitions), so the taken combined word leaves a nonzero count and
@@ -1007,7 +1007,7 @@ module asic_dma (
 	end
 
 	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-	// P5/6 (IMG_4439.HEIC under local/inbox/). DCSR bit 3 reads 1 in the
+	// P5/6 (IMG_4439.HEIC under local/captures/plus-openitems-20261208-hardware/). DCSR bit 3 reads 1 in the
 	// 1 us bin after each executed instruction, whatever it does: INT+STOP,
 	// STOP, INT, NOP, PAUSE, REPEAT and a taken LOOP all give B3=02 at
 	// BINS 05-05 (two repetitions), channel 1 and 2 likewise (A8, 98), all

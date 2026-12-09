@@ -14,7 +14,7 @@ import plus_openitems_probe as probe  # noqa: E402
 from plus_hw_probes_sim import build_model  # noqa: E402
 
 # HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-# local/inbox/: IMG_4435.HEIC (P1/6 Full VBLANK onset), IMG_4436-IMG_4438.HEIC
+# local/captures/plus-openitems-20261208-hardware/: IMG_4435.HEIC (P1/6 Full VBLANK onset), IMG_4436-IMG_4438.HEIC
 # (P2/6-P4/6 mixed-byte 0->1, 1->2, 1->3, 3->1, 2->3, 3->2), IMG_4439.HEIC
 # (P5/6 DCSR bit 3), IMG_4440.HEIC (P6/6 DMA loop context, channels 0-2).
 # Capture guide and photo reading: local/dev/docs/plus/plus-probe-openitems-2026-12-08.md.

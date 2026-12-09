@@ -1033,7 +1033,7 @@ void test_d21_sar_window_and_exec_edge(TestBench& tb) {
 
 // HARDWARE VERIFIED (DMA0 P8/9 CMB1..3) / MODEL LIMIT (B26, post-taken loop
 // context): original CPC 6128 Plus, 2026-12-07, Plus Probe Batch P8/9
-// (IMG_4425.HEIC under local/inbox/). Replays all 9 DMA lists on channels
+// (IMG_4425.HEIC under local/captures/plus-probe-20261207-hardware/). Replays all 9 DMA lists on channels
 // 0..2 asserting STOP + terminal INT (DCSR=C0), and adds an independent
 // SAR-redirect-to-standalone-LOOP discriminator distinguishing the parallel-NBA
 // reload model (loop_cnt=N-1, loop_addr=next_word) from clear-count-without-

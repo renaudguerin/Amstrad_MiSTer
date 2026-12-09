@@ -1487,13 +1487,13 @@ end
 // Raw has that same consumer exposure. This limits it, not end-to-end removal.
 wire crt_pixel_invalidate = reset | sna_load | sync_filter_commit | ~rgb_owner_match;
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
-// P1/9 (IMG_4417.HEIC under local/inbox/). Band 1 replays the 29-HSYNC 2 us
+// P1/9 (IMG_4417.HEIC under local/captures/plus-probe-20261207-hardware/). Band 1 replays the 29-HSYNC 2 us
 // 02EF burst and displays all three short green dashes after the 26th
 // GA-HSYNC fall (ACCC FR v1.11 §16.2.3 p.167), refuting both the
 // AmSpirit-derived short-interval hold (full_tail_blank) and a uniform
 // +16-dot release lag (M5).
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-// P1/6 (IMG_4435.HEIC under local/inbox/). This same tag owns the Plus Full
+// P1/6 (IMG_4435.HEIC under local/captures/plus-openitems-20261208-hardware/). This same tag owns the Plus Full
 // onset: the first black line keeps 8 two-dot code pixels, 16 dots before
 // the C0=0 pixel, and the band is 26 lines tall although VSYNC lasts 1 line.
 // Regressions: sim/plus run/plus_vblank_release_tests,

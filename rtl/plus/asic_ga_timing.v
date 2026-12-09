@@ -497,7 +497,7 @@ module asic_ga_timing
 
 	// Combinational hcnt with reset overrides, registered form follows.
 	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe
-	// Batch P2/9 (IMG_4419.HEIC) and P3/9 (IMG_4420.HEIC) under local/inbox/;
+	// Batch P2/9 (IMG_4419.HEIC) and P3/9 (IMG_4420.HEIC) under local/captures/plus-probe-20261207-hardware/;
 	// ACCC FR v1.11 §15.2.2 p.149, §16.2.2 p.166, §16.2.5 p.167.
 	// - P2/9: 8/8 cases (R2=50 R3l=12..15, R2=51 R3l=11..14) confirm +1 line
 	//   (+08 8us ticks) between R3l=13/14 (R2=50) and R3l=12/13 (R2=51),
@@ -519,7 +519,7 @@ module asic_ga_timing
 
 	// HARDWARE VERIFIED: original CPC 6128 Plus (CRTC Type 3), 2026-12-07,
 	// Plus Probe Batch P4/9 (IMG_4421.HEIC), P5/9 (IMG_4422.HEIC) and P6/9
-	// (IMG_4413.HEIC) under local/inbox/; ACCC FR v1.11 §16.2.2 p.165,
+	// (IMG_4413.HEIC) under local/captures/plus-probe-20261207-hardware/; ACCC FR v1.11 §16.2.2 p.165,
 	// §16.2.3 p.167. C-VSYNC pin output VSYNC_O (and its R52 resync edge
 	// intcntclr_4 and SYNC_N XOR) is gated by live VSYNC_I: R3h=1 never
 	// raises C-VSYNC and wraps at 0044 (P4/9, P5 scrolls slowly), while
@@ -896,7 +896,7 @@ module asic_ga_timing
 		// (IMG_4398), B20COLLIDE (IMG_4400) under
 		// local/captures/hardware-session-2026-12-06/plus-6128plus/, and
 		// 2026-12-07 Plus Probe Batch P7/9 Part 1 (IMG_4424.HEIC) under
-		// local/inbox/. P7/9 reads DCSR ~3 lines after cold reset (after the
+		// local/captures/plus-probe-20261207-hardware/. P7/9 reads DCSR ~3 lines after cold reset (after the
 		// 17-byte ASIC unlock loop, COLD0=80), after a pre-52-line PRI match
 		// without ack (COLD1=80), and after 52 lines (COLD2=80), settling POR=1
 		// directly without classic 52-line overflow dependency. Only an
