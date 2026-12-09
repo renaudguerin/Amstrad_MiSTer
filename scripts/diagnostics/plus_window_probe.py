@@ -63,8 +63,12 @@ P1_R3 = 0x8F               # band region only; R3=0x8E above line 80 and below l
 P1_S1_LINE = 202           # state 1 after the band region (R6=25: 200 lines)
 P1_REFERENCE_CHAR = 20     # unblanked copy of chars 62, 63, 0, 1 at 20..23
 P1_RIGHT_REFERENCE_CHAR = 30  # unblanked copy of chars 47, 48, 49, 50 at 30..33
-# One raster per line, top to bottom: (left-edge marks, right-edge marks);
-# marks are (char, dot). Raster 6 is the ruler, raster 7 stays empty.
+# One displayed line per raster, top to bottom: (left-edge marks,
+# right-edge marks); marks are (char, dot). Raster 6 is the ruler, raster 7
+# stays empty. A monitor line runs from HSYNC end (C0=0) to the next HSYNC,
+# so the hidden C0=63 dots at its left edge are fetched by the PREVIOUS
+# raster: p1_lines() stores each line's C0>=48 left marks one raster earlier,
+# and every displayed line carries its own test marks and reference copies.
 P1_RASTERS = [
     ([(63, 15)], [(48, 15)]),
     ([(63, 14)], [(48, 14)]),
@@ -76,12 +80,18 @@ P1_RASTERS = [
 P1_POSTS = (8, 12, 16, 36, 40, 44)   # dot 0 grid posts, never near an edge
 
 
-def p1_line(left, right):
+def p1_line(own, earlier, right):
+    """Raster line: posts, its own references, left marks fetched on this
+    raster (own, C0<48), left marks shown on the next displayed line
+    (earlier, C0>=48), and its right-edge marks."""
     line = [0] * LINE_BYTES
     for c in P1_POSTS:
         dot(line, c, 0)
-    for char, d in left:
+    for char, d in earlier:
         dot(line, char, d)
+    for char, d in own:
+        if char < 48:
+            dot(line, char, d)
         # Reference copy: char 62 -> 20, 63 -> 21, 0 -> 22, 1 -> 23.
         dot(line, P1_REFERENCE_CHAR + (char - 62) % 64, d)
     for char, d in right:
@@ -100,7 +110,14 @@ def p1_ruler():
 
 
 def p1_lines():
-    return [p1_line(left, right) for left, right in P1_RASTERS] + [p1_ruler(), [0] * LINE_BYTES]
+    lefts = [left for left, _ in P1_RASTERS] + [[], []]       # rasters 6, 7: no left marks
+    hidden = [[m for m in lefts[(r + 1) % 8] if m[0] >= 48] for r in range(8)]
+    lines = [p1_line(left, hidden[r], right) for r, (left, right) in enumerate(P1_RASTERS)]
+    ruler, empty = p1_ruler(), [0] * LINE_BYTES
+    for line, r in ((ruler, 6), (empty, 7)):
+        for char, d in hidden[r]:
+            dot(line, char, d)
+    return lines + [ruler, empty]
 
 
 # --------------------------------------------------------------------------

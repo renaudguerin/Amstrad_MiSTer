@@ -22,7 +22,7 @@ import plus_window_probe as probe  # noqa: E402
 from plus_hw_probes_sim import build_model  # noqa: E402
 
 # The cartridge handed over for capture (local/probes/plus-window-20261209/).
-CPR_SHA256 = '7cd69512798d1d527ac6d510aac412354f6e38622176cf40e6f81e62d71a26fa'
+CPR_SHA256 = '2188f7ca36047f3a8a5e8db6a9b7aa734d764e4c2fc2bfef1934445623c156d2'
 
 # P1: per raster line, (left-edge mark shown, right-edge mark shown); line 6
 # is (dots of C0=63 shown, dots of C0=49 shown). MODEL PREDICTION: the 40489
@@ -66,20 +66,28 @@ def check_p1(present: Path) -> int:
         return 1
     x0 = x0s.pop()
 
-    def pos(k, char, d):
-        """Line and x of (char, dot) for the raw line whose C0=0..47 is line k."""
-        if char < 48:
-            return k, x0 + 16 * char + d
-        return k + 1, x0 + 16 * (char - 64) + d
+    def pos(k, char, d, right):
+        """Line and x of a test mark for the displayed line whose interior
+        (C0=0..47) is present line k. Present lines split at the raw HSYNC
+        rise (C0=49), so a left-edge C0=63 dot, fetched by the previous
+        raster and shown before this line's C0=0, is on line k left of x0;
+        a right-edge C0=48/49 dot ends this displayed line but falls at the
+        start of present line k+1."""
+        if right:
+            return k + 1, x0 + 16 * (char - 64) + d
+        return k, x0 + 16 * (char - 64 if char >= 48 else char) + d
 
-    def shown(k, char, d):
-        i, x = pos(k, char, d)
+    def shown(k, char, d, right=False):
+        i, x = pos(k, char, d, right)
         assert 0 <= x < 1024 and i < len(lines), (char, d)
         return x in lines[i]
 
+    band = [all(x0 + p in row for p in posts) for row in lines]
     readings = {}
     for k, row in enumerate(lines[:-1]):
-        if not all(x0 + p in row for p in posts):
+        # The first band line's left edge shows line 79 (text, display
+        # enable off at C0=63): read only lines with band data before them.
+        if not band[k] or not any(band[max(k - 8, 0):k]):
             continue
         for n, (left, right) in enumerate(probe.P1_RASTERS, 1):
             ref = {x0 + 16 * (probe.P1_REFERENCE_CHAR + (c - 62) % 64) + d for c, d in left}
@@ -88,9 +96,9 @@ def check_p1(present: Path) -> int:
             if window != ref:
                 continue
             if n == 6:
-                got = (sum(shown(k, c, d) for c, d in left), sum(shown(k, c, d) for c, d in right))
+                got = (sum(shown(k, c, d) for c, d in left), sum(shown(k, c, d, True) for c, d in right))
             else:
-                got = (shown(k, *left[0]), shown(k, *right[0]))
+                got = (shown(k, *left[0]), shown(k, *right[0], True))
             readings.setdefault(n, set()).add(got)
     errors = 0
     for n, want in P1_EXPECTED.items():

@@ -1454,10 +1454,11 @@ wire hsync_ga = integrated_timing ? plus_hsync_o : ga_hsync_o;
 wire vsync_ga = integrated_timing ? plus_vsync_o : ga_vsync_o;
 wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 
-// Full window origin, one rule for every video source. crt_filter opens the
-// 768-dot window on a CRTC character edge (window phase 0: 16 dots after the
-// raw HSYNC fall at R3=6, 10 and 14 for every source), counting in 4-dot CE_4
-// steps. Each source presents a character's first dot a fixed number of dots
+// Full window origin, one rule for every video source. crt_filter anchors on
+// the filtered HSYNC rise and opens the 768-dot window on a CRTC character
+// edge (character phase 0, counting in 4-dot CE_4 steps). At R3=14 that edge
+// is 16 dots after the raw HSYNC fall; other pulse widths move the fall by
+// whole characters, not the phase. Each source presents a character's first dot a fixed number of dots
 // after its C0 edge, measured at the motherboard RGB/HBLANK pair:
 //   GA40010, Types 0-2   15 dots (the inherited decap serializer of 489f340
 //                        gives the same dot on the same GA inputs)
@@ -1468,9 +1469,13 @@ wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 // screen's paper occupies dots 64..703 and an R2=50, R1=48 overscan line fills
 // all 768 dots. On Plus this also hides the hidden character's last dot that
 // the ASIC blank releases (pHx credits, RVI short lines inside HSYNC).
-// The whole filtered tuple moves, so every consumer below (Full/Raw pixels
-// selection, the commit point and the CRT response) sees one tuple with its
-// internal relationships intact. Pixel paths, raw sync, IRQ/mode timing and
+// The whole filtered tuple moves together through one delay, so every
+// consumer below (Full/Raw pixels selection, the commit point and the CRT
+// response) sees the same tuple. Relative to the pixels, the compared blank
+// edges move by the offset and the sync by the delay remainder: GA40010 blank
+// one dot earlier, sync three dots later. Edges crt_filter forces outside its
+// border compares (HBLANK at a selected HS rise, VBLANK at a vertical
+// re-anchor) take only the delay. Pixel paths, raw sync, IRQ/mode timing and
 // Raw CRT are untouched. Like crt_filter, the delay ignores reset, so a reset
 // still commits outside Full VBLANK.
 // A negative offset opens crt_filter's window one CE_4 tick (4 dots) early

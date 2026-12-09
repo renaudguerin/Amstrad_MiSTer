@@ -31,18 +31,20 @@ module video_window_origin_top (
   .owner_reset(owner_reset), .cpu_addr(cpu_addr), .cpu_insn_start(cpu_insn_start),
   .cpu_halt_n(), .video_word(video_word), .video_addr(video_addr)
  );
+ // Classic-only fixture: integrated timing here is Type 4, whose pixels and
+ // counters come from the separate 40226 instance (crtc4_vid), not asic_vid.
  wire integrated = machine.motherboard.integrated_timing;
  wire type2 = machine.motherboard.classic_crtc2;
  assign public_rgb = {machine.motherboard.red, machine.motherboard.green, machine.motherboard.blue};
  assign owner_type = machine.motherboard.crtc_type;
- assign c0 = integrated ? machine.motherboard.asic_vid.hcc : machine.classic_hcc;
- assign c4 = integrated ? machine.motherboard.asic_vid.charline :
+ assign c0 = integrated ? machine.motherboard.crtc4_vid.hcc : machine.classic_hcc;
+ assign c4 = integrated ? machine.motherboard.crtc4_vid.charline :
              type2 ? machine.motherboard.crtc2.row : machine.motherboard.crtc.row;
- assign c9 = integrated ? machine.motherboard.asic_vid.raster :
+ assign c9 = integrated ? machine.motherboard.crtc4_vid.raster :
              type2 ? machine.motherboard.crtc2.raster : machine.motherboard.crtc.line;
- assign r1 = integrated ? machine.motherboard.asic_vid.R1_h_displayed :
+ assign r1 = integrated ? machine.motherboard.crtc4_vid.R1_h_displayed :
              type2 ? machine.motherboard.crtc2.h_displayed : machine.motherboard.crtc.R1_h_displayed;
- assign r2 = integrated ? machine.motherboard.asic_vid.R2_h_sync_pos :
+ assign r2 = integrated ? machine.motherboard.crtc4_vid.R2_h_sync_pos :
              type2 ? machine.motherboard.crtc2.h_sync_pos : machine.motherboard.crtc.R2_h_sync_pos;
  assign ce16 = machine.ce_16;
  assign selected_hb = machine.motherboard.hblank;
