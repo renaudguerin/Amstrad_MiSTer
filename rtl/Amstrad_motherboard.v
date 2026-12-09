@@ -1454,29 +1454,50 @@ wire hsync_ga = integrated_timing ? plus_hsync_o : ga_hsync_o;
 wire vsync_ga = integrated_timing ? plus_vsync_o : ga_vsync_o;
 wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 
-// Acquisition tuple. crt_filter places the 768-dot Full window 16 dots
-// after the raw HSYNC fall for both families, but the Plus ASIC presents a
-// character's first dot 17 dots after its CRTC edge, so the unshifted window
-// opened on the last dot of the preceding character and cut the last dot of
-// the 48th. On Plus the whole filtered tuple is taken one dot later, so the
-// window opens on a character boundary; crt_filter counts in 4-dot steps and
-// cannot express the offset itself. Moving all four signals keeps the
-// tuple's internal relationships, so every consumer below (Full/Raw pixels
-// selection, the commit point and the CRT response) sees one tuple. The
-// ASIC pixel path, raw sync, IRQ and mode timing, and Raw CRT are untouched.
-// The leaked dot is the ASIC blank window's AmSpirit-measured offset
-// (rtl/plus/asic_video.v, HORIZONTAL_BLANK_DOTS); with DE active inside
-// HSYNC (pHx credits RVI short lines) it showed text at x=0.
-// Like crt_filter itself, the stage ignores reset: the tuple stays
-// continuous, so a reset still commits outside Full VBLANK.
-// Regression: sim asic-r3-position-test (overscan window).
-reg [3:0] plus_filtered_late;
-initial plus_filtered_late = 4'b0011;
+// Full window origin, one rule for every video source. crt_filter opens the
+// 768-dot window on a CRTC character edge (window phase 0: 16 dots after the
+// raw HSYNC fall at R3=6, 10 and 14 for every source), counting in 4-dot CE_4
+// steps. Each source presents a character's first dot a fixed number of dots
+// after its C0 edge, measured at the motherboard RGB/HBLANK pair:
+//   GA40010, Types 0-2   15 dots (the inherited decap serializer of 489f340
+//                        gives the same dot on the same GA inputs)
+//   40226, Type 4        16 dots
+//   40489, Plus          17 dots
+// The window opens on a presented character boundary when it is moved by the
+// latency minus one character. Whole characters then fill it: the default
+// screen's paper occupies dots 64..703 and an R2=50, R1=48 overscan line fills
+// all 768 dots. On Plus this also hides the hidden character's last dot that
+// the ASIC blank releases (pHx credits, RVI short lines inside HSYNC).
+// The whole filtered tuple moves, so every consumer below (Full/Raw pixels
+// selection, the commit point and the CRT response) sees one tuple with its
+// internal relationships intact. Pixel paths, raw sync, IRQ/mode timing and
+// Raw CRT are untouched. Like crt_filter, the delay ignores reset, so a reset
+// still commits outside Full VBLANK.
+// A negative offset needs crt_filter to open early; until it can, the GA40010
+// entry stays at the filter's edge, one dot late (its paper at 63..702).
+// Regression: sim asic-r3-position-test.
+localparam integer WINDOW_CHARACTER_DOTS = 16;
+localparam integer GA40010_PIXEL_LATENCY = 15;
+localparam integer ASIC40226_PIXEL_LATENCY = 16;
+localparam integer ASIC40489_PIXEL_LATENCY = 17;
+localparam integer GA40010_WINDOW_OFFSET = GA40010_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
+localparam integer ASIC40226_WINDOW_OFFSET = ASIC40226_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
+localparam integer ASIC40489_WINDOW_OFFSET = ASIC40489_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
+localparam [1:0] GA40010_WINDOW_DELAY = GA40010_WINDOW_OFFSET < 0 ? 2'd0 : GA40010_WINDOW_OFFSET;
+localparam [1:0] ASIC40226_WINDOW_DELAY = ASIC40226_WINDOW_OFFSET < 0 ? 2'd0 : ASIC40226_WINDOW_OFFSET;
+localparam [1:0] ASIC40489_WINDOW_DELAY = ASIC40489_WINDOW_OFFSET < 0 ? 2'd0 : ASIC40489_WINDOW_OFFSET;
+wire [1:0] window_delay = plus_mode ? ASIC40489_WINDOW_DELAY :
+                          classic_crtc4 ? ASIC40226_WINDOW_DELAY : GA40010_WINDOW_DELAY;
+wire [3:0] filtered_tuple = {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
+reg [11:0] filtered_history;
+initial filtered_history = {3{4'b0011}};
 always @(posedge clk)
-	if (ce_16) plus_filtered_late <= {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
+	if (ce_16) filtered_history <= {filtered_history[7:0], filtered_tuple};
 wire acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank;
 assign {acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank} =
-	plus_mode ? plus_filtered_late : {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
+	window_delay == 2'd0 ? filtered_tuple :
+	window_delay == 2'd1 ? filtered_history[3:0] :
+	window_delay == 2'd2 ? filtered_history[7:4] : filtered_history[11:8];
 
 // A changed request is committed only while the Full vertical blank is
 // asserted and the selected GA is in its CPU-owned phase.  That phase
