@@ -177,6 +177,7 @@ wire [24:0] ioctl_addr;
 wire  [7:0] ioctl_dout;
 wire        ioctl_download;
 wire  [7:0] ioctl_index;
+wire  [7:0] ioctl_index_onehot;
 wire [31:0] ioctl_file_ext;
 wire        ioctl_wait;
 
@@ -262,6 +263,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 	.ioctl_dout(ioctl_dout),
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
+	.ioctl_index_onehot(ioctl_index_onehot),
 	.ioctl_file_ext(ioctl_file_ext),
 	.ioctl_wait(ioctl_wait),
 
@@ -270,9 +272,11 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 );
 
 wire        tape_download = ioctl_download && (ioctl_index == 4);
-wire        dan_download = ioctl_download && (ioctl_index == 5);
+// Use the parallel HPS decode for the routes feeding live reset and restore
+// logic. It updates with ioctl_index, preserving download and byte timing.
+wire        dan_download = ioctl_download && ioctl_index_onehot[5];
 wire        dan_write_accepted;
-wire        sna_download_request = ioctl_download && (ioctl_index == 6);
+wire        sna_download_request = ioctl_download && ioctl_index_onehot[6];
 wire        sna_download;
 wire        sna_unavailable;
 wire  [1:0] classic_crtc_type;
