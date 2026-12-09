@@ -145,7 +145,6 @@ module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, 
 	// ARM -> FPGA download
 	output reg        ioctl_download = 0, // signal indicating an active download
 	output reg [15:0] ioctl_index,        // menu index used to upload the file
-	output reg  [7:0] ioctl_index_onehot = 0, // low-byte indices 0..7
 	output reg        ioctl_wr,
 	output reg [26:0] ioctl_addr,         // in WIDE mode address will be incremented by 2
 	output reg [DW:0] ioctl_dout,
@@ -664,9 +663,6 @@ always@(posedge clk_sys) begin : fio_block
 					FIO_FILE_INDEX:
 						begin
 							ioctl_index <= io_din[15:0];
-							// Decode on the same edge as the index so consumers can
-							// cut the binary decode out of a live control path.
-							ioctl_index_onehot <= 8'b1 << io_din[7:0];
 						end
 
 					FIO_FILE_TX:
