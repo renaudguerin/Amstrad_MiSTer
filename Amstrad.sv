@@ -338,6 +338,7 @@ wire        sna_start;
 wire        sna_load, sna_load_armed;
 wire        sna_hold;
 wire        sna_busy;
+wire        sna_busy_registered;
 wire        sna_v3;
 wire        sna_owner_reset_hold;
 reg         old_sna_download_reset = 1'b0;
@@ -790,6 +791,7 @@ sna_apply sna_apply
 	.sna_load_armed(sna_load_armed),
 	.sna_hold(sna_hold),
 	.sna_busy(sna_busy),
+	.sna_busy_registered(sna_busy_registered),
 	.owner_reset_hold(sna_owner_reset_hold)
 );
 
@@ -996,6 +998,7 @@ classic_crtc_select classic_crtc_selector
 	.plus_mode(plus_mode),
 	.sna_download_request(sna_download_request),
 	.sna_hold(sna_busy),
+	.sna_hold_registered(sna_busy_registered),
 	.crtc_type(classic_crtc_type),
 	.applied_request(classic_crtc_applied),
 	.sna_unavailable(sna_unavailable),

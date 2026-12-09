@@ -27,7 +27,7 @@ module b16_load_model_test_top (
   .clk(clk), .sna_download(sna_download), .romdl_wait(drain_busy),
   .boot_wr(1'b0), .sna_rle_count(8'd0), .plus_sna_busy(1'b0),
   .phase_ready(1'b1), .lead(6'd0),
-  .finish_pending(), .apply_cnt(apply_cnt), .sna_start(), .sna_load(sna_load), .sna_load_armed(), .sna_busy(),
+  .finish_pending(), .apply_cnt(apply_cnt), .sna_start(), .sna_load(sna_load), .sna_load_armed(), .sna_busy(), .sna_busy_registered(),
   .sna_hold(sna_hold), .owner_reset_hold(owner_reset_hold)
  );
  plus_load_model selection (
@@ -48,7 +48,7 @@ module b16_load_model_test_top (
  wire sna_unavailable;
  classic_crtc_select crtc_selector (
   .clk(clk), .reset_apply(reset_apply), .requested(status[3:2]),
-  .plus_mode(plus_mode), .sna_download_request(1'b0), .sna_hold(1'b0),
+  .plus_mode(plus_mode), .sna_download_request(1'b0), .sna_hold(1'b0), .sna_hold_registered(1'b0),
   .crtc_type(crtc_type), .applied_request(crtc_applied),
   .sna_unavailable(sna_unavailable), .sna_download()
  );

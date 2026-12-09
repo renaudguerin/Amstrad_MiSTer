@@ -77,7 +77,7 @@ module b18_snapshot_top #(
     end
 
     wire owner_reset_hold;
-    wire sna_v3, sna_busy, sna_load_armed;
+    wire sna_v3, sna_busy, sna_busy_registered, sna_load_armed;
     wire [1:0] sna_hdr_model;
     wire [1:0] active_crtc;
     wire sna_admitted, sna_unavailable;
@@ -89,6 +89,7 @@ module b18_snapshot_top #(
         .requested({crtc_type[1], crtc_type[0] ^ !crtc_type[1]}),
         .plus_mode(PLUS_MODE),
         .sna_download_request(sna_download), .sna_hold(sna_busy),
+        .sna_hold_registered(sna_busy_registered),
         .crtc_type(active_crtc), .applied_request(),
         .sna_unavailable(sna_unavailable),
         .sna_download(sna_admitted)
@@ -385,6 +386,7 @@ sna_cpu_header sna_cpu_header
         .phase_ready(plus_cclk), .lead(sna_lead),
         .finish_pending(), .apply_cnt(), .sna_start(sna_start), .sna_load(sna_load),
         .sna_load_armed(sna_load_armed), .sna_hold(sna_hold), .sna_busy(sna_busy),
+        .sna_busy_registered(sna_busy_registered),
         .owner_reset_hold(owner_reset_hold)
     );
 
