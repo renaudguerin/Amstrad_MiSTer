@@ -118,13 +118,13 @@ end
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
 // P1/6 (IMG_4435.HEIC under local/captures/plus-openitems-20261208-hardware/). A mid-frame Plus Full VBLANK
 // leaves the first 8 two-dot pixels of a 24-pixel code visible on its first
-// black line, 16 dots before the C0=0 pixel that the line-200 border edge
-// marks in the same photo. That is this aligned tag at both edges; the
-// former live Gate Array bypass blanked one pixel (2 dots) earlier.
-// Regressions: sim/plus plus-openitems-hardware (P1),
-// sim/plus run/plus_vblank_release_tests.
-// MODEL LIMIT: the photo resolves 2-dot pixels; the onset phase inside
-// that pixel is unobserved.
+// black line; the former live Gate Array bypass blanked one pixel (2 dots)
+// earlier. Window-edge P2/4-P4/4 (2026-12-09, IMG_4442.heic-IMG_4444.heic
+// under local/captures/plus-window-20261209-hardware/) put the first black dot
+// on C0=62 dot 15: the Plus tag arrives here one dot ahead of its pixel
+// (rtl/amstrad_video_presentation.v), and this register masks on it.
+// Regressions: sim/plus plus-window-probe (P2-P4), plus-openitems-hardware
+// (P1), run/plus_vblank_release_tests.
 reg vbl_mask;
 always @(posedge CLK_VIDEO) begin
     if (ce_pix) vbl_mask <= pixel_vblank;

@@ -539,7 +539,7 @@ plus-sprite-ram-lint:
 # in SLOW_TESTS; `slow` runs only those; `full` runs both. The public targets
 # re-invoke make in parallel because GNU Make 3.81 (macOS) ignores -j set
 # inside a makefile; JOBS=1 gives serial, readable output.
-SLOW_TESTS := b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware
+SLOW_TESTS := b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware plus-window-probe
 
 # Original-Plus photographs: unchanged four-page CPR, production T80/ASIC.
 .PHONY: pa7-dma-overlap
@@ -554,7 +554,7 @@ pa8-dma-aperture:
 .PHONY: pa9-write-phase
 pa9-write-phase:
 	python3 pa9_write_phase_test.py --cxx "$(CXX)"
-.PHONY: pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware
+.PHONY: pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware plus-window-probe
 pa10-dma-phase:
 	python3 pa10_dma_phase_test.py
 
@@ -569,6 +569,9 @@ plus-followup-hardware:
 
 plus-openitems-hardware:
 	python3 plus_openitems_hardware_test.py
+
+plus-window-probe:
+	python3 plus_window_probe_test.py
 
 FAST_BINS := $(filter-out $(B8FIELD_TEST_BIN) $(B7_TEST_BIN),$(TEST_BINS))
 FAST_TESTS := $(addprefix run/,$(notdir $(FAST_BINS))) asic-vs-rephase b6-response-consumer
@@ -1039,7 +1042,7 @@ d5-prepare: $(D5_PREPARED)
 
 # The diagnostic helper also consumes these sources through d5-prepare.
 # Finish preparation in this graph before its nested make checks the stamp.
-pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware: $(D5_PREPARED)
+pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware plus-window-probe: $(D5_PREPARED)
 
 # Verilator may reuse a linked binary after preparation-only changes, so
 # successful recipes update its mtime for the outer make dependency graph.

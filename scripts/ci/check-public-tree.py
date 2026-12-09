@@ -56,6 +56,8 @@ PUBLIC_SCRIPTS = {
     "scripts/diagnostics/plus_followup_probe.py",
     "scripts/diagnostics/plus_openitems_probe.asm",
     "scripts/diagnostics/plus_openitems_probe.py",
+    "scripts/diagnostics/plus_window_probe.asm",
+    "scripts/diagnostics/plus_window_probe.py",
     "scripts/diagnostics/plus_hw_probes.asm",
     "scripts/diagnostics/plus_hw_probes.py",
     "scripts/diagnostics/plus_hw_probes_sim.cpp",

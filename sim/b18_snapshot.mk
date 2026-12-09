@@ -190,6 +190,19 @@ $(ASIC_R3_POSITION_BIN): $(B18_SNAPSHOT_RTL) asic_r3_position_top.sv asic_r3_pos
 		-CFLAGS "$(CXXFLAGS)" -o asic_r3_position_tests \
 		$(B18_SNAPSHOT_RTL) asic_r3_position_top.sv asic_r3_position_test.cpp
 
+# Classic Full window origin on the presented character grid (Types 0-2, 4).
+VIDEO_WINDOW_ORIGIN_BIN := $(OBJ_DIR)/video_window_origin/video_window_origin_tests
+.PHONY: video-window-origin-test
+video-window-origin-test: $(VIDEO_WINDOW_ORIGIN_BIN)
+	$<
+
+$(VIDEO_WINDOW_ORIGIN_BIN): $(B18_SNAPSHOT_RTL) video_window_origin_top.sv video_window_origin_test.cpp b18_snapshot.mk Makefile
+	mkdir -p $(OBJ_DIR)/video_window_origin
+	$(VERILATOR) --cc --exe --build --top-module video_window_origin_top -UVERILATOR \
+		+1364-2001ext+.v +1800-2017ext+.sv \
+		--Mdir $(OBJ_DIR)/video_window_origin -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		-o video_window_origin_tests $(B18_SNAPSHOT_RTL) video_window_origin_top.sv video_window_origin_test.cpp
+
 # CRTC0 display-address ownership through the real T80 and first video CAS.
 CLASSIC_IVM_ADDRESS_BIN := $(OBJ_DIR)/classic_ivm_address/classic_ivm_address_tests
 .PHONY: classic-ivm-address-test

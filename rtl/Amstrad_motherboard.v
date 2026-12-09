@@ -1454,29 +1454,61 @@ wire hsync_ga = integrated_timing ? plus_hsync_o : ga_hsync_o;
 wire vsync_ga = integrated_timing ? plus_vsync_o : ga_vsync_o;
 wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 
-// Acquisition tuple. crt_filter places the 768-dot Full window 16 dots
-// after the raw HSYNC fall for both families, but the Plus ASIC presents a
-// character's first dot 17 dots after its CRTC edge, so the unshifted window
-// opened on the last dot of the preceding character and cut the last dot of
-// the 48th. On Plus the whole filtered tuple is taken one dot later, so the
-// window opens on a character boundary; crt_filter counts in 4-dot steps and
-// cannot express the offset itself. Moving all four signals keeps the
-// tuple's internal relationships, so every consumer below (Full/Raw pixels
-// selection, the commit point and the CRT response) sees one tuple. The
-// ASIC pixel path, raw sync, IRQ and mode timing, and Raw CRT are untouched.
-// The leaked dot is the ASIC blank window's AmSpirit-measured offset
-// (rtl/plus/asic_video.v, HORIZONTAL_BLANK_DOTS); with DE active inside
-// HSYNC (pHx credits RVI short lines) it showed text at x=0.
-// Like crt_filter itself, the stage ignores reset: the tuple stays
-// continuous, so a reset still commits outside Full VBLANK.
-// Regression: sim asic-r3-position-test (overscan window).
-reg [3:0] plus_filtered_late;
-initial plus_filtered_late = 4'b0011;
+// Full window origin, one rule for every video source. crt_filter anchors on
+// the filtered HSYNC rise and opens the 768-dot window on a CRTC character
+// edge (character phase 0, counting in 4-dot CE_4 steps). At R3=14 that edge
+// is 16 dots after the raw HSYNC fall; other pulse widths move the fall by
+// whole characters, not the phase. Each source presents a character's first dot a fixed number of dots
+// after its C0 edge, measured at the motherboard RGB/HBLANK pair:
+//   GA40010, Types 0-2   15 dots (the inherited decap serializer of 489f340
+//                        gives the same dot on the same GA inputs)
+//   40226, Type 4        16 dots
+//   40489, Plus          17 dots
+// The window opens on a presented character boundary when it is moved by the
+// latency minus one character. Whole characters then fill it: the default
+// screen's paper occupies dots 64..703 and an R2=50, R1=48 overscan line fills
+// all 768 dots. On Plus this also hides the hidden character's last dot that
+// the ASIC blank releases (pHx credits, RVI short lines inside HSYNC).
+// The whole filtered tuple moves together through one delay, so every
+// consumer below (Full/Raw pixels selection, the commit point and the CRT
+// response) sees the same tuple. Relative to the pixels, the compared blank
+// edges move by the offset and the sync by the delay remainder: GA40010 blank
+// one dot earlier, sync three dots later. Edges crt_filter forces outside its
+// border compares (HBLANK at a selected HS rise, VBLANK at a vertical
+// re-anchor) take only the delay. Pixel paths, raw sync, IRQ/mode timing and
+// Raw CRT are untouched. Like crt_filter, the delay ignores reset, so a reset
+// still commits outside Full VBLANK.
+// A negative offset opens crt_filter's window one CE_4 tick (4 dots) early
+// and delays the tuple by the remainder; the table covers offsets -4..3.
+// Regressions: sim video-window-origin-test, asic-r3-position-test.
+localparam integer WINDOW_CHARACTER_DOTS = 16;
+localparam integer WINDOW_TICK_DOTS = 4;
+localparam integer GA40010_PIXEL_LATENCY = 15;
+localparam integer ASIC40226_PIXEL_LATENCY = 16;
+localparam integer ASIC40489_PIXEL_LATENCY = 17;
+localparam integer GA40010_WINDOW_OFFSET = GA40010_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
+localparam integer ASIC40226_WINDOW_OFFSET = ASIC40226_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
+localparam integer ASIC40489_WINDOW_OFFSET = ASIC40489_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
+localparam integer GA40010_WINDOW_LEAD = GA40010_WINDOW_OFFSET < 0 ? 1 : 0;
+localparam integer ASIC40226_WINDOW_LEAD = ASIC40226_WINDOW_OFFSET < 0 ? 1 : 0;
+localparam integer ASIC40489_WINDOW_LEAD = ASIC40489_WINDOW_OFFSET < 0 ? 1 : 0;
+localparam [1:0] GA40010_WINDOW_DELAY = GA40010_WINDOW_OFFSET + WINDOW_TICK_DOTS * GA40010_WINDOW_LEAD;
+localparam [1:0] ASIC40226_WINDOW_DELAY = ASIC40226_WINDOW_OFFSET + WINDOW_TICK_DOTS * ASIC40226_WINDOW_LEAD;
+localparam [1:0] ASIC40489_WINDOW_DELAY = ASIC40489_WINDOW_OFFSET + WINDOW_TICK_DOTS * ASIC40489_WINDOW_LEAD;
+wire window_lead = plus_mode ? ASIC40489_WINDOW_LEAD != 0 :
+                   classic_crtc4 ? ASIC40226_WINDOW_LEAD != 0 : GA40010_WINDOW_LEAD != 0;
+wire [1:0] window_delay = plus_mode ? ASIC40489_WINDOW_DELAY :
+                          classic_crtc4 ? ASIC40226_WINDOW_DELAY : GA40010_WINDOW_DELAY;
+wire [3:0] filtered_tuple = {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
+reg [11:0] filtered_history;
+initial filtered_history = {3{4'b0011}};
 always @(posedge clk)
-	if (ce_16) plus_filtered_late <= {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
+	if (ce_16) filtered_history <= {filtered_history[7:0], filtered_tuple};
 wire acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank;
 assign {acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank} =
-	plus_mode ? plus_filtered_late : {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
+	window_delay == 2'd0 ? filtered_tuple :
+	window_delay == 2'd1 ? filtered_history[3:0] :
+	window_delay == 2'd2 ? filtered_history[7:4] : filtered_history[11:8];
 
 // A changed request is committed only while the Full vertical blank is
 // asserted and the selected GA is in its CPU-owned phase.  That phase
@@ -1521,10 +1553,11 @@ wire crt_pixel_invalidate = reset | sna_load | sync_filter_commit | ~rgb_owner_m
 // +16-dot release lag (M5).
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
 // P1/6 (IMG_4435.HEIC under local/captures/plus-openitems-20261208-hardware/). This same tag owns the Plus Full
-// onset: the first black line keeps 8 two-dot code pixels, 16 dots before
-// the C0=0 pixel, and the band is 26 lines tall although VSYNC lasts 1 line.
+// onset, and the band is 26 lines tall although VSYNC lasts 1 line. Its
+// onset dot (C0=62 dot 15, window-edge P2/4-P4/4, IMG_4442-IMG_4444) is set
+// by the one-dot Plus lead in amstrad_video_presentation.
 // Regressions: sim/plus run/plus_vblank_release_tests,
-// sim/plus plus-openitems-hardware (P1).
+// sim/plus plus-openitems-hardware (P1), plus-window-probe (P2-P4).
 assign pixel_vblank = crt_response_active ? (crt_raw_vblank | crt_pixel_invalidate) :
                                            source_pixel_vblank;
 
@@ -1623,6 +1656,7 @@ crt_filter crt_filter
 	.H_CONTEXT_CLEAR(filter_h_clear),
 	.BYTE_PHASE_RECOVERY(!plus_mode && !crtc_type[1] && sync_filter_applied == 2'd0),
 	.WRAPPED_HSYNC_REARM(plus_mode && plus_hs_wrap_rearm),
+	.WINDOW_LEAD(window_lead),
 	.HSYNC_O(hsync_filtered),
 	.VSYNC_O(vsync_filtered),
 	.HBLANK(hblank_filtered),

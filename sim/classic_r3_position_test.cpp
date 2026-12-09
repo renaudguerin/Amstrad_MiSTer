@@ -60,12 +60,17 @@ uint64_t capture_hash(const vector<Pixel>& a,unsigned Pixel::*colour){
 // Canonical uint32-LE FNV-1a over the projection above for 8192 clocks.
 // The historical RGB anchors and classic transport digests come from
 // the original captures. Colour is zero in the transport projection.
+// The projection includes the selected Full tuple. When the GA40010 Full
+// window moved onto its presented character grid (motherboard "Full window
+// origin"), selected HBLANK/VBLANK moved one dot earlier and HSYNC/VSYNC
+// three dots later; every other field, RGB included, compared equal cycle
+// by cycle, and these digests were regenerated from that capture.
 static constexpr uint64_t width6_capture[2] = {
- 0xaa07a67c324faa55ull, 0xe8ad563d13c8d815ull,
+ 0x88e6ff575a59431dull, 0x9f5e31666ec49c9dull,
 };
 static constexpr uint64_t shifted_transport[2][2] = {
- {0x50ca8a8344854ef5ull, 0xace33265ae09b47dull},
- {0x5cd59b75237db375ull, 0x5e2699158672897dull},
+ {0x8e75d7b602fcc29dull, 0xa538bd1df9d909e5ull},
+ {0x4bb003c7fa5af6ddull, 0xb0eada04e0abeca5ull},
 };
 struct Bench {
  Vclassic_mode_boundary_top d;Program program;vector<unsigned> widths;bool rapid,border;

@@ -3,7 +3,7 @@
 // independent so crossed metadata connections cannot agree by accident.
 module video_presentation_test;
     logic clk = 0, ce16 = 0;
-    logic plus = 0, raw = 0, tag = 0, field = 0, frame_field = 0;
+    logic plus = 0, raw = 0, tag = 0, ref_tag = 0, field = 0, frame_field = 0;
     logic hs = 0, vs = 0, hb = 1, vb = 1, progress_pixel = 0;
     logic [1:0] mode = 0;
     logic [11:0] rgb = 0;
@@ -36,7 +36,7 @@ module video_presentation_test;
         assign gamma_bus[20:0] = '0;
         amstrad_video_output video (
             .CLK_VIDEO(clk), .ce_16(ce16), .raw_crt((lane == 1) ? out_raw : raw),
-            .native_cadence((lane == 1) ? out_native : 1'b0), .pixel_vblank((lane == 1) ? out_tag : tag),
+            .native_cadence((lane == 1) ? out_native : 1'b0), .pixel_vblank((lane == 1) ? out_tag : ref_tag),
             .plus_mode((lane == 1) ? out_plus : plus), .mode((lane == 1) ? out_mode : mode),
             .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0), .plus_display(3'd0),
             .r4(lane_rgb[11:8]), .g4(lane_rgb[7:4]), .b4(lane_rgb[3:0]),
@@ -88,6 +88,9 @@ module video_presentation_test;
                     vb = y >= 20;
                     vs = y == 21 || y == 22;
                     tag = x >= 303 && x < 391 && y[0];
+                    // The Plus tag leads its pixels by one native dot (4 clocks), so the
+                    // reference lane sees it 4 clocks early (plus-window-probe P2-P4).
+                    ref_tag = plus ? (x + 4 >= 303 && x + 4 < 391 && y[0]) : tag;
                     progress_pixel = x >= 505 && x < 557 && y[1];
                     rgb = {x[5:2], y[3:0], x[7:4] ^ y[3:0]};
                     #1;

@@ -1712,12 +1712,18 @@ assign PAL_ADDR = eff_de ? {1'b0, pen_delayed} : 5'd16;
 wire [11:0] asic_rgb = {PAL_RGB[7:4], PAL_RGB[11:8], PAL_RGB[3:0]};
 
 wire [11:0] rgb_mux = PAL_EN ? asic_rgb : legacy_colour(hw_sel);
-// Horizontal blank is aligned to the registered pixel stream. The 15-dot
-// output offset is a measured AmSpirit Lite1.17.1 Type3 software reference
-// (normal-boot Mode1/2 controls), not a verified silicon delay. ACCC French
-// v1.11 §14.7.2 p144 explicitly qualifies its Type3 chronogram as a working
-// assumption. Evidence/limits: hardware observations. Raw HSYNC and its mode/IRQ
-// consumers retain their original timing; only the final RGB mask is delayed.
+// Horizontal blank is aligned to the registered pixel stream with a 15-dot
+// output offset (first measured on AmSpirit Lite1.17.1). Raw HSYNC and its
+// mode/IRQ consumers retain their original timing; only the final RGB mask
+// is delayed.
+// HARDWARE VERIFIED: original CPC 6128 Plus (40489), 2026-12-09, Window-edge
+// Probe P1/4 (IMG_4441.heic under local/captures/plus-window-20261209-hardware/),
+// R2=49, R3=15, R1=64: with HSYNC on C0=49..63 the presented blank covers
+// C0=48 dot 15 .. C0=63 dot 14. The hidden character's last dot (63.15) is
+// shown before C0=0 and 63.14/63.13 are black; 48.13/48.14 are shown and
+// 48.15, 49.0, 49.1 and all of C0=49 are black. Both edges are one dot ahead
+// of the character grid, as this offset gives.
+// Regression: sim/plus plus-window-probe (P1).
 // The 40226 starts on the 19th mode-2 pixel where the 40489 reference
 // uses the 17th (French ACCC v1.11 §14.7.2 p.144). Keep the two-dot
 // difference here so that no raw HSYNC consumer changes phase.
