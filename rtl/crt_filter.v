@@ -28,6 +28,9 @@ module crt_filter
     input      H_CONTEXT_CLEAR,
     input      BYTE_PHASE_RECOVERY,
     input      WRAPPED_HSYNC_REARM,
+    // Open and close the Full window one CE_4 tick (4 dots) early. The
+    // caller derives it from the selected video source's pixel latency.
+    input      WINDOW_LEAD,
 	output reg HSYNC_O,
 	output reg VSYNC_O,
 	output reg HBLANK,
@@ -881,17 +884,17 @@ always @(posedge CLK) begin : blankgen
 			end
 		end
 
-		if(hborder == BEGIN_HBORDER) begin
+		if(hborder == BEGIN_HBORDER - {8'd0, WINDOW_LEAD}) begin
 			HBLANK <= 0;
 		end
-        if (hborder == BEGIN_HBORDER) begin
+        if (hborder == BEGIN_HBORDER - {8'd0, WINDOW_LEAD}) begin
             if(vborder == BEGIN_VBORDER) VBLANK <= 0;
 		end
 		
-		if(hborder == END_HBORDER) begin
+		if(hborder == END_HBORDER - {8'd0, WINDOW_LEAD}) begin
 			HBLANK <= 1;
 		end
-        if (hborder == END_HBORDER) begin
+        if (hborder == END_HBORDER - {8'd0, WINDOW_LEAD}) begin
             if(vborder == END_VBORDER) VBLANK <= 1;
 		end
 	end

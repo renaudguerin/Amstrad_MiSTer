@@ -1473,19 +1473,25 @@ wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 // internal relationships intact. Pixel paths, raw sync, IRQ/mode timing and
 // Raw CRT are untouched. Like crt_filter, the delay ignores reset, so a reset
 // still commits outside Full VBLANK.
-// A negative offset needs crt_filter to open early; until it can, the GA40010
-// entry stays at the filter's edge, one dot late (its paper at 63..702).
-// Regression: sim asic-r3-position-test.
+// A negative offset opens crt_filter's window one CE_4 tick (4 dots) early
+// and delays the tuple by the remainder; the table covers offsets -4..3.
+// Regressions: sim video-window-origin-test, asic-r3-position-test.
 localparam integer WINDOW_CHARACTER_DOTS = 16;
+localparam integer WINDOW_TICK_DOTS = 4;
 localparam integer GA40010_PIXEL_LATENCY = 15;
 localparam integer ASIC40226_PIXEL_LATENCY = 16;
 localparam integer ASIC40489_PIXEL_LATENCY = 17;
 localparam integer GA40010_WINDOW_OFFSET = GA40010_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
 localparam integer ASIC40226_WINDOW_OFFSET = ASIC40226_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
 localparam integer ASIC40489_WINDOW_OFFSET = ASIC40489_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
-localparam [1:0] GA40010_WINDOW_DELAY = GA40010_WINDOW_OFFSET < 0 ? 2'd0 : GA40010_WINDOW_OFFSET;
-localparam [1:0] ASIC40226_WINDOW_DELAY = ASIC40226_WINDOW_OFFSET < 0 ? 2'd0 : ASIC40226_WINDOW_OFFSET;
-localparam [1:0] ASIC40489_WINDOW_DELAY = ASIC40489_WINDOW_OFFSET < 0 ? 2'd0 : ASIC40489_WINDOW_OFFSET;
+localparam integer GA40010_WINDOW_LEAD = GA40010_WINDOW_OFFSET < 0 ? 1 : 0;
+localparam integer ASIC40226_WINDOW_LEAD = ASIC40226_WINDOW_OFFSET < 0 ? 1 : 0;
+localparam integer ASIC40489_WINDOW_LEAD = ASIC40489_WINDOW_OFFSET < 0 ? 1 : 0;
+localparam [1:0] GA40010_WINDOW_DELAY = GA40010_WINDOW_OFFSET + WINDOW_TICK_DOTS * GA40010_WINDOW_LEAD;
+localparam [1:0] ASIC40226_WINDOW_DELAY = ASIC40226_WINDOW_OFFSET + WINDOW_TICK_DOTS * ASIC40226_WINDOW_LEAD;
+localparam [1:0] ASIC40489_WINDOW_DELAY = ASIC40489_WINDOW_OFFSET + WINDOW_TICK_DOTS * ASIC40489_WINDOW_LEAD;
+wire window_lead = plus_mode ? ASIC40489_WINDOW_LEAD != 0 :
+                   classic_crtc4 ? ASIC40226_WINDOW_LEAD != 0 : GA40010_WINDOW_LEAD != 0;
 wire [1:0] window_delay = plus_mode ? ASIC40489_WINDOW_DELAY :
                           classic_crtc4 ? ASIC40226_WINDOW_DELAY : GA40010_WINDOW_DELAY;
 wire [3:0] filtered_tuple = {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
@@ -1644,6 +1650,7 @@ crt_filter crt_filter
 	.H_CONTEXT_CLEAR(filter_h_clear),
 	.BYTE_PHASE_RECOVERY(!plus_mode && !crtc_type[1] && sync_filter_applied == 2'd0),
 	.WRAPPED_HSYNC_REARM(plus_mode && plus_hs_wrap_rearm),
+	.WINDOW_LEAD(window_lead),
 	.HSYNC_O(hsync_filtered),
 	.VSYNC_O(vsync_filtered),
 	.HBLANK(hblank_filtered),
