@@ -252,6 +252,7 @@ module plus_p8_test_top (
 		.sna_load_armed(),
 		.sna_hold(ctl_sna_hold),
 		.sna_busy(),
+		.sna_busy_registered(),
 		.owner_reset_hold(ctl_owner_hold)
 	);
 

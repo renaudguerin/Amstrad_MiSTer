@@ -270,9 +270,19 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 );
 
 wire        tape_download = ioctl_download && (ioctl_index == 4);
-wire        dan_download = ioctl_download && (ioctl_index == 5);
+// These two selects feed live reset and restore logic, so they are registered
+// to keep the index compare off those timing paths. HPS sends the index in an
+// earlier command than the one that raises ioctl_download, and holds it for
+// the whole download.
+reg         dan_index_sel = 1'b0;
+reg         sna_index_sel = 1'b0;
+always @(posedge clk_sys) begin
+	dan_index_sel <= (ioctl_index == 5);
+	sna_index_sel <= (ioctl_index == 6);
+end
+wire        dan_download = ioctl_download && dan_index_sel;
 wire        dan_write_accepted;
-wire        sna_download_request = ioctl_download && (ioctl_index == 6);
+wire        sna_download_request = ioctl_download && sna_index_sel;
 wire        sna_download;
 wire        sna_unavailable;
 wire  [1:0] classic_crtc_type;
@@ -328,6 +338,7 @@ wire        sna_start;
 wire        sna_load, sna_load_armed;
 wire        sna_hold;
 wire        sna_busy;
+wire        sna_busy_registered;
 wire        sna_v3;
 wire        sna_owner_reset_hold;
 reg         old_sna_download_reset = 1'b0;
@@ -780,6 +791,7 @@ sna_apply sna_apply
 	.sna_load_armed(sna_load_armed),
 	.sna_hold(sna_hold),
 	.sna_busy(sna_busy),
+	.sna_busy_registered(sna_busy_registered),
 	.owner_reset_hold(sna_owner_reset_hold)
 );
 
@@ -986,6 +998,7 @@ classic_crtc_select classic_crtc_selector
 	.plus_mode(plus_mode),
 	.sna_download_request(sna_download_request),
 	.sna_hold(sna_busy),
+	.sna_hold_registered(sna_busy_registered),
 	.crtc_type(classic_crtc_type),
 	.applied_request(classic_crtc_applied),
 	.sna_unavailable(sna_unavailable),

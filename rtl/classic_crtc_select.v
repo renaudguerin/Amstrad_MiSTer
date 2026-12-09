@@ -7,6 +7,7 @@ module classic_crtc_select (
     input        plus_mode,
     input        sna_download_request,
     input        sna_hold,
+    input        sna_hold_registered, // sna_hold without the live download
     output [1:0] crtc_type,
     output [1:0] applied_request,
     output       sna_unavailable,
@@ -20,7 +21,14 @@ reg restore_legacy;
 // A snapshot admitted in Plus may still complete after Plus is turned off.
 // Disarm an applied experimental type and keep the last legacy type through
 // the apply cycle. The experimental menu choice then waits for reset.
-wire disarm_experimental = !plus_mode && applied[1] && sna_hold;
+//
+// Disarm reads the registered hold so the live download level, and with it
+// the host and admission logic, stays out of crtc_type and every video and
+// CRTC path behind it. This is exact. In the disarm state sna_unavailable is
+// set, so a new request is refused (sna_download = 0), and a continuing
+// admitted request was already downloading on the previous clock, so the
+// registered hold is set too.
+wire disarm_experimental = !plus_mode && applied[1] && sna_hold_registered;
 wire use_restore_legacy = disarm_experimental || restore_legacy;
 
 always @(posedge clk) begin

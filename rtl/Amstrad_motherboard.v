@@ -546,10 +546,13 @@ assign snap_ext = plus_mode ? {1'b1, 2'd0, 97'd0, plus_vid_de, plus_vidword,
 wire sna_ext_match = sna_ext_valid && (sna_ext[335] == plus_mode) &&
                      (plus_mode || (sna_ext[334:333] == crtc_type));
 
-// Type 0 always uses the discrete GA edge. Qualify the restore locally
-// so the selected character-edge mux stays out of the CRTC write path.
-wire classic_r4_restore = sna_load_armed && ga_cclk_en_n;
-wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset && !classic_r4_restore;
+// Type 0 R4 CPU writes are stored at the end of their strobe. A restore
+// needs no veto here, which keeps host download and snapshot admission
+// logic off the CRTC write path. Owner reset holds through the drain and the
+// CPU stays stopped until sna_start, at most 63 clocks before the load edge.
+// The restored instruction's earliest I/O write (OUT (n),A) starts 7 T-states
+// (112 clocks) after its M1/T1, so no R4 write or store can meet that edge.
+wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset;
 wire classic_r4_bus_write = io_wr && !A[14] && !A[9] && A[8] &&
                            (classic_snap_crtc_addr == 5'd4);
 wire classic_r4_write = classic_r4_write_context && classic_r4_bus_write;
