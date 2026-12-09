@@ -3,11 +3,12 @@
 
 Reads the presented RGB (production presentation delay and colour
 converter, Full profile) at the dots the cartridge marks, and asserts the
-expected readings below.
+readings below.
 
-MODEL PREDICTION, not yet observed on original hardware: replace each value
-with the photographed reading and a HARDWARE VERIFIED citation once the
-capture guide local/dev/docs/plus/plus-probe-window-2026-12-09.md has run.
+HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-09, Window-edge Probe,
+RetroTINK output photographed (local/captures/plus-window-20261209-hardware/,
+SHA256SUMS there): IMG_4441.heic P1/4. Capture guide and reading method:
+local/dev/docs/plus/plus-probe-window-2026-12-09.md.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -25,9 +26,9 @@ from plus_hw_probes_sim import build_model  # noqa: E402
 CPR_SHA256 = '2188f7ca36047f3a8a5e8db6a9b7aa734d764e4c2fc2bfef1934445623c156d2'
 
 # P1: per raster line, (left-edge mark shown, right-edge mark shown); line 6
-# is (dots of C0=63 shown, dots of C0=49 shown). MODEL PREDICTION: the 40489
-# blank covers C0=48 dot 15 .. C0=63 dot 14, one dot early on both edges
-# (rtl/plus/asic_video.v HORIZONTAL_BLANK_DOTS, MODEL LIMIT).
+# is (dots of C0=63 shown, dots of C0=49 shown). HARDWARE VERIFIED (IMG_4441):
+# the 40489 blank covers C0=48 dot 15 .. C0=63 dot 14, one dot early on both
+# edges (rtl/plus/asic_video.v HORIZONTAL_BLANK_DOTS).
 P1_EXPECTED = {
     1: (True, False),    # 63.15 shown, 48.15 blanked
     2: (False, True),    # 63.14 blanked, 48.14 shown
