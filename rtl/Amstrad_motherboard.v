@@ -1470,7 +1470,8 @@ wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 // Like crt_filter itself, the stage ignores reset: the tuple stays
 // continuous, so a reset still commits outside Full VBLANK.
 // Regression: sim asic-r3-position-test (overscan window).
-reg [3:0] plus_filtered_late = 4'b0011;
+reg [3:0] plus_filtered_late;
+initial plus_filtered_late = 4'b0011;
 always @(posedge clk)
 	if (ce_16) plus_filtered_late <= {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
 wire acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank;
