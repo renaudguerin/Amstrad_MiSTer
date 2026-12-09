@@ -853,8 +853,10 @@ module p10_boot_test_top #(
     assign b6_plus_sprite_en = mb.plus_sprites.SPR_EN;
     assign b6_plus_sprite_rgb = mb.plus_sprites.SPR_RGB;
     assign b6_applied = mb.sync_filter_applied;
-    assign b6_full_tuple = {mb.hsync_filtered, mb.vsync_filtered,
-                           mb.hblank_filtered, mb.vblank_filtered};
+    // The Full acquisition tuple every consumer receives (crt_filter's
+    // tuple, one dot later on Plus).
+    assign b6_full_tuple = {mb.acquisition_hsync, mb.acquisition_vsync,
+                           mb.acquisition_hblank, mb.acquisition_vblank};
     assign b6_raw_tuple = {mb.hsync_ga, mb.vsync_ga, mb.hs_sel, mb.vblank_ga};
     assign b6_history = mb.vram_din_shift;
     assign b6_raw_vblank = mb.vblank_ga;

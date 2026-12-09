@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -380,6 +381,46 @@ void wrapping_aperture(const std::vector<Sample>& samples, unsigned position, bo
     }
     require(checked == 1, "one complete wrapping HS aperture in the two-line window");
 }
+// Dots from the preceding C0 edge to the Full window's first dot. The ASIC
+// presents a character's first dot 17 dots after its C0 edge (one past a
+// 16-dot character), so a character-aligned window reports 1.
+unsigned window_phase(const std::vector<Sample>& samples) {
+    std::vector<Sample> dots;
+    for (const auto& s : samples) if (s.ce16) dots.push_back(s);
+    for (unsigned i = 1; i < dots.size(); ++i) {
+        if (!dots[i-1].selected_hb || dots[i].selected_hb || dots[i].selected_vb) continue;
+        unsigned back = 0;
+        while (back < i && dots[i-back].c0 == dots[i-back-1].c0) ++back;
+        require(back < i, "C0 edge before the Full window");
+        return back;
+    }
+    throw std::runtime_error("Full window opening absent");
+}
+// pHx credits (CPCSE phx_crtc3.sna, SHA-256 e203b32b...ab7e) on CRTC 3:
+// R2=50 and R3=14 end HSYNC on C0=0, so the 48-character overscan fills the
+// 768-dot Full window exactly. The window opened one dot early, on the last
+// dot of the preceding character; the RVI short lines inside HSYNC put text
+// there, shown at x=0 on MiSTer. Here that dot is the guest's border.
+void overscan_window(const std::vector<Sample>& samples) {
+    std::vector<Sample> dots;
+    for (const auto& s : samples) if (s.ce16) dots.push_back(s);
+    auto paper = [](unsigned rgb) { return rgb == 0xfff || rgb == 0xf00; };
+    unsigned checked = 0;
+    for (unsigned i = 1; i < dots.size(); ++i) {
+        if (!dots[i-1].selected_hb || dots[i].selected_hb || dots[i].selected_vb) continue;
+        unsigned width = 0;
+        while (i + width < dots.size() && !dots[i + width].selected_hb) ++width;
+        if (i + width == dots.size()) break;
+        require(width == 768, "Plus Full window must stay 768 dots");
+        char text[96];
+        std::snprintf(text, sizeof text, "Plus Full window must open on the first C0=0 dot: before=%03x first=%03x",
+                      dots[i-1].public_rgb, dots[i].public_rgb);
+        require(paper(dots[i].public_rgb) && !paper(dots[i-1].public_rgb), text);
+        ++checked;
+    }
+    require(checked == 2, "two complete overscan Full windows in the two-line capture");
+    std::cout << "overscan R2=50 R3=14: Full window opens on the C0=0 character, 768 dots\n";
+}
 } // namespace
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
@@ -408,7 +449,15 @@ int main(int argc, char** argv) {
             wrapping_aperture(wrap.capture(), position, true);
             wrapping_aperture(wrap.body(26), position, false);
         }
-        std::cout << "asic-r3-position: PASS Full4/5 LEFT8, four visible border edges, width6 anchor, Mode2 paper edges, raw modes and Full return\n";
+        // The one-dot Plus window delay holds at every width crt_filter anchors.
+        for (unsigned width = 4; width <= 6; ++width)
+            require(window_phase(captures[width-4]) == 1,
+                    "width" + std::to_string(width) + " Plus Full window off the character grid");
+        Bench overscan(14, "", 50);
+        const auto overscanSamples = overscan.capture();
+        require(window_phase(overscanSamples) == 1, "width14 Plus Full window off the character grid");
+        overscan_window(overscanSamples);
+        std::cout << "asic-r3-position: PASS Full4/5 LEFT8, four visible border edges, width6 anchor, Mode2 paper edges, raw modes and Full return, character-aligned Full window at R3=4/5/6/14\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "asic-r3-position: FAIL " << error.what() << '\n'; return 1;
