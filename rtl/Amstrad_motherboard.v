@@ -1454,6 +1454,30 @@ wire hsync_ga = integrated_timing ? plus_hsync_o : ga_hsync_o;
 wire vsync_ga = integrated_timing ? plus_vsync_o : ga_vsync_o;
 wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 
+// Acquisition tuple. crt_filter places the 768-dot Full window 16 dots
+// after the raw HSYNC fall for both families, but the Plus ASIC presents a
+// character's first dot 17 dots after its CRTC edge, so the unshifted window
+// opened on the last dot of the preceding character and cut the last dot of
+// the 48th. On Plus the whole filtered tuple is taken one dot later, so the
+// window opens on a character boundary; crt_filter counts in 4-dot steps and
+// cannot express the offset itself. Moving all four signals keeps the
+// tuple's internal relationships, so every consumer below (Full/Raw pixels
+// selection, the commit point and the CRT response) sees one tuple. The
+// ASIC pixel path, raw sync, IRQ and mode timing, and Raw CRT are untouched.
+// The leaked dot is the ASIC blank window's AmSpirit-measured offset
+// (rtl/plus/asic_video.v, HORIZONTAL_BLANK_DOTS); with DE active inside
+// HSYNC (pHx credits RVI short lines) it showed text at x=0.
+// Like crt_filter itself, the stage ignores reset: the tuple stays
+// continuous, so a reset still commits outside Full VBLANK.
+// Regression: sim asic-r3-position-test (overscan window).
+reg [3:0] plus_filtered_late;
+initial plus_filtered_late = 4'b0011;
+always @(posedge clk)
+	if (ce_16) plus_filtered_late <= {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
+wire acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank;
+assign {acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank} =
+	plus_mode ? plus_filtered_late : {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
+
 // A changed request is committed only while the Full vertical blank is
 // asserted and the selected GA is in its CPU-owned phase.  That phase
 // precedes the two video fetch halves, so one word can never be assembled
@@ -1466,7 +1490,7 @@ wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 // delayed profile only when neither live nor delayed raster is visible.
 wire response_transition = crt_response_active || (ENABLE_CRT_RESPONSE && sync_filter_req == 2'd3);
 assign sync_filter_commit = (sync_filter_applied != sync_filter_req) &
-                            vblank_filtered & (~response_transition | crt_vbl_acquisition) & ~cpu_n &
+                            acquisition_vblank & (~response_transition | crt_vbl_acquisition) & ~cpu_n &
                             ~crt_synthetic_busy;
 
 always @(posedge clk) begin
@@ -1540,10 +1564,10 @@ assign vblank = crt_response_active ? crt_vbl_acquisition : profile_vblank;
 crt_filter_output_select crt_filter_output_select
 (
 	.MODE(sync_filter_applied),
-	.HSYNC_FILTERED(hsync_filtered),
-	.VSYNC_FILTERED(vsync_filtered),
-	.HBLANK_FILTERED(hblank_filtered),
-	.VBLANK_FILTERED(vblank_filtered),
+	.HSYNC_FILTERED(acquisition_hsync),
+	.VSYNC_FILTERED(acquisition_vsync),
+	.HBLANK_FILTERED(acquisition_hblank),
+	.VBLANK_FILTERED(acquisition_vblank),
 	.HSYNC_RAW(hsync_ga),
 	.VSYNC_RAW(vsync_ga),
 	.HBLANK_RAW(hs_sel),
@@ -1645,7 +1669,7 @@ if (ENABLE_CRT_RESPONSE) begin : g_crt_response
         .context_clear(sna_load | sync_filter_commit), .owner(plus_mode),
         .ga_hs(hsync_ga), .ga_vs(vsync_ga), .source_missing(crt_source_missing),
         .rgb12(selected_source_rgb), .raw_vblank(source_pixel_vblank),
-        .hs(hsync_filtered), .vs(vsync_filtered), .hblank(hblank_filtered), .vblank(vblank_filtered),
+        .hs(acquisition_hsync), .vs(acquisition_vsync), .hblank(acquisition_hblank), .vblank(acquisition_vblank),
         .field(source_field), .frame_field(source_frame_field),
         .rgb12_out(crt_rgb), .raw_vblank_out(crt_raw_vblank), .available(crt_response_available),
         .hs_out(crt_hs), .vs_out(crt_vs), .hblank_out(crt_hbl), .vblank_out(crt_vbl),
