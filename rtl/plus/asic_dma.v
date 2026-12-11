@@ -292,6 +292,120 @@ module asic_dma (
 		ram_word_addr == pend_addr[0]
 	};
 
+	// Constant channel and state arguments keep the three register banks
+	// independent when synthesis inlines each execute_word call.
+	task execute_word;
+		input [1:0] channel;
+		input [4:0] load_state;
+		input [4:0] after_state;
+		begin
+			if (!active_ch[channel]) begin
+				state <= after_state;
+			end
+			else begin
+				// KT Extra CPC Plus Hardware Information, DMA opcode table:
+				// bit15 unused; bits14:12 select independent operations.
+				if (instr[channel][14:12] == 3'b000) begin // LOAD (8 cycles)
+					// Substep 0: Acquire ownership, set target PSG register address
+					dma_load_owner <= 1'b1;
+					dma_load_busy  <= 1'b1;
+					load_extra     <= cpu_psg_write ? 2'd2 :
+					                  cpu_ppi_access ? 2'd1 : 2'd0;
+					load_extension <= 1'b0;
+					psg_active     <= 1'b1;
+					psg_bdir       <= 1'b1;
+					psg_bc1        <= 1'b1;
+					load_byte      <= instr[channel][7:0];
+					psg_dout       <= {4'h0, instr[channel][11:8]};
+					state          <= load_state;
+				end
+				else begin
+					if (instr[channel][12] && ((instr[channel][11:0] != 12'd0) || instr[channel][13])) begin
+						pause_cnt[channel] <= instr[channel][11:0];
+						pause_zero[channel] <= (instr[channel][11:0] == 12'd0);
+						pause_load_ppr[channel] <= 1'b1;
+					end
+					// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07,
+					// Plus Probe Batch P8/9 DMA0 (IMG_4425.HEIC): CMB1=0004,
+					// CMB2=0003, CMB3=0000 exclude no-op and REPEAT-first order.
+					// Open-items P6/6 (IMG_4440.HEIC) confirms all three loop targets
+					// and a nonzero count after a taken combined REPEAT|LOOP;
+					// the exact count from the NBA reload is MODEL LIMIT (header).
+					if (instr[channel][14]) begin
+						if (instr[channel][5]) dcsr_ena_clr[channel] <= 1'b1;
+						if (instr[channel][4]) dma_int_set[channel] <= 1'b1;
+						// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
+						if (instr[channel][0] && !instr[channel][5] &&
+						    (loop_cnt[channel] != 12'd0)) begin
+							sar_cur[channel] <= loop_addr[channel];
+							loop_cnt[channel] <= loop_cnt[channel] - 12'd1;
+						end
+					end
+					if (instr[channel][13]) begin
+						loop_cnt[channel] <= repeat_branches(instr[channel][11:0]);
+						loop_addr[channel] <= sar_cur[channel];
+					end
+					state <= after_state;
+				end
+			end
+		end
+	endtask
+
+	// LOAD phases B through G drive {BDIR, BC1}. Inactive phases
+	// separate the data write and CPU address restore and hold the bus.
+	localparam [1:0] PSG_INACTIVE = 2'b00, PSG_WRITE = 2'b10, PSG_RESTORE = 2'b11;
+
+	task load_step;
+		input [4:0] next_state;
+		input [1:0] command;
+		begin
+			if (cpu_psg_write) load_extra <= 2'd2;
+			else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
+			{psg_bdir, psg_bc1} <= command;
+			if (command == PSG_WRITE) psg_dout <= load_byte;
+			if (command == PSG_RESTORE) psg_dout <= cpu_psg_addr;
+			state <= next_state;
+		end
+	endtask
+
+	task finish_load;
+		input [4:0] after_state;
+		begin
+			// The ordinary eighth cycle ends exclusive PPI/PSG
+			// ownership. Arnold caps the CPU wait at 8us even
+			// though LOAD remains busy for its +1/+2 cycles.
+			if (!load_extension) begin
+				dma_load_owner <= 1'b0;
+				psg_active     <= 1'b0;
+				psg_bdir       <= 1'b0;
+				psg_bc1        <= 1'b0;
+				load_extension <= 1'b1;
+				if (cpu_psg_write) load_extra <= 2'd2;
+				else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
+				if (!cpu_ppi_access && (load_extra == 2'd0)) begin
+					dma_load_busy <= 1'b0;
+					state <= after_state;
+				end
+			end
+			else if (load_extra > 2'd1) begin
+				// The first +2 extension cycle leaves exactly one
+				// final cycle, represented by zero to prevent a held
+				// PSG level from being classified a second time.
+				load_extra <= 2'd0;
+			end
+			else if (cpu_psg_write && (load_extra == 2'd1)) begin
+				// Consume the late upgrade now so a held CPU level
+				// cannot extend the LOAD beyond the documented +2.
+				load_extra <= 2'd0;
+			end
+			else begin
+				load_extra <= 2'd0;
+				dma_load_busy <= 1'b0;
+				state <= after_state;
+			end
+		end
+	endtask
+
 	integer c;
 
 	always @(posedge clk) begin
@@ -594,401 +708,32 @@ module asic_dma (
 				// refresh, can still deliver a stale word.
 				ST_FETCH_FIRST: state <= ST_IDLE;
 
-				// Channel 0 execute
-				ST_EXEC0_A: begin
-					if (!active_ch[0]) begin
-						state <= exec_after0_state;
-					end
-					else begin
-						// KT Extra CPC Plus Hardware Information, DMA opcode table:
-						// bit15 unused; bits14:12 select independent operations.
-						if (instr[0][14:12] == 3'b000) begin // LOAD (8 cycles)
-							// Substep 0: Acquire ownership, set target PSG register address
-							dma_load_owner <= 1'b1;
-							dma_load_busy  <= 1'b1;
-							load_extra     <= cpu_psg_write ? 2'd2 :
-							                  cpu_ppi_access ? 2'd1 : 2'd0;
-							load_extension <= 1'b0;
-							psg_active     <= 1'b1;
-							psg_bdir       <= 1'b1;
-							psg_bc1        <= 1'b1;
-							load_byte      <= instr[0][7:0];
-							psg_dout       <= {4'h0, instr[0][11:8]};
-							state          <= ST_EXEC0_B;
-						end
-						else begin
-							if (instr[0][12] && ((instr[0][11:0] != 12'd0) || instr[0][13])) begin
-								pause_cnt[0] <= instr[0][11:0];
-								pause_zero[0] <= (instr[0][11:0] == 12'd0);
-								pause_load_ppr[0] <= 1'b1;
-							end
-							// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07,
-							// Plus Probe Batch P8/9 DMA0 (IMG_4425.HEIC): CMB1=0004,
-							// CMB2=0003, CMB3=0000 exclude no-op and REPEAT-first order.
-							// Open-items P6/6 (IMG_4440.HEIC) confirms the loop target
-							// and a nonzero count after a taken combined REPEAT|LOOP;
-							// the exact count from the NBA reload is MODEL LIMIT (header).
-							if (instr[0][14]) begin
-								if (instr[0][5]) dcsr_ena_clr[0] <= 1'b1;
-								if (instr[0][4]) dma_int_set[0] <= 1'b1;
-								// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
-								if (instr[0][0] && !instr[0][5] &&
-								    (loop_cnt[0] != 12'd0)) begin
-									sar_cur[0] <= loop_addr[0];
-									loop_cnt[0] <= loop_cnt[0] - 12'd1;
-								end
-							end
-							if (instr[0][13]) begin
-								loop_cnt[0] <= repeat_branches(instr[0][11:0]);
-								loop_addr[0] <= sar_cur[0];
-							end
-							state <= exec_after0_state;
-						end
-					end
-				end
+				ST_EXEC0_A: execute_word(2'd0, ST_EXEC0_B, exec_after0_state);
+				ST_EXEC0_B: load_step(ST_EXEC0_C, PSG_INACTIVE);
+				ST_EXEC0_C: load_step(ST_EXEC0_D, PSG_WRITE);
+				ST_EXEC0_D: load_step(ST_EXEC0_E, PSG_INACTIVE);
+				ST_EXEC0_E: load_step(ST_EXEC0_F, PSG_RESTORE);
+				ST_EXEC0_F: load_step(ST_EXEC0_G, PSG_INACTIVE);
+				ST_EXEC0_G: load_step(ST_EXEC0_H, PSG_INACTIVE);
+				ST_EXEC0_H: finish_load(exec_after0_state);
 
-				ST_EXEC0_B: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					// Substep 1: Inactive separation
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC0_C;
-				end
+				ST_EXEC1_A: execute_word(2'd1, ST_EXEC1_B, exec_after1_state);
+				ST_EXEC1_B: load_step(ST_EXEC1_C, PSG_INACTIVE);
+				ST_EXEC1_C: load_step(ST_EXEC1_D, PSG_WRITE);
+				ST_EXEC1_D: load_step(ST_EXEC1_E, PSG_INACTIVE);
+				ST_EXEC1_E: load_step(ST_EXEC1_F, PSG_RESTORE);
+				ST_EXEC1_F: load_step(ST_EXEC1_G, PSG_INACTIVE);
+				ST_EXEC1_G: load_step(ST_EXEC1_H, PSG_INACTIVE);
+				ST_EXEC1_H: finish_load(exec_after1_state);
 
-				ST_EXEC0_C: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					// Substep 2: Write data to PSG
-					psg_bdir <= 1'b1;
-					psg_bc1  <= 1'b0;
-					psg_dout <= load_byte;
-					state    <= ST_EXEC0_D;
-				end
-
-				ST_EXEC0_D: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					// Substep 3: Inactive separation
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC0_E;
-				end
-
-				ST_EXEC0_E: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					// Substep 4: Restore CPU-selected PSG register address
-					psg_bdir <= 1'b1;
-					psg_bc1  <= 1'b1;
-					psg_dout <= cpu_psg_addr;
-					state    <= ST_EXEC0_F;
-				end
-
-				ST_EXEC0_F: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					// Substep 5: Inactive separation
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC0_G;
-				end
-
-				ST_EXEC0_G: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					// Substep 6: Hold / collision margin
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC0_H;
-				end
-
-				ST_EXEC0_H: begin
-					// The ordinary eighth cycle ends exclusive PPI/PSG
-					// ownership. Arnold caps the CPU wait at 8us even
-					// though LOAD remains busy for its +1/+2 cycles.
-					if (!load_extension) begin
-						dma_load_owner <= 1'b0;
-						psg_active     <= 1'b0;
-						psg_bdir       <= 1'b0;
-						psg_bc1        <= 1'b0;
-						load_extension <= 1'b1;
-						if (cpu_psg_write) load_extra <= 2'd2;
-						else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-						if (!cpu_ppi_access && (load_extra == 2'd0)) begin
-							dma_load_busy <= 1'b0;
-							state <= exec_after0_state;
-						end
-					end
-					else if (load_extra > 2'd1) begin
-						// The first +2 extension cycle leaves exactly one
-						// final cycle, represented by zero to prevent a held
-						// PSG level from being classified a second time.
-						load_extra <= 2'd0;
-					end
-					else if (cpu_psg_write && (load_extra == 2'd1)) begin
-						// Consume the late upgrade now so a held CPU level
-						// cannot extend the LOAD beyond the documented +2.
-						load_extra <= 2'd0;
-					end
-					else begin
-						load_extra <= 2'd0;
-						dma_load_busy <= 1'b0;
-						state <= exec_after0_state;
-					end
-				end
-
-				// Channel 1 execute
-				ST_EXEC1_A: begin
-					if (!active_ch[1]) begin
-						state <= exec_after1_state;
-					end
-					else begin
-						// KT Extra CPC Plus Hardware Information, DMA opcode table:
-						// bit15 unused; bits14:12 select independent operations.
-						if (instr[1][14:12] == 3'b000) begin // LOAD (8 cycles)
-							dma_load_owner <= 1'b1;
-							dma_load_busy  <= 1'b1;
-							load_extra     <= cpu_psg_write ? 2'd2 :
-							                  cpu_ppi_access ? 2'd1 : 2'd0;
-							load_extension <= 1'b0;
-							psg_active     <= 1'b1;
-							psg_bdir       <= 1'b1;
-							psg_bc1        <= 1'b1;
-							load_byte      <= instr[1][7:0];
-							psg_dout       <= {4'h0, instr[1][11:8]};
-							state          <= ST_EXEC1_B;
-						end
-						else begin
-							if (instr[1][12] && ((instr[1][11:0] != 12'd0) || instr[1][13])) begin
-								pause_cnt[1] <= instr[1][11:0];
-								pause_zero[1] <= (instr[1][11:0] == 12'd0);
-								pause_load_ppr[1] <= 1'b1;
-							end
-							// HARDWARE VERIFIED (P8/9 CMB1..3; Open-items P6/6 target and
-							// nonzero count on channels 1 and 2): LOOP-before-REPEAT
-							// NBA reload on channel 1; exact count is MODEL LIMIT.
-							if (instr[1][14]) begin
-								if (instr[1][5]) dcsr_ena_clr[1] <= 1'b1;
-								if (instr[1][4]) dma_int_set[1] <= 1'b1;
-								// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
-								if (instr[1][0] && !instr[1][5] &&
-								    (loop_cnt[1] != 12'd0)) begin
-									sar_cur[1] <= loop_addr[1];
-									loop_cnt[1] <= loop_cnt[1] - 12'd1;
-								end
-							end
-							if (instr[1][13]) begin
-								loop_cnt[1] <= repeat_branches(instr[1][11:0]);
-								loop_addr[1] <= sar_cur[1];
-							end
-							state <= exec_after1_state;
-						end
-					end
-				end
-
-				ST_EXEC1_B: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC1_C;
-				end
-
-				ST_EXEC1_C: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b1;
-					psg_bc1  <= 1'b0;
-					psg_dout <= load_byte;
-					state    <= ST_EXEC1_D;
-				end
-
-				ST_EXEC1_D: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC1_E;
-				end
-
-				ST_EXEC1_E: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b1;
-					psg_bc1  <= 1'b1;
-					psg_dout <= cpu_psg_addr;
-					state    <= ST_EXEC1_F;
-				end
-
-				ST_EXEC1_F: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC1_G;
-				end
-
-				ST_EXEC1_G: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC1_H;
-				end
-
-				ST_EXEC1_H: begin
-					if (!load_extension) begin
-						dma_load_owner <= 1'b0;
-						psg_active     <= 1'b0;
-						psg_bdir       <= 1'b0;
-						psg_bc1        <= 1'b0;
-						load_extension <= 1'b1;
-						if (cpu_psg_write) load_extra <= 2'd2;
-						else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-						if (!cpu_ppi_access && (load_extra == 2'd0)) begin
-							dma_load_busy <= 1'b0;
-							state <= exec_after1_state;
-						end
-					end
-					else if (load_extra > 2'd1) begin
-						load_extra <= 2'd0;
-					end
-					else if (cpu_psg_write && (load_extra == 2'd1)) begin
-						load_extra <= 2'd0;
-					end
-					else begin
-						load_extra <= 2'd0;
-						dma_load_busy <= 1'b0;
-						state <= exec_after1_state;
-					end
-				end
-
-				// Channel 2 execute
-				ST_EXEC2_A: begin
-					if (!active_ch[2]) begin
-						state <= ST_DONE;
-					end
-					else begin
-						// KT Extra CPC Plus Hardware Information, DMA opcode table:
-						// bit15 unused; bits14:12 select independent operations.
-						if (instr[2][14:12] == 3'b000) begin // LOAD (8 cycles)
-							dma_load_owner <= 1'b1;
-							dma_load_busy  <= 1'b1;
-							load_extra     <= cpu_psg_write ? 2'd2 :
-							                  cpu_ppi_access ? 2'd1 : 2'd0;
-							load_extension <= 1'b0;
-							psg_active     <= 1'b1;
-							psg_bdir       <= 1'b1;
-							psg_bc1        <= 1'b1;
-							load_byte      <= instr[2][7:0];
-							psg_dout       <= {4'h0, instr[2][11:8]};
-							state          <= ST_EXEC2_B;
-						end
-						else begin
-							if (instr[2][12] && ((instr[2][11:0] != 12'd0) || instr[2][13])) begin
-								pause_cnt[2] <= instr[2][11:0];
-								pause_zero[2] <= (instr[2][11:0] == 12'd0);
-								pause_load_ppr[2] <= 1'b1;
-							end
-							// HARDWARE VERIFIED (P8/9 CMB1..3; Open-items P6/6 target and
-							// nonzero count on channels 1 and 2): LOOP-before-REPEAT
-							// NBA reload on channel 2; exact count is MODEL LIMIT.
-							if (instr[2][14]) begin
-								if (instr[2][5]) dcsr_ena_clr[2] <= 1'b1;
-								if (instr[2][4]) dma_int_set[2] <= 1'b1;
-								// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
-								if (instr[2][0] && !instr[2][5] &&
-								    (loop_cnt[2] != 12'd0)) begin
-									sar_cur[2] <= loop_addr[2];
-									loop_cnt[2] <= loop_cnt[2] - 12'd1;
-								end
-							end
-							if (instr[2][13]) begin
-								loop_cnt[2] <= repeat_branches(instr[2][11:0]);
-								loop_addr[2] <= sar_cur[2];
-							end
-							state <= ST_DONE;
-						end
-					end
-				end
-
-				ST_EXEC2_B: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC2_C;
-				end
-
-				ST_EXEC2_C: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b1;
-					psg_bc1  <= 1'b0;
-					psg_dout <= load_byte;
-					state    <= ST_EXEC2_D;
-				end
-
-				ST_EXEC2_D: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC2_E;
-				end
-
-				ST_EXEC2_E: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b1;
-					psg_bc1  <= 1'b1;
-					psg_dout <= cpu_psg_addr;
-					state    <= ST_EXEC2_F;
-				end
-
-				ST_EXEC2_F: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC2_G;
-				end
-
-				ST_EXEC2_G: begin
-					if (cpu_psg_write) load_extra <= 2'd2;
-					else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-					psg_bdir <= 1'b0;
-					psg_bc1  <= 1'b0;
-					state    <= ST_EXEC2_H;
-				end
-
-				ST_EXEC2_H: begin
-					if (!load_extension) begin
-						dma_load_owner <= 1'b0;
-						psg_active     <= 1'b0;
-						psg_bdir       <= 1'b0;
-						psg_bc1        <= 1'b0;
-						load_extension <= 1'b1;
-						if (cpu_psg_write) load_extra <= 2'd2;
-						else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-						if (!cpu_ppi_access && (load_extra == 2'd0)) begin
-							dma_load_busy <= 1'b0;
-							state <= ST_DONE;
-						end
-					end
-					else if (load_extra > 2'd1) begin
-						load_extra <= 2'd0;
-					end
-					else if (cpu_psg_write && (load_extra == 2'd1)) begin
-						load_extra <= 2'd0;
-					end
-					else begin
-						load_extra <= 2'd0;
-						dma_load_busy <= 1'b0;
-						state <= ST_DONE;
-					end
-				end
+				ST_EXEC2_A: execute_word(2'd2, ST_EXEC2_B, ST_DONE);
+				ST_EXEC2_B: load_step(ST_EXEC2_C, PSG_INACTIVE);
+				ST_EXEC2_C: load_step(ST_EXEC2_D, PSG_WRITE);
+				ST_EXEC2_D: load_step(ST_EXEC2_E, PSG_INACTIVE);
+				ST_EXEC2_E: load_step(ST_EXEC2_F, PSG_RESTORE);
+				ST_EXEC2_F: load_step(ST_EXEC2_G, PSG_INACTIVE);
+				ST_EXEC2_G: load_step(ST_EXEC2_H, PSG_INACTIVE);
+				ST_EXEC2_H: finish_load(ST_DONE);
 
 				ST_DONE: begin
 					dma_load_owner <= 1'b0;
