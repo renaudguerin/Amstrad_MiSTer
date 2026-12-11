@@ -503,8 +503,8 @@ wire       type0_last_line_armed = line_last_r & row_last_r;
 // already selected R5 on this current additional line. Its calculated next
 // C9 may reach the selected target at the first boundary. Pending R9 owns
 // a different comparator and must not take this completion path.
-wire       type0_c0_1_r5_end = type0_c0_1_r5_owner &&
-                              (line == type0_adjust_line_max);
+wire       type0_r5_limit_match = (line == type0_adjust_line_max);
+wire       type0_c0_1_r5_end = type0_c0_1_r5_owner && type0_r5_limit_match;
 // French §11.2.2 p83 and §13.2.4 p108: pending C4=R4 still owns
 // R9 on the first forced additional line. A pre-R0 restoration can
 // match it at this boundary. The accepting C0=1 edge and exact-R0
@@ -517,17 +517,15 @@ wire       type0_frozen_r5_match = in_adj && type0_r5_after_freeze &&
                                  !type0_add_line_active && (line == crtc0_line_max);
 wire       type0_selected_rollover_line_last = type0_c0_1_adjust_active ?
                                      (type0_c0_1_r5_end | type0_c0_1_r9_match) :
-                                    c1_last_line_validate ? 1'b1 :
-									 type0_r9_at_r0_active ?
-									 (line == type0_adjust_line_max) :
-								 type0_r4_switch_active ?
-									 (line == type0_adjust_line_max) :
-								 type0_r9_compare_active ? type0_live_line_last :
-								 type0_r5_override_active ?
-									 ((line == type0_adjust_line_max) | type0_zero_adj_entry_active) :
-								 (in_adj | type0_last_line_armed) ?
-									 (line_last_r | type0_frozen_r5_match) :
-									 type0_live_line_last;
+                                     c1_last_line_validate ? 1'b1 :
+                                     (type0_r9_at_r0_active || type0_r4_switch_active) ?
+                                         type0_r5_limit_match :
+                                     type0_r9_compare_active ? type0_live_line_last :
+                                     type0_r5_override_active ?
+                                         (type0_r5_limit_match | type0_zero_adj_entry_active) :
+                                     (in_adj | type0_last_line_armed) ?
+                                         (line_last_r | type0_frozen_r5_match) :
+                                         type0_live_line_last;
 // Dual comparator during ordinary additional management. French ACCC v1.11
 // §11.2.2 p82: "En gestion additionnelle, C9 est ainsi comparé avec R9 et
 // R5"; p83 example 1: later additional lines no longer compare C9 with R9
@@ -619,13 +617,19 @@ assign line_next = type0_add_intercept ? type0_add_line_c9 :
                    5'd0 : line + 5'd1;
 assign c5_next = 5'd0;
 
+// French ACCC v1.11 §11.2.2 pp.82–83 and §13.2.4 p.108.
+// Adjustment blocks frame reset even when an R4 rematch advances the row.
+// While R9 owns the comparison, only type0_r9_zero_adjust_end can end
+// adjustment. All other type0_adjust_end terms must exclude that state.
+wire       type0_adjust_blocks_origin = (type0_adjustment_selected | type0_r9_compare_active) &
+                                        ~type0_adjust_end;
+
 // French ACCC v1.11 sections 10.3.1.2 p.77 and 12.2 pp.94-95:
 // a frame reset consumes the combined Last Line decision. C4==R4 alone
 // cannot reset a frame after an early R9 write cancelled that decision.
 wire       crtc0_row_frame_last = (type0_last_line_armed | in_adj) &
-                                      (~type0_adjustment_selected | type0_adjust_end) &
-                                      (~type0_r9_compare_active | type0_r9_zero_adjust_end) &
-                                      (~type0_adj_r9_rollover | type0_adj_r9_zero_end);
+                                  ~type0_adjust_blocks_origin &
+                                  (~type0_adj_r9_rollover | type0_adj_r9_zero_end);
 // F14 (ACCC v1.11 section 19.6.1 p.217; Q10 resolution in
 // accc-author-questions.md item 10): with an interlace mode active (R8=1 or
 // 3) and ParityR6 odd, one additional line is appended after the R5
@@ -647,10 +651,7 @@ reg        type0_add_line_active;
 wire       type0_frame_end_raw = row_new & crtc0_row_frame_last;
 wire       type0_add_intercept = type0_frame_end_raw && !type0_add_line_active &&
 								 type0_add_armed;
-assign     frame_adj = ((type0_adjustment_selected | type0_r9_compare_active) &
-                        ~type0_adjust_end) |
-                       c1_last_line_validate |
-                       type0_add_intercept;
+assign     frame_adj = type0_adjust_blocks_origin | c1_last_line_validate | type0_add_intercept;
 assign     row_frame_last = crtc0_row_frame_last & ~type0_add_intercept;
 // MODEL LIMIT (B26): reuse the ordinary added-line C4 hold (§19.6.1 p217)
 // when an R9-derived rematch exits into the intercept. This collision
