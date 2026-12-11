@@ -4,6 +4,7 @@
 module sna_chunks (
 	input             clk,
 	input             start,
+	input             can_promote,
 	input             download,
 	input             wr,
 	input       [7:0] data,
@@ -50,6 +51,7 @@ module sna_chunks (
 	wire [31:0] name = {remaining[23:0], data};
 	wire [31:0] length = {data, remaining[31:8]};
 	wire last_byte = remaining == 1;
+	wire promotes = kind == MEM1 || kind == CPC_PLUS;
 
 	always @(posedge clk) begin
 		cpc_plus_start <= 0;
@@ -81,15 +83,19 @@ module sna_chunks (
 					endcase
 				end
 				if (header_pos == 7) begin
-					offset <= 0;
-					if (kind == MEM1 || kind == CPC_PLUS) force_128k <= 1;
-					cpc_plus_start <= kind == CPC_PLUS;
-					if (length != 0) begin
-						case (kind)
-							MEM0, MEM1: state <= length == 65536 ? RAW : RLE;
-							CPC_PLUS:   state <= PLUS;
-							default:    state <= SKIP;
-						endcase
+					// Reject before dispatch, including the CPC+ start pulse.
+					if (promotes && !can_promote) state <= REJECT;
+					else begin
+						offset <= 0;
+						if (promotes) force_128k <= 1;
+						cpc_plus_start <= kind == CPC_PLUS;
+						if (length != 0) begin
+							case (kind)
+								MEM0, MEM1: state <= length == 65536 ? RAW : RLE;
+								CPC_PLUS:   state <= PLUS;
+								default:    state <= SKIP;
+							endcase
+						end
 					end
 				end
 			end else if (accept && state != REJECT) begin

@@ -168,6 +168,53 @@ module sna_mem_drain_test;
                  writes[0].bank, writes[$].bank, start_bank, dut.mem_bank);
     endtask
 
+    task automatic split_bank_cases;
+        // A 464 MEM0 in bank 2 cannot be followed by a MEM1 in bank 0.
+        // Even a complete, unrelated chunk after the conflict must be ignored.
+        upload_begin();
+        mem_header("0", 3);
+        send('he5); send(2); send('h7d);
+        for (int i = 0; i < 2; i++)
+            expected.push_back({2'd2, 23'h020000 + 23'(i), 8'h7d});
+        mem_header("1", 1);
+        send('ha1);
+        mem_header("0", 1);
+        send('ha2);
+        expect_idle("464 MEM0 then MEM1", 0);
+
+        // The same conflict can follow a 664 standard dump. Never start the
+        // CPC+ parser, which would immediately begin changing ASIC state.
+        upload_begin(3, 1, 64);
+        for (int i = 0; i < 65536; i++) begin
+            send(i[7:0]);
+            expected.push_back({2'd1, 23'h020000 + 23'(i), i[7:0]});
+        end
+        send("C"); send("P"); send("C"); send("+");
+        send(1); send(0); send(0); send(0);
+        send(0);
+        expect_idle("664 standard dump then CPC+", 0);
+        check(plus_bytes == 0 && !dut.plus_sna_active, "rejected CPC+ reached the ASIC");
+
+        // MEM1 first chooses bank 0 before either write. A 6128 header or
+        // an already active Plus machine also places both chunks in bank 0.
+        for (int i = 0; i < 3; i++) begin
+            status[34:33] = i == 2 ? 2 : 0;
+            RESET = 1;
+            repeat (2) @(negedge clk_sys);
+            RESET = 0;
+            upload_begin(3, i == 1 ? 2 : 0);
+            for (int j = 0; j < 2; j++) begin
+                bit upper;
+                upper = (i == 0) ^ j[0];
+                mem_header(upper ? "1" : "0", 1);
+                send(j[7:0]);
+                expected.push_back({2'd0, 6'd1, upper, 16'd0, j[7:0]});
+            end
+            expect_idle($sformatf("single-bank MEM pair case %0d", i), 1);
+            check(start_bank == 0 && dut.mem_bank == 0, "bank 0 retained at resume");
+        end
+    endtask
+
     initial begin
         repeat (2) @(negedge clk_sys);
         status[5:4] = 2;
@@ -224,6 +271,7 @@ module sna_mem_drain_test;
         check(plus_bytes == 16 && dut.plus_sna_active && !dut.plus_sna_busy,
               "CPC+ parser received and drained the whole chunk");
 
+        split_bank_cases();
         bank_case(0, 3, 0, STANDARD, 2); // Classic CPC464
         bank_case(0, 3, 1, MEM_RLE, 1);  // Classic CPC664
         bank_case(0, 3, 2, MEM_RAW, 0);  // Classic CPC6128

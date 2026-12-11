@@ -557,11 +557,16 @@ classic_rom_loader classic_rom_loader
 
 reg         romdl_wait = 0;
 reg         old_download = 0;
+wire        sna_begin = !old_download && sna_download;
+// A later MEM1 or CPC+ header can select bank 0 only if all prior RAM
+// writes went there. The streaming loader cannot relocate earlier writes.
+reg         sna_can_promote = 1;
 
 sna_chunks sna_chunks
 (
 	.clk(clk_sys),
-	.start(!old_download && sna_download),
+	.start(sna_begin),
+	.can_promote(sna_can_promote),
 	.download(sna_download),
 	.wr(ioctl_wr && (ioctl_addr >= sna_chunk_start)),
 	.data(ioctl_dout),
@@ -579,6 +584,8 @@ sna_chunks sna_chunks
 
 always @(posedge clk_sys) begin
 	old_download <= ioctl_download;
+	if (sna_begin) sna_can_promote <= 1;
+	else if ((sna_chunk_wr || sna_mem_wr) && sna_ram_bank != 0) sna_can_promote <= 0;
 
 	// Both forms of snapshot RAM start at page 8 in the selected bank.
 	if (sna_chunk_wr || sna_mem_wr) begin
