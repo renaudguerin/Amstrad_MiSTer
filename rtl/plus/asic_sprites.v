@@ -320,13 +320,11 @@ end
 // Dual-banked row staging and the fetch machinery.
 //
 // Index conventions:
-//   word w = {sprite[3:0], bank, byte[2:0]}  (8 bits) -> rb_dat/sreq/sdone
+//   word w = {sprite[3:0], bank, byte[2:0]}  (8 bits) -> rb_dat/sdone
 //   meta m = {sprite[3:0], bank}             (5 bits) -> srowtag/sval
-//   FIFO entry = {word[8:0], ram_addr[10:0]} (20 bits)
 //----------------------------------------------------------------------
 
 reg  [7:0]   rb_dat [0:255];
-reg  [255:0] sreq;             // requested (or delivered)
 reg  [255:0] sdone;            // delivered (usable for emission)
 reg  [127:0] srowtag;          // [meta*4 +: 4]: staged row per {sprite,bank}
 reg  [31:0]  sval;             // [meta]: bank contents are tagged/meaningful
@@ -436,14 +434,15 @@ wire        fq_acc_hit = ACC_EN && (ACC_IDX == fq_tag[7:4]);
 wire        fq_repredict = c_repredict[fq_tag[7:4]] &&
                            (fq_tag[3] != abit[fq_tag[7:4]]);
 
+// Only one read can be outstanding. The walker tests this candidate
+// only with FQ_REQ low, so sdone alone identifies bytes to skip.
 wire [7:0]  pb_word  = wk_word;
 wire        pb_fresh = wk_go && !d1w && !c_retarget[wk_s] &&
                        !(wk_spec && c_repredict[wk_s]) &&
-                       !sreq[pb_word] && !sdone[pb_word];
+                       !sdone[pb_word];
 
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
-		sreq    <= 256'd0;
 		sdone   <= 256'd0;
 		srowtag <= 128'd0;
 		sval    <= 32'd0;
@@ -483,7 +482,6 @@ always @(posedge CLOCK) begin
 					if (c_predok[i] && (!sval[{i[3:0], ~abit[i]}] ||
 					    (srowtag[{i[3:0], ~abit[i]}*4 +: 4] != c_predrow[i]))) begin
 						sdone[{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
-						sreq [{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
 						srowtag[{i[3:0], ~abit[i]}*4 +: 4] <= c_predrow[i];
 						sval [{i[3:0], ~abit[i]}] <= 1'b1;
 					end
@@ -497,7 +495,6 @@ always @(posedge CLOCK) begin
 					abit[i] <= ~abit[i];
 					if (c_predok[i]) begin
 						sdone[{i[3:0], abit[i]}*8 +: 8] <= 8'd0;
-						sreq [{i[3:0], abit[i]}*8 +: 8] <= 8'd0;
 						srowtag[{i[3:0], abit[i]}*4 +: 4]
 							<= c_predrow[i];
 						sval [{i[3:0], abit[i]}] <= 1'b1;
@@ -514,7 +511,6 @@ always @(posedge CLOCK) begin
 					// the idle bank for speculating next row.
 					if (c_predok[i]) begin
 						sdone[{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
-						sreq [{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
 						srowtag[{i[3:0], ~abit[i]}*4 +: 4]
 							<= c_predrow[i];
 						sval [{i[3:0], ~abit[i]}] <= 1'b1;
@@ -529,13 +525,11 @@ always @(posedge CLOCK) begin
 					// outgoing bank becomes the speculation
 					// target for the predicted next row.
 					sdone[{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
-					sreq [{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
 					srowtag[{i[3:0], ~abit[i]}*4 +: 4] <= c_srow[i];
 					sval [{i[3:0], ~abit[i]}] <= 1'b1;
 					abit[i] <= ~abit[i];
 					if (c_predok[i]) begin
 						sdone[{i[3:0], abit[i]}*8 +: 8] <= 8'd0;
-						sreq [{i[3:0], abit[i]}*8 +: 8] <= 8'd0;
 						srowtag[{i[3:0], abit[i]}*4 +: 4]
 							<= c_predrow[i];
 						sval [{i[3:0], abit[i]}] <= 1'b1;
@@ -549,7 +543,6 @@ always @(posedge CLOCK) begin
 				// Newly eligible prediction, current bank still valid. Do not
 				// promote or invalidate it while preparing the other bank.
 				sdone[{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
-				sreq [{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
 				srowtag[{i[3:0], ~abit[i]}*4 +: 4] <= c_predrow[i];
 				sval [{i[3:0], ~abit[i]}] <= 1'b1;
 			end
@@ -572,31 +565,19 @@ always @(posedge CLOCK) begin
 		end
 
 		//------------------------------------------------------------
-		// Port completion: the handshake ALWAYS completes (dropping it
-		// would wedge REQ high). A payload write yields only when ITS
-		// OWN word went stale since issue: a same-edge seam swap, an
-		// access flush of the sprite the word belongs to (fq_tag[7:4]),
-		// or a live/seam retag of the target bank detected by row-tag
-		// mismatch (fq_stale). Stale completions release sreq so the
-		// walker re-demands the byte against the new tag.
-		//------------------------------------------------------------
+		// Every ACK releases the port. Discard a stale response without
+		// marking its byte valid, so the walker can retry the new row.
 		if (do_pop) begin
 			FQ_REQ <= 1'b0;
 			if (!d1w && !c_retarget[fq_tag[7:4]] && !fq_stale && !fq_acc_hit && !fq_repredict) begin
 				rb_dat[fq_tag] <= FQ_DATA;
 				sdone[fq_tag]  <= 1'b1;
 			end
-			else begin
-				sreq[fq_tag] <= 1'b0;
-			end
 		end
 
 		//------------------------------------------------------------
-		// Walker-server: runs CONTINUOUSLY once armed (urgent slots
-		// first, then speculative), wrapping 0..255; one candidate per
-		// clock with a one-clock stall per in-flight grant. A per-
-		// boundary restart would never reach the speculative half
-		// within one character period, which starved prefilling.
+		// Stall until ACK, then resume at the next candidate. Restarting
+		// each character would starve the speculative half of the walk.
 		//------------------------------------------------------------
 		if (!walk_act) begin
 			if (d2w) begin
@@ -611,7 +592,6 @@ always @(posedge CLOCK) begin
 				fq_row  <= wk_row;
 				fq_acc  <= ACC_EN && (ACC_IDX == pb_word[7:4]);
 				FQ_REQ  <= 1'b1;
-				sreq[pb_word] <= 1'b1;
 			end
 			// A disabled sprite's current 8-byte block is skipped
 			// in a single clock by advancing the {bank,sprite}

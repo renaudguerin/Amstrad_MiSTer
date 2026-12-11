@@ -116,10 +116,12 @@ module sprite_rgb_phase_test;
 				$fatal(1, "cycle %0d clock %b: pixels %h reference %h, video %h reference %h, page %h reference %h",
 				       cycle, clock, pixels, ref_pixels, video_state, ref_video_state, page_state, ref_page_state);
 			if ({dut.sprites.hp, dut.sprites.sx_on, dut.sprites.sx_cnt, dut.sprites.xs_q,
-			     dut.sprites.abit, dut.sprites.sval, dut.sprites.sdone, dut.sprites.sreq, dut.sprites.srowtag}
+			     dut.sprites.abit, dut.sprites.sval, dut.sprites.sdone, dut.sprites.srowtag,
+			     dut.sprites.fq_tag, dut.sprites.fq_row, dut.sprites.fq_acc}
 			    !== {reference_lane.sprites.hp, reference_lane.sprites.sx_on, reference_lane.sprites.sx_cnt,
 			         reference_lane.sprites.xs_q, reference_lane.sprites.abit, reference_lane.sprites.sval,
-			         reference_lane.sprites.sdone, reference_lane.sprites.sreq, reference_lane.sprites.srowtag})
+			         reference_lane.sprites.sdone, reference_lane.sprites.srowtag,
+			         reference_lane.sprites.fq_tag, reference_lane.sprites.fq_row, reference_lane.sprites.fq_acc})
 				$fatal(1, "cycle %0d clock %b: sprite window or bank state differs", cycle, clock);
 			samples++;
 		end
