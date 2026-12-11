@@ -6,8 +6,7 @@
 //  the B18 save/reload round-trip fixture drives the SAME decoder from a real
 //  byte stream instead of poking pre-decoded values at the owners: an offset
 //  typo in Amstrad.sv is neither linted nor simulated, so it would only show
-//  up on hardware. The memory-chunk and CPC+ chunk parser stays in Amstrad.sv;
-//  it is outside this slice.
+//  up on hardware. See sna_chunks for MEM and CPC+ payloads.
 //
 //  Reference: SNA v3 file format
 //    v1 header  11        Z80 F            -> cpu_dir[15:8]
@@ -62,8 +61,7 @@
 //      snapshots); any other type value leaves the model unchanged.
 //  Amstrad.sv ORs a registered "chunk forces 128K" flag over `model`: a MEM1
 //  or CPC+ chunk header completing later in the file forces the 128K map.
-//  That flag lives in Amstrad.sv next to the chunk parser so `model' keeps a
-//  single procedural driver per signal; see the instantiation comment there.
+//  The flag is registered in sna_chunks.
 //
 //  Reset behaviour (copied verbatim from the inline code, quirks included):
 //  cpu_dir, psg_regs, mem_size (=64), model (=menu_model) and ppi_control

@@ -382,7 +382,7 @@ sna_cpu_header sna_cpu_header
 
     sna_apply apply_controller (
         .clk(clk), .sna_download(sna_admitted), .romdl_wait(1'b0),
-        .boot_wr(load_mem_wr), .sna_rle_count(8'd0), .sna_abort(1'b0), .plus_sna_busy(plus_sna_busy),
+        .boot_wr(load_mem_wr), .sna_rle_pending(1'b0), .sna_abort(1'b0), .plus_sna_busy(plus_sna_busy),
         .phase_ready(plus_cclk), .lead(sna_lead),
         .finish_pending(), .apply_cnt(), .sna_start(sna_start), .sna_load(sna_load),
         .sna_load_armed(sna_load_armed), .sna_hold(sna_hold), .sna_busy(sna_busy),

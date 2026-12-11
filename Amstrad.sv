@@ -324,14 +324,11 @@ wire  [7:0] sna_ppi_control;
 wire  [3:0] sna_psg_addr;
 wire [127:0] sna_psg_regs;
 wire  [15:0] sna_mem_size;
-// sna_model single-driver design (B18 slice 2): the header-decoded model
-// lives in sna_cpu_header (its only procedural driver is that module's
-// always block), while the MEM1/CPC+ chunk parser below owns the registered
-// sna_chunk_force_128k flag. Together they select the classic RAM model.
+// A completed MEM1/CPC+ header promotes the remaining transfer to the
+// classic 128K map. The header model is stable throughout the chunk phase.
 wire  [1:0] sna_hdr_model;
-reg           sna_chunk_force_128k = 1'b0;
-wire  [1:0] sna_model;
-assign sna_model = sna_chunk_force_128k ? 2'd0 : sna_hdr_model;
+wire        sna_chunk_force_128k;
+wire  [1:0] sna_model = sna_chunk_force_128k ? 2'd0 : sna_hdr_model;
 // B16 retains an applied Plus model even for classic snapshots. Write its
 // RAM in bank 0 to match mem_bank at resume. When Plus is Off, a header
 // that will select Plus at prepare already decodes to classic bank 0.
@@ -426,19 +423,6 @@ wire [1:0] menu_model = valid_model(applied_model);
 // Z80/PPI/PSG/RAM-config/memory-size header decode, shared with the B18
 // save/reload fixture. `wr`/`addr`/`data` are exactly the old inline
 // condition: a header byte of the snapshot currently downloading.
-//
-// Timing argument for sna_model: the header bytes (offsets < 0x100) always
-// arrive before any chunk header (which starts at sna_chunk_start >= 0x100),
-// and the chunk parser only sets sna_chunk_force_128k, never clears it, while
-// sna_hdr_model never changes after the header phase (a chunk-phase write has
-// addr >= 0x100, so the module's `wr` is low). The combination therefore
-// settles exactly as the old single register did: header-decoded value until
-// the first MEM1/CPC+ chunk header completes, 2'd0 from the next cycle on.
-// The download-start clear of the flag and the module's reset to menu_model
-// fire on the same edge cycle (see the module header comment), so the first
-// post-start value is menu_model, as before. Clocked consumers (boot_bank,
-// model) sample the combination one cycle after each source update, matching
-// the old nonblocking-update visibility.
 sna_cpu_header sna_cpu_header
 (
 	.clk(clk_sys),
@@ -476,29 +460,14 @@ wire  [4:0] plus_sna_seq_state;
 
 wire        sna_mem_wr = sna_download && ioctl_wr && (ioctl_addr >= 25'h100) &&
                          (ioctl_addr < sna_chunk_start) && ({9'd0, sna_mem_addr[16:10]} < sna_std_mem_size);
-reg  [31:0] sna_chunk_name = 32'd0;
-reg  [31:0] sna_chunk_len = 32'd0;
-reg  [31:0] sna_chunk_rem = 32'd0;
-reg   [2:0] sna_chunk_hdr = 3'd0;
-reg         sna_chunk_data = 1'b0;
-reg         sna_chunk_mem = 1'b0;
-reg         sna_chunk_rle = 1'b0;
-reg         sna_chunk_finish = 1'b0;
-reg   [3:0] sna_chunk_bank = 4'd0;
-reg  [15:0] sna_chunk_out = 16'd0;
-reg   [1:0] sna_rle_state = 2'd0;
-reg   [7:0] sna_rle_token_count = 8'd0;
-// Only repetitions with a received value may stall the host or delay apply.
-reg   [7:0] sna_rle_count = 8'd0;
-reg   [7:0] sna_rle_value = 8'd0;
-wire        sna_rle_pending = |sna_rle_count;
-reg         sna_mem_truncated = 1'b0;
-wire        sna_mem_abort = sna_mem_truncated ||
-                            (!sna_download && (sna_rle_state != 2'd0));
-reg         sna_chunk_cpc_plus = 1'b0;
-reg         sna_cpc_plus_start = 1'b0;
-reg         sna_cpc_plus_wr    = 1'b0;
-reg   [7:0] sna_cpc_plus_data  = 8'd0;
+wire        sna_chunk_wr;
+wire [16:0] sna_chunk_addr;
+wire  [7:0] sna_chunk_data;
+wire        sna_rle_pending;
+wire        sna_mem_abort;
+wire        sna_cpc_plus_start;
+wire        sna_cpc_plus_wr;
+wire  [7:0] sna_cpc_plus_data;
 
 wire        plus_sna_wr;
 wire [13:0] plus_sna_addr;
@@ -587,54 +556,51 @@ classic_rom_loader classic_rom_loader
 );
 
 reg         romdl_wait = 0;
+reg         old_download = 0;
+
+sna_chunks sna_chunks
+(
+	.clk(clk_sys),
+	.start(!old_download && sna_download),
+	.download(sna_download),
+	.wr(ioctl_wr && (ioctl_addr >= sna_chunk_start)),
+	.data(ioctl_dout),
+	.mem_ready(!romdl_wait),
+	.mem_wr(sna_chunk_wr),
+	.mem_addr(sna_chunk_addr),
+	.mem_data(sna_chunk_data),
+	.repeat_pending(sna_rle_pending),
+	.abort_load(sna_mem_abort),
+	.force_128k(sna_chunk_force_128k),
+	.cpc_plus_start(sna_cpc_plus_start),
+	.cpc_plus_wr(sna_cpc_plus_wr),
+	.cpc_plus_data(sna_cpc_plus_data)
+);
+
 always @(posedge clk_sys) begin
-	reg       old_download;
+	old_download <= ioctl_download;
 
-	sna_cpc_plus_start <= 1'b0;
-	sna_cpc_plus_wr    <= 1'b0;
-
-	if(!romdl_wait && sna_rle_pending) begin
+	// Both forms of snapshot RAM start at page 8 in the selected bank.
+	if (sna_chunk_wr || sna_mem_wr) begin
 		romdl_wait <= 1;
-		boot_dout <= sna_rle_value;
 		boot_bank <= sna_ram_bank;
-		boot_a[22:14] <= 9'd8 + {5'd0, sna_chunk_bank[1:0], sna_chunk_out[15:14]};
-		boot_a[13:0] <= sna_chunk_out[13:0];
-		sna_chunk_out <= sna_chunk_out + 1'd1;
-		sna_rle_count <= sna_rle_count - 1'd1;
-		if((sna_rle_count == 8'd1) && sna_chunk_finish) begin
-			sna_chunk_data <= 1'b0;
-			sna_chunk_hdr <= 3'd0;
-			sna_chunk_name <= 32'd0;
-			sna_chunk_len <= 32'd0;
-			sna_chunk_mem <= 1'b0;
-			sna_chunk_rle <= 1'b0;
-			sna_chunk_finish <= 1'b0;
-			sna_rle_state <= 2'd0;
-		end
+		boot_a <= {6'd1, sna_chunk_wr ? sna_chunk_addr : sna_mem_addr[16:0]};
+		boot_dout <= sna_chunk_wr ? sna_chunk_data : ioctl_dout;
 	end
-	else if((rom_download && ioctl_wr) || dan_write_accepted || sna_mem_wr) begin
+	else if ((rom_download && ioctl_wr) || dan_write_accepted) begin
 		romdl_wait <= 1;
 		boot_dout <= ioctl_dout;
-
 		boot_a[13:0] <= ioctl_addr[13:0];
-
-		if (sna_mem_wr) begin
-			boot_bank <= sna_ram_bank;
-			boot_a[22:14] <= 9'd8 + {6'd0, sna_mem_addr[16:14]};
-			boot_a[13:0] <= sna_mem_addr[13:0];
-		end
-		else if (dan_write_accepted) begin
+		if (dan_write_accepted) begin
 			boot_bank <= 2'b11;
 			boot_a[22:14] <= ioctl_addr[22:14];
-		end 
-		else if (rom_download) begin
-			if (rom_route_valid) begin
-				boot_bank     <= rom_route_initial_bank;
-				boot_a[22:14] <= rom_route_dest_a_hi;
-				boot_a[13:0]  <= rom_route_dest_a_lo;
-			end
-			else romdl_wait <= 0;
 		end
+		else if (rom_route_valid) begin
+			boot_bank     <= rom_route_initial_bank;
+			boot_a[22:14] <= rom_route_dest_a_hi;
+			boot_a[13:0]  <= rom_route_dest_a_lo;
+		end
+		else romdl_wait <= 0;
 	end
 
 	if(ce_ref) begin
@@ -647,140 +613,6 @@ always @(posedge clk_sys) begin
 		end
 	end
 
-	old_download <= ioctl_download;
-	if(~old_download & ioctl_download & sna_download) begin
-		sna_chunk_force_128k <= 1'b0;
-		sna_chunk_name <= 32'd0;
-		sna_chunk_len <= 32'd0;
-		sna_chunk_rem <= 32'd0;
-		sna_chunk_hdr <= 3'd0;
-		sna_chunk_data <= 1'b0;
-		sna_chunk_mem <= 1'b0;
-		sna_chunk_rle <= 1'b0;
-		sna_chunk_finish <= 1'b0;
-		sna_chunk_bank <= 4'd0;
-		sna_chunk_out <= 16'd0;
-		sna_rle_state <= 2'd0;
-		sna_rle_count <= 8'd0;
-		sna_mem_truncated <= 1'b0;
-		sna_chunk_cpc_plus <= 1'b0;
-		sna_cpc_plus_start <= 1'b0;
-		sna_cpc_plus_wr    <= 1'b0;
-		sna_cpc_plus_data  <= 8'd0;
-	end
-	// After a MEM token error, receive the rest of the transfer without dispatching chunks.
-	if(sna_download && ioctl_wr && !romdl_wait && !sna_rle_pending && !sna_mem_truncated &&
-	   (ioctl_addr >= sna_chunk_start)) begin
-		if(!sna_chunk_data) begin
-			case(sna_chunk_hdr)
-				3'd0: sna_chunk_name[31:24] <= ioctl_dout;
-				3'd1: sna_chunk_name[23:16] <= ioctl_dout;
-				3'd2: sna_chunk_name[15:8]  <= ioctl_dout;
-				3'd3: sna_chunk_name[7:0]   <= ioctl_dout;
-				3'd4: sna_chunk_len[7:0]    <= ioctl_dout;
-				3'd5: sna_chunk_len[15:8]   <= ioctl_dout;
-				3'd6: sna_chunk_len[23:16]  <= ioctl_dout;
-				3'd7: begin
-					reg [31:0] next_len;
-					reg mem_prefix, cpc_plus_chunk;
-					next_len = {ioctl_dout, sna_chunk_len[23:0]};
-					mem_prefix = (sna_chunk_name[31:24] == "M") && (sna_chunk_name[23:16] == "E") &&
-					             (sna_chunk_name[15:8] == "M");
-					cpc_plus_chunk = (sna_chunk_name[31:24] == "C") && (sna_chunk_name[23:16] == "P") &&
-					                 (sna_chunk_name[15:8] == "C") && (sna_chunk_name[7:0] == "+");
-					sna_chunk_len[31:24] <= ioctl_dout;
-					sna_chunk_rem <= next_len;
-					sna_chunk_data <= |next_len;
-					sna_chunk_mem <= mem_prefix && (sna_chunk_name[7:0] >= "0") && (sna_chunk_name[7:0] <= "1");
-					sna_chunk_cpc_plus <= cpc_plus_chunk;
-					sna_chunk_rle <= (next_len != 32'd65536);
-					sna_chunk_finish <= 1'b0;
-					sna_chunk_bank <= sna_chunk_name[3:0];
-					if(mem_prefix && (sna_chunk_name[7:0] == "1")) sna_chunk_force_128k <= 1'b1;
-					if(cpc_plus_chunk) begin
-						sna_cpc_plus_start <= 1'b1;
-						sna_chunk_force_128k <= 1'b1;
-					end
-					sna_chunk_out <= 16'd0;
-					sna_rle_state <= 2'd0;
-					sna_rle_count <= 8'd0;
-				end
-			endcase
-			sna_chunk_hdr <= sna_chunk_hdr + 1'd1;
-		end
-		else begin
-			reg [31:0] next_rem;
-			next_rem = sna_chunk_rem - 1'd1;
-			sna_chunk_rem <= next_rem;
-			if(sna_chunk_cpc_plus) begin
-				sna_cpc_plus_wr   <= 1'b1;
-				sna_cpc_plus_data <= ioctl_dout;
-			end
-			if(sna_chunk_mem && (sna_chunk_bank < 4'd2)) begin
-				reg emit_byte;
-				reg [7:0] chunk_byte;
-				emit_byte = 1'b0;
-				chunk_byte = ioctl_dout;
-
-				if(!sna_chunk_rle) begin
-					emit_byte = 1'b1;
-				end
-				else begin
-					case(sna_rle_state)
-						2'd0: begin
-							if(ioctl_dout == 8'he5) begin
-								sna_rle_state <= 2'd1;
-								if(next_rem == 32'd0) sna_mem_truncated <= 1'b1;
-							end
-							else emit_byte = 1'b1;
-						end
-						2'd1: begin
-							if(ioctl_dout == 8'd0) begin
-								emit_byte = 1'b1;
-								chunk_byte = 8'he5;
-								sna_rle_state <= 2'd0;
-							end
-							else begin
-								sna_rle_token_count <= ioctl_dout;
-								sna_rle_state <= 2'd2;
-								if(next_rem == 32'd0) sna_mem_truncated <= 1'b1;
-							end
-						end
-						2'd2: begin
-							sna_rle_value <= ioctl_dout;
-							emit_byte = 1'b1;
-							sna_rle_count <= sna_rle_token_count - 1'd1;
-							sna_rle_state <= 2'd0;
-						end
-					endcase
-				end
-
-				if(emit_byte) begin
-					romdl_wait <= 1;
-					boot_dout <= chunk_byte;
-					boot_bank <= sna_ram_bank;
-					boot_a[22:14] <= 9'd8 + {5'd0, sna_chunk_bank[1:0], sna_chunk_out[15:14]};
-					boot_a[13:0] <= sna_chunk_out[13:0];
-					sna_chunk_out <= sna_chunk_out + 1'd1;
-				end
-			end
-			if(next_rem == 32'd0 && sna_chunk_rle && sna_chunk_mem && (sna_chunk_bank < 4'd2) &&
-			   (sna_rle_state == 2'd2) && (sna_rle_token_count > 8'd1)) begin
-				sna_chunk_finish <= 1'b1;
-			end
-			else if(next_rem == 32'd0) begin
-				sna_chunk_data <= 1'b0;
-				sna_chunk_hdr <= 3'd0;
-				sna_chunk_name <= 32'd0;
-				sna_chunk_len <= 32'd0;
-				sna_chunk_mem <= 1'b0;
-				sna_chunk_rle <= 1'b0;
-				sna_chunk_cpc_plus <= 1'b0;
-				sna_chunk_finish <= 1'b0;
-				sna_rle_state <= 2'd0;
-			end
-		end
-	end
 	old_cart_download <= cart_download;
 	if(old_cart_download & ~cart_download) cart_finish_pending <= 1'b1;
 	if(cart_finish_pending && !cart_service_busy) begin
@@ -796,7 +628,7 @@ sna_apply sna_apply
 	.sna_download(sna_download),
 	.romdl_wait(romdl_wait),
 	.boot_wr(boot_wr),
-	.sna_rle_count(sna_rle_count),
+	.sna_rle_pending(sna_rle_pending),
 	.sna_abort(sna_mem_abort),
 	.plus_sna_busy(plus_sna_busy),
 	.phase_ready(cclk_en_n),

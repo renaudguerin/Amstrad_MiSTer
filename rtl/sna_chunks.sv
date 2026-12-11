@@ -1,0 +1,112 @@
+// SNA v3 chunks after the fixed header and any uncompressed memory dump.
+// The boot writer accepts mem_wr on this edge. Only copies of an accepted
+// run value can keep the host waiting or continue after download falls.
+module sna_chunks (
+	input             clk,
+	input             start,
+	input             download,
+	input             wr,
+	input       [7:0] data,
+	input             mem_ready,
+
+	output            mem_wr,
+	output     [16:0] mem_addr,
+	output      [7:0] mem_data,
+	output            repeat_pending,
+	output            abort_load,
+	output reg        force_128k = 0,
+
+	output reg        cpc_plus_start = 0,
+	output reg        cpc_plus_wr = 0,
+	output reg  [7:0] cpc_plus_data = 0
+);
+
+	typedef enum logic [2:0] {HEADER, SKIP, PLUS, RAW, RLE, COUNT, VALUE, REJECT} state_t;
+	typedef enum logic [1:0] {OTHER, MEM0, MEM1, CPC_PLUS} kind_t;
+	state_t state = HEADER;
+	kind_t kind = OTHER;
+	reg [2:0] header_pos = 0;
+	reg [31:0] remaining = 0;
+	reg [15:0] offset = 0;
+	reg [7:0] copies = 0;
+	reg [7:0] value = 0;
+
+	// COUNT receives the byte after E5. A nonzero count is inert until
+	// VALUE receives its data. A zero count quotes a literal E5.
+	wire need_count = state == RLE && data == 8'he5;
+	wire need_value = state == COUNT && data != 0;
+	wire incomplete = need_count || need_value;
+	wire rle_byte = state == RLE || state == COUNT || state == VALUE;
+	wire emit_byte = state == RAW || (rle_byte && !incomplete);
+	assign repeat_pending = state != VALUE && |copies;
+	wire accept = download && wr && mem_ready && !repeat_pending;
+	assign mem_wr = (mem_ready && repeat_pending) || (accept && emit_byte);
+	assign mem_addr = {kind == MEM1, offset};
+	assign mem_data = repeat_pending ? value : state == COUNT ? 8'he5 : data;
+	assign abort_load = state == REJECT || (!download && (state == COUNT || state == VALUE));
+
+	// The name, little-endian length and payload count occupy disjoint
+	// phases. Only the decoded kind survives the four name bytes.
+	wire [31:0] name = {remaining[23:0], data};
+	wire [31:0] length = {data, remaining[31:8]};
+	wire last_byte = remaining == 1;
+
+	always @(posedge clk) begin
+		cpc_plus_start <= 0;
+		cpc_plus_wr <= 0;
+		if (start) begin
+			state <= HEADER;
+			header_pos <= 0;
+			copies <= 0;
+			force_128k <= 0;
+			cpc_plus_data <= 0;
+		end else begin
+			// A run may finish its chunk on VALUE. Returning to HEADER
+			// immediately is safe: copies block input until all are issued.
+			if (mem_wr) begin
+				offset <= offset + 1'b1;
+				if (repeat_pending || state == VALUE) copies <= copies - 1'b1;
+				if (state == VALUE) value <= data;
+			end
+
+			if (accept && state == HEADER) begin
+				header_pos <= header_pos + 1'b1;
+				remaining <= header_pos[2] ? length : name;
+				if (header_pos == 3) begin
+					case (name)
+						"MEM0": kind <= MEM0;
+						"MEM1": kind <= MEM1;
+						"CPC+": kind <= CPC_PLUS;
+						default: kind <= OTHER;
+					endcase
+				end
+				if (header_pos == 7) begin
+					offset <= 0;
+					if (kind == MEM1 || kind == CPC_PLUS) force_128k <= 1;
+					cpc_plus_start <= kind == CPC_PLUS;
+					if (length != 0) begin
+						case (kind)
+							MEM0, MEM1: state <= length == 65536 ? RAW : RLE;
+							CPC_PLUS:   state <= PLUS;
+							default:    state <= SKIP;
+						endcase
+					end
+				end
+			end else if (accept && state != REJECT) begin
+				remaining <= remaining - 1'b1;
+				if (state == PLUS) begin
+					cpc_plus_wr <= 1;
+					cpc_plus_data <= data;
+				end
+
+				if (last_byte) state <= incomplete ? REJECT : HEADER;
+				else if (need_count) state <= COUNT;
+				else if (need_value) begin
+					copies <= data;
+					state <= VALUE;
+				end
+				else if (rle_byte) state <= RLE;
+			end
+		end
+	end
+endmodule

@@ -242,7 +242,7 @@ module plus_p8_test_top (
 		.sna_download(sna_download),
 		.romdl_wait(1'b0),
 		.boot_wr(1'b0),
-		.sna_rle_count(8'd0),
+		.sna_rle_pending(1'b0),
 		.sna_abort(1'b0),
 		.plus_sna_busy(sna_busy),
 		.phase_ready(1'b1), .lead(6'd0),

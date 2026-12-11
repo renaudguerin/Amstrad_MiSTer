@@ -1028,7 +1028,7 @@ clean:
 D5_SRC_DIR := $(abspath obj_dir/d5_sources)
 D5_OBJ_DIR := $(abspath obj_dir/d5_boot)
 D5_PREPARED := $(D5_SRC_DIR)/.prepared
-D5_RTL = $(D5_SRC_DIR)/Amstrad_motherboard.v $(filter-out $(abspath ../../rtl/Amstrad_motherboard.v) $(P10BOOT_TV80),$(P10BOOT_RTL)) $(abspath ../obj_dir/t80/T80pa.v) $(abspath ../../rtl/YM2149.sv) $(abspath ../../rtl/hid.sv) $(abspath ../../rtl/classic_crtc_select.v ../../rtl/sna_cpu_header.v ../../rtl/sna_apply.v ../../rtl/plus/plus_sna_header.v ../../rtl/plus/plus_sna_parser.v)
+D5_RTL = $(D5_SRC_DIR)/Amstrad_motherboard.v $(filter-out $(abspath ../../rtl/Amstrad_motherboard.v) $(P10BOOT_TV80),$(P10BOOT_RTL)) $(abspath ../obj_dir/t80/T80pa.v) $(abspath ../../rtl/YM2149.sv) $(abspath ../../rtl/hid.sv) $(abspath ../../rtl/classic_crtc_select.v ../../rtl/sna_cpu_header.v ../../rtl/sna_chunks.sv ../../rtl/sna_apply.v ../../rtl/plus/plus_sna_header.v ../../rtl/plus/plus_sna_parser.v)
 D5_EN ?= ../../local/test_media/cartridges/06_System/Plus_EN.cpr
 D5_FR ?= ../../local/test_media/cartridges/06_System/6128_FR.cpr
 # All D5 consumers share one preparation in this make graph. Reuse the

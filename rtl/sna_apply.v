@@ -4,7 +4,7 @@
 // transaction with every fixture, so the C++ side never copies the countdown:
 // after the download falls, the controller waits for the ordinary snapshot
 // writes (!romdl_wait), the SDRAM retire (!boot_wr), the RLE tail
-// (!sna_rle_count) and the CPC+ parser FIFO (!plus_sna_busy), then counts
+// (!sna_rle_pending) and the CPC+ parser FIFO (!plus_sna_busy), then counts
 // down 5 -> 1 and issues two apply pulses. A truncated MEM token drains any
 // in-flight writes and releases owner reset without applying snapshot state.
 //
@@ -42,7 +42,7 @@ module sna_apply
 	input            sna_download,
 	input            romdl_wait,
 	input            boot_wr,
-	input      [7:0] sna_rle_count,
+	input            sna_rle_pending,
 	input            sna_abort,
 	input            plus_sna_busy,
 	input            phase_ready,       // selected CCLK_EN_N
@@ -94,7 +94,7 @@ module sna_apply
 			if (old_sna_download & ~sna_download)
 				finish_pending <= 1'b1;
 			else if (finish_pending && !romdl_wait && !boot_wr &&
-			         (sna_rle_count == 8'd0) && !plus_sna_busy) begin
+			         !sna_rle_pending && !plus_sna_busy) begin
 				finish_pending <= 1'b0;
 				apply_cnt <= sna_abort ? 3'd0 : 3'd5;
 			end
