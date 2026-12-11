@@ -146,6 +146,22 @@ pll pll
 	.locked(locked)
 );
 
+// Remember a loss of PLL lock even if clk_sys stops. Only the first
+// register clears asynchronously. SDRAM samples init as a synchronous
+// admission control, so synchronize both edges before distributing it.
+reg lock_seen = 1'b0;
+always @(posedge clk_sys or negedge locked) begin
+	if (!locked) lock_seen <= 1'b0;
+	else lock_seen <= 1'b1;
+end
+
+(* altera_attribute = {"-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS"} *) reg lock_meta = 1'b0;
+(* altera_attribute = {"-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS"} *) reg lock_sys = 1'b0;
+always @(posedge clk_sys) begin
+	lock_meta <= lock_seen;
+	lock_sys <= lock_meta;
+end
+
 reg ce_ref, ce_u765;
 reg ce_16;
 always @(posedge clk_sys) begin
@@ -202,9 +218,18 @@ wire [15:0] joydb_2;
 wire        joydb_1ena;
 wire        joydb_2ena;
 
+// The DB9 contacts are independent active-low inputs. Leave the local
+// player selection and OSD mask on the synchronized side.
+(* altera_attribute = {"-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS"} *) reg [6:0] user_meta = '1;
+(* altera_attribute = {"-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS"} *) reg [6:0] user_sys = '1;
+always @(posedge clk_sys) begin
+	user_meta <= USER_IN;
+	user_sys <= user_meta;
+end
+
 joydb joydb
 (
-	.USER_IN(USER_IN),
+	.USER_IN(user_sys),
 	.snac_player(snac_player),
 	.joystick1(joydb_1),
 	.joystick2(joydb_2),
@@ -794,7 +819,7 @@ sdram sdram
 (
 	.*,
 
-	.init(~locked),
+	.init(~lock_sys),
 	.clk(clk_sys),
 	.clkref(ce_ref),
 
@@ -831,10 +856,20 @@ sdram sdram
 );
 
 reg [1:0] model = 2'd0;
-reg reset;
+reg reset = 1'b1;
+
+// sysmem combines reset sources outside clk_sys. Sample its held request
+// here so all owners see one level. Local apply and download timing stays
+// in clk_sys, including the extra machine-reset register below.
+(* altera_attribute = {"-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS"} *) reg reset_meta = 1'b1;
+(* altera_attribute = {"-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS"} *) reg reset_sys = 1'b1;
+always @(posedge clk_sys) begin
+	reset_meta <= RESET;
+	reset_sys <= reset_meta;
+end
 
 // MiSTer Main holds status[0] while sending the saved options at cold boot.
-assign reset_apply = RESET | status[0] | status[32] | buttons[1] | key_reset;
+assign reset_apply = reset_sys | status[0] | status[32] | buttons[1] | key_reset;
 // The shared CRO stream uses the boot writer under cart_download reset.
 // Exclude it from reset_base, which also resets the cartridge parser/service.
 wire reset_base = reset_apply | (rom_download && !cart_download) | dan_download | sna_owner_reset_hold;
