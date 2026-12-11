@@ -56,7 +56,7 @@ module sdram
 	input       [1:0] cart_bank,
 	input      [22:0] cart_addr,
 	input       [7:0] cart_din,
-	output reg  [7:0] cart_dout,
+	output      [7:0] cart_dout,
 	output reg        cart_ack,
 	// One-clock pulse on the arbitration edge that admits the held cartridge
 	// request. Once q is locked to clkref (both have an 8-clock period, so the
@@ -286,10 +286,14 @@ reg        sdram_dq_oe;
 
 assign SDRAM_DQ = sdram_dq_oe ? sdram_dq_out : 16'hzzzz;
 
+// Share the fast DQ input registers across all read clients.
+// The latched address stays valid through READY. Cartridge clients
+// sample the selected byte only on a read acknowledgement.
+reg [15:0] data;
+assign cart_dout = a[0] ? data[15:8] : data[7:0];
+
 // SDRAM state machines
 always @(posedge clk) begin
-	reg [15:0] data;
-
 	casex({ram_req|vram_req|tape_req|cart_active,wr,mode,q})
 		{2'b1X, MODE_NORMAL, STATE_START}: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_ACTIVE;
 		{2'b11, MODE_NORMAL, STATE_CONT }: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_WRITE;
@@ -333,10 +337,7 @@ always @(posedge clk) begin
 	// on the edge entering READY, so a synchronous requester consumes the
 	// acknowledge and may update a still-held request before the next IDLE
 	// arbitration edge. This avoids re-granting the old request.
-	if(q == STATE_READ && cart_active) begin
-		if(!wr) cart_dout <= a[0] ? SDRAM_DQ[15:8] : SDRAM_DQ[7:0];
-		cart_ack <= 1;
-	end
+	if(q == STATE_READ && cart_active) cart_ack <= 1;
 	// B8-7: the tape producer is synchronous like the cartridge client, so
 	// a tape write acknowledges at STATE_READ too. The next IDLE edge then
 	// sees the cleared request instead of re-admitting the completed write.
