@@ -4,6 +4,7 @@ The core remains experimental. The [latest release](https://github.com/renaudgue
 
 - Classic CPC: some CRTC timing tricks and SHAKER cases still differ from original hardware. Passing simulation is not a claim of complete hardware accuracy.
 - Plus/GX4000: most tested commercial games are playable, but advanced demos and some timing-sensitive effects still have visual or behavioural faults.
+- Snapshot loading uses the first 128 KiB of a standard memory dump. A classic 464 or 664 image that requests the 128 KiB bank after writing RAM to another bank cannot be restored in one pass. The loader rejects that order. It also rejects truncated transfers, including partial chunk headers. A rejected restore skips CPU state but cannot undo RAM or ASIC writes already issued. Reload a complete snapshot to recover.
 - Snapshot saving from the OSD is a development aid for classic CPC models. It does not currently write a file to the MiSTer SD card.
 - CDT tape support is basic and has no seek or rewind.
 
