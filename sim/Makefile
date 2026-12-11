@@ -56,7 +56,7 @@ JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 PARALLEL := -j$(JOBS) $(if $(filter 3.%,$(MAKE_VERSION)),,-Otarget)
 SIM_TESTS := crtc-test crtc-type2-test crtc-type4-blank-test \
 	crt-filter-blank-test crtc-cpu-phase-test video-color-test \
-	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test video-mixer-rgb-test \
+	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test sna-mem-drain-test video-mixer-rgb-test \
 	ga40010-test u765-test b18-save-admission-test hardware-loop-host-test crt-response-test
 
 .PHONY: full test-run full-run list-tests crtc-test plus-test plus-full ga40010-test u765-test
@@ -157,6 +157,21 @@ EMU_LINT_RTL += $(addprefix ../sys/,math.sv hps_io.sv hq2x.sv scandoubler.v gamm
 	video_mixer.sv video_freak.sv video_freezer.sv ltc2308.sv)
 EMU_LINT_RTL += plus/t80pa_lint_stub.v emu_lint_stubs.v
 EMU_LINT_DIR := $(OBJ_DIR)/emu_lint
+
+SNA_MEM_DIR := $(OBJ_DIR)/sna_mem_drain
+SNA_MEM_BIN := $(SNA_MEM_DIR)/Vsna_mem_drain_test
+
+.PHONY: sna-mem-drain-test
+sna-mem-drain-test: $(SNA_MEM_BIN)
+	$(SNA_MEM_BIN)
+
+$(SNA_MEM_BIN): sna_mem_drain_test.sv $(EMU_LINT_RTL) ../files.qip emu-lint-waivers.vlt Makefile
+	@mkdir -p "$(SNA_MEM_DIR)"
+	@printf '\140define BUILD_ID "sim"\n' > "$(SNA_MEM_DIR)/build_id.v"
+	$(VERILATOR) --binary --timing --language 1364-2001 +1800-2017ext+.sv -UVERILATOR \
+		--top-module sna_mem_drain_test --Mdir "$(SNA_MEM_DIR)" -I"$(SNA_MEM_DIR)" -I.. \
+		-Wno-fatal -Wno-PINMISSING -Wno-TIMESCALEMOD emu-lint-waivers.vlt $< $(EMU_LINT_RTL) \
+		> "$(SNA_MEM_DIR)/build.log" 2>&1 || { cat "$(SNA_MEM_DIR)/build.log"; exit 1; }
 
 .PHONY: emu-lint
 emu-lint:

@@ -25,7 +25,7 @@ module b16_load_model_test_top (
  wire [1:0] plus_model_requested;
  sna_apply apply_sequence (
   .clk(clk), .sna_download(sna_download), .romdl_wait(drain_busy),
-  .boot_wr(1'b0), .sna_rle_count(8'd0), .plus_sna_busy(1'b0),
+  .boot_wr(1'b0), .sna_rle_count(8'd0), .sna_abort(1'b0), .plus_sna_busy(1'b0),
   .phase_ready(1'b1), .lead(6'd0),
   .finish_pending(), .apply_cnt(apply_cnt), .sna_start(), .sna_load(sna_load), .sna_load_armed(), .sna_busy(), .sna_busy_registered(),
   .sna_hold(sna_hold), .owner_reset_hold(owner_reset_hold)

@@ -483,8 +483,14 @@ reg         sna_chunk_finish = 1'b0;
 reg   [3:0] sna_chunk_bank = 4'd0;
 reg  [15:0] sna_chunk_out = 16'd0;
 reg   [1:0] sna_rle_state = 2'd0;
+reg   [7:0] sna_rle_token_count = 8'd0;
+// Only repetitions with a received value may stall the host or delay apply.
 reg   [7:0] sna_rle_count = 8'd0;
 reg   [7:0] sna_rle_value = 8'd0;
+wire        sna_rle_pending = |sna_rle_count;
+reg         sna_mem_truncated = 1'b0;
+wire        sna_mem_abort = sna_mem_truncated ||
+                            (!sna_download && (sna_rle_state != 2'd0));
 reg         sna_chunk_cpc_plus = 1'b0;
 reg         sna_cpc_plus_start = 1'b0;
 reg         sna_cpc_plus_wr    = 1'b0;
@@ -499,7 +505,7 @@ wire        plus_sna_unlock;
 wire        plus_sna_ioctl_wait;
 wire        plus_sna_busy;
 
-assign ioctl_wait = romdl_wait | (sna_download && ((|sna_rle_count && (sna_rle_state == 2'd0)) || plus_sna_ioctl_wait)) | cart_ioctl_wait | tape_queue_wait;
+assign ioctl_wait = romdl_wait | (sna_download && (sna_rle_pending || plus_sna_ioctl_wait)) | cart_ioctl_wait | tape_queue_wait;
 
 // A 8MB bank is split to 2 halves
 // Fist 4 MB is OS ROM + RAM pages + MF2 ROM
@@ -583,7 +589,7 @@ always @(posedge clk_sys) begin
 	sna_cpc_plus_start <= 1'b0;
 	sna_cpc_plus_wr    <= 1'b0;
 
-	if(!romdl_wait && sna_rle_count && (sna_rle_state == 2'd0) && sna_chunk_mem && (sna_chunk_bank < 4'd2)) begin
+	if(!romdl_wait && sna_rle_pending) begin
 		romdl_wait <= 1;
 		boot_dout <= sna_rle_value;
 		boot_bank <= sna_model;
@@ -652,13 +658,15 @@ always @(posedge clk_sys) begin
 		sna_chunk_out <= 16'd0;
 		sna_rle_state <= 2'd0;
 		sna_rle_count <= 8'd0;
-		sna_rle_value <= 8'd0;
+		sna_mem_truncated <= 1'b0;
 		sna_chunk_cpc_plus <= 1'b0;
 		sna_cpc_plus_start <= 1'b0;
 		sna_cpc_plus_wr    <= 1'b0;
 		sna_cpc_plus_data  <= 8'd0;
 	end
-	if(sna_download && ioctl_wr && !romdl_wait && (!sna_rle_count || (sna_rle_state == 2'd2)) && (ioctl_addr >= sna_chunk_start)) begin
+	// After a MEM token error, receive the rest of the transfer without dispatching chunks.
+	if(sna_download && ioctl_wr && !romdl_wait && !sna_rle_pending && !sna_mem_truncated &&
+	   (ioctl_addr >= sna_chunk_start)) begin
 		if(!sna_chunk_data) begin
 			case(sna_chunk_hdr)
 				3'd0: sna_chunk_name[31:24] <= ioctl_dout;
@@ -716,7 +724,10 @@ always @(posedge clk_sys) begin
 				else begin
 					case(sna_rle_state)
 						2'd0: begin
-							if(ioctl_dout == 8'he5) sna_rle_state <= 2'd1;
+							if(ioctl_dout == 8'he5) begin
+								sna_rle_state <= 2'd1;
+								if(next_rem == 32'd0) sna_mem_truncated <= 1'b1;
+							end
 							else emit_byte = 1'b1;
 						end
 						2'd1: begin
@@ -726,14 +737,15 @@ always @(posedge clk_sys) begin
 								sna_rle_state <= 2'd0;
 							end
 							else begin
-								sna_rle_count <= ioctl_dout;
+								sna_rle_token_count <= ioctl_dout;
 								sna_rle_state <= 2'd2;
+								if(next_rem == 32'd0) sna_mem_truncated <= 1'b1;
 							end
 						end
 						2'd2: begin
 							sna_rle_value <= ioctl_dout;
 							emit_byte = 1'b1;
-							sna_rle_count <= sna_rle_count - 1'd1;
+							sna_rle_count <= sna_rle_token_count - 1'd1;
 							sna_rle_state <= 2'd0;
 						end
 					endcase
@@ -749,7 +761,7 @@ always @(posedge clk_sys) begin
 				end
 			end
 			if(next_rem == 32'd0 && sna_chunk_rle && sna_chunk_mem && (sna_chunk_bank < 4'd2) &&
-			   (sna_rle_state == 2'd2) && (sna_rle_count > 8'd1)) begin
+			   (sna_rle_state == 2'd2) && (sna_rle_token_count > 8'd1)) begin
 				sna_chunk_finish <= 1'b1;
 			end
 			else if(next_rem == 32'd0) begin
@@ -781,6 +793,7 @@ sna_apply sna_apply
 	.romdl_wait(romdl_wait),
 	.boot_wr(boot_wr),
 	.sna_rle_count(sna_rle_count),
+	.sna_abort(sna_mem_abort),
 	.plus_sna_busy(plus_sna_busy),
 	.phase_ready(cclk_en_n),
 	.lead(sna_lead),

@@ -56,6 +56,7 @@ sna_apply snapshot_apply
     .romdl_wait(1'b0),
     .boot_wr(1'b0),
     .sna_rle_count(8'd0),
+    .sna_abort(1'b0),
     .plus_sna_busy(1'b0),
     .phase_ready(1'b1), .lead(6'd0),
     .finish_pending(unused_finish_pending),
