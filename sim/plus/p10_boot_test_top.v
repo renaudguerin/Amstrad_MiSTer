@@ -24,7 +24,7 @@ module p10_boot_test_top #(
 	// CPR / ioctl download stream
 	input             cpr_download,
 	input             ioctl_wr,
-	input      [24:0] ioctl_addr,
+	input      [26:0] ioctl_addr,
 	input      [7:0]  ioctl_dout,
 	output            ioctl_wait,
 
@@ -284,7 +284,7 @@ module p10_boot_test_top #(
 		.reset(reset_base),
 		.cpr_download(cpr_download),
 		.ioctl_wr(ioctl_wr),
-		.ioctl_addr(ioctl_addr),
+		.ioctl_addr(ioctl_addr[24:0]),
 		.ioctl_dout(ioctl_dout),
 		.ioctl_wait(cpr_ioctl_wait),
 		.load_begin(cart_load_begin),

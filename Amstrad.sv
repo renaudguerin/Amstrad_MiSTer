@@ -173,7 +173,7 @@ wire [63:0] img_size;
 wire        img_readonly;
 
 wire        ioctl_wr;
-wire [24:0] ioctl_addr;
+wire [26:0] ioctl_addr;
 wire  [7:0] ioctl_dout;
 wire        ioctl_download;
 wire  [7:0] ioctl_index;
@@ -295,12 +295,12 @@ dandanator_loader_bounds dandanator_loader_bounds
 (
 	.dan_download(dan_download),
 	.ioctl_wr(ioctl_wr),
-	.ioctl_addr(ioctl_addr),
+	.ioctl_addr(ioctl_addr[24:0]),
 	.write_accepted(dan_write_accepted)
 );
-wire [24:0] sna_mem_addr = ioctl_addr - 25'h100;
-wire [15:0] sna_std_mem_size = (sna_mem_size > 16'd128) ? 16'd128 : sna_mem_size;
-wire [24:0] sna_chunk_start = 25'h100 + {sna_std_mem_size[14:0], 10'd0};
+wire [24:0] sna_mem_addr = ioctl_addr[24:0] - 25'h100;
+wire        sna_byte_wr = sna_download && ioctl_wr;
+wire        sna_header_wr = sna_byte_wr && (ioctl_addr < 27'h100);
 
 wire [211:0] sna_cpu_dir;
 // The selected video/GA header fields (10, 2E, 2F-3F, 40, 42, 43-54, 55,
@@ -375,7 +375,7 @@ plus_sna_header sna_header
 (
 	.clk(clk_sys),
 	.sna_download(sna_download),
-	.wr(sna_download && ioctl_wr && (ioctl_addr < 25'h100)),
+	.wr(sna_header_wr),
 	.addr(ioctl_addr[7:0]),
 	.data(ioctl_dout),
 
@@ -427,7 +427,7 @@ sna_cpu_header sna_cpu_header
 (
 	.clk(clk_sys),
 	.sna_download(sna_download),
-	.wr(sna_download && ioctl_wr && (ioctl_addr < 25'h100)),
+	.wr(sna_header_wr),
 	.addr(ioctl_addr[7:0]),
 	.data(ioctl_dout),
 	.menu_model(menu_model),
@@ -458,8 +458,11 @@ wire  [7:0] plus_sna_pause_presc1;
 wire  [7:0] plus_sna_pause_presc2;
 wire  [4:0] plus_sna_seq_state;
 
-wire        sna_mem_wr = sna_download && ioctl_wr && (ioctl_addr >= 25'h100) &&
-                         (ioctl_addr < sna_chunk_start) && ({9'd0, sna_mem_addr[16:10]} < sna_std_mem_size);
+// SNA offsets 6B-6C give the full dump length in KiB. Only the first
+// 128 KiB fit in RAM. Consume the rest before dispatching any chunks.
+reg         sna_fixed_done = 0;
+wire        sna_mem_wr = sna_byte_wr && !sna_fixed_done &&
+                         (ioctl_addr >= 27'h100) && (ioctl_addr < 27'h20100);
 wire        sna_chunk_wr;
 wire [16:0] sna_chunk_addr;
 wire  [7:0] sna_chunk_data;
@@ -521,7 +524,7 @@ classic_rom_loader classic_rom_loader
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
 	.ioctl_file_ext(ioctl_file_ext[15:0]),
-	.ioctl_addr(ioctl_addr),
+	.ioctl_addr(ioctl_addr[24:0]),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_dout(ioctl_dout),
 	.cold_boot_hold(status[0]),
@@ -568,7 +571,7 @@ sna_chunks sna_chunks
 	.start(sna_begin),
 	.can_promote(sna_can_promote),
 	.download(sna_download),
-	.wr(ioctl_wr && (ioctl_addr >= sna_chunk_start)),
+	.wr(ioctl_wr && sna_fixed_done),
 	.data(ioctl_dout),
 	.mem_ready(!romdl_wait),
 	.mem_wr(sna_chunk_wr),
@@ -584,6 +587,13 @@ sna_chunks sna_chunks
 
 always @(posedge clk_sys) begin
 	old_download <= ioctl_download;
+
+	// hps_io streams consecutive bytes from zero and advances the address
+	// again on stop. Remember the write at 256 + size * 1024 - 1, including
+	// the final header byte itself when there is no standard RAM dump.
+	if (sna_begin) sna_fixed_done <= 0;
+	else if (sna_byte_wr && ioctl_addr == {1'b0, sna_mem_size, 10'd255}) sna_fixed_done <= 1;
+
 	if (sna_begin) sna_can_promote <= 1;
 	else if ((sna_chunk_wr || sna_mem_wr) && sna_ram_bank != 0) sna_can_promote <= 0;
 
@@ -636,7 +646,7 @@ sna_apply sna_apply
 	.romdl_wait(romdl_wait),
 	.boot_wr(boot_wr),
 	.sna_rle_pending(sna_rle_pending),
-	.sna_abort(sna_mem_abort),
+	.sna_abort(!sna_fixed_done || sna_mem_abort),
 	.plus_sna_busy(plus_sna_busy),
 	.phase_ready(cclk_en_n),
 	.lead(sna_lead),
@@ -664,7 +674,7 @@ plus_load_model load_model
  .cpr_apply(cart_load_published),
  .cpr_image_valid(cart_image_valid),
  .sna_download(sna_download),
- .sna_header_wr(sna_download && ioctl_wr && (ioctl_addr < 25'h100)),
+ .sna_header_wr(sna_header_wr),
  .sna_addr(ioctl_addr[7:0]),
  .sna_data(ioctl_dout),
  .sna_prepare(sna_apply_cnt == 3'd5),
@@ -908,7 +918,7 @@ tape_write_queue tape_queue
 	.tape_download(tape_download),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_dout(ioctl_dout),
-	.ioctl_addr(ioctl_addr),
+	.ioctl_addr(ioctl_addr[24:0]),
 	.tape_wr_ack(tape_wr_ack),
 	.tape_play_addr(tape_play_addr),
 	.tape_wr(tape_wr),
@@ -1412,7 +1422,7 @@ plus_cartridge_loader cartridge_loader
 	.ioctl_index(ioctl_index),
 	.download(cart_download),
 	.ioctl_wr(ioctl_wr),
-	.ioctl_addr(ioctl_addr),
+	.ioctl_addr(ioctl_addr[24:0]),
 	.ioctl_dout(ioctl_dout),
 	.cro_use_cart(cro_use_cart),
 	.cro_use_rom_set(cro_use_rom_set),

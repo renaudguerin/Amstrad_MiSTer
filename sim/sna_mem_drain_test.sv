@@ -7,7 +7,7 @@ module sna_mem_drain_test;
     always #1 clk_sys = !clk_sys;
     bit ioctl_download, ioctl_wr;
     bit [7:0] ioctl_dout;
-    bit [24:0] ioctl_addr;
+    bit [26:0] ioctl_addr;
     bit [63:0] status;
     bit RESET;
     emu dut (.CLK_50M(clk_sys), .RESET(RESET));
@@ -59,7 +59,8 @@ module sna_mem_drain_test;
                   "restore started before expected RAM writes retired");
     end
 
-    task automatic upload_begin(input bit [7:0] version = 3, machine = 0, size_kb = 0);
+    task automatic upload_begin(input bit [7:0] version = 3, machine = 0,
+                                input bit [15:0] size_kb = 0, input int header_bytes = 256);
         writes.delete();
         expected.delete();
         starts = 0;
@@ -69,11 +70,12 @@ module sna_mem_drain_test;
         ioctl_download = 1;
         ioctl_addr = 0;
         repeat (2) @(negedge clk_sys);
-        for (int i = 0; i < 256; i++) begin
+        for (int i = 0; i < header_bytes; i++) begin
             case (i)
                 'h10: send(version);
                 'h24: send('h80); // PC in RAM
-                'h6b: send(size_kb);
+                'h6b: send(size_kb[7:0]);
+                'h6c: send(size_kb[15:8]);
                 'h6d: send(machine);
                 default: send(0);
             endcase
@@ -102,7 +104,9 @@ module sna_mem_drain_test;
 
     task automatic expect_idle(input string label, input bit apply);
         ioctl_download = 0;
-        repeat (512) @(negedge clk_sys);
+        @(negedge clk_sys);
+        ioctl_addr = 0; // The host may reuse the bus while the boot port drains.
+        repeat (511) @(negedge clk_sys);
         check(!dut.ioctl_wait && !dut.sna_owner_reset_hold && !dut.sna_busy,
               {label, " releases host wait and owner reset"});
         check(writes == expected, {label, " commits expected bytes to the expected bank"});
@@ -110,6 +114,32 @@ module sna_mem_drain_test;
               {label, " applies only a complete snapshot"});
         $display("%s writes=%0d prepare/start/load=%0d/%0d/%0d reset=%b wait=%b",
                  label, writes.size(), prepares, starts, loads, dut.sna_owner_reset_hold, dut.ioctl_wait);
+    endtask
+
+    task automatic fixed_payload(input bit [15:0] size_kb, input int bytes, input bit apply);
+        upload_begin(3, 2, size_kb);
+        // Only the first 128 KiB are addressable. Any larger standard dump
+        // still occupies its declared length before the first chunk.
+        for (int i = 0; i < bytes; i++) begin
+            send(i[7:0]);
+            if (i < 131072)
+                expected.push_back({2'd0, 23'h020000 + 23'(i), i[7:0]});
+        end
+        expect_idle($sformatf("standard %0d KiB, %0d bytes sent", size_kb, bytes), apply);
+    endtask
+
+    task automatic fixed_boundaries;
+        upload_begin(3, 0, 0, 0);
+        expect_idle("empty upload", 0);
+        upload_begin(3, 0, 0, 255);
+        expect_idle("missing last fixed header byte", 0);
+        upload_begin();
+        expect_idle("complete header with no standard dump", 1);
+
+        fixed_payload(64, 65535, 0);
+        fixed_payload(128, 131072, 1);
+        fixed_payload(256, 131072, 0);
+        fixed_payload(256, 262144, 1);
     endtask
 
     task automatic truncated_chunks;
@@ -261,6 +291,7 @@ module sna_mem_drain_test;
         repeat (2) @(negedge clk_sys);
         RESET = 0;
         valid_final_run();
+        fixed_boundaries();
         truncated_chunks();
 
         upload_begin();
