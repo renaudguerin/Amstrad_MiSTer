@@ -13,7 +13,7 @@ if [[ ! -s "$report" ]]; then
 fi
 
 # Quartus emits one Type/Slack/TNS triplet per clock and analysis kind.  Parse
-# only Setup and Hold, but require both kinds and complete numeric triplets.
+# synchronous and asynchronous register checks, requiring the core PLL in each.
 # This deliberately fails closed: an unfamiliar/truncated summary must not
 # turn a synthesis leg green merely because no negative number was matched.
 awk '
@@ -34,6 +34,11 @@ awk '
 		}
 
 		count[kind]++
+		if (clock_name ~ /^\047emu[|]pll[|].*[|]divclk\047$/) {
+			if (kind in core)
+				fail("duplicate core clock entry: " label)
+			core[kind] = slack
+		}
 		if (slack + 0 < 0)
 			fail(kind " slack is negative (" slack "): " label)
 		if (tns + 0 != 0)
@@ -48,7 +53,8 @@ awk '
 
 	$1 == "Type" && $2 == ":" {
 		finish_entry()
-		if ($3 == "Setup" || $3 == "Hold") {
+		if ($3 ~ /^(Setup|Hold|Recovery|Removal)$/) {
+			clock_name = $4
 			kind = $3
 			label = substr($0, index($0, $3))
 			have_slack = 0
@@ -83,13 +89,15 @@ awk '
 
 	END {
 		finish_entry()
-		if (count["Setup"] == 0)
-			fail("report contains no complete Setup entries")
-		if (count["Hold"] == 0)
-			fail("report contains no complete Hold entries")
+		n = split("Setup Hold Recovery Removal", checks, " ")
+		for (i = 1; i <= n; i++)
+			if (!(checks[i] in core))
+				fail("missing emu PLL " checks[i] " analysis")
 		if (failed)
 			exit 1
 		printf "timing closure: PASS (setup min %s ns across %d clocks; hold min %s ns across %d clocks; TNS zero)\n", \
 			minimum["Setup"], count["Setup"], minimum["Hold"], count["Hold"]
+		printf "core slack (ns): setup %s, hold %s, recovery %s, removal %s\n", \
+			core["Setup"], core["Hold"], core["Recovery"], core["Removal"]
 	}
 ' "$report"

@@ -6,6 +6,8 @@ checker="$script_dir/check-quartus-timing.sh"
 fixture_dir="$(mktemp -d)"
 trap 'rm -rf "$fixture_dir"' EXIT
 
+core_clock='emu|pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk'
+
 write_report() {
 	local path="$1"
 	local setup_slack="$2"
@@ -16,17 +18,21 @@ write_report() {
 	cat > "$path" <<EOF
 TimeQuest Timing Analyzer Summary
 
-Type  : Setup 'clock_a'
+Type  : Setup '$core_clock'
 Slack : $setup_slack
 TNS   : $setup_tns
 
-Type  : Hold 'clock_a'
+Type  : Hold '$core_clock'
 Slack : $hold_slack
 TNS   : $hold_tns
 
-Type  : Recovery 'clock_a'
-Slack : -99.000
-TNS   : -99.000
+Type  : Recovery '$core_clock'
+Slack : 7.872
+TNS   : 0.000
+
+Type  : Removal '$core_clock'
+Slack : 0.817
+TNS   : 0.000
 EOF
 }
 
@@ -52,6 +58,17 @@ expect_fail() {
 
 write_report "$fixture_dir/clean.summary" 0.378 0.000 0.171 -0.000
 expect_pass clean "$fixture_dir/clean.summary"
+
+# A healthy HDMI clock must not hide missing analysis for the core.
+write_report "$fixture_dir/core.summary" 0.378 0.000 0.245 0.000
+for kind in Setup Hold Recovery Removal; do
+	sed "/^Type  : $kind /s/emu|pll|/pll_hdmi|/" "$fixture_dir/core.summary" > "$fixture_dir/missing-core.summary"
+	expect_fail "missing-core-$kind" "$fixture_dir/missing-core.summary"
+done
+sed 's/7[.]872/-0.002/' "$fixture_dir/core.summary" > "$fixture_dir/recovery.summary"
+expect_fail recovery "$fixture_dir/recovery.summary"
+sed 's/0[.]817/-0.003/' "$fixture_dir/core.summary" > "$fixture_dir/removal.summary"
+expect_fail removal "$fixture_dir/removal.summary"
 
 write_report "$fixture_dir/setup-slack.summary" -0.047 0.000 0.245 0.000
 expect_fail setup-slack "$fixture_dir/setup-slack.summary"

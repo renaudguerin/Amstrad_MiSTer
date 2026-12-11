@@ -7,3 +7,11 @@ report_timing -setup -npaths 20 -detail full_path \
     -panel_name {Worst setup paths} -file output_files/Amstrad.sta.paths.rpt
 report_timing -hold -npaths 10 -detail full_path -append \
     -panel_name {Worst hold paths} -file output_files/Amstrad.sta.paths.rpt
+
+# HDMI can occupy the entire global list. Keep the machine clock visible
+# even when the video scaler has less slack.
+set core_clock [get_clocks {emu|pll|*|divclk}]
+foreach check {setup hold recovery removal} {
+    report_timing -$check -to_clock $core_clock -npaths 10 -detail full_path \
+        -panel_name "Core $check paths" -append -file output_files/Amstrad.sta.paths.rpt
+}
