@@ -127,6 +127,47 @@ module sna_mem_drain_test;
         expect_idle("complete MEM1 final run", 1);
     endtask
 
+    typedef enum {STANDARD, MEM_RAW, MEM_RLE} format_t;
+
+    task automatic bank_case(input bit [1:0] applied_plus, input bit [7:0] version, machine,
+                             input format_t fmt, input bit [1:0] bank);
+        string label;
+        label = $sformatf("Plus=%0d v%0d type=%0d %s", applied_plus, version, machine, fmt.name());
+        status[34:33] = applied_plus;
+        RESET = 1;
+        repeat (2) @(negedge clk_sys);
+        RESET = 0;
+        upload_begin(version, machine, fmt == STANDARD ? 64 : 0);
+        // Each stream fills exactly 64 KiB. Include an escaped E5, the first
+        // byte of each run and the drain of the final run (1 + 4369 * 15).
+        if (fmt == MEM_RLE) begin
+            mem_header("0", 2 + 4369*3);
+            send('he5);
+            send(0);
+            expected.push_back({bank, 23'h020000, 8'he5});
+            for (int i = 0; i < 4369; i++) begin
+                send('he5);
+                send(15);
+                send(i[7:0]);
+                for (int j = 1; j <= 15; j++)
+                    expected.push_back({bank, 23'h020000 + 23'(i*15+j), i[7:0]});
+            end
+        end else begin
+            if (fmt == MEM_RAW) mem_header("0", 65536);
+            for (int i = 0; i < 65536; i++) begin
+                send(i[7:0]);
+                expected.push_back({bank, 23'h020000 + 23'(i), i[7:0]});
+            end
+        end
+        expect_idle(label, 1);
+        check(writes[0].bank == start_bank && writes[$].bank == start_bank,
+              {label, " writes and resumes in the same bank"});
+        check(dut.plus_model == applied_plus, {label, " preserves applied Plus model"});
+        check(start_bank == bank && dut.mem_bank == bank, {label, " selects expected RAM at and after start"});
+        $display("  first/last write banks=%0d/%0d start=%0d running=%0d",
+                 writes[0].bank, writes[$].bank, start_bank, dut.mem_bank);
+    endtask
+
     initial begin
         repeat (2) @(negedge clk_sys);
         status[5:4] = 2;
@@ -183,9 +224,18 @@ module sna_mem_drain_test;
         check(plus_bytes == 16 && dut.plus_sna_active && !dut.plus_sna_busy,
               "CPC+ parser received and drained the whole chunk");
 
+        bank_case(0, 3, 0, STANDARD, 2); // Classic CPC464
+        bank_case(0, 3, 1, MEM_RLE, 1);  // Classic CPC664
+        bank_case(0, 3, 2, MEM_RAW, 0);  // Classic CPC6128
+        bank_case(1, 1, 0, STANDARD, 0); // GX4000
+        bank_case(2, 2, 1, STANDARD, 0); // 6128+
+        bank_case(3, 3, 0, STANDARD, 0); // 464+
+        bank_case(2, 3, 1, MEM_RAW, 0);
+        bank_case(3, 3, 0, MEM_RLE, 0);
+        bank_case(1, 3, 'hff, MEM_RLE, 0); // Unknown type falls back to the 464 menu
         if (failures != 0)
             $fatal(1, "Snapshot MEM drain had %0d failing checks", failures);
-        $display("PASS snapshot MEM drain, malformed-token rejection and re-upload");
+        $display("PASS snapshot RAM banks, MEM drain, malformed-token rejection and re-upload");
         $finish;
     end
 endmodule

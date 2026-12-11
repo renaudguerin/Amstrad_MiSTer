@@ -221,6 +221,7 @@ wire [63:0] load_status_in;
 wire load_status_set;
 wire [1:0] plus_model;
 wire [1:0] plus_model_requested;
+wire       plus_mode;
 // Declared ahead of the port connections that use them (see valid_model below).
 wire reset_apply;
 wire dan_eeprom_loaded;
@@ -326,12 +327,15 @@ wire  [15:0] sna_mem_size;
 // sna_model single-driver design (B18 slice 2): the header-decoded model
 // lives in sna_cpu_header (its only procedural driver is that module's
 // always block), while the MEM1/CPC+ chunk parser below owns the registered
-// sna_chunk_force_128k flag. sna_model is their combination, so every
-// consumer (boot_bank, mem_bank, model) sees one value with no multi-driver.
+// sna_chunk_force_128k flag. Together they select the classic RAM model.
 wire  [1:0] sna_hdr_model;
 reg           sna_chunk_force_128k = 1'b0;
 wire  [1:0] sna_model;
 assign sna_model = sna_chunk_force_128k ? 2'd0 : sna_hdr_model;
+// B16 retains an applied Plus model even for classic snapshots. Write its
+// RAM in bank 0 to match mem_bank at resume. When Plus is Off, a header
+// that will select Plus at prepare already decodes to classic bank 0.
+wire  [1:0] sna_ram_bank = plus_mode ? 2'd0 : sna_model;
 wire  [2:0] sna_apply_cnt;
 wire        sna_finish_pending;
 wire        sna_start;
@@ -592,7 +596,7 @@ always @(posedge clk_sys) begin
 	if(!romdl_wait && sna_rle_pending) begin
 		romdl_wait <= 1;
 		boot_dout <= sna_rle_value;
-		boot_bank <= sna_model;
+		boot_bank <= sna_ram_bank;
 		boot_a[22:14] <= 9'd8 + {5'd0, sna_chunk_bank[1:0], sna_chunk_out[15:14]};
 		boot_a[13:0] <= sna_chunk_out[13:0];
 		sna_chunk_out <= sna_chunk_out + 1'd1;
@@ -615,7 +619,7 @@ always @(posedge clk_sys) begin
 		boot_a[13:0] <= ioctl_addr[13:0];
 
 		if (sna_mem_wr) begin
-			boot_bank <= sna_model;
+			boot_bank <= sna_ram_bank;
 			boot_a[22:14] <= 9'd8 + {6'd0, sna_mem_addr[16:14]};
 			boot_a[13:0] <= sna_mem_addr[13:0];
 		end
@@ -754,7 +758,7 @@ always @(posedge clk_sys) begin
 				if(emit_byte) begin
 					romdl_wait <= 1;
 					boot_dout <= chunk_byte;
-					boot_bank <= sna_model;
+					boot_bank <= sna_ram_bank;
 					boot_a[22:14] <= 9'd8 + {5'd0, sna_chunk_bank[1:0], sna_chunk_out[15:14]};
 					boot_a[13:0] <= sna_chunk_out[13:0];
 					sna_chunk_out <= sna_chunk_out + 1'd1;
@@ -910,7 +914,6 @@ wire [14:0] vram_addr;
 // Plus model decode outputs are declared before the SDRAM bank select (HF-3).
 // plus_model comes from load_model: the menu value applied at reset_apply, or
 // a cartridge/SNA load selection made while the applied model was Off.
-wire       plus_mode;
 wire       plus_ram_128k;
 wire       plus_has_fdc;
 wire       plus_has_tape;
