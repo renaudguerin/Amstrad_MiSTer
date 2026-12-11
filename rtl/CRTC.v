@@ -446,6 +446,10 @@ wire [6:0] row_next       = CRTC_TYPE ? e1_row_next   : e0_row_next;
 wire       row_new        = CRTC_TYPE ? e1_row_new    : e0_row_new;
 wire       frame_adj      = CRTC_TYPE ? e1_frame_adj  : e0_frame_adj;
 wire       frame_new      = row_new & row_frame_last;
+// French ACCC v1.11 §11.2.4 p.85. On Type 1 a terminal R9 write can delay C4
+// without delaying adjustment. Ordinary Type 0 entry requires a row.
+// Type 1 row_new implies line_new, so line_new covers both entry paths.
+wire       adj_entry = frame_adj && (CRTC_TYPE ? line_new : row_new);
 
 // Publish the actual C4 writer and its value once. Ordinary row_new has
 // priority over the frozen/widening increment; both engines return row_next=0
@@ -529,29 +533,18 @@ always @(posedge CLOCK) begin
 			end
 		end
 
-
-        // French ACCC v1.11 §11.2.4 p.85: a terminal R9 rewrite can
-        // engage adjustment while its new limit keeps C9 counting in the
-        // same C4 row. Entry must not require the independent row strobe.
-        if(CRTC_TYPE && line_new && !row_new && frame_adj) begin
-            in_adj <= 1;
-            if(e1_adj_from_row0) crtc1_adj_from_row0 <= 1;
-        end
-
-		if(row_new) begin
-			if(frame_adj) begin
-				in_adj <= 1;
-				if(e1_adj_from_row0) crtc1_adj_from_row0 <= 1;
-			end
-			else if(frame_new) begin
-				in_adj <= 0;
-				field <= ~field & R8_interlace[0];
-				frame_interlace <= interlace[0];
-				crtc1_adj_from_row0 <= 0;
-			end
-			else if(CRTC_TYPE && in_adj && row_next != 1) begin
-				crtc1_adj_from_row0 <= 0;
-			end
+		if(adj_entry) begin
+			in_adj <= 1;
+			if(e1_adj_from_row0) crtc1_adj_from_row0 <= 1;
+		end
+		else if(frame_new) begin
+			in_adj <= 0;
+			field <= ~field & R8_interlace[0];
+			frame_interlace <= interlace[0];
+			crtc1_adj_from_row0 <= 0;
+		end
+		else if(row_new && CRTC_TYPE && in_adj && row_next != 1) begin
+			crtc1_adj_from_row0 <= 0;
 		end
 
 		// F10 parity updates: each engine decides for its type (type 1:
