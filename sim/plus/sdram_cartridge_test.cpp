@@ -318,6 +318,54 @@ class Harness {
     int integration_read_drive_cycles = 0;
 };
 
+// Stop the sequencer at every offset through a complete initialization,
+// including the slot that has selected PRECHARGE or LOAD MODE but has yet
+// to drive the command. No client owns the slot before normal mode.
+void test_interrupted_init(TestState &test) {
+    constexpr uint8_t nop = 0b111;
+    for (int offset = 0; offset < 280; ++offset) {
+        Harness h;
+        const int held = offset == 0 ? 320 : 16;
+        for (int i = 0; i < held; ++i) {
+            h.tick();
+            test.check(h.command() == nop, "command before initial PLL lock");
+        }
+        h.dut.init = 0;
+        for (int i = 0; i < offset; ++i) {
+            h.tick();
+            if (h.dut.debug_mode == 0) return;
+        }
+        h.dut.init = 1;
+        for (int i = 0; i < 16; ++i) {
+            h.tick();
+            test.check(h.command() == nop, "interrupted init issued command at offset " +
+                       std::to_string(offset));
+        }
+    }
+}
+
+void test_init_during_cart_write(TestState &test) {
+    for (int offset = 0; offset < 8; ++offset) {
+        Harness h;
+        h.initialize(test);
+        h.align_before_idle();
+        h.dut.cart_wr = 1;
+        h.dut.cart_req = 1;
+        h.dut.cart_bank = 3;
+        h.dut.cart_addr = 0x080000;
+        h.dut.cart_din = 0x72;
+        int acks = 0, writes = 0;
+        for (int cycle = 0; cycle < 32; ++cycle) {
+            h.dut.init = cycle > offset;
+            h.tick();
+            if (h.command() == CMD_WRITE) writes++;
+            if (h.dut.cart_ack) acks++;
+        }
+        test.check(acks == 1 && writes == 1 && h.load(3, 0x080000) == 0x72,
+                   "init during an admitted write must finish it exactly once");
+    }
+}
+
 void test_initialization_exclusion(TestState &test) {
     Harness h;
     h.initialize(test, true);
@@ -1564,6 +1612,8 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     TestState test;
 
+    test_interrupted_init(test);
+    test_init_during_cart_write(test);
     test_initialization_exclusion(test);
     test_cart_read_write_mapping(test);
     test_legacy_write_paths(test);

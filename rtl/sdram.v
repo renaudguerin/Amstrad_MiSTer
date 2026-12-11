@@ -259,7 +259,13 @@ end
 always @(posedge clk) begin
 	init_old <= init;
 
-	if(init_old & ~init) reset <= 5'h1f;
+	// Wait for a stable clock before issuing initialization commands.
+	// Change mode only at the slot boundary so an admitted transfer
+	// still completes if init returns during normal operation.
+	if(init || init_old) begin
+		reset <= 5'h1f;
+		if(q == STATE_LAST) mode <= MODE_RESET;
+	end
 	else if(q == STATE_LAST) begin
 		if(reset != 0) begin
 			reset <= reset - 5'd1;
@@ -292,9 +298,15 @@ assign SDRAM_DQ = sdram_dq_oe ? sdram_dq_out : 16'hzzzz;
 reg [15:0] data;
 assign cart_dout = a[0] ? data[15:8] : data[7:0];
 
+wire slot_active = ram_req | vram_req | tape_req | cart_active;
+
 // SDRAM state machines
 always @(posedge clk) begin
-	casex({ram_req|vram_req|tape_req|cart_active,wr,mode,q})
+	// A returning init can catch PRECHARGE, LOAD MODE or a refresh
+	// already selected for this slot. Only finish admitted transfers.
+	if((init || init_old) && !slot_active)
+		{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_NOP;
+	else casex({slot_active,wr,mode,q})
 		{2'b1X, MODE_NORMAL, STATE_START}: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_ACTIVE;
 		{2'b11, MODE_NORMAL, STATE_CONT }: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_WRITE;
 		{2'b10, MODE_NORMAL, STATE_CONT }: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_READ;
@@ -307,7 +319,7 @@ always @(posedge clk) begin
 		                          default: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_NOP;
 	endcase
 
-	casex({ram_req|vram_req|tape_req|cart_active,mode,q})
+	casex({slot_active,mode,q})
 		{1'b1,  MODE_NORMAL, STATE_START}: SDRAM_A <= a[21:9];
 		{1'b1,  MODE_NORMAL, STATE_CONT }: SDRAM_A <= {~a[0] & wr, a[0] & wr, 2'b10, a[22], a[8:1]};
 
