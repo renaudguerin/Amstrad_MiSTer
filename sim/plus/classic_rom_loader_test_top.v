@@ -40,9 +40,9 @@ module classic_rom_loader_test_top (
     output  [7:0] rom_set_ignored,
     output        rom_set_skipped
 );
-wire [255:0] rom_map_loaded;
+wire         rom_lookup, rom_present;
+wire   [7:0] rom_slot;
 wire  [15:0] rom_set_upper;
-wire [255:0] rom_map = rom_map_loaded | {240'd0, rom_set_upper};
 wire  [22:0] mem_addr;
 
 classic_rom_loader loader (
@@ -67,11 +67,13 @@ classic_rom_loader loader (
 
 rom_presence_map presence (
     .clk(clk), .mark(write_commit && write_page[8]), .write_bank(write_bank),
-    .write_slot(write_page[7:0]), .read_bank(read_bank), .present(rom_map_loaded)
+    .write_slot(write_page[7:0]), .read_bank(read_bank),
+    .lookup(rom_lookup), .read_slot(rom_slot), .rom_set_upper(rom_set_upper), .present(rom_present)
 );
 
 Amstrad_MMU mmu (
-    .CLK(clk), .reset(mmu_reset), .ram64k(1'b0), .romen_n(romen_n), .rom_map(rom_map),
+    .CLK(clk), .reset(mmu_reset), .ram64k(1'b0), .romen_n(romen_n),
+    .rom_lookup(rom_lookup), .rom_slot(rom_slot), .rom_present(rom_present),
     .io_WR(io_write), .D(cpu_d), .A(cpu_a), .sna_load(1'b0),
     .sna_ram_config(8'd0), .sna_rom_select(8'd0), .ram_A(mem_addr),
     .snap_rammap(), .snap_rampage(), .snap_rom_select_shadow()

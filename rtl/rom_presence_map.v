@@ -5,22 +5,30 @@ module rom_presence_map (
     input [1:0] write_bank,
     input [7:0] write_slot,
     input [1:0] read_bank,
-    output [255:0] present
+    input lookup,
+    input [7:0] read_slot,
+    input [15:0] rom_set_upper,
+    output present
 );
 
-wire [255:0] slots [0:2];
-genvar bank;
-generate
-    for (bank = 0; bank < 3; bank = bank + 1) begin : model
-        localparam [1:0] BANK = bank;
-        reg [255:0] loaded = 0;
-        always @(posedge clk) begin
-            if (mark && write_bank == BANK) loaded[write_slot] <= 1'b1;
-        end
-        assign slots[bank] = loaded;
-    end
-endgenerate
+// Bank 3 belongs to the Dandanator and stays empty. Warm reset preserves
+// all downloads. A simultaneous mark and lookup sees the old bit.
+reg loaded [0:1023];
+integer i;
+initial begin
+    for (i = 0; i < 1024; i = i + 1) loaded[i] = 1'b0;
+end
 
-assign present = read_bank == 2'd3 ? 256'd0 : slots[read_bank];
+reg loaded_q, set_q;
+always @(posedge clk) begin
+    if (mark && write_bank != 2'd3)
+        loaded[{write_bank, write_slot}] <= 1'b1;
+    if (lookup) begin
+        loaded_q <= loaded[{read_bank, read_slot}];
+        set_q <= read_slot[7:4] == 0 && rom_set_upper[read_slot[3:0]];
+    end
+end
+
+assign present = loaded_q | set_q;
 
 endmodule

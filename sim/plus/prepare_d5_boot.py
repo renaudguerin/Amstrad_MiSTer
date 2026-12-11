@@ -55,7 +55,7 @@ def instance(text, head):
     a = text.index(head)
     return text[a:text.index('\n);', a) + 3]
 
-sna_decl = between(amstrad, 'wire [24:0] sna_mem_addr', 'wire [255:0] rom_map;')
+sna_decl = between(amstrad, 'wire [24:0] sna_mem_addr', 'wire        rom_lookup;')
 ioctl_wait_expr = re.search(r'^assign ioctl_wait = (.*);$', sna_decl, re.M)
 if not ioctl_wait_expr:
     raise SystemExit('Cannot locate production ioctl_wait assignment')

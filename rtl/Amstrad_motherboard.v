@@ -191,7 +191,9 @@ module Amstrad_motherboard #(
 	input         vram_ready,  // vram_din is the word at vram_addr (sdram.v)
 	output reg [14:0] vram_addr,
 
-	input [255:0] rom_map,
+	output        rom_lookup,
+	output  [7:0] rom_slot,
+	input         rom_present,
 	input         ram64k,
 	output [22:0] mem_addr,
 	output        mem_rd,
@@ -2041,7 +2043,9 @@ Amstrad_MMU MMU
 	// address in Plus mode is ordinary base RAM; do not let the concurrently
 	// instantiated classic GA ROM decoder select an onboard ROM behind it.
 	.romen_n(plus_mode ? 1'b1 : romen_n),
-	.rom_map(rom_map),
+	.rom_lookup(rom_lookup),
+	.rom_slot(rom_slot),
+	.rom_present(rom_present),
 	.A(A),
 	.D(D),
 	.io_WR(io_wr),

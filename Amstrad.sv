@@ -492,9 +492,9 @@ reg  [22:0] boot_a;
 reg   [1:0] boot_bank;
 reg   [7:0] boot_dout;
 
-wire [255:0] rom_map;
-wire [255:0] rom_map_loaded;
-assign rom_map = rom_map_loaded | {240'd0, rom_set_upper};
+wire        rom_lookup;
+wire  [7:0] rom_slot;
+wire        rom_present;
 
 wire        rom_download;
 // Firmware language applied at the last reset_apply (0 English, 1 French,
@@ -784,7 +784,10 @@ rom_presence_map rom_presence (
 	.write_bank(boot_bank),
 	.write_slot(boot_a[21:14]),
 	.read_bank(classic_bank),
-	.present(rom_map_loaded)
+	.lookup(rom_lookup),
+	.read_slot(rom_slot),
+	.rom_set_upper(rom_set_upper),
+	.present(rom_present)
 );
 
 sdram sdram
@@ -1624,7 +1627,9 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.vram_ready(vram_ready),
 	.vram_addr(vram_addr),
 
-	.rom_map(rom_map),
+	.rom_lookup(rom_lookup),
+	.rom_slot(rom_slot),
+	.rom_present(rom_present),
 	.ram64k(plus_mode ? !plus_ram_128k : (model != 2'd0)),
 	.mem_rd(mem_rd),
 	.mem_wr(mem_wr),

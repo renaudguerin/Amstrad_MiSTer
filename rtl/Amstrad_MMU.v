@@ -29,7 +29,9 @@ module Amstrad_MMU
 
 	input        ram64k,
 	input        romen_n,
-	input [255:0]rom_map,
+	output       rom_lookup,
+	output [7:0] rom_slot,
+	input        rom_present,
 
 	input        io_WR,
 
@@ -47,41 +49,34 @@ module Amstrad_MMU
 
 reg [2:0] RAMmap;
 reg [4:0] RAMpage;
-reg [7:0] ROMbank;
 reg [7:0] rom_select_shadow;
+reg old_wr;
+wire io_write_start = !old_wr && io_WR;
+
+// The map samples presence on the same edge as the raw selection. Keep
+// the snapshot shadow even for an absent ROM, which maps to BASIC.
+assign rom_lookup = !reset && (sna_load || (io_write_start && !A[13]));
+assign rom_slot = sna_load ? sna_rom_select : D;
+wire [7:0] ROMbank = rom_present ? rom_select_shadow : 8'd0;
 
 always @(posedge CLK) begin
-	reg old_wr;
+	if (reset) rom_select_shadow <= 8'd0;
+	else if (rom_lookup) rom_select_shadow <= rom_slot;
 
 	if (reset) begin
-		ROMbank           <= 0;
-		rom_select_shadow <= 8'd0;
-		RAMmap            <= 0;
-		RAMpage           <= 3;
-		old_wr            <= 1'b0; // replaces the old block-local initializer:
-		                           // newer Verilator rejects mixed blocked/
-		                           // nonblocked assignment to the same variable.
+		RAMmap  <= 0;
+		RAMpage <= 3;
+		old_wr  <= 1'b0;
 	end
 	else if (sna_load) begin
-		RAMmap            <= sna_ram_config[2:0];
-		RAMpage           <= {1'b0, 1'b0, sna_ram_config[5:3]} + 5'd3;
-		ROMbank           <= rom_map[sna_rom_select] ? sna_rom_select : 8'h00;
-		rom_select_shadow <= sna_rom_select;
+		RAMmap  <= sna_ram_config[2:0];
+		RAMpage <= {1'b0, 1'b0, sna_ram_config[5:3]} + 5'd3;
 	end
 	else begin
 		old_wr <= io_WR;
-		if (~old_wr & io_WR) begin
-			if (~A[15] && D[7:6] == 'b11 && ~ram64k) begin //7Fxx PAL MMR
-				RAMpage <= {1'b0, ~A[8], D[5:3]} + 5'd3;
-				RAMmap  <= D[2:0];
-			end
-
-			// As the ROM selection is built into the expansion cartridges,
-			// activate it only, when the appropriate ROM is present.
-			if (~A[13]) begin
-				ROMbank           <= rom_map[D] ? D : 8'h00;
-				rom_select_shadow <= D;
-			end
+		if (io_write_start && ~A[15] && D[7:6] == 'b11 && ~ram64k) begin //7Fxx PAL MMR
+			RAMpage <= {1'b0, ~A[8], D[5:3]} + 5'd3;
+			RAMmap  <= D[2:0];
 		end
 	end
 end
