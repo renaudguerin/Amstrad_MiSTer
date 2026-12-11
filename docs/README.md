@@ -17,3 +17,63 @@ Gate Array uses the decap-derived circuit as its topology and phase
 reference. The FPGA video serializer also includes a behavioural
 adaptation. [Evidence policy](../AGENTS.md#preserve-hardware-evidence) ·
 [Gate Array lineage](../CREDITS.md)
+
+## Classic Gate Array video timing
+
+The [40010 schematic](../rtl/GA40010/40010-simplified_V03.pdf) is the
+reference for the circuit. Gerald reconstructed it from die photographs
+([2016 account](https://www.octoate.de/2016/09/21/gate-array-aka-amstrad-40010-schematics/)).
+The sheets carry a warning that the design was unverified on a real
+40010. The synchronous FPGA translation in `489f340`
+makes timing choices of its own, and upstream `121baba` later qualified
+its synchronous mode strobe so short sync pulses that never raise
+shaped HSYNC cannot trigger a mode change.
+
+The largest remaining departure is in [video.sv](../rtl/GA40010/video.sv).
+The earlier circuit changes mode on the falling edge of shaped HSYNC,
+shifts bits destructively out of an eight-bit register, and clears the
+RGB outputs asynchronously on `FORCE_BLANK`. The FPGA now pipelines DAC
+blanking, samples Mode 2 inks and border one dot early, and retains the
+source byte with a bit cursor. A byte loaded during shaped HSYNC takes
+the requested colour mode immediately. The falling edge queues a mode update.
+The next eligible PHI phase applies it to blanking and to any outgoing
+byte still in the old mode. This separation models an observed result. The physical latch timing remains open.
+
+A useful discriminator is a Mode 2 to Mode 0 write late in an R3=6
+pulse. On a CPC 664 with CRTC 0, setting one bit at a time in the
+source byte produced red on D6, blue on D4, green on D2 and yellow
+on D0 in the first exposed Mode 0 band. The Gate Array package marking
+on that board is unknown.
+Run the [pin test](../rtl/GA40010/r2jit_tb.cpp) and the
+[CPU-driven controls](../sim/classic_mode_boundary_test.cpp) with
+
+```sh
+make -C rtl/GA40010 obj_r2jit/r2jit_tests
+rtl/GA40010/obj_r2jit/r2jit_tests --onehot-only
+make -C sim classic-mode-boundary-test
+```
+
+At `be0a6d7`, a side-by-side simulation used the
+[upstream serializer](https://github.com/MiSTer-devel/Amstrad_MiSTer/blob/6c2c39b6607fc870f5b60ca893c40fb9c873c81f/rtl/GA40010/video.sv)
+with this core's accepted inputs. Across the 34 CPU-driven controls
+(102,000 active clocks), LOAD, shaped HSYNC and the mode strobe matched.
+The upstream serializer passed 8 controls with its own blanking and 26
+with this core's DAC mask. This core passed all 34. These are simulation
+controls, distinct from the CPC 664 observation above.
+
+To compare a replacement, drive both serializers with the same
+buffered byte, display enable, mode request,
+qualified strobe, `PHI_N`, palette, blanking and sequencer. Check LOAD
+and the first shift before comparing RGB. In the D6 pin test at
+`be0a6d7`, both paths load `0x40`. Four master clocks later the current
+path still holds `0x40` and the `489f340` serializer has shifted to
+`0x80`. Both see the same shaped HSYNC fall eight clocks later, driven
+by the Gate Array's internal 4 µs cap. Raw CRTC HSYNC falls one
+master clock later.
+Applying the current output blanking to the earlier serializer still
+leaves only D3 (red) and D1 (blue) in the four-dot witness window, with
+D6 dark throughout and only one-dot release fringes on D4, D2 and D0.
+Changing output blanking or the display window alone cannot recover the
+missing colours. Before restoring the earlier serializer, capture raw
+HSYNC, `CCLK`, C-SYNC, video fetch and RGB on a common timebase on a
+board with a confirmed 40010 marking.
