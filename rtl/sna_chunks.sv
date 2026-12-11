@@ -44,7 +44,11 @@ module sna_chunks (
 	assign mem_wr = (mem_ready && repeat_pending) || (accept && emit_byte);
 	assign mem_addr = {kind == MEM1, offset};
 	assign mem_data = repeat_pending ? value : state == COUNT ? 8'he5 : data;
-	assign abort_load = state == REJECT || (!download && (state == COUNT || state == VALUE));
+
+	// SNA v3 has no terminator. EOF is valid between complete chunks,
+	// including a final run still draining its accepted copies.
+	wire between_chunks = state == HEADER && header_pos == 0;
+	assign abort_load = state == REJECT || (!download && !between_chunks);
 
 	// The name, little-endian length and payload count occupy disjoint
 	// phases. Only the decoded kind survives the four name bytes.

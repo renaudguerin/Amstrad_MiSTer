@@ -112,6 +112,45 @@ module sna_mem_drain_test;
                  label, writes.size(), prepares, starts, loads, dut.sna_owner_reset_hold, dut.ioctl_wait);
     endtask
 
+    task automatic truncated_chunks;
+        upload_begin();
+        mem_header("0", 65536);
+        send('he5);
+        expected.push_back({2'd2, 23'h020000, 8'he5});
+        expect_idle("physical EOF in raw MEM0", 0);
+
+        // A complete token may still have pending copies when the file
+        // ends short of the declared payload. Retire them without apply.
+        upload_begin();
+        mem_header("1", 4);
+        send('he5); send(3); send('h57);
+        for (int i = 0; i < 3; i++)
+            expected.push_back({2'd0, 23'h030000 + 23'(i), 8'h57});
+        expect_idle("physical EOF between compressed MEM1 tokens", 0);
+
+        upload_begin();
+        send("C"); send("P"); send("C"); send("+");
+        send('hf8); send(8); send(0); send(0);
+        for (int i = 0; i < 8; i++) send(i[7:0]);
+        expect_idle("physical EOF in CPC+ sprite data", 0);
+        check(plus_bytes == 8 && !dut.plus_sna_busy, "partial CPC+ drained its FIFO");
+
+        upload_begin();
+        mem_header("2", 2);
+        send(0);
+        expect_idle("physical EOF in an unknown chunk", 0);
+
+        upload_begin();
+        send("M"); send("E"); send("M");
+        expect_idle("physical EOF in a chunk header", 0);
+
+        upload_begin();
+        mem_header("2", 1);
+        send('he5);
+        repeat (8) send(0);
+        expect_idle("complete unknown and empty chunks", 1);
+    endtask
+
     task automatic valid_final_run;
         upload_begin();
         mem_header("1", 5);
@@ -222,6 +261,7 @@ module sna_mem_drain_test;
         repeat (2) @(negedge clk_sys);
         RESET = 0;
         valid_final_run();
+        truncated_chunks();
 
         upload_begin();
         mem_header("0", 3);

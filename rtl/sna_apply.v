@@ -5,8 +5,8 @@
 // after the download falls, the controller waits for the ordinary snapshot
 // writes (!romdl_wait), the SDRAM retire (!boot_wr), the RLE tail
 // (!sna_rle_pending) and the CPC+ parser FIFO (!plus_sna_busy), then counts
-// down 5 -> 1 and issues two apply pulses. A truncated MEM token drains any
-// in-flight writes and releases owner reset without applying snapshot state.
+// down 5 -> 1 and issues two apply pulses. A rejected upload drains in-flight
+// writes and releases owner reset without applying snapshot state.
 //
 // Restore contract. The SNA v3 counters describe the machine just after a
 // CRTC character edge E (CPCSE convention: live post-tick C0 at an
