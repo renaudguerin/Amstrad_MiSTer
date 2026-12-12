@@ -282,6 +282,13 @@ wire [6:0] classic_snap_crtc_row;
 wire [4:0] classic_snap_crtc_line, classic_snap_crtc_c5;
 wire classic_snap_crtc_in_adj, classic_snap_crtc_hsync, classic_snap_crtc_vsync_r;
 wire [3:0] classic_snap_crtc_hsc, classic_snap_crtc_vsw_elapsed;
+wire [4:0] type2_snap_crtc_addr;
+wire [127:0] type2_snap_crtc_regs;
+wire [7:0] type2_snap_crtc_hcc;
+wire [6:0] type2_snap_crtc_row;
+wire [4:0] type2_snap_crtc_line, type2_snap_crtc_c5;
+wire type2_snap_crtc_in_adj, type2_snap_crtc_hsync, type2_snap_crtc_vsync_r;
+wire [3:0] type2_snap_crtc_hsc, type2_snap_crtc_vsw_elapsed;
 
 wire crtc_shift;
 wire crtc_extra_byte, crtc_start_gen, crtc_end_gen;
@@ -543,14 +550,14 @@ wire [95:0] classic_snap_crtc_ext;
 wire [167:0] classic_snap_ga_ext;
 wire [167:0] plus_snap_crtc_ext;
 wire  [47:0] plus_snap_ga_ext;
-// CRTC 2 and 4 restores stay outside the contract (Amstrad.sv refuses them),
-// so their video owners export no extension. Bits 335:333 tag the owner
+wire [95:0] type2_snap_crtc_ext;
+// The active discrete CRTC owns bits 95:0. Bits 335:333 tag the owner
 // profile ({plus_mode, classic crtc_type}) so an image saved on one machine
 // family or CRTC type falls back to v3 derivation if loaded on another.
 assign snap_ext = plus_mode ? {1'b1, 2'd0, 97'd0, plus_vid_de, plus_vidword,
                                plus_snap_ga_ext, plus_snap_crtc_ext} :
                   {1'b0, crtc_type, classic_snap_ga_ext[164:0], 72'd0,
-                   classic_snap_crtc_ext};
+                   classic_crtc2 ? type2_snap_crtc_ext : classic_snap_crtc_ext};
 wire sna_ext_match = sna_ext_valid && (sna_ext[335] == plus_mode) &&
                      (plus_mode || (sna_ext[334:333] == crtc_type));
 
@@ -647,6 +654,34 @@ crtc_type2 crtc2 (
 	.R_nW(A[9]),
 	.RS(A[8]),
 	.DI(classic_crtc_di),
+	.SNA_LOAD(sna_load),
+	.SNA_ADDR(sna_crtc_addr),
+	.SNA_REGS(sna_crtc_regs),
+	.SNA_HCC(sna_crtc_hcc),
+	.SNA_ROW(sna_crtc_line),
+	.SNA_LINE(sna_crtc_raster),
+	.SNA_VTA(sna_crtc_vta),
+	.SNA_HSC(sna_crtc_hsw),
+	.SNA_VSW(sna_crtc_vsw),
+	.SNA_VS(sna_crtc_vs),
+	.SNA_HS(sna_hsync),
+	.SNA_ADJ(sna_crtc_adj),
+	.SNA_V3(sna_v3),
+	.SNA_EXT_VALID(sna_ext_match),
+	.SNA_EXT(sna_ext[95:0]),
+	.SNAP_EXT(type2_snap_crtc_ext),
+
+	.SNAP_ADDR(type2_snap_crtc_addr),
+	.SNAP_REGS(type2_snap_crtc_regs),
+	.SNAP_HCC(type2_snap_crtc_hcc),
+	.SNAP_ROW(type2_snap_crtc_row),
+	.SNAP_LINE(type2_snap_crtc_line),
+	.SNAP_C5(type2_snap_crtc_c5),
+	.SNAP_IN_ADJ(type2_snap_crtc_in_adj),
+	.SNAP_HSC(type2_snap_crtc_hsc),
+	.SNAP_HSYNC(type2_snap_crtc_hsync),
+	.SNAP_VSYNC_R(type2_snap_crtc_vsync_r),
+	.SNAP_VSW_ELAPSED(type2_snap_crtc_vsw_elapsed),
 	.DO(type2_crtc_dout),
 	.VSYNC(type2_crtc_vs),
 	.HSYNC(type2_crtc_hs),
@@ -1965,17 +2000,17 @@ assign snap_ga_intcnt = plus_mode ? plus_snap_ga_intcnt : classic_snap_ga_intcnt
 assign snap_ga_hcnt   = plus_mode ? plus_snap_ga_hcnt : classic_snap_ga_hcnt;
 assign snap_ga_int_n  = plus_mode ? plus_int_n : ga_int_n;
 
-assign snap_crtc_addr = plus_mode ? plus_snap_crtc_addr : classic_snap_crtc_addr;
-assign snap_crtc_regs = plus_mode ? plus_snap_crtc_regs : {16'd0, classic_snap_crtc_regs};
-assign snap_crtc_hcc  = plus_mode ? plus_snap_crtc_hcc : classic_snap_crtc_hcc;
-assign snap_crtc_row  = plus_mode ? plus_vc : classic_snap_crtc_row;
-assign snap_crtc_line = plus_mode ? plus_rc : classic_snap_crtc_line;
-assign snap_crtc_c5   = classic_snap_crtc_c5;
-assign snap_crtc_in_adj = plus_mode ? plus_adj : classic_snap_crtc_in_adj;
-assign snap_crtc_hsc    = plus_mode ? plus_snap_crtc_hsc : classic_snap_crtc_hsc;
-assign snap_crtc_hsync  = plus_mode ? plus_crtc_hs : classic_snap_crtc_hsync;
-assign snap_crtc_vsync_r = plus_mode ? plus_crtc_vs : classic_snap_crtc_vsync_r;
-assign snap_crtc_vsw_elapsed = plus_mode ? plus_snap_crtc_vsc : classic_snap_crtc_vsw_elapsed;
+assign snap_crtc_addr = classic_crtc2 ? type2_snap_crtc_addr : plus_mode ? plus_snap_crtc_addr : classic_snap_crtc_addr;
+assign snap_crtc_regs = classic_crtc2 ? {16'd0, type2_snap_crtc_regs} : plus_mode ? plus_snap_crtc_regs : {16'd0, classic_snap_crtc_regs};
+assign snap_crtc_hcc  = classic_crtc2 ? type2_snap_crtc_hcc : plus_mode ? plus_snap_crtc_hcc : classic_snap_crtc_hcc;
+assign snap_crtc_row  = classic_crtc2 ? type2_snap_crtc_row : plus_mode ? plus_vc : classic_snap_crtc_row;
+assign snap_crtc_line = classic_crtc2 ? type2_snap_crtc_line : plus_mode ? plus_rc : classic_snap_crtc_line;
+assign snap_crtc_c5   = classic_crtc2 ? type2_snap_crtc_c5 : classic_snap_crtc_c5;
+assign snap_crtc_in_adj = classic_crtc2 ? type2_snap_crtc_in_adj : plus_mode ? plus_adj : classic_snap_crtc_in_adj;
+assign snap_crtc_hsc    = classic_crtc2 ? type2_snap_crtc_hsc : plus_mode ? plus_snap_crtc_hsc : classic_snap_crtc_hsc;
+assign snap_crtc_hsync  = classic_crtc2 ? type2_snap_crtc_hsync : plus_mode ? plus_crtc_hs : classic_snap_crtc_hsync;
+assign snap_crtc_vsync_r = classic_crtc2 ? type2_snap_crtc_vsync_r : plus_mode ? plus_crtc_vs : classic_snap_crtc_vsync_r;
+assign snap_crtc_vsw_elapsed = classic_crtc2 ? type2_snap_crtc_vsw_elapsed : plus_mode ? plus_snap_crtc_vsc : classic_snap_crtc_vsw_elapsed;
 
 // Raw FF taps in plus_sna_chunk_words order.
 assign snap_asic = {plus_spr_x, plus_spr_y, plus_spr_mag, snap_asic_pal,

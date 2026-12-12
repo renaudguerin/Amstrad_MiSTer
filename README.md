@@ -109,8 +109,11 @@ With the OSD closed, **F11** requests a Multiface 2 interrupt and
 Type 2 (Motorola MC6845) and experimental Type 4 (cost-reduced 40226 ASIC).
 Type 2 covers progressive timing and parts of interlaced timing.
 Type 4 models the 40226's integrated video and Gate Array. Both have limited
-title coverage, and snapshot loading and saving are unavailable while either
-is running. Plus and GX4000 use their built-in Type 3.
+title coverage. Snapshot loading and saving are available on Type 2.
+For exact video timing, restore a snapshot saved by the core on the same
+CRTC. Other images lack the address history and field parity needed to
+resume some effects. Type 4 still disables snapshots. Plus and GX4000 use
+their built-in Type 3.
 
 ### Display
 

@@ -371,6 +371,9 @@ Saved save(bool plus, unsigned type, const Program& p, const SavePoint& sp) {
     s.image.assign(b.slot.begin() + 16, b.slot.begin() + 16 + header_size + ram_size);
     if (plus) s.image.insert(s.image.end(), b.slot.begin() + 16 + header_size + ram_size, b.slot.end());
     s.launch = last_m1 - origin;
+    if (!plus && type == 2)
+        require(s.image[0xa4] == 2 && (s.image[0xcf] >> 5) == 2,
+                sp.name + ": Type 2 header or extension misidentified");
     const std::string bad = sp.check(s.image);
     require(bad.empty(), sp.name + ": " + bad + " (A9=" + std::to_string(s.image[0xa9]) +
                              " AE=" + std::to_string(s.image[0xae]) +

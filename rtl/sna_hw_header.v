@@ -27,13 +27,13 @@
 //    0x9D-0xA0  FDD current physical tracks for drives A-D (C and D = 0)
 //    0xA1       Printer data / strobe register
 //    0xA2-0xA3  Unused (0)
-//    0xA4       CRTC type (0, 1 or Plus 3)
+//    0xA4       CRTC type (0, 1, 2 or Plus 3)
 //    0xA5-0xA8  Unused (0)
 //    0xA9       CRTC horizontal character counter (HCC)
 //    0xAA       Unused (0)
 //    0xAB       CRTC character-line counter (Row / C4)
 //    0xAC       CRTC raster-line counter (Line / C9)
-//    0xAD       CRTC vertical total adjust counter (type 1: C5; type 0: Line in adj)
+//    0xAD       CRTC vertical total adjust counter (types 1/2: C5; type 0: Line in adj)
 //    0xAE       CRTC horizontal sync width counter (HSC)
 //    0xAF       CRTC vertical sync width elapsed counter (vsw_elapsed)
 //    0xB0-0xB1  CRTC state flags (bit 0: VSYNC_r, bit 1: HSYNC, bit 7: in_adj)
@@ -188,7 +188,7 @@ module sna_hw_header
 
 		// A2-A3: Unused (default 0)
 
-		// A4: CRTC type (0, 1 or Plus 3)
+		// A4: CRTC type (0, 1, 2 or Plus 3)
 		hdr[(8'hA4 - 8'h2E)*8 +: 8] = {5'b00000, crtc_type};
 
 		// A5-A8: Unused (default 0)
@@ -204,8 +204,8 @@ module sna_hw_header
 		// AC: CRTC raster-line counter (line / C9)
 		hdr[(8'hAC - 8'h2E)*8 +: 8] = {3'b000, crtc_line};
 
-		// AD: CRTC vertical total adjust counter (type 1: c5; type 0: line in adj)
-		hdr[(8'hAD - 8'h2E)*8 +: 8] = (crtc_type == 3'd1) ? {3'b000, crtc_c5} : (crtc_in_adj ? {3'b000, crtc_line} : 8'h00);
+		// AD: CRTC vertical total adjust counter (types 1/2: c5; type 0: line in adj)
+		hdr[(8'hAD - 8'h2E)*8 +: 8] = (crtc_type == 3'd1 || crtc_type == 3'd2) ? {3'b000, crtc_c5} : (crtc_in_adj ? {3'b000, crtc_line} : 8'h00);
 
 		// AE: CRTC horizontal sync width counter (hsc)
 		hdr[(8'hAE - 8'h2E)*8 +: 8] = {4'h0, crtc_hsc};

@@ -592,7 +592,7 @@ sna_hw_header save_hw_header
 	.model(active_model),
 	.plus_model(PLUS_SAVE ? model : 2'd0),
 	.ram128(save_ram128),
-	.crtc_type(PLUS_SAVE ? 3'd3 : {2'b00, active_crtc[0]}),
+	.crtc_type(PLUS_SAVE ? 3'd3 : {1'b0, active_crtc}),
 	.fdc_motor(1'b0),
 	.fdc_pcn_a(8'd0),
 	.fdc_pcn_b(8'd0),
@@ -634,13 +634,13 @@ sna_hw_header save_hw_header
                          active_crtc == 2'd2 ? motherboard.crtc2.hcc : motherboard.crtc.hcc;
     wire [6:0] obs_row = PLUS_MODE ? motherboard.asic_vid.charline :
                          obs_asic4 ? motherboard.crtc4_vid.charline :
-                         active_crtc == 2'd2 ? 7'd0 : motherboard.crtc.row;
+                         active_crtc == 2'd2 ? motherboard.crtc2.row : motherboard.crtc.row;
     wire [4:0] obs_line = PLUS_MODE ? motherboard.asic_vid.raster :
                           obs_asic4 ? motherboard.crtc4_vid.raster :
-                          active_crtc == 2'd2 ? 5'd0 : motherboard.crtc.line;
+                          active_crtc == 2'd2 ? motherboard.crtc2.raster : motherboard.crtc.line;
     wire obs_adj = PLUS_MODE ? motherboard.asic_vid.in_adj :
                    obs_asic4 ? motherboard.crtc4_vid.in_adj :
-                   active_crtc == 2'd2 ? 1'b0 : motherboard.crtc.in_adj;
+                   active_crtc == 2'd2 ? motherboard.crtc2.in_adjustment : motherboard.crtc.in_adj;
     assign obs_crtc = {21'd0, motherboard.ra_sel, motherboard.ma_sel,
                        motherboard.de_sel, motherboard.vs_sel, motherboard.hs_sel,
                        obs_adj, obs_line, obs_row, obs_hcc};

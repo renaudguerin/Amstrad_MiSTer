@@ -11,6 +11,13 @@ module crtc_type2_test;
 	crtc_type2 dut (
 		.CLOCK(clock), .CLKEN(clken), .nRESET(nreset), .ENABLE(enable), .WRITE_HELD(1'b0),
 		.nCS(cs_n), .R_nW(read_port), .RS(rs), .DI(di), .DO(dout),
+		.SNA_LOAD(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0),
+		.SNA_ADDR('0), .SNA_REGS('0), .SNA_HCC('0), .SNA_ROW('0),
+		.SNA_LINE('0), .SNA_VTA('0), .SNA_HSC('0), .SNA_VSW('0),
+		.SNA_HS('0), .SNA_VS('0), .SNA_ADJ('0), .SNA_EXT('0),
+		.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HCC(), .SNAP_ROW(), .SNAP_LINE(),
+		.SNAP_C5(), .SNAP_HSC(), .SNAP_VSW_ELAPSED(), .SNAP_IN_ADJ(),
+		.SNAP_HSYNC(), .SNAP_VSYNC_R(), .SNAP_EXT(),
 		.HSYNC(hs), .VSYNC(vs), .DE(de), .MA(ma), .RA(ra));
 
 	// The HSYNC pin follows the character edge by one master clock, so a

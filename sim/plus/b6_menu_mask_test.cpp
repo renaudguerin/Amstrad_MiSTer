@@ -125,7 +125,11 @@ int main(int argc, char** argv) {
 
     apply();
     passed &= check("applied Type 2", dut.crtc_type, 2);
-    passed &= check("Type 2 hides snapshots only", b6_bits(dut.status_menumask), 0x78);
+    passed &= check("Type 2 permits snapshots", b6_bits(dut.status_menumask), 0x38);
+    dut.sna_download_request = 1;
+    tick();
+    passed &= check("Type 2 admits F6", dut.sna_download, 1);
+    retire_snapshot(2);
     dut.crtc_request = 3;
     tick();
     passed &= check("pending Type 4 keeps Type 2 running", dut.crtc_type, 2);

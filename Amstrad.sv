@@ -2023,7 +2023,7 @@ sna_hw_header save_hw_header
 	.model(model),
 	.plus_model(plus_model),
 	.ram128(save_ram128),
-	.crtc_type(plus_mode ? 3'd3 : {2'b00, classic_crtc_type[0]}),
+	.crtc_type(plus_mode ? 3'd3 : {1'b0, classic_crtc_type}),
 	.fdc_motor(save_has_fdc && motor),
 	.fdc_pcn_a(save_has_fdc ? snap_pcn_a : 8'd0),
 	.fdc_pcn_b(save_has_fdc ? snap_pcn_b : 8'd0),

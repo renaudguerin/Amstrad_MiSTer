@@ -145,19 +145,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    // F6 may be sent externally while hidden. The snapshot controller must
-    // not take reset ownership or apply an empty transaction at its end.
-    for (const bool downloading : {true, false}) {
-        d.sna_download = downloading;
-        for (unsigned i = 0; i < 16; ++i) {
-            tick();
-            if (d.owner_reset || d.sna_hold || d.sna_load) {
-                std::cerr << "CRTC2 board: rejected F6 reached snapshot reset/apply\n";
-                return 1;
-            }
-        }
-    }
-
     // Browse to Type 4 while the Type 2 program is running. Its GA video
     // below must continue through the same Type 2 CRTC.
     d.crtc_type = 3;
@@ -222,6 +209,24 @@ int main(int argc, char** argv) {
                   << ", DISPEN plus raster addresses=" << first_address << '/' << second_address
                   << ", white VRAM pixels during DISPEN=" << first_white << '/' << second_white << '\n';
         pass = false;
+    }
+
+    // Apply the pending Type 4 before checking the remaining refusal.
+    d.reset_btn = 1;
+    for (unsigned i = 0; i < 64; ++i) tick();
+    d.reset_btn = 0;
+    for (unsigned i = 0; i < 64; ++i) tick();
+    // F6 may be sent externally while hidden. The snapshot controller must
+    // not take reset ownership or apply an empty transaction at its end.
+    for (const bool downloading : {true, false}) {
+        d.sna_download = downloading;
+        for (unsigned i = 0; i < 16; ++i) {
+            tick();
+            if (d.owner_reset || d.sna_hold || d.sna_load) {
+                std::cerr << "Type 4: rejected F6 reached snapshot reset/apply\n";
+                return 1;
+            }
+        }
     }
 
     if (pass) std::cout << "CRTC2 board PASS: CPU I/O reads, GA HSYNC/VSYNC, blackout and VRAM display\n";

@@ -19,8 +19,8 @@ reg legacy_type1;
 reg restore_legacy;
 
 // A snapshot admitted in Plus may still complete after Plus is turned off.
-// Disarm an applied experimental type and keep the last legacy type through
-// the apply cycle. The experimental menu choice then waits for reset.
+// Disarm an applied Type 4 and keep the last legacy type through
+// the apply cycle. The Type 4 menu choice then waits for reset.
 //
 // Disarm reads the registered hold so the live download level, and with it
 // the host and admission logic, stays out of crtc_type and every video and
@@ -28,7 +28,7 @@ reg restore_legacy;
 // set, so a new request is refused (sna_download = 0), and a continuing
 // admitted request was already downloading on the previous clock, so the
 // registered hold is set too.
-wire disarm_experimental = !plus_mode && applied[1] && sna_hold_registered;
+wire disarm_experimental = !plus_mode && applied == 2'd3 && sna_hold_registered;
 wire use_restore_legacy = disarm_experimental || restore_legacy;
 
 always @(posedge clk) begin
@@ -45,7 +45,7 @@ assign applied_request = applied;
 
 // Use the latched selection for admission. The admitted transfer itself
 // drives sna_hold and can trigger fallback.
-assign sna_unavailable = !plus_mode && applied[1];
+assign sna_unavailable = !plus_mode && applied == 2'd3;
 
 // Decide once per upload. An external F6 transfer can arrive while the OSD
 // entry is hidden. If the model changes mid-transfer, keep the original
