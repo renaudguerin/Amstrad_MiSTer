@@ -102,9 +102,9 @@ function automatic advance(input [1:0] m, input [3:0] a);
     endcase
 endfunction
 
-reg [7:0] byte_reg = 0;
+reg [7:0] committed = 0;
 reg byte_valid = 0;
-reg [3:0] shift_count = 0, age = 0;
+reg [3:0] age = 0;
 reg shift_pending = 0;
 
 // LOAD is dot 8 of the outgoing byte, beyond the last shift.
@@ -117,30 +117,35 @@ wire shift = advance(colour_mode, event_age);
 // in the old mode. This is an FPGA model. The 40010 drawing has no such path.
 wire retime = accept_negative && byte_valid;
 wire commit_shift = retime ? advance(pending_mode, age) : shift_pending;
-wire [3:0] cursor = shift_count + shift_pending;
+wire [7:0] shift_reg = shift_pending ? {committed[6:0], 1'b0} : committed;
 
-assign SNAP_STATE[16:0] = {age, cursor, byte_valid, byte_reg};
+// At CCLK_EN_N the next dot cannot retime this shift. Save the effective
+// byte at cursor zero, which older readers already understand.
+assign SNAP_STATE[16:0] = {age, 4'd0, byte_valid, shift_reg};
 // Bits 33:24 held the previous PHI+ position. Saves and restores both land
 // on CCLK_EN_N, itself a PHI- edge, so the next PHI+ overwrote them before use.
 assign SNAP_STATE[33:24] = 10'd0;
 always @(posedge clk) begin
     if (MODEL_RESET) begin
-        byte_reg <= 0;
+        committed <= 0;
         byte_valid <= 0;
-        shift_count <= 0;
         shift_pending <= 0;
         age <= 0;
     end else if (SNA_SEED) begin
-        {age, shift_count, byte_valid, byte_reg} <= SNA_STATE[16:0];
+        age <= SNA_STATE[16:13];
+        byte_valid <= SNA_STATE[8];
+        // Older images store the original byte and a four-bit cursor.
+        committed <= SNA_STATE[7:0] << SNA_STATE[12:9];
         shift_pending <= 0;
     end else if (cen_16) begin
         if (load) begin
-            byte_reg <= VIDEO;
+            committed <= VIDEO;
             byte_valid <= VIDEO_VALID;
             age <= 0;
-        end else age <= event_age;
-
-        shift_count <= load ? 4'd0 : shift_count + commit_shift;
+        end else begin
+            if (commit_shift) committed <= {committed[6:0], 1'b0};
+            age <= event_age;
+        end
         shift_pending <= retime ? advance(pending_mode, event_age) : shift;
     end
 end
@@ -155,7 +160,6 @@ reg [4:0] colour = 0;
 wire mode_is_0 = colour_mode == 0;
 wire mode_is_1 = colour_mode == 1;
 wire mode_is_2 = colour_mode == 2;
-wire [7:0] shift_reg = byte_reg << cursor;
 wire [3:0] cidx = {shift_reg[1], shift_reg[5], shift_reg[3], shift_reg[7]};
 wire [3:0] pen = mode_is_0 ? cidx : mode_is_2 ? {3'd0, cidx[0]} : {2'd0, cidx[1:0]};
 wire [4:0] display_ink = mode_is_2 ? (pen[0] ? mode2_ink1 : mode2_ink0) : INKR[pen];

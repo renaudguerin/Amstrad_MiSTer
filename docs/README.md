@@ -33,15 +33,15 @@ The largest remaining departure is in [video.sv](../rtl/GA40010/video.sv).
 The earlier circuit changes mode on the falling edge of shaped HSYNC,
 shifts bits destructively out of an eight-bit register, and clears the
 RGB outputs asynchronously on `FORCE_BLANK`. The FPGA now pipelines DAC
-blanking, samples Mode 2 inks and border one dot early, and retains the
-source byte with a bit cursor. A byte loaded during shaped HSYNC takes
+blanking, samples Mode 2 inks and border one dot early, and shifts the byte
+through an eight-bit register with one provisional shift. A byte loaded during shaped HSYNC takes
 the requested colour mode immediately. The falling edge queues a mode update.
 The next eligible PHI phase applies it to blanking and to any outgoing
 byte still in the old mode. The physical latch timing remains open.
 
 The sequencer places two dots between positive and negative PHI enables.
 One pending shift lets the lookup see the next bit immediately while the
-counter waits one dot to commit it. A mode change on the negative enable
+register waits one dot to commit it. A mode change on the negative enable
 can therefore change both shifts in that interval. This is an FPGA model
 of the handoff. The schematic does not show a pending shift register.
 
@@ -49,7 +49,10 @@ Classic v3 snapshots save and restore on the falling CCLK enable, which
 is also a negative PHI enable. The previous positive PHI position is
 obsolete by the next lookup that could use it. New images write zeros
 to the ten reserved bits at header byte `C4` and bits 1–0 of `C5`.
-Older images can still be loaded.
+The saved byte now contains the value at the pen taps, with a zero
+shift count. The loader shifts the byte once by the saved count on
+restore, so older images work too. The count no longer drives a
+variable shift on the live colour path.
 
 A useful discriminator is a Mode 2 to Mode 0 write late in an R3=6
 pulse. On a CPC 664 with CRTC 0, setting one bit at a time in the
