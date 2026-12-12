@@ -423,7 +423,7 @@ wire [167:0] sna_ext_derived = {52'd0,
 	1'b0, sna_r12r13, sna_r12r13};         // 28:0 split_held, pointers
 wire [167:0] sx = SNA_EXT_VALID ? SNA_EXT : sna_ext_derived;
 // Reserved fields and byte metadata in instances with metadata disabled.
-wire unused_sna_ext = |{sx[167:116], sx[95:92], sx[69:68]};
+wire unused_sna_ext = |{sx[167:116], sx[95:92], sx[91:89], sx[69:68]};
 
 // Compare the write byte and the stored total in parallel. Status and
 // terminal split capture share the live match, even on the commit edge.
@@ -1465,10 +1465,13 @@ always @(posedge CLOCK) begin
 		// The settled header owns the decoder while the GA restores its
 		// shadow on this same edge; sampling GAMODE would read old state.
 		mode_q <= sx[88:87];
-		type4_mode_pending <= sx[89];
-		type4_mixed_byte <= sx[90];
+		// Native MiST v1 saves sample the character edge before a new
+		// handoff begins. Ignore impossible in-byte flags (F9h bits 1..3).
+		// The GA restores its queued event separately at C0h bit 5.
+		type4_mode_pending <= 1'b0;
+		type4_mixed_byte <= 1'b0;
 		type3_previous_mode <= sx[115:114];
-		type3_mixed_byte <= sx[91];
+		type3_mixed_byte <= 1'b0;
 	end
 	else if (MODE_UPDATE_EN) begin
 		type4_mixed_byte <= 1'b0;
