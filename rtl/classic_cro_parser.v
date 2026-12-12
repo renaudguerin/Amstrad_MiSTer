@@ -103,7 +103,8 @@ reg [13:0] offset;
 reg  [1:0] level;          // 0 RIFF body, 1 GRRO body, 2 ROM body
 reg [24:0] end0, end1, end2; // declared ends, excluding the container's pad
 reg        pad1, pad2;     // a pad byte follows the GRRO / ROM body
-reg        group_done;     // ... and closed
+reg        group_done;
+reg        earlier_duplicate;
 reg        closed_bankable;
 reg [31:8] value;        // first three bytes of a 4-byte value
 
@@ -143,6 +144,7 @@ initial begin
 	group_masks = 0;
 	groups_skipped = 0;
 	group_done = 0;
+	earlier_duplicate = 0;
 	value = 0;
 	rom_type_seen = 0;
 	rom_type_valid = 0;
@@ -167,15 +169,22 @@ assign data_offset = offset;
 assign ok = group_done && mode == M_DONE &&
             (!PLUS_CARTRIDGE || (bankable_seen && !duplicate_group));
 
+// Count includes the group currently being parsed.
+wire [2:0] group_slot = group_count[2:0] - 3'd1;
+
+// Only the newest group can still change its number. Compare it with
+// each older group and remember the result when the next GRRO opens.
+// A later GNUM in the same group can replace a colliding default or an
+// earlier GNUM, including on the final byte of the file.
+wire [31:0] latest_number = group_numbers[32*group_slot +: 32];
 reg duplicate_group;
-integer first, later;
+integer earlier;
 always @(*) begin
-	duplicate_group = 1'b0;
-	for (first = 0; first < 8; first = first + 1)
-		for (later = first + 1; later < 8; later = later + 1)
-			if (later < group_count &&
-			    group_numbers[32*first +: 32] == group_numbers[32*later +: 32])
-				duplicate_group = 1'b1;
+	duplicate_group = earlier_duplicate;
+	for (earlier = 0; earlier < 7; earlier = earlier + 1)
+		if (earlier[3:0] + 4'd1 < group_count &&
+		    group_numbers[32*earlier +: 32] == latest_number)
+			duplicate_group = 1'b1;
 end
 
 wire [24:0] np = pos + 25'd1;  // position after the current byte
@@ -193,8 +202,6 @@ wire        skip_empty = full_len == 32'd0; // even, so no pad byte either
 reg        slot_ok;
 reg  [4:0] slot;
 wire lower_cart_rom = rom_type_valid && (rom_type == 2'd0 || rom_type == 2'd2);
-// Count includes the group currently being parsed.
-wire [2:0] group_slot = group_count[2:0] - 3'd1;
 wire rom_field = hdr_id == ID_RTYP || hdr_id == ID_RPHY;
 wire rom_field_seen = hdr_id == ID_RTYP ? rom_type_seen : rom_phy_seen;
 wire type_fits = {ioctl_dout, value[31:10]} == 30'd0;
@@ -283,6 +290,7 @@ always @(posedge clk) begin
 		group_count <= 0;
 		groups_skipped <= 0;
 		group_done <= 0;
+		earlier_duplicate <= 0;
 		placed_mask <= 0;
 		ignored_roms <= 0;
 		rom_type_seen <= 0;
@@ -338,6 +346,7 @@ always @(posedge clk) begin
 						else begin
 							group_count <= group_count + 4'd1;
 							if (PLUS_CARTRIDGE) begin
+								earlier_duplicate <= duplicate_group;
 								pages_seen <= 32'd0;
 								group_numbers[32*group_count[2:0] +: 32] <= {28'd0, group_count};
 								group_masks[19*group_count[2:0] +: 19] <= 19'h7FFFF;

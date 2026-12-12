@@ -162,6 +162,19 @@ void test_duplicate_group(Harness &h) {
     const auto duplicate = h.send(build_riff_image({
         cro_group({number("GNUM", 1), rom}), cro_group({rom})}, "CRO "));
     require(duplicate.aborts == 1, "explicit GNUM colliding with a later default rank was accepted");
+
+    // A number can change until the group's final byte. The second
+    // group defaults to 1, but ends with a distinct 32-bit number.
+    const auto replaced = h.send(build_riff_image({
+        cro_group({number("GNUM", 1), rom}),
+        cro_group({rom, number("GNUM", 0x10001)})}, "CRO "));
+    require(replaced.commits == 1, "a replaced default number rejected the image");
+
+    // A later, distinct group must not hide an earlier collision.
+    const auto earlier = h.send(build_riff_image({
+        cro_group({rom}), cro_group({rom, number("GNUM", 0)}),
+        cro_group({rom})}, "CRO "));
+    require(earlier.aborts == 1, "a duplicate before the last group was forgotten");
 }
 
 void test_later_group_rules(Harness &h) {
