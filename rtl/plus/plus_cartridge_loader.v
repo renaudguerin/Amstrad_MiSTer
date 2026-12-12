@@ -65,7 +65,11 @@ wire [5:0] cpr_page;
 wire [14:0] cpr_offset;
 wire [7:0] cpr_data;
 
-assign ioctl_wait = cpr_wait || cro_wait;
+// Reset cancels both parsers and holds their download history low.
+// Main can only release USER after the synchronous file transfer returns.
+// Let it drain the discarded stream. The memory service drains any write
+// already in flight, and SDRAM startup has its own wait at the top level.
+assign ioctl_wait = !reset && (cpr_wait || cro_wait);
 assign load_begin = cpr_begin || cro_begin;
 assign load_preserve = cro_begin;
 // Terminal pulses can arrive after Main changes ioctl_index.

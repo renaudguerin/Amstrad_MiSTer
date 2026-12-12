@@ -93,6 +93,34 @@ module hps_loader_test;
         endcase
     end
 
+    // Main_MiSTer 75bce761 polls USER with the OSD hidden during MGL
+    // playback. The synchronous file sender must finish before Main can
+    // send the button release (user_io.cpp:2893-2932,3064-3117,3189).
+    task automatic held_user_cart(input bit [15:0] slot);
+        int prev;
+        uio = 1;
+        word_in(1); word_in(2); deselect(); // UIO_BUT_SW, USER down
+        if (!dut.reset || dut.status[0]) $fatal(1, "expected USER reset alone");
+        prev = writes;
+        word_in('h55); word_in(slot); deselect();
+        word_in('h53); word_in('hff); deselect();
+        word_in('h54);
+        // sys_top cannot return ACK for this command while wait stays high.
+        repeat (32) begin
+            if (!bus[37]) break;
+            @(negedge clk);
+        end
+        if (bus[37]) $fatal(1, "USER blocks cartridge data command %h", slot);
+        word_in("R"); deselect();
+        word_in('h53); word_in(0); deselect();
+        repeat (16) @(negedge clk);
+        if (!dut.reset || bus[37] || dut.cart_service_busy || writes != prev)
+            $fatal(1, "cartridge ran under USER reset %h", slot);
+        uio = 1;
+        word_in(1); word_in(0); deselect();
+        transfer(slot, 0, 1);
+    endtask
+
     // A q1 strobe reaches ioctl_wr at q3.
     // Close admission at q6 for byte zero. Lose lock after admission at
     // q1 for the final byte, so only its length still needs preserving.
@@ -278,6 +306,8 @@ module hps_loader_test;
             transfer(slot[15:0], 'h4000000, 0);
             transfer(slot[15:0], 0, 1);
         end
+        held_user_cart(8);
+        held_user_cart('h48);
         board_uploads();
         $display("PASS Plus board uploads and clear, tape relock and firmware, tape, Dandanator, slot ROM, CPR and CRO host address boundaries");
         $finish;
