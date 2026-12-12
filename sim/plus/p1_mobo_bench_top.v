@@ -68,7 +68,6 @@ module p1_mobo_bench_top (
 		.right_shift_mod(1'b0),
 		.keypad_mod(1'b0),
 		.ps2_key(11'd0),
-		.ps2_mouse(25'd0),
 		.joy1_sel(),
 		.joy2_sel(),
 		.key_nmi(),

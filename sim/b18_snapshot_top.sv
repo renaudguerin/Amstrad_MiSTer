@@ -410,7 +410,6 @@ sna_cpu_header sna_cpu_header
         .right_shift_mod('0),
         .keypad_mod('0),
         .ps2_key('0),
-        .ps2_mouse('0),
         .joy1_sel(),
         .joy2_sel(),
         .key_nmi(),

@@ -129,7 +129,6 @@ module p10_dma_mobo_test_top (
 		.right_shift_mod(1'b0),
 		.keypad_mod(1'b0),
 		.ps2_key(ps2_key_i),
-		.ps2_mouse(25'd0),
 		.joy1_sel(joy1_sel),
 		.joy2_sel(joy2_sel),
 		.key_nmi(key_nmi),

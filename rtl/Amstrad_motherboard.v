@@ -55,7 +55,6 @@ module Amstrad_motherboard #(
 	input         right_shift_mod,
 	input         keypad_mod,
 	input  [10:0] ps2_key,
-	input  [24:0] ps2_mouse,
 	output        joy1_sel,
 	output        joy2_sel,
 	output        key_nmi,
@@ -1987,7 +1986,6 @@ hid HID
 	.keypad_mod(keypad_mod),
 
 	.ps2_key(ps2_key),
-	.ps2_mouse(ps2_mouse),
 
 	.joystick1(joy1),
 	.joystick2(joy2),

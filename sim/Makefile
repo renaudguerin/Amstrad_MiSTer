@@ -24,7 +24,7 @@ VIDEO_COLOR_SRC := plus/video_color_test.sv ../rtl/amstrad_video_color.sv \
 VIDEO_COLOR_BIN := $(OBJ_DIR)/video_color/Vvideo_color_test
 
 # B6: actual core output chain, including the production mixer and crop state.
-VIDEO_OUTPUT_SRC := ../rtl/amstrad_video_output.sv ../rtl/amstrad_video_color.sv \
+VIDEO_OUTPUT_SRC := hq2x.vlt ../rtl/amstrad_video_output.sv ../rtl/amstrad_video_color.sv \
     ../rtl/color_mix.sv ../rtl/video_interlace.v ../sys/video_mixer.sv \
     ../sys/gamma_corr.sv ../sys/video_freezer.sv ../sys/scandoubler.v \
     ../sys/hq2x.sv ../sys/video_freak.sv ../sys/math.sv
@@ -152,7 +152,7 @@ $(B18_ADMIT_BIN): $(B18_ADMIT_GEN) $(B18_ADMIT_RTL) Makefile
 		--Mdir $(B18_ADMIT_OBJ_DIR) -Wno-fatal \
 		$(B18_ADMIT_GEN) $(B18_ADMIT_RTL)
 
-EMU_LINT_RTL := $(addprefix ../,$(shell awk '$$3 ~ /^(SYSTEM)?VERILOG_FILE$$/ {print $$4}' ../files.qip))
+EMU_LINT_RTL := hq2x.vlt $(addprefix ../,$(shell awk '$$3 ~ /^(SYSTEM)?VERILOG_FILE$$/ {print $$4}' ../files.qip))
 EMU_LINT_RTL += $(addprefix ../rtl/GA40010/,$(shell awk '$$3 ~ /^(SYSTEM)?VERILOG_FILE$$/ {print $$7}' ../rtl/GA40010/ga40010.qip))
 EMU_LINT_RTL += $(addprefix ../sys/,math.sv hps_io.sv hq2x.sv scandoubler.v gamma_corr.sv \
 	video_mixer.sv video_freak.sv video_freezer.sv ltc2308.sv)
@@ -201,7 +201,7 @@ emu-lint:
 lint: emu-lint
 	$(VERILATOR) --lint-only --top-module ssm_marker -Wall -Wno-fatal -Wno-PROCASSINIT $(SSM_RTL)
 	$(VERILATOR) --lint-only --top-module amstrad_video_output \
-		-Wall -Wno-fatal -Wno-PROCASSWIRE $(VIDEO_OUTPUT_SRC)
+		-Wall -Wno-fatal $(VIDEO_OUTPUT_SRC)
 	$(VERILATOR) --lint-only --top-module crtc_cpu_phase_top -UVERILATOR -Wall -Wno-fatal $(CPU_PHASE_RTL)
 	$(VERILATOR) --lint-only --timing --top-module video_color_test \
 		-Wall -Wno-fatal $(VIDEO_COLOR_SRC)
@@ -410,7 +410,7 @@ video-presentation-test: $(VIDEO_PRESENTATION_BIN)
 
 $(VIDEO_PRESENTATION_BIN): $(VIDEO_PRESENTATION_SRC)
 	mkdir -p $(dir $@)
-	$(VERILATOR) --binary --timing --top-module video_presentation_test -Wno-fatal -Wno-PROCASSWIRE \
+	$(VERILATOR) --binary --timing --top-module video_presentation_test -Wno-fatal \
 		--Mdir $(dir $@) $(VIDEO_PRESENTATION_SRC)
 
 video-output-test: $(VIDEO_OUTPUT_BIN)
@@ -419,7 +419,7 @@ video-output-test: $(VIDEO_OUTPUT_BIN)
 $(VIDEO_OUTPUT_BIN): $(VIDEO_OUTPUT_SRC) b6_video_output_test.cpp Makefile
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --exe --build -j 4 --top-module amstrad_video_output \
-		--Mdir $(OBJ_DIR)/video_output -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		--Mdir $(OBJ_DIR)/video_output -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		$(VIDEO_OUTPUT_SRC) $(abspath b6_video_output_test.cpp)
 
 # Real CRTC/output pins replayed into the production VHDL Avalon scaler.
@@ -445,12 +445,12 @@ ascal-field-test: $(VIDEO_FIELD_BIN)
 $(VIDEO_FIELD_BIN): $(VIDEO_FIELD_SRC) video_field_test.cpp Makefile
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --exe --build -j 4 --top-module video_field_test_top \
-		--Mdir $(OBJ_DIR)/video_field -Wno-fatal -Wno-PROCASSWIRE \
+		--Mdir $(OBJ_DIR)/video_field -Wno-fatal \
 		-CFLAGS "$(CXXFLAGS)" -o video_field_tests \
 		$(VIDEO_FIELD_SRC) $(abspath video_field_test.cpp)
 
 # Failure-first RGB scoping regression across supported mixer parameter widths.
-MIXER_RGB_SRC := video_mixer_rgb_test.sv ../sys/video_mixer.sv ../sys/gamma_corr.sv \
+MIXER_RGB_SRC := hq2x.vlt video_mixer_rgb_test.sv ../sys/video_mixer.sv ../sys/gamma_corr.sv \
     ../sys/video_freezer.sv ../sys/scandoubler.v ../sys/hq2x.sv
 MIXER_RGB_BIN := $(OBJ_DIR)/video_mixer_rgb/Vvideo_mixer_rgb_test
 .PHONY: video-mixer-rgb-test
@@ -459,7 +459,7 @@ video-mixer-rgb-test: $(MIXER_RGB_BIN)
 $(MIXER_RGB_BIN): $(MIXER_RGB_SRC) Makefile
 	mkdir -p $(@D)
 	$(VERILATOR) --binary --timing --top-module video_mixer_rgb_test \
-		--Mdir $(OBJ_DIR)/video_mixer_rgb -Wno-fatal -Wno-PROCASSWIRE $(MIXER_RGB_SRC)
+		--Mdir $(OBJ_DIR)/video_mixer_rgb -Wno-fatal $(MIXER_RGB_SRC)
 
 # SSM marker detector and DDR3 event ring (B4 phase 1). The executing leg uses
 # the TV80-based T80pa wrapper, the same substitution the Plus boot fixtures

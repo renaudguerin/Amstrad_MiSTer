@@ -474,7 +474,7 @@ d3-sprites: $(D3_TEST_BIN)
 
 p10-dma-ppi-lint:
 	$(VERILATOR) --lint-only -UVERILATOR --public-flat-rw \
-		--top-module $(P10DMA_TOP) -Wall -Wno-fatal -Wno-PROCASSWIRE \
+		--top-module $(P10DMA_TOP) -Wall -Wno-fatal \
 		$(P10DMA_TOP_SRC) $(P10DMA_RTL)
 
 p10-dma-mobo-bench: $(P10DMAMOBO_TEST_BIN)
@@ -519,7 +519,7 @@ b7-dark-silicon-audit: $(B7_TEST_BIN)
 
 p10-dma-mobo-lint:
 	$(VERILATOR) --lint-only +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --public-flat-rw \
-		--top-module $(P10DMAMOBO_TOP) -Wall -Wno-fatal -Wno-PROCASSWIRE \
+		--top-module $(P10DMAMOBO_TOP) -Wall -Wno-fatal \
 		$(P10DMAMOBO_TOP_SRC) $(P10DMAMOBO_CPU) $(P10DMAMOBO_RTL)
 
 p4-sprites-regs: $(SPRREGS_TEST_BIN)
@@ -869,19 +869,19 @@ $(B7_TEST_BIN): $(P10BOOT_TEST_TOP) $(B7_RTL) $(B7_TEST_SRC) Makefile | $(OBJ_DI
 	$(VERILATOR) --cc --exe --build +1364-2001ext+.v +1800-2017ext+.sv \
 		-UVERILATOR -DB7_DARK_SILICON_MUTATION -DP10_DMA_MOBO_REAL_IO \
 		--public-flat-rw --top-module $(P10BOOT_TOP) \
-		--Mdir $(B7_OBJ_DIR) -Wall -Wno-fatal -Wno-PROCASSWIRE \
+		--Mdir $(B7_OBJ_DIR) -Wall -Wno-fatal \
 		-CFLAGS "$(CXXFLAGS)" -o $(notdir $(B7_TEST_BIN)) \
 		$(P10BOOT_TEST_TOP) $(B7_RTL) $(B7_TEST_SRC)
 
 $(P10INPUT_TEST_BIN): $(P10INPUT_TOP_SRC) $(P10INPUT_CPU) $(P10INPUT_RTL) $(P10INPUT_TEST_SRC) Makefile | $(OBJ_DIR)
-	$(VERILATOR) --cc --exe --build -UVERILATOR --public-flat-rw -Wno-PROCASSWIRE \
+	$(VERILATOR) --cc --exe --build -UVERILATOR --public-flat-rw \
 		--top-module $(P10INPUT_TOP) \
 		--Mdir $(P10INPUT_OBJ_DIR) -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o $(notdir $(P10INPUT_TEST_BIN)) $(P10INPUT_TOP_SRC) $(P10INPUT_CPU) \
 		$(P10INPUT_RTL) $(P10INPUT_TEST_SRC)
 
 $(P10DMA_TEST_BIN): $(P10DMA_TOP_SRC) $(P10DMA_RTL) $(P10DMA_TEST_SRC) Makefile | $(OBJ_DIR)
-	$(VERILATOR) --cc --exe --build -UVERILATOR --public-flat-rw -Wno-PROCASSWIRE \
+	$(VERILATOR) --cc --exe --build -UVERILATOR --public-flat-rw \
 		--top-module $(P10DMA_TOP) \
 		--Mdir $(P10DMA_OBJ_DIR) -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o $(notdir $(P10DMA_TEST_BIN)) $(P10DMA_TOP_SRC) $(P10DMA_RTL) \
@@ -890,7 +890,7 @@ $(P10DMA_TEST_BIN): $(P10DMA_TOP_SRC) $(P10DMA_RTL) $(P10DMA_TEST_SRC) Makefile 
 $(P10DMAMOBO_TEST_BIN): $(P10DMAMOBO_TOP_SRC) $(P10DMAMOBO_CPU) $(P10DMAMOBO_RTL) $(P10DMAMOBO_TEST_SRC) Makefile | $(OBJ_DIR)
 	$(VERILATOR) --cc --exe --build +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO \
 		--public-flat-rw --top-module $(P10DMAMOBO_TOP) \
-		--Mdir $(P10DMAMOBO_OBJ_DIR) -Wall -Wno-fatal -Wno-PROCASSWIRE \
+		--Mdir $(P10DMAMOBO_OBJ_DIR) -Wall -Wno-fatal \
 		-CFLAGS "$(CXXFLAGS)" -o $(notdir $(P10DMAMOBO_TEST_BIN)) \
 		$(P10DMAMOBO_TOP_SRC) $(P10DMAMOBO_CPU) $(P10DMAMOBO_RTL) \
 		$(P10DMAMOBO_TEST_SRC)
@@ -997,21 +997,21 @@ lint: motherboard-lint
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module i8255 -Wall -Wno-CASEX $(abspath ../../rtl/i8255.v)
 	$(VERILATOR) --lint-only -UVERILATOR --public-flat-rw \
-		--top-module $(P10INPUT_TOP) -Wall -Wno-fatal -Wno-PROCASSWIRE \
+		--top-module $(P10INPUT_TOP) -Wall -Wno-fatal \
 		$(P10INPUT_TOP_SRC) $(P10INPUT_CPU) $(P10INPUT_RTL)
 	$(VERILATOR) --lint-only -UVERILATOR --public-flat-rw \
-		--top-module $(P10DMA_TOP) -Wall -Wno-fatal -Wno-PROCASSWIRE \
+		--top-module $(P10DMA_TOP) -Wall -Wno-fatal \
 		$(P10DMA_TOP_SRC) $(P10DMA_RTL)
 	$(VERILATOR) --lint-only +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --public-flat-rw \
-		--top-module $(P10DMAMOBO_TOP) -Wall -Wno-fatal -Wno-PROCASSWIRE \
+		--top-module $(P10DMAMOBO_TOP) -Wall -Wno-fatal \
 		$(P10DMAMOBO_TOP_SRC) $(P10DMAMOBO_CPU) $(P10DMAMOBO_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module video_interlace -Wall $(abspath ../../rtl/video_interlace.v)
 	$(VERILATOR) --lint-only --language 1364-2001 +1800-2017ext+.sv -UVERILATOR --public-flat-rw \
-		--top-module $(B8FIELD_TOP) -Wall -Wno-fatal -Wno-PROCASSWIRE \
+		--top-module $(B8FIELD_TOP) -Wall -Wno-fatal \
 		$(B8FIELD_TEST_TOP) $(B8FIELD_RTL) $(B8FIELD_CPU)
 	$(VERILATOR) --lint-only --language 1364-2001 +1800-2017ext+.sv -UVERILATOR --public-flat-rw \
-		--top-module $(B8PAL_TOP) -Wall -Wno-fatal -Wno-PROCASSWIRE \
+		--top-module $(B8PAL_TOP) -Wall -Wno-fatal \
 		$(B8PAL_TEST_TOP) $(B8PAL_RTL) $(B8PAL_CPU)
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module plus_fdc_decode -Wall $(abspath ../../rtl/plus/plus_fdc_decode.v)
@@ -1062,7 +1062,7 @@ D5_MODEL := $(D5_MODEL_DIR)/Vp10_boot_test_top__ALL.a
 # already kept out of D5_BUILD_DEPS for the same reason.
 $(D5_MODEL): $(D5_BUILD_DEPS) ../verilator_link.mk
 	mkdir -p $(@D)
-	$(VERILATOR) --cc --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --top-module p10_boot_test_top --Mdir $(@D) -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" $(D5_SRC_DIR)/p10_boot_test_top.v $(D5_RTL)
+	$(VERILATOR) --cc --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --top-module p10_boot_test_top --Mdir $(@D) -Wno-fatal -CFLAGS "$(CXXFLAGS)" $(D5_SRC_DIR)/p10_boot_test_top.v $(D5_RTL)
 
 .PHONY: d5-boot-build d5-boot
 
@@ -1096,7 +1096,7 @@ $(D5_TAPE)/d5_tape_dma: $(D5_BUILD_DEPS) ../../Amstrad.sv prepare_d5_tape.py d5_
 	$(GHDL) --synth --std=08 --out=verilog ../../rtl/tzxplayer.vhd -e tzxplayer > $(@D)/tzxplayer.v
 	sjasmplus --nologo --msg=war --raw=$(@D)/d5_tape_dma.bin ../../scripts/diagnostics/d5_tape_dma.asm
 	$(VERILATOR) --cc --exe --build -j 2 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO \
-		--top-module p10_boot_test_top --Mdir $(@D) -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		--top-module p10_boot_test_top --Mdir $(@D) -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o d5_tape_dma $(@D)/p10_boot_test_top.v $(@D)/tzxplayer.v $(D5_RTL) $(abspath d5_tape_dma_test.cpp)
 	touch $@
 
@@ -1129,7 +1129,7 @@ B20_BUS_OBJ_DIR := $(abspath obj_dir/b20_bus_diag)
 b20-bus-diag-build: $(B20_BUS_OBJ_DIR)/b20_bus_diag
 
 $(B20_BUS_OBJ_DIR)/b20_bus_diag: $(D5_BUILD_DEPS) $(abspath b20_bus_diag_test.cpp)
-	$(VERILATOR) --cc --exe --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --top-module p10_boot_test_top -GSYNC_FILTER=0 --Mdir $(B20_BUS_OBJ_DIR) -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" -o b20_bus_diag $(D5_SRC_DIR)/p10_boot_test_top.v $(D5_RTL) $(abspath b20_bus_diag_test.cpp)
+	$(VERILATOR) --cc --exe --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --top-module p10_boot_test_top -GSYNC_FILTER=0 --Mdir $(B20_BUS_OBJ_DIR) -Wno-fatal -CFLAGS "$(CXXFLAGS)" -o b20_bus_diag $(D5_SRC_DIR)/p10_boot_test_top.v $(D5_RTL) $(abspath b20_bus_diag_test.cpp)
 	touch $@
 
 b20-bus-diag: b20-bus-diag-build
@@ -1139,14 +1139,14 @@ b20-bus-diag: b20-bus-diag-build
 # service are reused; this is not the separate production-T80 timing tier.
 B6_OBJ_DIR := obj_dir/b6_video_boundary
 B6_TEST_BIN := $(B6_OBJ_DIR)/b6_video_boundary_tests
-B6_VIDEO_RTL := $(abspath ../../rtl/amstrad_video_output.sv) $(abspath ../../rtl/video_interlace.v) $(abspath ../../sys/gamma_corr.sv) $(abspath ../../sys/video_freak.sv) $(abspath ../../sys/math.sv) $(abspath ../../rtl/amstrad_video_color.sv) $(abspath ../../rtl/color_mix.sv) $(abspath ../../sys/video_mixer.sv) $(abspath ../../sys/video_freezer.sv) $(abspath ../../sys/scandoubler.v) $(abspath ../../sys/hq2x.sv)
+B6_VIDEO_RTL := $(abspath ../hq2x.vlt) $(abspath ../../rtl/amstrad_video_output.sv) $(abspath ../../rtl/video_interlace.v) $(abspath ../../sys/gamma_corr.sv) $(abspath ../../sys/video_freak.sv) $(abspath ../../sys/math.sv) $(abspath ../../rtl/amstrad_video_color.sv) $(abspath ../../rtl/color_mix.sv) $(abspath ../../sys/video_mixer.sv) $(abspath ../../sys/video_freezer.sv) $(abspath ../../sys/scandoubler.v) $(abspath ../../sys/hq2x.sv)
 build: $(B6_TEST_BIN)
 lint: b6-video-boundary-lint
 .PHONY: b6-video-boundary-lint
 b6-video-boundary-lint:
 	$(VERILATOR) --lint-only +1364-2001ext+.v +1800-2017ext+.sv \
 		-UVERILATOR -DB7_DARK_SILICON_MUTATION -DB6_VIDEO_BOUNDARY -DP10_DMA_MOBO_REAL_IO \
-		--public-flat-rw --top-module $(P10BOOT_TOP) -Wall -Wno-fatal -Wno-PROCASSWIRE \
+		--public-flat-rw --top-module $(P10BOOT_TOP) -Wall -Wno-fatal \
 		$(P10BOOT_TEST_TOP) $(B7_RTL) $(B6_VIDEO_RTL)
 # The default run boots 6 cases (classic type 0 and Plus, HSYNC width 5, all
 # three filter modes); -strict boots all 18 (adds classic type 1 and width 14).
@@ -1160,7 +1160,7 @@ $(B6_TEST_BIN): $(P10BOOT_TEST_TOP) $(B7_RTL) $(B6_VIDEO_RTL) b6_video_boundary_
 	$(VERILATOR) --cc --exe --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv \
 		-UVERILATOR -DB7_DARK_SILICON_MUTATION -DB6_VIDEO_BOUNDARY -DP10_DMA_MOBO_REAL_IO \
 		--public-flat-rw --top-module $(P10BOOT_TOP) --Mdir $(B6_OBJ_DIR) \
-		-Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		-Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o $(notdir $(B6_TEST_BIN)) $(P10BOOT_TEST_TOP) $(B7_RTL) $(B6_VIDEO_RTL) $(abspath b6_video_boundary_test.cpp)
 
 # B6 follow-up uses the same production top and independent CPU programs.
@@ -1177,7 +1177,7 @@ $(B6_DYNAMIC_BIN) $(B6_LAYERS_BIN): $(P10BOOT_TEST_TOP) $(B7_RTL) $(B6_VIDEO_RTL
 	$(VERILATOR) --cc --exe --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv \
 		-UVERILATOR -DB7_DARK_SILICON_MUTATION -DB6_VIDEO_BOUNDARY -DP10_DMA_MOBO_REAL_IO \
 		--public-flat-rw --top-module $(P10BOOT_TOP) --Mdir $(@D) \
-		-Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		-Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o $(@F) $(P10BOOT_TEST_TOP) $(B7_RTL) $(B6_VIDEO_RTL) $(abspath $(B6_EXTRA_SRC))
 $(B6_DYNAMIC_BIN): b6_dynamic_test.cpp
 $(B6_LAYERS_BIN): b6_plus_layers_test.cpp
@@ -1228,5 +1228,5 @@ $(B6_RESPONSE_BIN): $(P10BOOT_TEST_TOP) $(B6_RESPONSE_RTL) $(B6_VIDEO_RTL) $(B6_
 	$(VERILATOR) --cc --exe --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv \
 		-UVERILATOR -DB7_DARK_SILICON_MUTATION -DB6_VIDEO_BOUNDARY -DB6_RESPONSE_CONSUMER -DP10_DMA_MOBO_REAL_IO \
 		--public-flat-rw --top-module $(P10BOOT_TOP) --Mdir $(@D) \
-		-Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		-Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o $(@F) $(P10BOOT_TEST_TOP) $(B6_RESPONSE_RTL) $(B6_VIDEO_RTL) $(B6_RESPONSE_BRIDGE_RTL) $(abspath b6_response_consumer_test.cpp)

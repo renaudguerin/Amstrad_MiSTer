@@ -299,7 +299,6 @@ module p10_input_motherboard (
 		.right_shift_mod(1'b0),
 		.keypad_mod(1'b0),
 		.ps2_key(ps2_key),
-		.ps2_mouse(25'd0),
 		.joystick1(joy1),
 		.joystick2(joy2),
 		.Y(portC[3:0]),

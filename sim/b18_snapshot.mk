@@ -24,7 +24,7 @@ $(B18_SNAPSHOT_BIN): $(B18_SNAPSHOT_RTL) b18_snapshot_test.cpp b18_snapshot.mk M
 	mkdir -p $(OBJ_DIR)/b18_snapshot
 	$(VERILATOR) --cc --exe --build --top-module b18_snapshot_top -UVERILATOR \
 		+1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(OBJ_DIR)/b18_snapshot -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		--Mdir $(OBJ_DIR)/b18_snapshot -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o b18_snapshot_tests $(B18_SNAPSHOT_RTL) b18_snapshot_test.cpp
 
 # B18 Plus uses the same production CPU/header fixture with the real
@@ -43,7 +43,7 @@ $(B18_PLUS_MODEL): $(B18_PLUS_RTL) b18_snapshot.mk Makefile verilator_link.mk
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --build --top-module b18_snapshot_top -UVERILATOR \
 		-GPLUS_MODE=1 -GPLUS_SAVE=1 -GVIDEO_RAM=1 +1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
+		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING \
 		-CFLAGS "$(CXXFLAGS)" $(B18_PLUS_RTL)
 
 # $(1) binary, $(2) test source.
@@ -65,7 +65,7 @@ $(CLASSIC_BOUNDARY_MODEL): $(CLASSIC_BOUNDARY_RTL) b18_snapshot.mk Makefile veri
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --build --top-module classic_mode_boundary_top -UVERILATOR \
 		+1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
+		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING \
 		-CFLAGS "$(CXXFLAGS)" $(CLASSIC_BOUNDARY_RTL)
 
 # $(1) binary, $(2) test source.
@@ -91,7 +91,7 @@ $(B18_VIDEO_RAM_MODEL): $(B18_SNAPSHOT_RTL) b18_snapshot.mk Makefile verilator_l
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --build --top-module b18_snapshot_top -UVERILATOR \
 		-GVIDEO_RAM=1 +1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING -Wno-PROCASSWIRE \
+		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING \
 		-CFLAGS "$(CXXFLAGS)" $(B18_SNAPSHOT_RTL)
 
 # $(1) binary, $(2) test source.
@@ -136,7 +136,7 @@ $(ASIC_R0_TERMINAL_BIN): $(B18_SNAPSHOT_RTL) asic_r0_terminal_test.cpp b18_snaps
 	mkdir -p $(OBJ_DIR)/asic_r0_terminal
 	$(VERILATOR) --cc --exe --build --top-module b18_snapshot_top -GPLUS_MODE=1 -UVERILATOR --savable \
 		+1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(OBJ_DIR)/asic_r0_terminal -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		--Mdir $(OBJ_DIR)/asic_r0_terminal -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o asic_r0_terminal_tests $(B18_SNAPSHOT_RTL) asic_r0_terminal_test.cpp
 
 # Pixel-boundary reference through the same real CPU/motherboard/RAM owners.
@@ -149,7 +149,7 @@ $(ASIC_BLANK_BIN): $(B18_SNAPSHOT_RTL) asic_blank_alignment_top.sv asic_blank_al
 	mkdir -p $(OBJ_DIR)/asic_blank_alignment
 	$(VERILATOR) --cc --exe --build --top-module asic_blank_alignment_top -UVERILATOR \
 		+1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(OBJ_DIR)/asic_blank_alignment -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		--Mdir $(OBJ_DIR)/asic_blank_alignment -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o asic_blank_alignment_tests $(B18_SNAPSHOT_RTL) asic_blank_alignment_top.sv asic_blank_alignment_test.cpp
 
 # Asset-free classic byte/mode boundaries on the same production T80 and RAM owners.
@@ -186,7 +186,7 @@ $(ASIC_R3_POSITION_BIN): $(B18_SNAPSHOT_RTL) asic_r3_position_top.sv asic_r3_pos
 	mkdir -p $(OBJ_DIR)/asic_r3_position
 	$(VERILATOR) --cc --exe --build --top-module asic_r3_position_top -UVERILATOR \
 		+1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(OBJ_DIR)/asic_r3_position -Wno-fatal -Wno-PROCASSWIRE \
+		--Mdir $(OBJ_DIR)/asic_r3_position -Wno-fatal \
 		-CFLAGS "$(CXXFLAGS)" -o asic_r3_position_tests \
 		$(B18_SNAPSHOT_RTL) asic_r3_position_top.sv asic_r3_position_test.cpp
 
@@ -200,7 +200,7 @@ $(VIDEO_WINDOW_ORIGIN_BIN): $(B18_SNAPSHOT_RTL) video_window_origin_top.sv video
 	mkdir -p $(OBJ_DIR)/video_window_origin
 	$(VERILATOR) --cc --exe --build --top-module video_window_origin_top -UVERILATOR \
 		+1364-2001ext+.v +1800-2017ext+.sv \
-		--Mdir $(OBJ_DIR)/video_window_origin -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		--Mdir $(OBJ_DIR)/video_window_origin -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o video_window_origin_tests $(B18_SNAPSHOT_RTL) video_window_origin_top.sv video_window_origin_test.cpp
 
 # CRTC0 display-address ownership through the real T80 and first video CAS.

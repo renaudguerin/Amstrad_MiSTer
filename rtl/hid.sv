@@ -24,7 +24,6 @@ module hid
 	input        clk,
 
 	input [10:0] ps2_key,
-	input [24:0] ps2_mouse,
 	input        right_shift_mod,
 	input        keypad_mod,
 
@@ -40,7 +39,7 @@ module hid
 
 wire row9 = (Y == 9);
 wire row6 = (Y == 6);
-assign X = ~(key[Y] | joy1 | joy2 | mouse);
+assign X = ~(key[Y] | joy1 | joy2);
 
 //================================= Joysticks ===========================================
 
@@ -253,66 +252,4 @@ always @(posedge clk) begin
 	end
 end
 
-
-//=================================== Mouse =============================================
-
-wire [6:0] mouse = row9 ? {mbtn,mdir} : 7'd0;
-
-reg  [2:0] mbtn = 0;
-wire [3:0] mdir;
-
-mouse_axis mx(clk, mstb, {ps2_mouse[4],ps2_mouse[15:8]},  ~row9, {mdir[2], mdir[3]});
-mouse_axis my(clk, mstb, {ps2_mouse[5],ps2_mouse[23:16]}, ~row9, {mdir[1], mdir[0]});
-
-reg mstb = 0;
-always @(posedge clk) begin
-	reg old_status;
-
-	old_status <= ps2_mouse[24];
-	mstb <= 0;
-	if(old_status != ps2_mouse[24]) begin
-		mstb <= 1;
-		mbtn <= ps2_mouse[2:0];
-	end
-end
-
-endmodule
-
-module mouse_axis
-(
-	input       clk,
-
-	input       set,
-	input [8:0] offset,
-
-	input       reset,
-	output[1:0] dir
-);
-
-localparam [8:0] step = 2;
-
-reg signed [8:0] counter;
-always @(posedge clk) begin
-	reg old_reset;
-
-	if(set) counter <= offset;
-	else begin
-		old_reset <= reset;
-	
-		if(~old_reset & reset) dir <= 0;
-		else if(!dir && counter) begin
-			if(counter>0) begin
-				dir[0] <= 1;
-				if(counter > step) counter <= counter - step;
-				else counter <= 0;
-			end
-			else begin
-				dir[1] <= 1;
-				if((counter + step) < 0) counter <= counter + step;
-				else counter <= 0;
-			end
-		end
-	end
-end
-	
 endmodule

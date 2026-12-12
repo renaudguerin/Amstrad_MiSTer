@@ -17,6 +17,3 @@ lint_off -rule PROCASSWIRE -file "*sys/hps_io.sv" -match "*'mouse_rd'"
 lint_off -rule PROCASSWIRE -file "*sys/hps_io.sv" -match "*'mouse_we'"
 lint_off -rule PROCASSWIRE -file "*sys/hps_io.sv" -match "*'mouse_data'"
 lint_off -rule PROCASSWIRE -file "*sys/hps_io.sv" -match "*'kbd_data'"
-// Existing procedural wire assignments in the keyboard and HQ2x leaves.
-lint_off -rule PROCASSWIRE -file "*rtl/hid.sv" -match "*'dir'"
-lint_off -rule PROCASSWIRE -file "*sys/hq2x.sv" -match "*'Result'"
