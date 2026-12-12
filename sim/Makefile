@@ -64,7 +64,7 @@ test full:
 	@"$(MAKE)" --no-print-directory $(PARALLEL) $@-run
 
 list-tests:
-	@echo $(SIM_TESTS) classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ssm-s-trace-provider-test ascal-field-test crtc-t80-test
+	@echo $(SIM_TESTS) classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ssm-s-trace-provider-test ascal-field-test crtc-t80-test
 
 # One sub-make per directory: plus-test and plus-full never run together.
 test-run: $(SIM_TESTS) plus-test
@@ -263,7 +263,7 @@ t80-trace-test: $(T80_TRACE_TEST_BIN) $(T80_VHDL_TRACE_LOG)
 # GHDL's work library is a single shared output directory. Keep the trace
 # elaboration out of $(OBJ_DIR)/t80 so -j can build it beside the netlist.
 $(T80_VHDL_TRACE_LOG): $(T80_TRACE_TB_SRC) $(T80_VHDL_SRC)
-	mkdir -p $(OBJ_DIR)/t80_trace
+	mkdir -p $(OBJ_DIR)/t80_trace $(@D)
 	$(GHDL) -a --std=08 -fsynopsys --workdir=$(OBJ_DIR)/t80_trace $(T80_VHDL_SRC) $(T80_TRACE_TB_SRC)
 	$(GHDL) -e --std=08 -fsynopsys --workdir=$(OBJ_DIR)/t80_trace -o $(OBJ_DIR)/t80_trace/t80_trace_tb t80_trace_tb
 	$(OBJ_DIR)/t80_trace/t80_trace_tb > $@.tmp && mv $@.tmp $@
