@@ -73,6 +73,22 @@ The upstream serializer passed 8 controls with its own blanking and 26
 with this core's DAC mask. This core passed all 34. These are simulation
 controls, distinct from the CPC 664 observation above.
 
+A second comparison used the BI64K test disk on a CPC 664 with a Type 0
+CRTC (28–29 November 2026). In simulation, run the same BI3 and BI6
+programs from their entry point with the 664 ROM and boot inks, press I
+and advance with Space to SHAKER `01E5`. Keep the motherboard and output
+blanking fixed and switch only the serializer driving RGB. Both paths
+pass the width-2 controls at `01E0` and `01E4`.
+
+| R3 low nibble | Photographed dark width in dots | Both simulated widths | Colours across the intact glyph on the 664 and this core | Upstream serializer with this core's blanking |
+| --- | ---: | ---: | --- | --- |
+| 3 | ≈50 | 48 | red, magenta, red | white, black, white |
+| 6 | ≈95 | 96 | magenta, white, magenta | black, white, black |
+
+The colours follow successive raster lines just beyond the dark band.
+Correct band width alone misses both differences. The photos constrain
+the visible result on that machine. They cannot identify its latch circuit.
+
 To compare a replacement, drive both serializers with the same
 buffered byte, display enable, mode request,
 qualified strobe, `PHI_N`, palette, blanking and sequencer. Check LOAD
