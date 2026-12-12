@@ -284,6 +284,54 @@ module sna_mem_drain_test;
         end
     endtask
 
+    task automatic interrupted_restore;
+        // The menu reset changes the physical RAM bank from 2 to 0.
+        // The host can still present the rest of the original 464 image.
+        status[34:33] = 0;
+        status[0] = 1;
+        repeat (8) @(negedge clk_sys);
+        status[0] = 0;
+        upload_begin(3, 0, 64);
+        for (int i = 0; i < 32768; i++) begin
+            send(i[7:0]);
+            expected.push_back({2'd2, 23'h020000 + 23'(i), i[7:0]});
+        end
+        status[34:33] = 2;
+        status[0] = 1;
+        repeat (8) @(negedge clk_sys);
+        status[0] = 0;
+        for (int i = 32768; i < 65536; i++) send(i[7:0]);
+        expect_idle("model reset during standard RAM", 0);
+        check(dut.plus_model == 2, "reset applied the new Plus model");
+
+        // Only the first byte of this run has reached the writer.
+        upload_begin();
+        mem_header("1", 3);
+        send('he5);
+        send(255);
+        send('h67);
+        expected.push_back({2'd0, 23'h030000, 8'h67});
+        status[34:33] = 0;
+        status[0] = 1;
+        expect_idle("reset at EOF with MEM1 copies outstanding", 0);
+        status[0] = 0;
+
+        // Interrupt a complete image after preparation, before publication.
+        upload_begin(3, 2);
+        ioctl_download = 0;
+        repeat (64) begin
+            @(negedge clk_sys);
+            if (dut.sna_apply_cnt == 2) break;
+        end
+        check(prepares == 1 && !starts, "reached the apply window");
+        status[0] = 1;
+        repeat (16) @(negedge clk_sys);
+        status[0] = 0;
+        repeat (256) @(negedge clk_sys);
+        check(!starts && !loads && !dut.sna_busy, "late restore after reset");
+        valid_final_run();
+    endtask
+
     initial begin
         repeat (2) @(negedge clk_sys);
         status[5:4] = 2;
@@ -342,6 +390,7 @@ module sna_mem_drain_test;
         check(plus_bytes == 16 && dut.plus_sna_active && !dut.plus_sna_busy,
               "CPC+ parser received and drained the whole chunk");
 
+        interrupted_restore();
         split_bank_cases();
         bank_case(0, 3, 0, STANDARD, 2); // Classic CPC464
         bank_case(0, 3, 1, MEM_RLE, 1);  // Classic CPC664

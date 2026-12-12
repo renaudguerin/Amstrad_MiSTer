@@ -66,9 +66,9 @@ module sna_apply
 	reg       load_on_edge;
 
 	wire immediate = (lead == 6'd0);
-	assign sna_start = (apply_cnt == 3'd1) && !sna_download &&
+	assign sna_start = (apply_cnt == 3'd1) && !sna_abort && !sna_download &&
 	                   (immediate ? phase_ready : (aligning && align_cnt == 6'd0));
-	assign sna_load_armed = !sna_download && load_on_edge;
+	assign sna_load_armed = !sna_abort && !sna_download && load_on_edge;
 	assign sna_load  = phase_ready && sna_load_armed;
 	assign sna_busy  = sna_hold | load_on_edge;
 	// The same transaction from registers only. It differs from sna_busy only
@@ -83,8 +83,10 @@ module sna_apply
 
 	always @(posedge clk) begin
 		old_sna_download <= sna_download;
-		if (sna_download && !old_sna_download) begin
-			// New restore aborts any pending older apply.
+		// A new restore or a reset after the drain cancels both apply
+		// pulses. During a download the parser can still be incomplete.
+		if ((sna_download && !old_sna_download) ||
+		    (sna_abort && (apply_cnt != 0 || load_on_edge))) begin
 			finish_pending <= 1'b0;
 			apply_cnt <= 3'd0;
 			aligning <= 1'b0;

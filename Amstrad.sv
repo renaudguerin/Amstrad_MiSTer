@@ -324,7 +324,16 @@ dandanator_loader_bounds dandanator_loader_bounds
 	.write_accepted(dan_write_accepted)
 );
 wire [24:0] sna_mem_addr = ioctl_addr[24:0] - 25'h100;
-wire        sna_byte_wr = sna_download && ioctl_wr;
+// Once reset discards the parser, ignore the tail of the same upload.
+// Only byte zero of a new image opens the stream. A held download still
+// owns reset while the host finishes sending those bytes.
+reg         sna_receiving = 0;
+wire        sna_byte_wr = sna_download && ioctl_wr && !sna_parser_reset &&
+                          (sna_receiving || ioctl_addr == 0);
+always @(posedge clk_sys) begin
+	if (!sna_download || sna_parser_reset) sna_receiving <= 0;
+	else if (sna_byte_wr) sna_receiving <= 1;
+end
 wire        sna_header_wr = sna_byte_wr && (ioctl_addr < 27'h100);
 
 wire [211:0] sna_cpu_dir;
@@ -593,10 +602,10 @@ reg         sna_can_promote = 1;
 sna_chunks sna_chunks
 (
 	.clk(clk_sys),
-	.start(sna_begin),
+	.start(sna_begin || sna_parser_reset),
 	.can_promote(sna_can_promote),
 	.download(sna_download),
-	.wr(ioctl_wr && sna_fixed_done),
+	.wr(sna_byte_wr && sna_fixed_done),
 	.data(ioctl_dout),
 	.mem_ready(!romdl_wait),
 	.mem_wr(sna_chunk_wr),
@@ -616,14 +625,14 @@ always @(posedge clk_sys) begin
 	// hps_io streams consecutive bytes from zero and advances the address
 	// again on stop. Remember the write at 256 + size * 1024 - 1, including
 	// the final header byte itself when there is no standard RAM dump.
-	if (sna_begin) sna_fixed_done <= 0;
+	if (sna_begin || sna_parser_reset) sna_fixed_done <= 0;
 	else if (sna_byte_wr && ioctl_addr == {1'b0, sna_mem_size, 10'd255}) sna_fixed_done <= 1;
 
 	if (sna_begin) sna_can_promote <= 1;
 	else if ((sna_chunk_wr || sna_mem_wr) && sna_ram_bank != 0) sna_can_promote <= 0;
 
 	// Both forms of snapshot RAM start at page 8 in the selected bank.
-	if (sna_chunk_wr || sna_mem_wr) begin
+	if ((sna_chunk_wr && !sna_parser_reset) || sna_mem_wr) begin
 		romdl_wait <= 1;
 		boot_bank <= sna_ram_bank;
 		boot_a <= {6'd1, sna_chunk_wr ? sna_chunk_addr : sna_mem_addr[16:0]};
@@ -671,7 +680,7 @@ sna_apply sna_apply
 	.romdl_wait(romdl_wait),
 	.boot_wr(boot_wr),
 	.sna_rle_pending(sna_rle_pending),
-	.sna_abort(!sna_fixed_done || sna_mem_abort),
+	.sna_abort(sna_parser_reset || !sna_fixed_done || sna_mem_abort),
 	.plus_sna_busy(plus_sna_busy),
 	.phase_ready(cclk_en_n),
 	.lead(sna_lead),
@@ -702,7 +711,7 @@ plus_load_model load_model
  .sna_header_wr(sna_header_wr),
  .sna_addr(ioctl_addr[7:0]),
  .sna_data(ioctl_dout),
- .sna_prepare(sna_apply_cnt == 3'd5),
+ .sna_prepare(!sna_parser_reset && sna_apply_cnt == 3'd5),
  .plus_model(plus_model),
  .plus_model_requested(plus_model_requested),
  .status_in(load_status_in),
