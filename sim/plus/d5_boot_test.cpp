@@ -51,6 +51,78 @@ void model_controls() {
     }
 }
 
+// Fast is an FPGA option. Every ordinary I/O cycle must still reach the
+// selected device, and IM2 needs a driven vector at the T80's sample edge.
+// Use RAM so cartridge stalls cannot accidentally align the four phases.
+void fast_io() {
+    Harness h;
+    auto &d = h.dut;
+    d.production_clocking = 1;
+    d.plus_model_i = 2;
+    d.d5_fast = 1;
+    d.d5_key = 0;
+    d.d5_tape_in = 0;
+    h.initialize();
+
+    std::vector<uint8_t> header(256);
+    std::copy_n("MV - SNA", 8, header.begin());
+    header[0x10] = 3;     // SNA v3, header only
+    header[0x24] = 0x80;  // PC=8000
+    header[0x22] = 0xb0;  // SP=B000
+    header[0x1a] = 0x90;  // I=90
+    header[0x25] = 2;     // IM 2
+    header[0x40] = 0x80;
+    header[0x58] = 0x0a;  // Plus PPI port C
+    header[0x59] = 0x9b;
+    header[0x6d] = 4;     // 6128 Plus
+    header[0xb4] = 1;     // raster request pending under DI
+
+    // 29T per OUT sequence and 35T per IN sequence walk all four
+    // CPU phases. The final EI; LD (DE),A can split the acknowledge
+    // (PA8-B). Vary the phase with a 7T load before EI.
+    unsigned splits = 0;
+    for (unsigned pad = 0; pad < 4; ++pad) {
+        unsigned pc = 0x28000;
+        auto emit = [&](std::initializer_list<uint8_t> bytes) {
+            for (auto b : bytes) h.preload(0, pc++, b);
+        };
+        for (uint8_t i = 1; i <= 4; ++i)
+            emit({0x01,0,0xdf, 0x3e,i, 0xed,0x79}); // OUT (DF00),i
+        for (uint8_t i = 1; i <= 4; ++i) {
+            h.preload(0, 0x29100 + i, 0xff);
+            emit({0x01,0,0xd6, 0xed,0x78, 0x32,i,0x91}); // IN A,(D600); store
+        }
+        emit({0x11,3,0xb8});
+        for (unsigned j = 0; j < pad; ++j) emit({0x3e,0x97});
+        emit({0xfb,0x12,0x76});
+        h.download_sna(header);
+
+        unsigned outs = 0, pulses = 0;
+        bool writing = false, ack = false;
+        for (unsigned n = 0; n < 12000 && !d.d5_ack_sample; ++n) {
+            require(!d.d5_s_stall || d.dbg_int_ack, "unexpected Fast WAIT outside INT ACK");
+            bool out = !d.dbg_iorq_n && !d.dbg_wr_n;
+            if (!out && writing) {
+                ++outs;
+                require(d.d5_romsel == outs, "Fast OUT lost a ROM select");
+            }
+            writing = out;
+            if (!ack && d.dbg_vec_valid) ++pulses;
+            ack = d.dbg_vec_valid;
+            h.tick();
+        }
+        require(outs == 4, "missing Fast OUTs");
+        for (unsigned i = 1; i <= 4; ++i)
+            require(h.memory.at(0x29100 + i) == 0x0a, "Fast IN lost the PPI byte");
+        require(d.d5_ack_sample && d.dbg_vec_valid &&
+                ((pulses == 1 && d.dbg_din == 6) || (pulses == 2 && d.dbg_din == 4)),
+                "Fast IM2 sample missed the ASIC vector");
+        splits += pulses == 2;
+    }
+    require(splits && splits < 4, "Fast did not exercise both IC116 acknowledge forms");
+    std::cout << "PASS Fast T80 OUT, PPI IN and IM2 phase sweep" << std::endl;
+}
+
 // Cartridge ROM execution speed on the production T80, ASIC sequencer and
 // SDRAM cartridge service with production clocking.
 //
@@ -425,7 +497,7 @@ int main(int argc,char **argv) {
   if(argc == 2 && std::string(argv[1]) == "--ga-readback") { audit_ga_readback(); return 0; }
   if(argc == 2 && std::string(argv[1]) == "--page-readback") { audit_page_readback(); return 0; }
   if(argc == 2 && std::string(argv[1]) == "--controls") { model_controls(); return 0; }
-  if(argc == 2 && std::string(argv[1]) == "--cart-timing") { cart_timing(); return 0; }
+  if(argc == 2 && std::string(argv[1]) == "--cart-timing") { cart_timing(); fast_io(); return 0; }
   require(argc >= 2, "usage: d5_boot image.cpr [--classic-rom] [--464]");
   bool no_menu = false, model464 = false;
   for (int i = 2; i < argc; ++i) {

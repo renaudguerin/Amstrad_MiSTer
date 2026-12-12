@@ -44,7 +44,8 @@ for key, replacement in [
     (".tape_rd(1'b0)", '.tape_rd(tape_req ^ tape_ack)'),
     ('.tape_rd_ack()', '.tape_rd_ack(tape_ack)'),
     ('.tape_in(d5_tape_in)', '.tape_in(tape_bit)'),
-    (".no_wait(1'b0)", '.no_wait(fast)'),
+    ('input d5_fast,', ''),
+    (".no_wait(d5_fast)", '.no_wait(fast)'),
 ]:
     if top.count(key) != 1:
         raise SystemExit(f'D5 fixture changed at {key}')

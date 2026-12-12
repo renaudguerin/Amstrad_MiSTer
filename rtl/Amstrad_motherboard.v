@@ -326,7 +326,7 @@ assign {crt_hs_aligned,crt_vs_aligned,crt_hbl_aligned,crt_vbl_aligned,
 
 // CPC Plus CPU schematic: IC116 G3/G2/G1 and D201/D202/R210.
 // https://oldwiki.cpcwiki.eu/imgs/8/84/CPC_Plus_CPU_Schematic.jpg
-// G3 senses the physical READY net, not the synthesized CPU WAIT workaround.
+// G3 senses physical READY at Original speed and on interrupt acknowledge.
 // Keep raw IORQ at the CPU; Plus board-side decoders see the shaped signal.
 // HARDWARE VERIFIED: original CPC 6128 Plus, PA8-B IC116 acknowledge split
 // (page 2), PRI=FF pending under DI, IVR=0, I=&B8. Sonic's EI; LD A,&97;
@@ -337,7 +337,14 @@ assign {crt_hs_aligned,crt_vs_aligned,crt_hbl_aligned,crt_vbl_aligned,
 // per row. Evidence: photograph IMG_4390 of 2026-12-05 in the private
 // capture folder local/captures/pa8-dma-aperture-probe/hardware-6128plus-2026-12-05/;
 // regression sim/plus pa8-dma-aperture.
-wire board_iorq_n = IORQ_n | (plus_mode & ((~plus_ready & ~A[13]) | reset));
+// Fast is a MiSTer option. When bypassing READY, bypass it on both
+// sides of IC116: an ordinary 40-clock T80pa I/O cycle can fit entirely
+// between READY windows, and IN needs the responder through T3. Keep
+// low-A13 interrupt acknowledges on physical READY for both the CPU and
+// IC116 so the vector is driven at M1/T2 and a split remains possible.
+// Qualify with raw IORQ: opcode fetches also assert M1.
+wire fast_ready = no_wait & ~(plus_mode & ~A[13] & ~M1_n & ~IORQ_n);
+wire board_iorq_n = IORQ_n | (plus_mode & ((~(plus_ready | fast_ready) & ~A[13]) | reset));
 wire io_rd = ~(RD_n | board_iorq_n);
 wire io_wr = ~(WR_n | board_iorq_n);
 
@@ -488,7 +495,7 @@ assign snap_printer_data = printer_data;
 	// plus_mem_wait stretches cartridge-window read cycles beyond the
 	// no_wait fast-timing option: correctness outranks the speed hack.
 	// dma_ppi_wait stalls the CPU when accessing PPI/PSG during DMA LOAD.
-	.wait_n((ready | (IORQ_n & MREQ_n) | no_wait) & ~plus_mem_wait & ~dma_ppi_wait), // workaround a bug in T80pa: should wait only in memory or io cycles
+	.wait_n((ready | (IORQ_n & MREQ_n) | fast_ready) & ~plus_mem_wait & ~dma_ppi_wait), // workaround a bug in T80pa: should wait only in memory or io cycles
 	.REG(cpu_reg),
 	.INSN_START(cpu_insn_start),
 	.OPCODE_VALID(cpu_opcode_valid),
