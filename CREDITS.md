@@ -1,7 +1,8 @@
 # Credits
 
-This core is a fork of the MiSTer Amstrad CPC core, adding classic CRTC accuracy work for
-types 0 (HD6845S) and 1 (UM6845R) and Amstrad Plus / GX4000 ASIC support.
+This core is a fork of the MiSTer Amstrad CPC core. It includes classic CRTC accuracy work
+for types 0 (HD6845S) and 1 (UM6845R), experimental Type 2 (MC6845) and Type 4 (40226)
+profiles, and Amstrad Plus / GX4000 ASIC support.
 
 This file is the durable home for attribution. Individual source files carry their own
 headers, but headers move and get rewritten during refactoring; this page is meant to survive
@@ -19,9 +20,10 @@ licensed CC BY-NC-ND 4.0.
 The Compendium's attribution directive asks for that mention in the source headers of CRTC
 emulation modules and in the visible credits of any product built from them. This project
 honours both. The credit line is carried in `rtl/CRTC.v`, `rtl/crtc_type0_engine.v`,
-`rtl/crtc_type1_engine.v` and `sim/sim_main.cpp`, individual rules cite their Compendium
-section at the point of implementation, and any new module implementing Compendium behaviour
-must carry it too.
+`rtl/crtc_type1_engine.v`, `rtl/crtc_type2.v`, `rtl/plus/asic_video.v`,
+`rtl/plus/asic_ga_timing.v` and `sim/sim_main.cpp`. Individual rules cite their Compendium
+section where they are implemented. New modules implementing Compendium behaviour
+must carry the credit line too.
 
 **If you redistribute or repackage this core, keep this section.** The Compendium represents
 decades of original hardware research, without which the accuracy work here would not exist,

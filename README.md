@@ -2,7 +2,7 @@
 
 ![Amstrad CPC, Plus and GX4000 core](docs/images/banner.jpg)
 
-This experimental fork of the [MiSTer Amstrad core](https://github.com/MiSTer-devel/Amstrad_MiSTer) supports classic CPC models and adds an Amstrad Plus/GX4000 path. Classic CRTC types 0 and 1 are being refined against real hardware and the [Amstrad CPC CRTC Compendium](https://shaker.logonsystem.eu/).
+This experimental fork of the [MiSTer Amstrad core](https://github.com/MiSTer-devel/Amstrad_MiSTer) supports classic CPC models and adds an Amstrad Plus/GX4000 path. Classic CRTC types 0, 1, 2 and 4 are available. Their timing work draws on original hardware and the [Amstrad CPC CRTC Compendium](https://shaker.logonsystem.eu/).
 
 The core is in active development. Many games run, but compatibility is incomplete. See [known issues](docs/known-issues.md) before reporting a problem and the [roadmap](docs/roadmap.md) for the broad direction.
 
@@ -10,8 +10,8 @@ The core is in active development. Many games run, but compatibility is incomple
 
 1. Download the latest `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases).
 2. Copy it to `/media/fat/_Computer/` on the MiSTer SD card.
-3. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. The core needs this file to boot. It holds English, French, Spanish and Danish firmware for the classic models, chosen under **Hardware → Firmware language** (applied by **Reset & apply changes**); an older 160 KiB `boot.rom` still works with English only.
-4. Put disk images (`.DSK`), cartridges (`.CPR` or `.CRO`), and CRO ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`. Mount disks from the core menu and use **Load cart/ROM set** for the other files. For a classic CPC, set **Hardware → Plus model** to **Off**, choose a **Model**, and select **Reset & apply changes**. To run a cartridge on a specific Plus model, select and apply it before loading. With **Plus model** Off, a successful cartridge load selects 6128+.
+3. For classic CPC models, copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. Choose English, French, Spanish or Danish under **Hardware → Firmware language** and apply it with **Reset & apply changes**. An older 160 KiB bundle supplies English only. Plus and GX4000 boot from a cartridge.
+4. Put disk images (`.DSK`), tapes (`.CDT`), cartridges (`.CPR` or `.CRO`) and CRO ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`. For a classic CPC, set **Hardware → Plus model** to **Off**, choose a **Model**, and select **Reset & apply changes**. To run a cartridge on a specific Plus model, select and apply that model before using **Load cart/ROM set**.
 
 For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports up to 3.5 MiB of a `.CDT` file with `|TAPE` and `RUN"`. Tape seek and rewind are not supported. **Audio & Video → Tape sound** plays the tape signal, loading and saving, through the audio output; it is off by default.
 
@@ -70,8 +70,10 @@ save settings once from the MiSTer system menu. Launching Amstrad from
 
 ### Menu
 
-The main menu holds the media loaders (drive and tape entries
-appear only when the selected machine has them) and these pages:
+The main menu has **Load cart/ROM set** and **Load snapshot** on every
+machine. Classic models show both disk drives and the tape loader. The
+6128+ shows the drives, the 464+ shows the tape loader, and the GX4000
+hides both. Those media rows and the ROM page follow the running model.
 
 - **Hardware**: Plus model, Model, Firmware language, CRTC, Distributor,
   FDC and CPU timings.
@@ -85,14 +87,15 @@ appear only when the selected machine has them) and these pages:
 - **Developer**: sync filter, SSM markers and snapshot saving, which are
   development aids.
 
-Plus model, Model, Firmware language, CRTC and Distributor take effect
-only at a reset. After
-changing one, the Hardware page offers **Reset & apply changes**; use the
-main menu's **Reset** otherwise. Browsing the options never changes the
-running machine. Saved
-settings apply at the next core launch. Model, Firmware language and CRTC
-are classic-only and are hidden while Plus model is set to anything but Off. Distributor is hidden for the GX4000, which has no firmware to read it. **Reset & detach Dandanator**
-appears under Expansions while a Dandanator ROM is loaded.
+Changes to Plus model, Model, Firmware language, CRTC and Distributor
+take effect when the machine resets. **Reset & apply changes** appears on
+the Hardware page when changes are pending. **Reset** on the main menu
+also applies them. Saved settings apply at the next core launch.
+Model, Firmware language and CRTC appear when the requested Plus model is
+**Off**. Distributor is hidden when the requested model is **GX4000**.
+These Hardware rows can change while the current machine keeps running.
+**Reset & detach Dandanator** appears under Expansions while a Dandanator
+ROM is loaded.
 
 ### Keyboard shortcuts
 
@@ -113,9 +116,9 @@ Type 4 models the 40226's integrated video and Gate Array. Both have limited
 title coverage. Plus and GX4000 use their built-in Type 3.
 
 All CRTC types support snapshot loading and saving. Type 4 uses classic
-CPC snapshots. For the closest video timing, restore a core snapshot on
-the same CRTC. Standard snapshot fields alone cannot recover the address
-history and field parity needed to resume some effects.
+CPC snapshots. For the closest video timing, select and apply the same
+classic CRTC before restoring a snapshot made by the core. See
+[snapshot format and restore behaviour](docs/README.md#snapshots).
 
 ### Display
 
@@ -147,7 +150,7 @@ enlarging the picture.
 - A USB or PS/2 mouse appears to software as a Kempston, Symbiface II and Multiplay mouse at once (**Expansions → Mouse (Kempston/SF2/MP)**, on by default; MP is Multiplay). **Expansions → AMX Mouse** instead turns mouse movement into joystick 1 signals, as the AMX mouse does through the joystick port, for AMX-era software such as AMX Art.
 - Plus and GX4000 cartridge loading, ASIC palette and sprites, split screen and scrolling, raster interrupts, and three channel audio DMA.
 - Selectable classic CRTC profiles and sync filtering.
-- Classic CPC and CPC+ snapshot loading. **Developer → Save snapshot** captures the running machine for development. Saving directly to the SD card is not yet available.
+- Classic CPC and CPC+ snapshot loading. **Developer → Save snapshot** captures a classic, Plus or GX4000 machine to DDR3. Retrieve it with the [host tool](docs/README.md#snapshots).
 
 Compatibility and hardware accuracy vary by title and feature. Please include the core release or commit, machine model, media, reproduction steps and a photograph or capture in [bug reports](https://github.com/renaudguerin/Amstrad_MiSTer/issues).
 

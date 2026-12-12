@@ -12,11 +12,37 @@ Original hardware observations take precedence.
 [CRTC Compendium](https://shaker.logonsystem.eu/)
 
 In RTL and tests, `HARDWARE VERIFIED` names an observed result.
-`MODEL LIMIT (B26)` marks an inferred rule and its scope. The classic
+`MODEL LIMIT` marks an inferred rule and its scope. The classic
 Gate Array uses the decap-derived circuit as its topology and phase
 reference. The FPGA video serializer also includes a behavioural
 adaptation. [Evidence policy](../AGENTS.md#preserve-hardware-evidence) ·
 [Gate Array lineage](../CREDITS.md)
+
+## Snapshots
+
+Use **Load snapshot** to read an SNA file. On a running classic CPC, a v3
+snapshot identifying a Plus computer or GX4000 selects that model. A
+running Plus machine keeps its model. Apply the intended classic CRTC
+before restoring a classic image. Supply the same firmware and expansion
+ROMs. For a Plus image, apply its model and load its cartridge first.
+
+**Developer → Save snapshot** publishes a v3 image to DDR3. The
+[host reader](../scripts/hardware-loop/sna_pull.py) copies it out over SSH.
+The image contains a 256-byte header, 64 or 128 KiB of RAM and, on Plus
+and GX4000, a `CPC+` chunk. [Restore limits](known-issues.md)
+
+The core's header extension uses `E8–EB` for `MiST`, `EC` for the
+extension version, `ED` for the CPU's M1/T1 lead in master clocks and
+`EE–FF` followed by `B8–CF` for extra state. The top three bits of `CF`
+identify the video profile. Values 0, 1 and 2 match the corresponding
+classic CRTC type. Value 3 means classic Type 4 and value 4 means
+Plus/GX4000. The standard CRTC field at `A4` still reports 4 for Type 4
+and 3 for Plus/GX4000. A valid extension supplies the CPU lead on any
+profile. The CRTC and Gate Array use the extra state only when the profile
+matches. A foreign v3 file or a mismatched profile seeds video from standard
+SNA fields, which cannot recover all phase, address history or field parity.
+[Header decoder](../rtl/plus/plus_sna_header.v) ·
+[Profile selection](../rtl/Amstrad_motherboard.v)
 
 ## Classic Gate Array video timing
 
@@ -45,10 +71,10 @@ register waits one dot to commit it. A mode change on the negative enable
 can therefore change both shifts in that interval. This is an FPGA model
 of the handoff. The schematic does not show a pending shift register.
 
-Classic v3 snapshots save and restore on the falling CCLK enable, which
-is also a negative PHI enable. The previous positive PHI position is
-obsolete by the next lookup that could use it. New images write zeros
-to the ten reserved bits at header byte `C4` and bits 1–0 of `C5`.
+With the 40010, snapshot video state is captured and restored at
+`CCLK_EN_N`, which is also a negative PHI enable. The previous positive
+PHI position is obsolete by the next lookup that could use it. New
+40010 images write zeros to header byte `C4` and bits 1–0 of `C5`.
 The saved byte now contains the value at the pen taps, with a zero
 shift count. The loader shifts the byte once by the saved count on
 restore, so older images work too. The count no longer drives a
@@ -162,6 +188,7 @@ amounts.
 For example, a correct dark-band width and incorrect colours after the
 band can coexist. The BI comparison above holds the output blanking
 constant to separate the two. For a line-position error, compare the
-raw pulse and the visible aperture with `make -C sim classic-r3-position-test
-asic-r3-position-test`. The [test index](../sim/TESTS.md) lists the
-changing-width and receiver controls.
+raw pulse and the visible aperture with
+`make -C sim classic-r3-position-test asic-r3-position-test`.
+The [test index](../sim/TESTS.md) lists the changing-width and receiver
+controls.

@@ -8,10 +8,11 @@ byte-identical to upstream's `boot.rom`.
 [Upstream boot bundle](https://github.com/MiSTer-devel/Amstrad_MiSTer/blob/6c2c39b6607f/releases/boot.rom) ·
 [Upstream 464 override](https://github.com/MiSTer-devel/Amstrad_MiSTer/blob/6c2c39b6607f/releases/cpc464nd.eZ0)
 
-## Required Files
+## System firmware
 
-### 1. `boot.rom` (Required)
-The multi-machine system ROM bundle. The core **will not boot without this file**.
+### `boot.rom`
+The multi-machine system ROM bundle provides the standard firmware for
+classic CPC models. Plus and GX4000 get their firmware from a cartridge.
 
 - **Structure**: 448 KiB containing twenty-eight 16 KiB chunks:
   - OS6128 + BASIC 1.1 + AMSDOS + Multiface 2 (English)
@@ -25,8 +26,8 @@ The multi-machine system ROM bundle. The core **will not boot without this file*
   ```
 
 The OS and BASIC pages come from the firmware set distributed with
-AmSpirit. AMSDOS and Multiface 2 are stored once and shared by every
-language.
+AmSpirit. The 6128 and 664 each have an AMSDOS page and a Multiface 2
+page shared across languages.
 
 ### Firmware language
 
@@ -39,7 +40,7 @@ takes effect through **Reset & apply changes**. Plus models use their cartridge 
 An older 160 KiB `boot.rom` still works: it contains English only, and
 every language setting then runs the English firmware. A lower ROM or
 BASIC slot that you load yourself takes precedence over the language
-until the next core load.
+until you reload the firmware bundle or the core.
 
 To rebuild `boot.rom` from four single-language 160 KiB bundles:
 
@@ -63,7 +64,7 @@ English (default) firmware.
 
 Select the classic machine under **Hardware → Model** and apply it with
 **Reset & apply changes**, then use **ROMs → Load into slot**. The load writes that model's bank
-only and resets into the model. It survives a core reset and is cleared
+only and resets the running machine. It survives a core reset and is cleared
 when you reload the FPGA core; use the startup filenames below for
 persistent overrides.
 
@@ -90,11 +91,11 @@ all three, and a different firmware bundle is installed by copying it to
 **Load expansion** entry; use a startup filename or a ROM set instead.
 
 The core still accepts the old ioctl indexes 0, 1 and 3, so MGL launchers
-that use them keep working. The old index 7 (Load CPC464 ROM) is ignored
-on classic machines and now loads a Plus upper ROM on a running Plus computer.
-Index 2 now carries a ROM set, so an
-old MGL that sent a `.eXX` file on index 2 no longer works. Main's own
-startup loads use indexes 0 and 0x40/0x80/0xC0 and are unaffected.
+that use them keep working. Index 7 (formerly Load CPC464 ROM) accepts a
+16 KiB `.rom` for the selected upper slot on a running Plus computer.
+Extensions `.e00` through `.e1F` use index `0x47`. Index 2 now carries a
+ROM set. Use the slot loader or the startup filenames below for individual
+`.eXX` files. Main uses indexes 0 and 0x40/0x80/0xC0 for startup loads.
 
 ### Plus upper ROMs
 
@@ -112,7 +113,7 @@ A fitted ROM takes priority over the cartridge at its own number, including
 mapping. **Choose slot 7 carefully.** The stock system cartridge calls
 slot 7 at `&C072` before scanning ROMs. An incompatible ROM such as classic
 AMSDOS can prevent boot. **Clear Plus ROMs and reset** empties all 32 slots
-and applies pending hardware changes.
+and applies any pending Hardware settings.
 
 Loading resets the machine. **Plus ROM refused** means the extension or
 size was invalid. A 16,512-byte image may still have its 128-byte AMSDOS
@@ -169,8 +170,8 @@ Old MGL launchers can still use index 2 to load a classic set directly.
 
 Use **Load cart/ROM set** on the main menu. The first group's
 `GTGT` hint or BANKABLE ROMs select the cartridge path under the rules
-above. A successful cartridge load selects 6128+ when **Plus model** is Off
-and keeps the running Plus model otherwise. The core loads up to eight
+above. A successful cartridge load keeps the running Plus model, or selects
+6128+ if the core is running a classic CPC. The core loads up to eight
 512 KiB groups and starts with the first group in the file,
 which must contain a BANKABLE ROM. The cartridge program can switch groups
 using the cartridge-read protocol proposed in §5.3 of the CRO emulator

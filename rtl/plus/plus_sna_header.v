@@ -2,12 +2,9 @@
 //  SNA header capture for the selected video / Gate-Array restore fields
 //  (B8-5 slice B).
 //
-//  Amstrad.sv used to decode these header offsets inline. They moved here so
-//  the P8 fixture drives the SAME decoder from a real byte stream instead of
-//  poking pre-decoded values at the owners: a mis-mapped offset or a stale
-//  field now fails in simulation rather than only in Quartus. The Z80, PPI,
-//  PSG, RAM-configuration and memory-size bytes stay in Amstrad.sv; they are
-//  outside this restore slice.
+//  The video and Gate Array fields below apply to both classic and Plus
+//  machines. rtl/sna_cpu_header.v decodes the Z80, PPI, PSG, RAM mapping
+//  and memory-size fields from the same byte stream.
 //
 //  Reference: SNA v3 file format
 //    v1 header  2E        GA index of selected pen
@@ -40,8 +37,9 @@
 //  the CPCSE extension at B5-B7/D0-E4): "MiST", version 1, then the lead in
 //  master clocks from the restored instruction's M1/T1 to the character edge
 //  the counters describe, then owner state the v3 counters cannot express
-//  (bytes EE-FF, continued at B8-CF). Images
-//  without it (CPCSE, AmSpirit, WinAPE) restart M1/T1 at DEFAULT_LEAD, the
+//  (bytes EE-FF, continued at B8-CF). The motherboard checks the video
+//  profile tag in CF[7:5] before applying the private timing state.
+//  Images without the extension restart M1/T1 at DEFAULT_LEAD, the
 //  position of an instruction that follows a whole-NOP instruction.
 //
 //  AE/AF are documented as 0-16 while the counters they seed are free-running

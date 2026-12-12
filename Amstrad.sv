@@ -400,8 +400,9 @@ wire        sna_int_pending;
 // Selected video / Gate-Array header decode, shared with sim/plus's P8
 // fixture. `wr` is exactly the old inline condition: a header byte of the
 // snapshot currently downloading.
-// Core snapshot extension (header E8-FF): restart lead and exact timing
-// state; foreign images give DEFAULT_LEAD and no state.
+// Core snapshot extension (header E8-FF and B8-CF): restart lead and
+// profile-specific timing state. Foreign images give DEFAULT_LEAD and
+// no private state. The motherboard checks the profile tag in CF.
 wire         sna_ext_valid;
 wire   [5:0] sna_lead;
 wire [335:0] sna_ext;
@@ -1369,8 +1370,8 @@ plus_model_select plus_model_decoder
 	.has_tape(plus_has_tape)
 );
 
-// B6 capability visibility: classic machines retain both media controls;
-// selected Plus models narrow them to the devices they actually provide.
+// Media controls and ROM loaders follow the running model. The classic
+// Hardware rows and Distributor follow the requested model.
 plus_menu_capability_mask menu_capability_mask
 (
 	.en270p(en270p),
@@ -1974,14 +1975,12 @@ ssm_marker ssm
 assign DDRAM_CLK = clk_sys;
 
 //////////////////////////////////////////////////////////////////////
-// SNA save (backlog B18, the SNA save design).
-//
-// OSD "Save snapshot" arms a request. The Z80 freezes at the next
-// instruction boundary, the same point a hardware WAIT would hold it, while
-// the Gate Array, CRTC and video keep running. The header is latched on that
-// clock, RAM is read through the SDRAM cartridge port into the DDR3 slot at
-// 0x3E000000, and the CPU is released. scripts/hardware-loop/sna_pull.py
-// copies the file out over SSH; there is no route to SD from here.
+// OSD "Save snapshot" arms a request. The Z80 freezes at an instruction
+// boundary while video timing continues. sna_save_capture associates the
+// CPU state with the selected CRTC's character edge. The save stream
+// reads RAM through the SDRAM cartridge port, publishes the image to
+// DDR3 at 0x3E000000 and releases the CPU. scripts/hardware-loop/sna_pull.py
+// retrieves the image over SSH.
 
 reg old_save_osd = 1'b0;
 always @(posedge clk_sys) old_save_osd <= status[38];

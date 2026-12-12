@@ -1,9 +1,10 @@
 // MiSTer disables d<n> items on clear bits and hides H<n> items on set bits
 // (h<n> hides on clear bits). Keep the machine capability mask separate from
 // the HPS transport. Bit 10 enables the ROMs page on computers.
-// Bit 3 enables its classic rows and Dandanator. Bit 11 enables the Plus
-// board rows. These follow the running model. Bit 12 follows the requested
-// model so Model and CRTC appear as soon as Plus model is set to Off.
+// Bit 3 enables its classic rows and Dandanator. Bits 4 and 5 enable disk
+// and tape controls. Bit 11 enables the Plus board rows. These follow the
+// running model. Bit 12 follows the requested model so Model, Firmware
+// language and CRTC appear as soon as Plus model is set to Off.
 // Bit 8 follows the requested model too. It hides Distributor for the
 // GX4000, which has no firmware to read the jumpers.
 

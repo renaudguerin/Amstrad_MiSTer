@@ -2,7 +2,8 @@
 // browsing the OSD never switches hardware live. This module owns the
 // applied copy of the simple fields and reports whether any hardware field
 // shown in the menu differs from what the machine is running. The OSD then
-// offers "Reset & apply changes" instead of "Reset".
+// adds "Reset & apply changes" on the Hardware page. The main Reset action
+// also applies the pending fields.
 //
 // Fields with extra apply rules are latched by their owners and only compared
 // here: CRTC (classic_crtc_select, deferred during a snapshot restore) and

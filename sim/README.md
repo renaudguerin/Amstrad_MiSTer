@@ -10,7 +10,8 @@ python3 sim/select_tests.py --run    # run benches selected by changed files
 make -C sim crtc-test               # classic CRTC pin suite
 make -C sim                         # all fast benches
 make -C sim lint                    # Verilator lint
-make -C sim full                    # fast and slow benches, when needed
+make -C sim full                    # all fast benches plus the Plus slow suite
+make -C sim production-t80-test     # dedicated production CPU suite (GHDL)
 ```
 
 Behaviour changes require a deterministic test that fails before the fix and passes after it. Derive expected results from hardware or a cited primary source, not simulator output. The French Amstrad CPC CRTC Compendium is the written reference for classic CRTC rules; hardware observations outrank it.
