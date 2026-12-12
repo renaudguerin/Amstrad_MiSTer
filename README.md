@@ -93,6 +93,16 @@ settings apply at the next core launch. Model, Firmware language and CRTC
 are classic-only and are hidden while Plus model is set to anything but Off. Distributor is hidden for the GX4000, which has no firmware to read it. **Reset & detach Dandanator**
 appears under Expansions while a Dandanator ROM is loaded.
 
+### Keyboard shortcuts
+
+On a keyboard without a numeric keypad, use **F1–F9** for CPC **f1–f9**,
+**F10** for **f0**, **Page Down** for **f.** and **End** for the small
+**ENTER** key. Both PC Enter keys send CPC **RETURN**. The **Keypad**
+setting leaves the dedicated navigation keys unchanged.
+
+With the OSD closed, **F11** requests a Multiface 2 interrupt and
+**Left Alt + F11** resets the machine.
+
 ### Classic CRTC selection
 
 **Hardware → CRTC** offers Type 1 (the default), Type 0, experimental
