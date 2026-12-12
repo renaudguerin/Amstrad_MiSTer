@@ -64,7 +64,7 @@ test full:
 	@"$(MAKE)" --no-print-directory $(PARALLEL) $@-run
 
 list-tests:
-	@echo $(SIM_TESTS) plus-rom-board-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ssm-s-trace-provider-test ascal-field-test crtc-t80-test
+	@echo $(SIM_TESTS) emu-powerup-test plus-rom-board-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ssm-s-trace-provider-test ascal-field-test crtc-t80-test
 
 # One sub-make per directory: plus-test and plus-full never run together.
 test-run: $(SIM_TESTS) plus-test
@@ -245,6 +245,24 @@ include shaker_e_c1.mk
 # Real HPS and SDRAM pins, including the production CPU used by B18.
 BOARD_RTL := $(filter-out ../rtl/Amstrad_motherboard.v plus/t80pa_lint_stub.v,$(EMU_LINT_RTL)) \
 	$(B18_MBOARD) $(T80_NETLIST)
+
+POWERUP_BIN := $(OBJ_DIR)/emu_powerup/Vemu_powerup_test
+.PHONY: emu-powerup-test
+emu-powerup-test: $(POWERUP_BIN)
+	@set -e; for profile in TYPE1 TYPE4; do \
+		for seed in 1 2 3 4 5 6 7 8; do \
+			echo "Power-up $$profile seed $$seed"; \
+			$< +$$profile +verilator+rand+reset+2 +verilator+seed+$$seed; \
+		done; \
+	done
+
+$(POWERUP_BIN): emu_powerup_test.sv $(BOARD_RTL) ../files.qip emu-lint-waivers.vlt Makefile
+	@mkdir -p "$(@D)"
+	@printf '\140define BUILD_ID "sim"\n' > "$(@D)/build_id.v"
+	$(VERILATOR) --binary --timing --x-initial unique --language 1364-2001 +1800-2017ext+.sv -UVERILATOR \
+		--top-module emu_powerup_test --Mdir "$(@D)" -I"$(@D)" -I.. \
+		-Wno-fatal -Wno-PINMISSING -Wno-TIMESCALEMOD emu-lint-waivers.vlt $< $(BOARD_RTL)
+
 .PHONY: plus-rom-board-test
 plus-rom-board-test: $(OBJ_DIR)/plus_rom_board/Vplus_rom_board_test
 	$<
@@ -400,7 +418,7 @@ crtc-t80-old-test: $(CRTC_T80_OLD_BIN)
 # default gate still builds without GHDL. crtc-t80-old-test stays on demand
 # only: it proves the retired pre-B8 engine fails, not that current RTL passes.
 .PHONY: production-t80-test
-production-t80-test: t80-trace-test crtc-t80-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
+production-t80-test: emu-powerup-test t80-trace-test crtc-t80-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
 
 # Build the netlist in the parent graph before entering Plus, so parallel
 # production/full runs share it with the classic CPU fixtures. Keep both D5
