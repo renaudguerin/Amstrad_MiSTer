@@ -33,7 +33,7 @@ module crtc_type4_blank_test;
 		.INT_N(), .VBLANK(), .MODE_SYNC_EN(), .ASIC_MODE_SYNC_EN(ga_mode_update),
 		.MODE(), .BORDER_O(), .INKR_O(), .GAMODE_O(ga_mode),
 		.LEGACY_PAL_WR(), .LEGACY_PAL_ADDR(), .LEGACY_PAL_DATA(),
-		.SNA_LOAD(sna_load), .SNA_INKSEL(5'd0), .SNA_PALETTE(136'd0),
+		.SNA_MAP(1'b0), .SNA_LOAD(sna_load), .SNA_INKSEL(5'd0), .SNA_PALETTE(136'd0),
 		.SNA_EXT_VALID(1'b0), .SNA_GA_EXT(48'd0), .SNAP_GA_EXT(),
 		.SNA_CONFIG({6'd0, snapshot_mode}), .SNA_VSDELAY(2'd0), .SNA_INTCNT(6'd0),
 		.SNA_INT(1'b0), .SNA_VS(1'b0), .SNA_HS(sna_hs),

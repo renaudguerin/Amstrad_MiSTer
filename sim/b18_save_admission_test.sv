@@ -9,7 +9,7 @@ module b18_save_admission_test;
     reg sna_busy = 1'b0;
     reg sna_load = 1'b0;
     reg plus_mode = 1'b0;
-    reg sna_unavailable = 1'b0;
+    wire sna_unavailable = 1'b0;
     reg mf2_en = 1'b0;
     reg cart_mem_req = 1'b0;
     reg cart_service_busy = 1'b0;
@@ -232,13 +232,6 @@ module b18_save_admission_test;
         cart_mem_req = 1'b0;
         plus_mode = 1'b0;
         detach_cartridge();
-
-        sna_unavailable = 1'b1;
-        #1;
-        check_control("experimental CRTC");
-        request_save();
-        check(refused && !busy, "experimental CRTC save request must be refused");
-        sna_unavailable = 1'b0;
 
         reset = 1'b1; #1; check_control("reset"); reset = 1'b0;
         ioctl_download = 1'b1; #1; check_control("download"); ioctl_download = 1'b0;

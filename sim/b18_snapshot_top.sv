@@ -87,9 +87,7 @@ module b18_snapshot_top #(
     classic_crtc_select crtc_selector (
         .clk(clk), .reset_apply(reset_btn),
         .requested({crtc_type[1], crtc_type[0] ^ !crtc_type[1]}),
-        .plus_mode(PLUS_MODE),
         .sna_download_request(sna_download), .sna_hold(sna_busy),
-        .sna_hold_registered(sna_busy_registered),
         .crtc_type(active_crtc), .applied_request(),
         .sna_unavailable(sna_unavailable),
         .sna_download(sna_admitted)
@@ -592,7 +590,7 @@ sna_hw_header save_hw_header
 	.model(active_model),
 	.plus_model(PLUS_SAVE ? model : 2'd0),
 	.ram128(save_ram128),
-	.crtc_type(PLUS_SAVE ? 3'd3 : {1'b0, active_crtc}),
+	.crtc_type(active_crtc),
 	.fdc_motor(1'b0),
 	.fdc_pcn_a(8'd0),
 	.fdc_pcn_b(8'd0),

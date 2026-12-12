@@ -371,9 +371,9 @@ Saved save(bool plus, unsigned type, const Program& p, const SavePoint& sp) {
     s.image.assign(b.slot.begin() + 16, b.slot.begin() + 16 + header_size + ram_size);
     if (plus) s.image.insert(s.image.end(), b.slot.begin() + 16 + header_size + ram_size, b.slot.end());
     s.launch = last_m1 - origin;
-    if (!plus && type == 2)
-        require(s.image[0xa4] == 2 && (s.image[0xcf] >> 5) == 2,
-                sp.name + ": Type 2 header or extension misidentified");
+    const unsigned profile = plus ? 4 : type == 4 ? 3 : type;
+    require(s.image[0xa4] == type && s.image[0x6d] == p.header[0x6d] &&
+            (s.image[0xcf] >> 5) == profile, sp.name + ": wrong CRTC, machine or profile");
     const std::string bad = sp.check(s.image);
     require(bad.empty(), sp.name + ": " + bad + " (A9=" + std::to_string(s.image[0xa9]) +
                              " AE=" + std::to_string(s.image[0xae]) +
@@ -407,6 +407,46 @@ Mismatch compare(const Obs& ref, const Obs& rep, uint64_t i) {
     return {};
 }
 
+// An internal CPU tail can put the opcode read ahead of the video
+// restore edge. Redirect the saved PC into RAM behind the lower ROM.
+void check_first_fetch(const Saved& saved) {
+    auto image = saved.image;
+    image[0x23] = 0;
+    image[0x24] = 0x10;
+    Bench b(false, 4);
+    b.load(image, 64);
+    b.until([&] { return b.dut.sna_start; }, 4096, "Type 4 map apply");
+    b.until([&] { return b.dut.mem_rd && m1_low(b.obs); }, 64, "Type 4 opcode read");
+    require(b.dut.mem_addr == ram_base + 0x1000,
+            "Type 4 first fetch expected RAM before video load, got " + hex(b.dut.mem_addr) +
+            " lead=" + std::to_string(image[0xed]));
+    b.until([&] { return b.dut.sna_load; }, 64, "opcode read did not precede video restore");
+}
+
+// The two integrated CRTCs share an extension layout. A valid tag from
+// the other machine must still discard the saved pointers and GA history.
+// Corrupt both to distinguish fallback from a lucky match at frame origin.
+void check_fallback(const Saved& saved) {
+    auto image = saved.image;
+    require((image[0xcf] >> 5) == 3, "Type 4 must have a classic CRTC profile");
+    image[0xee] = image[0x50] ^ 0xff; // VMA low byte disagrees with R13
+    image[0xbb] = 0xff;               // GA hcnt = 31, impossible v3 seed
+    for (bool foreign : {false, true}) {
+        image[0xcf] = foreign ? saved.image[0xcf] : 0x80; // matching or Plus profile
+        if (foreign) image[0xe8] = 0;
+        Bench b(false, 4);
+        b.load(image, 64);
+        b.until([&] { return b.dut.sna_start; }, 4096, "fallback start");
+        const auto start = b.cycle;
+        b.until([&] { return b.dut.sna_load; }, 64, "fallback edge");
+        require(b.cycle - start == (foreign ? 8 : image[0xed]), "wrong fallback CPU lead");
+        b.tick();
+        const unsigned origin = ((image[0x4f] & 63) << 8) | image[0x50];
+        require(((b.obs.crtc >> 24) & 0x3fff) == origin && (b.obs.ga & 31) != 31 &&
+                (b.obs.crtc & 0xff) == image[0xa9], "Type 4 fallback leaked extension state");
+    }
+}
+
 int run(bool plus, unsigned type, const std::vector<std::string>& only) {
     const Program p(plus, type);
     const std::string machine = plus ? "Plus" : "CRTC" + std::to_string(type);
@@ -421,6 +461,10 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
     uint64_t last = 0;
     for (auto& sp : points) {
         saved.push_back(save(plus, type, p, sp));
+        if (type == 4 && sp.name == "after-add-hl-bc") {
+            check_first_fetch(saved.back());
+            check_fallback(saved.back());
+        }
         last = std::max(last, saved.back().launch);
     }
 

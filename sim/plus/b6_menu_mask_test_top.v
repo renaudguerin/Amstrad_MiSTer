@@ -34,10 +34,8 @@ classic_crtc_select crtc_selector
     .clk(clk),
     .reset_apply(reset_apply),
     .requested(crtc_request),
-    .plus_mode(plus_mode),
     .sna_download_request(sna_download_request),
     .sna_hold(sna_hold),
-    .sna_hold_registered(sna_hold_registered),
     .crtc_type(crtc_type),
     .applied_request(crtc_applied),
     .sna_unavailable(sna_unavailable),
@@ -46,7 +44,7 @@ classic_crtc_select crtc_selector
 
 wire unused_finish_pending, unused_owner_reset_hold, unused_sna_start, unused_sna_busy;
 wire unused_sna_load_armed;
-wire sna_hold_registered;
+wire unused_sna_hold_registered;
 wire [2:0] unused_apply_cnt;
 
 sna_apply snapshot_apply
@@ -66,7 +64,7 @@ sna_apply snapshot_apply
     .sna_load_armed(unused_sna_load_armed),
     .sna_hold(sna_hold),
     .sna_busy(unused_sna_busy),
-    .sna_busy_registered(sna_hold_registered),
+    .sna_busy_registered(unused_sna_hold_registered),
     .owner_reset_hold(unused_owner_reset_hold)
 );
 

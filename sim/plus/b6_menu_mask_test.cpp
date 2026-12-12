@@ -133,30 +133,26 @@ int main(int argc, char** argv) {
     dut.crtc_request = 3;
     tick();
     passed &= check("pending Type 4 keeps Type 2 running", dut.crtc_type, 2);
-    apply();
-    passed &= check("applied Type 4", dut.crtc_type, 3);
-    passed &= check("Type 4 hides snapshots only", b6_bits(dut.status_menumask), 0x78);
     dut.sna_download_request = 1;
     tick();
-    passed &= check("active Type 4 rejects external F6", dut.sna_download, 0);
-
     dut.plus_model = 2;
     tick();
-    passed &= check("Plus overrides classic snapshot menu", b6_bits(dut.status_menumask), 0x14);
-    passed &= check("rejected F6 cannot start midway", dut.sna_download, 0);
-    passed &= check("rejected F6 leaves snapshot hold idle", dut.sna_hold, 0);
-    dut.sna_download_request = 0;
-    tick();
-    dut.sna_download_request = 1;
-    tick();
-    passed &= check("Plus admits new F6", dut.sna_download, 1);
-    retire_snapshot(3);
+    passed &= check("Plus media menu", b6_bits(dut.status_menumask), 0x14);
+    retire_snapshot(2);
 
     dut.plus_model = 0;
+    apply();
+    passed &= check("applied Type 4", dut.crtc_type, 3);
+    passed &= check("Type 4 exposes snapshots", b6_bits(dut.status_menumask), 0x38);
+    dut.sna_download_request = 1;
+    tick();
+    passed &= check("active Type 4 admits external F6", dut.sna_download, 1);
+    retire_snapshot(3);
+
     dut.crtc_request = 1;
     tick();
     passed &= check("pending Type 0 keeps Type 4 running", dut.crtc_type, 3);
-    passed &= check("pending exit keeps snapshots hidden", b6_bits(dut.status_menumask), 0x78);
+    passed &= check("pending exit keeps snapshots visible", b6_bits(dut.status_menumask), 0x38);
     apply();
     passed &= check("explicit reset exits Type 4", dut.crtc_type, 0);
     passed &= check("Type 0 restores snapshot menu", b6_bits(dut.status_menumask), 0x38);
@@ -166,29 +162,23 @@ int main(int argc, char** argv) {
     apply();
     passed &= check("applied Type 1", dut.crtc_type, 1);
 
-    // An already-admitted Plus upload may still finish after Plus is
-    // deselected. Preserve the last applied legacy Type 1 through that
-    // apply, even with a different legacy choice currently shown in the menu.
-    dut.crtc_request = 3;
-    apply();
-    dut.plus_model = 2;
-    tick();
-    dut.sna_download_request = 1;
-    tick();
-    dut.crtc_request = 1;
-    tick();
-    dut.plus_model = 0;
-    dut.eval();
-    passed &= check("Plus exit during F6 immediately selects legacy Type 1", dut.crtc_type, 1);
-    tick();
-    passed &= check("Plus exit does not truncate the admitted F6", dut.sna_download, 1);
-    retire_snapshot(1);
-
-    dut.crtc_request = 3;
-    tick();
-    passed &= check("Type 4 remains pending after fallback", dut.crtc_type, 1);
-    apply();
-    passed &= check("explicit reset reapplies Type 4 after fallback", dut.crtc_type, 3);
+    // Plus may be deselected mid-upload. The applied classic choice
+    // must survive even a reset request while the snapshot owns it.
+    for (unsigned type : {2u, 3u}) {
+        dut.crtc_request = type;
+        apply();
+        dut.plus_model = 2;
+        dut.sna_download_request = 1;
+        tick();
+        dut.crtc_request = 1;
+        dut.plus_model = 0;
+        apply();
+        passed &= check("Plus exit preserves running CRTC", dut.crtc_type, type);
+        retire_snapshot(type);
+        passed &= check("menu choice still pending", dut.crtc_type, type);
+        apply();
+        passed &= check("next reset applies Type 0", dut.crtc_type, 0);
+    }
 
     dut.final();
 

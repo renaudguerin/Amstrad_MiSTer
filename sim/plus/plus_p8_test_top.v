@@ -603,7 +603,7 @@ module plus_p8_test_top (
 		.LEGACY_PAL_ADDR(ga_leg_pal_addr),
 		.LEGACY_PAL_DATA(ga_leg_pal_data),
 
-		.SNA_LOAD(sna_load_src),
+		.SNA_MAP(1'b0), .SNA_LOAD(sna_load_src),
 		.SNA_EXT_VALID(1'b0), .SNA_GA_EXT(48'd0), .SNAP_GA_EXT(),
 		.SNA_INKSEL(hdr_inksel),
 		.SNA_PALETTE(hdr_palette),

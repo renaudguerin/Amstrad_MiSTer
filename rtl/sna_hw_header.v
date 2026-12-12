@@ -12,7 +12,7 @@
 //    0x40       GA multi-configuration register (0x80 | {hromen, lromen, mode})
 //    0x41       RAM configuration ({5'b0, RAMmap} on 6128, 0 on 464/664)
 //    0x42       CRTC register select (0-31)
-//    0x43-0x54  CRTC registers R0-R17 (R16, R17 = 0 on classic)
+//    0x43-0x54  CRTC registers R0-R17 (R16, R17 = 0 on discrete CRTCs)
 //    0x55       ROM selection (last byte written)
 //    0x56       PPI port A inputs (regardless of direction)
 //    0x57       PPI port B inputs (tape, jumpers, vsync)
@@ -27,7 +27,7 @@
 //    0x9D-0xA0  FDD current physical tracks for drives A-D (C and D = 0)
 //    0xA1       Printer data / strobe register
 //    0xA2-0xA3  Unused (0)
-//    0xA4       CRTC type (0, 1, 2 or Plus 3)
+//    0xA4       CRTC type (0, 1, 2, Plus 3 or classic 4)
 //    0xA5-0xA8  Unused (0)
 //    0xA9       CRTC horizontal character counter (HCC)
 //    0xAA       Unused (0)
@@ -87,7 +87,7 @@ module sna_hw_header
 	input  [1:0]   model,
 	input  [1:0]   plus_model,
 	input          ram128,
-	input  [2:0]   crtc_type,
+	input  [1:0]   crtc_type,  // classic motherboard encoding, 3 selects Type 4
 	input          fdc_motor,
 	input  [7:0]   fdc_pcn_a,
 	input  [7:0]   fdc_pcn_b,
@@ -95,6 +95,9 @@ module sna_hw_header
 	// Packed 135 header bytes: hdr[(o - 8'h2E)*8 +: 8] gives byte at offset o
 	output reg [8*135-1:0] hdr
 );
+
+	wire [2:0] sna_crtc_type = plus_model != 2'd0 ? 3'd3 :
+	                           crtc_type == 2'd3 ? 3'd4 : {1'b0, crtc_type};
 
 	wire unused_bits = &{1'b0, ppi_mode[7], psg_addr[7:4], 1'b0};
 
@@ -188,8 +191,8 @@ module sna_hw_header
 
 		// A2-A3: Unused (default 0)
 
-		// A4: CRTC type (0, 1, 2 or Plus 3)
-		hdr[(8'hA4 - 8'h2E)*8 +: 8] = {5'b00000, crtc_type};
+		// A4: CRTC type (0, 1, 2, Plus 3 or classic 4)
+		hdr[(8'hA4 - 8'h2E)*8 +: 8] = {5'b00000, sna_crtc_type};
 
 		// A5-A8: Unused (default 0)
 
@@ -204,8 +207,9 @@ module sna_hw_header
 		// AC: CRTC raster-line counter (line / C9)
 		hdr[(8'hAC - 8'h2E)*8 +: 8] = {3'b000, crtc_line};
 
-		// AD: CRTC vertical total adjust counter (types 1/2: c5; type 0: line in adj)
-		hdr[(8'hAD - 8'h2E)*8 +: 8] = (crtc_type == 3'd1 || crtc_type == 3'd2) ? {3'b000, crtc_c5} : (crtc_in_adj ? {3'b000, crtc_line} : 8'h00);
+		// AD: Types 1 and 2 have independent C5, the others count on C9.
+		hdr[(8'hAD - 8'h2E)*8 +: 8] = {3'd0, (sna_crtc_type == 3'd1 || sna_crtc_type == 3'd2)
+		                                ? crtc_c5 : (crtc_in_adj ? crtc_line : 5'd0)};
 
 		// AE: CRTC horizontal sync width counter (hsc)
 		hdr[(8'hAE - 8'h2E)*8 +: 8] = {4'h0, crtc_hsc};

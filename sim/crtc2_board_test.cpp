@@ -211,24 +211,6 @@ int main(int argc, char** argv) {
         pass = false;
     }
 
-    // Apply the pending Type 4 before checking the remaining refusal.
-    d.reset_btn = 1;
-    for (unsigned i = 0; i < 64; ++i) tick();
-    d.reset_btn = 0;
-    for (unsigned i = 0; i < 64; ++i) tick();
-    // F6 may be sent externally while hidden. The snapshot controller must
-    // not take reset ownership or apply an empty transaction at its end.
-    for (const bool downloading : {true, false}) {
-        d.sna_download = downloading;
-        for (unsigned i = 0; i < 16; ++i) {
-            tick();
-            if (d.owner_reset || d.sna_hold || d.sna_load) {
-                std::cerr << "Type 4: rejected F6 reached snapshot reset/apply\n";
-                return 1;
-            }
-        }
-    }
-
     if (pass) std::cout << "CRTC2 board PASS: CPU I/O reads, GA HSYNC/VSYNC, blackout and VRAM display\n";
     return pass ? 0 : 1;
 }

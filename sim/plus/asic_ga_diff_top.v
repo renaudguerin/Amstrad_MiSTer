@@ -150,7 +150,7 @@ module asic_ga_diff_top (
 		.crtc_adj(1'b0),
 		.intack(~M1_N & ~IORQ_N),
 		.int_last_raster(),
-		.SNA_LOAD(1'b0),
+		.SNA_MAP(1'b0), .SNA_LOAD(1'b0),
 		.SNA_EXT_VALID(1'b0), .SNA_GA_EXT(48'd0), .SNAP_GA_EXT(),
 		.SNA_INKSEL(5'd0),
 		.SNA_PALETTE(136'd0),

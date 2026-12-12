@@ -149,7 +149,7 @@ module p1_video_test_top (
 		.BORDER_O(border),
 		.INKR_O(inkr),
 		.GAMODE_O(gamode),
-        .SNA_LOAD(pri_sna_load), .SNA_HS(pri_sna_hs), .SNA_VS(1'b0),
+        .SNA_MAP(1'b0), .SNA_LOAD(pri_sna_load), .SNA_HS(pri_sna_hs), .SNA_VS(1'b0),
         .SNA_EXT_VALID(1'b0), .SNA_GA_EXT(48'd0), .SNAP_GA_EXT(),
         .SNA_INKSEL(5'd0), .SNA_PALETTE(136'd0), .SNA_CONFIG(8'd0),
         .SNA_INTCNT(6'd0), .SNA_INT(1'b0), .SNA_VSDELAY(2'd0),

@@ -166,6 +166,7 @@ module asic_ga_timing
 	// apply cannot manufacture an HSYNC or VSYNC edge that the file did not
 	// contain (which would advance hcnt, reset the interrupt counter or fire
 	// a spurious interrupt).
+	input         SNA_MAP,       // Type 4 ROM enables at CPU start, before SNA_LOAD
 	input         SNA_LOAD,
 	input   [4:0] SNA_INKSEL,   // header 2E
 	// Hardware colours occupy the low five bits of each palette byte, and only
@@ -343,6 +344,7 @@ module asic_ga_timing
 
 		if (reset) {hromen, lromen, mode1, mode0} <= 4'd0;
 		else if (SNA_LOAD) {hromen, lromen, mode1, mode0} <= SNA_CONFIG[3:0];
+		else if (SNA_MAP) {hromen, lromen} <= SNA_CONFIG[3:2];
 		else if (ctrl_en) {hromen, lromen, mode1, mode0} <= D[3:0];
 
 		if (reset) begin

@@ -220,7 +220,7 @@ $(eval $(call classic_boundary_bench,$(CLASSIC_B25_BIN),classic_b25_test.cpp))
 # CRTC types and Plus, compared clock by clock with uninterrupted execution.
 SNA_ROUND_TRIP_CLASSIC_BIN := $(OBJ_DIR)/sna_round_trip/sna_round_trip_classic
 SNA_ROUND_TRIP_PLUS_BIN := $(OBJ_DIR)/sna_round_trip/sna_round_trip_plus
-SNA_ROUND_TRIP_TYPES ?= 0 1 2
+SNA_ROUND_TRIP_TYPES ?= 0 1 2 4
 .PHONY: sna-round-trip-test
 sna-round-trip-test: $(SNA_ROUND_TRIP_CLASSIC_BIN) $(SNA_ROUND_TRIP_PLUS_BIN)
 	for t in $(SNA_ROUND_TRIP_TYPES); do $(SNA_ROUND_TRIP_CLASSIC_BIN) $$t || exit 1; done

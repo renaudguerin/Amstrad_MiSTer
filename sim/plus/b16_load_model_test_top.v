@@ -48,7 +48,7 @@ module b16_load_model_test_top (
  wire sna_unavailable;
  classic_crtc_select crtc_selector (
   .clk(clk), .reset_apply(reset_apply), .requested(status[3:2]),
-  .plus_mode(plus_mode), .sna_download_request(1'b0), .sna_hold(1'b0), .sna_hold_registered(1'b0),
+  .sna_download_request(1'b0), .sna_hold(1'b0),
   .crtc_type(crtc_type), .applied_request(crtc_applied),
   .sna_unavailable(sna_unavailable), .sna_download()
  );
