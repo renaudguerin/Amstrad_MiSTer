@@ -56,6 +56,7 @@ module p0_boot_test_top
 	output            sdram_nwe,
 	output            sdram_nras,
 	output            sdram_ncas,
+	output            debug_ready,
 	output      [2:0] debug_q
 );
 
@@ -282,6 +283,7 @@ sdram dut
 	.SDRAM_CLK(unused_sdram_clk),
 	.SDRAM_CKE(unused_sdram_cke),
 	.init(init),
+	.ready(debug_ready),
 	.clk(clk),
 	.clkref(clkref),
 	.bank(boot_bank),

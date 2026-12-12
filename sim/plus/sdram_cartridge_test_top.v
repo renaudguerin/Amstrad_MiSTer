@@ -66,7 +66,7 @@ module sdram_cartridge_test_top
 	output            sdram_nras,
 	output            sdram_ncas,
 	output      [2:0] debug_q,
-	output      [1:0] debug_mode,
+	output            debug_ready,
 	output            debug_refresh_due,
 	output      [5:0] debug_cart_grants,
 
@@ -168,6 +168,7 @@ sdram dut
 	.SDRAM_CLK(unused_sdram_clk),
 	.SDRAM_CKE(unused_sdram_cke),
 	.init(init),
+	.ready(debug_ready),
 	.clk(clk),
 	.clkref(clkref),
 	.bank(bank),
@@ -198,7 +199,6 @@ sdram dut
 );
 
 assign debug_q = dut.q;
-assign debug_mode = dut.mode;
 assign debug_refresh_due = dut.refresh_due;
 assign debug_cart_grants = dut.cart_grants_since_refresh;
 
@@ -270,6 +270,7 @@ sdram integration_dut
 	.SDRAM_CLK(integration_unused_sdram_clk),
 	.SDRAM_CKE(integration_unused_sdram_cke),
 	.init(init),
+	.ready(),
 	.clk(clk),
 	.clkref(clkref),
 	.bank(2'b00),

@@ -74,7 +74,7 @@ module sna_save_stream_test_top
 	output                sdram_nras,
 	output                sdram_ncas,
 	output         [2:0]  debug_q,
-	output         [1:0]  debug_mode,
+	output                debug_ready,
 	output                debug_refresh_due,
 	output         [5:0]  debug_cart_grants,
 	output         [3:0]  debug_stream_state
@@ -167,6 +167,7 @@ module sna_save_stream_test_top
 		.SDRAM_CLK(unused_sdram_clk),
 		.SDRAM_CKE(unused_sdram_cke),
 		.init(init),
+		.ready(debug_ready),
 		.clk(clk),
 		.clkref(clkref),
 		.bank(2'b00),
@@ -197,7 +198,6 @@ module sna_save_stream_test_top
 	);
 
 	assign debug_q           = dut_sdram.q;
-	assign debug_mode        = dut_sdram.mode;
 	assign debug_refresh_due = dut_sdram.refresh_due;
 	assign debug_cart_grants = dut_sdram.cart_grants_since_refresh;
 

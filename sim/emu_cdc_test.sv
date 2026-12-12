@@ -18,6 +18,41 @@ module emu_cdc_test;
     end
 
     int failures, applies, grants, precharges, mode_sets;
+    // AS4C32M16SB Rev 1.4 p23 n11 and MT48LC16M16A2 Rev W p44.
+    // A controller clock is 1/64 MHz in production (the stub rounds to 16 ns).
+    // Observe command pins independently of the sequencer and its slot counter.
+    int stable_edges, last_cmd, stage;
+    wire [2:0] command = {dut.SDRAM_nRAS, dut.SDRAM_nCAS, dut.SDRAM_nWE};
+    always @(negedge clk) begin
+        if (dut.sdram.init) begin
+            stable_edges = 0;
+            stage = 0;
+        end else if (stage < 4) begin
+            stable_edges++;
+            // Allow an already admitted slot to retire on a warm loss.
+            if (stable_edges > 8 && !dut.reset)
+                $fatal(1, "machine ran at edge %0d before SDRAM startup", stable_edges);
+            if (command != 3'b111) begin
+                $display("startup edge=%0d cmd=%b A=%h BA=%d", stable_edges, command, dut.SDRAM_A, dut.SDRAM_BA);
+                case(stage)
+                    0: begin
+                        check(stable_edges > 12800, "PRE before 200 us at 64 MHz");
+                        check(command == 3'b010 && dut.SDRAM_A[10], "PRE all banks first");
+                    end
+                    1: check(command == 3'b001 && stable_edges-last_cmd >= 2, "first REF after tRP");
+                    2: check(command == 3'b001 && stable_edges-last_cmd >= 5, "second REF after tRFC");
+                    3: check(command == 3'b000 && stable_edges-last_cmd >= 5 &&
+                             dut.SDRAM_A == 13'h220 && dut.SDRAM_BA == 0, "BL1 CL2 MRS after tRFC");
+                endcase
+                last_cmd = stable_edges;
+                stage++;
+            end
+            if (dut.sdram_cart_grant) check(0, "client admitted before MRS");
+        end else if (stable_edges-last_cmd < 2) begin
+            stable_edges++;
+            if (stable_edges-last_cmd < 2) check(command == 3'b111, "missing tMRD");
+        end
+    end
     task automatic check(input bit ok, input string message);
         if (!ok) begin
             $display("FAIL %s", message);
@@ -43,8 +78,8 @@ module emu_cdc_test;
         check(dut.reset && dut.sdram.init && grants == 0, "startup excludes clients while unlocked");
         #1 locked = 1;
         #1 check(dut.sdram.init, "lock cannot release SDRAM between clocks");
-        repeat (320) @(negedge clk);
-        check(!dut.sdram.init && grants > 0, "held request admitted after initialization");
+        repeat (17000) @(negedge clk);
+        check(stage == 4 && !dut.sdram.init && grants > 0, "held request admitted after initialization");
         cart_req = 0;
         #1 reset_pin = 0;
         #1 check(dut.reset_apply && dut.sna_parser_reset, "release cannot bypass the clock");
@@ -73,12 +108,17 @@ module emu_cdc_test;
         stopped = 1;
         old_pre = precharges;
         old_mode = mode_sets;
+        old_apply = applies;
+        dut.motherboard.asic_page.pri_r = 8'h55;
         #3 locked = 0;
         #40 locked = 1;
         #8 stopped = 0;
-        repeat (320) @(negedge clk);
-        check(precharges == old_pre+1 && mode_sets == old_mode+1 && !dut.sdram.init,
+        repeat (17000) @(negedge clk);
+        check(stage == 4 && precharges == old_pre+1 && mode_sets == old_mode+1 && !dut.sdram.init,
               "stopped-clock lock loss reruns SDRAM initialization exactly once");
+        // The CPU must not restart against ASIC state from before the loss.
+        check(applies > old_apply && !dut.reset && dut.motherboard.asic_page.pri_r == 0,
+              "lock loss resets the CPU and the Plus ASIC together");
         if (failures != 0) $fatal(1, "%0d input isolation failures", failures);
         $display("PASS emu reset, DB9 input and PLL lock recovery");
         $finish;

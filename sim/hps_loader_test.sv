@@ -69,8 +69,76 @@ module hps_loader_test;
         repeat (16) @(negedge clk);
     endtask
 
+    // A command already in hps_io can deliver ioctl_wr after wait asserts.
+    // Check physical writes, including the first byte before SDRAM is online.
+    int writes, failures;
+    bit [1:0] bank;
+    bit [12:0] row;
+    bit [22:0] addr;
+    bit [7:0] payload;
+    bit locked = 1;
+    initial force dut.locked = locked;
+    always @(negedge clk) begin
+        case ({dut.SDRAM_nRAS, dut.SDRAM_nCAS, dut.SDRAM_nWE})
+            3'b011: row = dut.SDRAM_A;
+            3'b100: begin
+                writes++;
+                bank = dut.SDRAM_BA;
+                addr = {dut.SDRAM_A[8], row, dut.SDRAM_A[7:0], dut.SDRAM_DQML};
+                payload = dut.SDRAM_DQML ? dut.SDRAM_DQ[15:8] : dut.SDRAM_DQ[7:0];
+                if (dut.SDRAM_DQML == dut.SDRAM_DQMH) $fatal(1, "bad byte mask");
+            end
+            default:;
+        endcase
+    end
+
+    task automatic first_byte(input int slot, input int loss_phase = -1);
+        int prev;
+        prev = writes;
+        word_in('h55); word_in(slot[15:0]); deselect();
+        word_in('h53); word_in(1); deselect();
+        word_in('h54);
+        if (loss_phase >= 0)
+            repeat (8) begin
+                if (dut.sdram.q == 3) break;
+                @(negedge clk);
+            end
+        word_in('ha5);
+        enable = 0;
+        @(negedge clk);
+        // The slot is already open at q7, so loss at q0 or later must let
+        // the launched write finish without replaying the byte.
+        if (loss_phase >= 0) begin
+            repeat (loss_phase) @(negedge clk);
+            locked = 0;
+            @(negedge clk);
+            locked = 1;
+            @(negedge clk);
+            if (!dut.boot_wr || dut.sdram.q != loss_phase[2:0] || !dut.sdram.init)
+                $fatal(1, "missed test phase");
+        end
+        repeat (32) @(negedge clk);
+        if (!bus[37] || writes != prev + int'(loss_phase >= 0)) begin
+            $display("FAIL slot %d loss phase %d premature release or bad write count", slot, loss_phase);
+            failures++;
+        end
+        repeat (17000) @(negedge clk);
+        if (bus[37] || writes != prev+1 || payload != 'ha5 ||
+            (slot == 0 ? (addr != 0 || bank != 0) : (addr != 'h100000 || bank != 3))) begin
+            $display("FAIL slot %d loss phase %d expected one write, saw %d at %d:%h data %h",
+                     slot, loss_phase, writes-prev, bank, addr, payload);
+            failures++;
+        end
+        word_in('h53); word_in(0); deselect();
+        repeat (32) @(negedge clk);
+    endtask
+
     initial begin
-        repeat (512) @(negedge clk);
+        repeat (16) @(negedge clk);
+        first_byte(0);
+        first_byte(0, 0);
+        first_byte(0, 1);
+        if (failures != 0) $fatal(1, "%d startup failures", failures);
         for (int slot = 0; slot <= 'h48; slot++) begin
             if (!(slot inside {0, 4, 5, 8, 9, 'h48})) continue;
             transfer(slot[15:0], 0, 1);

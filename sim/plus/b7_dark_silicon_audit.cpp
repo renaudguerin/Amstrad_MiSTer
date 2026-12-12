@@ -324,7 +324,7 @@ public:
 		for (unsigned i = 0; i < 16; ++i)
 			tick();
 		dut.init = 0;
-		for (unsigned i = 0; i < 500; ++i)
+		for (unsigned i = 0; i < 500 + 16384; ++i)
 			tick();
 		dut.reset_btn = 0;
 		if (!plus) run(64);

@@ -486,7 +486,7 @@ public:
     void initialize() {
         for (int i = 0; i < 16; ++i) tick();
         dut.init = 0;
-        for (int i = 0; i < 500; ++i) tick();
+        for (int i = 0; i < 500 + 16384; ++i) tick();
         // Hold machine reset while SDRAM initializes. The next tick can
         // hand reset straight to CPR download or start an explicit boot gap.
         dut.reset_btn = 0;

@@ -435,6 +435,7 @@ module p10_boot_test_top #(
 		.SDRAM_CLK(unused_sdram_clk),
 		.SDRAM_CKE(unused_sdram_cke),
 		.init(init),
+		.ready(),
 		.clk(clk),
 		.clkref(clkref_int),
 		.bank(mem_bank),

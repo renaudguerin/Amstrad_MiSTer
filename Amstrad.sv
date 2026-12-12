@@ -515,7 +515,8 @@ wire        plus_sna_unlock;
 wire        plus_sna_ioctl_wait;
 wire        plus_sna_busy;
 
-assign ioctl_wait = romdl_wait | (sna_download && (sna_rle_pending || plus_sna_ioctl_wait)) | cart_ioctl_wait | tape_queue_wait;
+wire sdram_ready;
+assign ioctl_wait = !sdram_ready | romdl_wait | (sna_download && (sna_rle_pending || plus_sna_ioctl_wait)) | cart_ioctl_wait | tape_queue_wait;
 
 // A 8MB bank is split to 2 halves
 // Fist 4 MB is OS ROM + RAM pages + MF2 ROM
@@ -655,7 +656,7 @@ always @(posedge clk_sys) begin
 	end
 
 	if(ce_ref) begin
-		boot_wr <= romdl_wait;
+		boot_wr <= romdl_wait && sdram_ready;
 		if(boot_wr & romdl_wait) begin
 			boot_wr <= 0;
 			// load expansion ROM into both banks if manually loaded or boot name is boot.eXX
@@ -829,6 +830,7 @@ sdram sdram
 	.*,
 
 	.init(~lock_sys),
+	.ready(sdram_ready),
 	.clk(clk_sys),
 	.clkref(ce_ref),
 
@@ -878,7 +880,8 @@ always @(posedge clk_sys) begin
 end
 
 // MiSTer Main holds status[0] while sending the saved options at cold boot.
-assign reset_apply = reset_sys | status[0] | status[32] | buttons[1] | key_reset;
+// SDRAM initialization is a full machine reset, so the CPU, ASIC and loaders agree.
+assign reset_apply = reset_sys | !sdram_ready | status[0] | status[32] | buttons[1] | key_reset;
 // The shared CRO stream uses the boot writer under cart_download reset.
 // Exclude it from reset_base, which also resets the cartridge parser/service.
 wire reset_base = reset_apply | (rom_download && !cart_download) | dan_download | sna_owner_reset_hold;

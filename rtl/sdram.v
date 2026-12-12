@@ -38,7 +38,8 @@ module sdram
 
 	// cpu/chipset interface
 	input             init,			// init signal after FPGA config to initialize RAM
-	input             clk,			// sdram is accessed at up to 128MHz
+	output reg        ready = 0,		// clients admitted in the next slot; stable from q7 through q0
+	input             clk,			// 64 MHz
 	input             clkref,		// reference clock to sync to
 	
 	input       [1:0] bank,
@@ -152,14 +153,20 @@ localparam [22:0] TAPE_BASE = 23'h100000;
 // into the reserved tape region (TAPE_BANK + TAPE_BASE).
 wire [22:0] tape_phys_addr = tape_addr + TAPE_BASE;
 
-localparam MODE_NORMAL = 2'b00;
-localparam MODE_RESET  = 2'b01;
-localparam MODE_LDM    = 2'b10;
-localparam MODE_PRE    = 2'b11;
+localparam MODE_NORMAL = 3'd0;
+localparam MODE_RESET  = 3'd1;
+localparam MODE_LDM    = 3'd2;
+localparam MODE_PRE    = 3'd3;
+localparam MODE_REF    = 3'd4;
 
-reg [1:0] mode = MODE_RESET;
-reg [4:0] reset = 5'h1f;
-reg       init_old = 0;
+// AS4C32M16SB Rev 1.4 p23 note 11 and MT48LC16M16A2 Rev W p44.
+// At 64 MHz the first 2043 eight-clock slots exceed 200 us. One
+// slot between commands covers tRP, tRFC and tMRD. XS / XS-DS
+// strap CKE high. We can only control the post-lock NOP interval.
+localparam INIT_SLOTS = 11'd2047;
+reg  [2:0] mode = MODE_RESET;
+reg [10:0] init_slots = INIT_SLOTS;
+reg        init_old = 0;
 
 // access manager
 always @(posedge clk) begin
@@ -170,7 +177,7 @@ always @(posedge clk) begin
 	old_ref<=clkref;
 	cart_grant <= 0;
 
-	if(reset != 0 || init || init_old) begin
+	if(!ready) begin
 		vram_cached_valid <= 0;
 	end
 
@@ -183,7 +190,7 @@ always @(posedge clk) begin
 
 		// No client is admitted during the complete SDRAM initialization
 		// sequence. With no admitted client a normal-mode slot is refresh.
-		if((mode == MODE_NORMAL) && (reset == 0) && !init && !init_old &&
+		if(ready &&
 		   ((~old_rd & oe) | (~old_we & we))) begin
 			ram_req <= 1;
 			wr <= we;
@@ -197,12 +204,12 @@ always @(posedge clk) begin
 		// A due refresh outranks every new client except the edge-triggered
 		// main port. Keeping refresh_due set across a main grant makes that
 		// exception bounded rather than losing the refresh obligation.
-		else if((mode == MODE_NORMAL) && (reset == 0) && !init && !init_old &&
+		else if(ready &&
 		        refresh_due) begin
 			refresh_due <= 0;
 			cart_grants_since_refresh <= 0;
 		end
-		else if((mode == MODE_NORMAL) && (reset == 0) && !init && !init_old && cart_req) begin
+		else if(ready && cart_req) begin
 			cart_active <= 1;
 			cart_grant <= 1;
 			wr <= cart_wr;
@@ -219,7 +226,7 @@ always @(posedge clk) begin
 			end
 			else cart_grants_since_refresh <= cart_grants_since_refresh + 1'd1;
 		end
-		else if((mode == MODE_NORMAL) && (reset == 0) && !init && !init_old &&
+		else if(ready &&
 		        (tape_rd | tape_wr)) begin
 			tape_req <= 1;
 			wr <= tape_wr;
@@ -235,7 +242,7 @@ always @(posedge clk) begin
 				vram_cached_valid <= 0;
 			end
 		end
-		else if((mode == MODE_NORMAL) && (reset == 0) && !init && !init_old &&
+		else if(ready &&
 		        (!vram_cached_valid || (vram_cached_bank != vram_bank) ||
 		         (vram_cached_addr != vram_addr[22:1]))) begin
 			vram_req <= 1;
@@ -256,23 +263,31 @@ always @(posedge clk) begin
 	if(~old_ref & clkref) q <= 0;
 end
 
-// initialization 
+// Initialization
 always @(posedge clk) begin
 	init_old <= init;
 
+	// Admission changes one clock before the slot boundary. A requester that
+	// launches on clkref (q7) therefore sees the value q0 arbitration uses.
+	// Loss of PLL lock after that point closes the following slot.
+	if(q == STATE_READ)
+		ready <= (mode == MODE_NORMAL) && (init_slots == 0) && !init && !init_old;
+
 	// Wait for a stable clock before issuing initialization commands.
-	// Change mode only at the slot boundary so an admitted transfer
-	// still completes if init returns during normal operation.
+	// An open slot keeps its mode so its admitted transfer completes.
 	if(init || init_old) begin
-		reset <= 5'h1f;
-		if(q == STATE_LAST) mode <= MODE_RESET;
+		init_slots <= INIT_SLOTS;
+		if(q == STATE_LAST && !ready) mode <= MODE_RESET;
 	end
 	else if(q == STATE_LAST) begin
-		if(reset != 0) begin
-			reset <= reset - 5'd1;
-			if(reset == 14)     mode <= MODE_PRE;
-			else if(reset == 3) mode <= MODE_LDM;
-			else                mode <= MODE_RESET;
+		if(init_slots != 0) begin
+			init_slots <= init_slots - 1'd1;
+			case (init_slots)
+				4:       mode <= MODE_PRE;
+				3, 2:    mode <= MODE_REF;
+				1:       mode <= MODE_LDM;
+				default: mode <= MODE_RESET;
+			endcase
 		end
 		else mode <= MODE_NORMAL;
 	end
@@ -288,7 +303,7 @@ localparam CMD_AUTO_REFRESH    = 3'b001;
 localparam CMD_LOAD_MODE       = 3'b000;
 
 reg [15:0] sdram_dq_out;
-reg        sdram_dq_oe;
+reg        sdram_dq_oe = 0;
 
 assign SDRAM_DQ = sdram_dq_oe ? sdram_dq_out : 16'hzzzz;
 
@@ -302,17 +317,19 @@ wire slot_active = ram_req | vram_req | tape_req | cart_active;
 
 // Register command and address together. A10 selects all banks during
 // precharge and auto-precharge on column accesses. A12:A11 drive DQM.
-reg [2:0] command;
+reg [2:0] command = CMD_NOP;
+initial SDRAM_A = 13'h1800;
 assign {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} = command;
 
 always @(posedge clk) begin
 	command <= CMD_NOP;
-	SDRAM_A <= 13'd0;
+	SDRAM_A <= (mode == MODE_NORMAL) ? 13'd0 : 13'h1800;
 	case ({mode, q})
 		{MODE_PRE, STATE_START}: begin
 			command <= CMD_PRECHARGE;
-			SDRAM_A <= 13'h400;
+			SDRAM_A <= 13'h1c00;
 		end
+		{MODE_REF, STATE_START}: command <= CMD_AUTO_REFRESH;
 		{MODE_LDM, STATE_START}: begin
 			command <= CMD_LOAD_MODE;
 			SDRAM_A <= MODE;

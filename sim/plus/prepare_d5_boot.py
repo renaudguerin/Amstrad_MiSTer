@@ -135,6 +135,7 @@ for old, new in ((".addr(ram_a),", ".addr(sys_reset ? boot_a : ram_a),"),
         raise SystemExit('P10 SDRAM wiring changed: ' + old)
     s = s.replace(old, new)
 s = s.replace("wire mf2_ram_en = 1'b0, mf2_rom_en = 1'b0, boot_wr = 1'b0;", "wire mf2_ram_en = 1'b0, mf2_rom_en = 1'b0;")
+s = s.replace('.ready(),', '.ready(sdram_ready),')
 # MMU and motherboard SNA inputs come from the production loader.
 mmu = re.search(r"\t\t\.sna_load\(1'b0\),\n\t\t\.sna_rmr2\(8'd0\),(?:.|\n)*?\.sna_seq_state\(5'd0\)", s)
 prod_mmu = re.search(r"\t\.sna_load\(sna_start\),\n\t\.sna_rmr2\(plus_sna_rmr2\),(?:.|\n)*?\.sna_seq_state\(plus_sna_seq_state\)", amstrad)

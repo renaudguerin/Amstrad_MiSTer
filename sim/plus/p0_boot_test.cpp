@@ -111,9 +111,9 @@ public:
         for (int i = 0; i < 16; ++i) tick();
         dut.init = 0;
         bool reached_normal = false;
-        for (int i = 0; i < 400; ++i) {
+        for (int i = 0; i < 17000; ++i) {
             tick();
-            if (dut.debug_q == 0) {
+            if (dut.debug_ready) {
                 reached_normal = true;
                 break;
             }

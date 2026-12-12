@@ -257,9 +257,9 @@ class Harness {
 
         dut.init = 0;
         bool reached_normal = false;
-        for (int i = 0; i < 400; ++i) {
+        for (int i = 0; i < 17000; ++i) {
             tick();
-            if (dut.debug_mode == 0) {
+            if (dut.debug_ready) {
                 reached_normal = true;
                 break;
             }
@@ -318,12 +318,22 @@ class Harness {
     int integration_read_drive_cycles = 0;
 };
 
-// Stop the sequencer at every offset through a complete initialization,
-// including the slot that has selected PRECHARGE or LOAD MODE but has yet
-// to drive the command. No client owns the slot before normal mode.
+// Cover every phase of the initial wait and every cycle of the command
+// sequence. Probe the last 64 cycles relative to the first normal slot
+// so changing the wait length cannot silently drop command coverage.
 void test_interrupted_init(TestState &test) {
     constexpr uint8_t nop = 0b111;
-    for (int offset = 0; offset < 280; ++offset) {
+    Harness probe;
+    for (int i = 0; i < 16; ++i) probe.tick();
+    probe.dut.init = 0;
+    int duration = 0;
+    while (!probe.dut.debug_ready && duration < 17000) {
+        probe.tick();
+        ++duration;
+    }
+    test.check(probe.dut.debug_ready, "startup did not complete");
+    for (int offset = 0; offset < duration; ++offset) {
+        if (offset >= 280 && offset < duration - 64) continue;
         Harness h;
         const int held = offset == 0 ? 320 : 16;
         for (int i = 0; i < held; ++i) {
@@ -331,15 +341,24 @@ void test_interrupted_init(TestState &test) {
             test.check(h.command() == nop, "command before initial PLL lock");
         }
         h.dut.init = 0;
-        for (int i = 0; i < offset; ++i) {
-            h.tick();
-            if (h.dut.debug_mode == 0) return;
-        }
+        for (int i = 0; i < offset; ++i) h.tick();
         h.dut.init = 1;
-        for (int i = 0; i < 16; ++i) {
+        // A one-clock pulse must restart the full wait in a slot
+        // which had already selected PRE, REF or MRS.
+        const bool pulse = offset >= duration - 64;
+        for (int i = 0; i < (pulse ? 1 : 16); ++i) {
             h.tick();
             test.check(h.command() == nop, "interrupted init issued command at offset " +
                        std::to_string(offset));
+        }
+        if (pulse) {
+            h.dut.init = 0;
+            bool restarted = true;
+            for (int i = 0; i < 12800; ++i) {
+                h.tick();
+                restarted &= h.command() == nop && !h.dut.debug_ready;
+            }
+            test.check(restarted, "shortened post-interruption wait");
         }
     }
 }
@@ -359,7 +378,11 @@ void test_init_during_cart_write(TestState &test) {
             h.dut.init = cycle > offset;
             h.tick();
             if (h.command() == CMD_WRITE) writes++;
-            if (h.dut.cart_ack) acks++;
+            if (h.dut.cart_ack) {
+                acks++;
+                // The cartridge service consumes the acknowledge and drops req.
+                h.dut.cart_req = 0;
+            }
         }
         test.check(acks == 1 && writes == 1 && h.load(3, 0x080000) == 0x72,
                    "init during an admitted write must finish it exactly once");
@@ -583,7 +606,7 @@ void test_held_back_to_back_and_refresh_guard(TestState &test) {
     int consecutive_ack_high = 0;
     std::vector<uint8_t> values;
     std::vector<uint32_t> requested;
-    while (acknowledgements < 32 && h.cycles < 1200) {
+    for (int i = 0; acknowledgements < 32 && i < 400; ++i) {
         const size_t before_tick = h.commands.size();
         h.tick();
         for (size_t i = before_tick; i < h.commands.size(); ++i)
@@ -678,7 +701,7 @@ void test_ordinary_refresh_resets_cart_cadence(TestState &test) {
     for (uint32_t i = 0; i < 40; ++i) h.store(3, 0x080300 + i, i + 1);
 
     int acknowledgements = 0;
-    while (acknowledgements < 5 && h.cycles < 800) {
+    for (int i = 0; acknowledgements < 5 && i < 100; ++i) {
         h.tick();
         if (h.dut.cart_ack) {
             ++acknowledgements;
@@ -699,7 +722,7 @@ void test_ordinary_refresh_resets_cart_cadence(TestState &test) {
 
     h.dut.cart_req = 1;
     int after_refresh = 0;
-    while (after_refresh < 27 && h.cycles < 1400) {
+    for (int i = 0; after_refresh < 27 && i < 400; ++i) {
         h.tick();
         if (h.dut.cart_ack) {
             ++after_refresh;

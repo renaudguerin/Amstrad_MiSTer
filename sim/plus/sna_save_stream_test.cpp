@@ -212,9 +212,9 @@ class Harness {
         dut.init = 0;
 
         bool reached_normal = false;
-        for (int i = 0; i < 400; ++i) {
+        for (int i = 0; i < 17000; ++i) {
             tick();
-            if (dut.debug_mode == 0) {
+            if (dut.debug_ready) {
                 reached_normal = true;
                 break;
             }
@@ -586,7 +586,7 @@ void test_case_4_fairness_refresh(Harness &h, TestState &test) {
         }
 
         // Observe VRAM reads (when dut_sdram.vram_req is active)
-        if (h.dut.debug_q == 7 && h.dut.debug_mode == 0) {
+        if (h.dut.debug_q == 7 && h.dut.debug_ready) {
             // Check if VRAM was served in this slot
             // (We can check via sdram_commands)
         }

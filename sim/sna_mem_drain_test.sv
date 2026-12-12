@@ -338,6 +338,7 @@ module sna_mem_drain_test;
         RESET = 1;
         repeat (2) @(negedge clk_sys);
         RESET = 0;
+        repeat (17000) @(negedge clk_sys);
         valid_final_run();
         fixed_boundaries();
         truncated_chunks();
