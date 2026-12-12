@@ -155,7 +155,6 @@ always @(posedge clk) begin
 end
 
 // Only the blank validity path consumes the falling-edge transaction.
-// Age and validity describe the current byte for this path and snapshots.
 reg [1:0] blank_mode = 0, pending_mode = 0;
 reg mode_pending = 0;
 wire accept = cen_16 && mode_pending && (PHASE_P || PHASE_N);
@@ -184,29 +183,23 @@ always @(posedge clk) begin
 end
 
 reg byte_valid = 0;
-reg [3:0] age = 0;
-wire [3:0] event_age = load ? 4'd8 : age + 4'd1;
 
 // Save the effective byte at cursor zero. Bits 33:24 stay reserved.
-assign SNAP_STATE[16:0] = {age, 4'd0, byte_valid, shift_reg};
+// Bits 16:13 held a dot count since LOAD, which is always three at S=03.
+// Older readers still need it. The sequencer supplies the phase here.
+assign SNAP_STATE[16:0] = {4'd3, 4'd0, byte_valid, shift_reg};
 assign SNAP_STATE[33:24] = 10'd0;
 always @(posedge clk) begin
-    if (MODEL_RESET) begin
-        byte_valid <= 0;
-        age <= 0;
-    end else if (SNA_SEED) begin
-        age <= SNA_STATE[16:13];
-        byte_valid <= SNA_STATE[8];
-    end else if (cen_16) begin
-        if (load) byte_valid <= VIDEO_VALID;
-        age <= load ? 4'd0 : event_age;
-    end
+    if (MODEL_RESET) byte_valid <= 0;
+    else if (SNA_SEED) byte_valid <= SNA_STATE[8];
+    else if (cen_16 && load) byte_valid <= VIDEO_VALID;
 end
 
 // A positive PHI starts a new interval after this dot's lookup.
 reg colour_in_phase = 0, permit = 0;
 reg blank_stage1 = 1, blank_stage2 = 1;
-wire blank_refresh = blank_mode == 2 || !event_age[0];
+// u1013 toggles every dot, so low here means it requested this lookup.
+wire blank_refresh = blank_mode == 2 || !u1013;
 wire invalidate = accept_negative && byte_valid && (blank_refresh || colour_in_phase);
 wire arrival = cen_16 && !permit && blank_refresh && byte_valid && !accept;
 
