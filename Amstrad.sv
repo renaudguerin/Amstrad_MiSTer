@@ -1567,7 +1567,10 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.joy1_sel(joy1_sel),
 	.Fn(Fn),
 
-	.no_wait(status[6] & ~tape_motor),
+	// The player coasts for 50 ms after motor-off. During that interval
+	// a Fast CPU read and a tape read can take both SDRAM slots left
+	// for a Plus DMA address change (sim/plus d5-tape-dma).
+	.no_wait(status[6] & ~tape_motor & ~(plus_mode & tape_running)),
 	.ppi_jumpers({1'b1, ~applied_distributor}),
 	.crtc_type(classic_crtc_type),
 	// 0 Full, 1 Raw pixels, 2 Raw CRT; private3 only when explicitly compiled.

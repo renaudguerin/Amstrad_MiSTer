@@ -539,7 +539,7 @@ plus-sprite-ram-lint:
 # in SLOW_TESTS; `slow` runs only those; `full` runs both. The public targets
 # re-invoke make in parallel because GNU Make 3.81 (macOS) ignores -j set
 # inside a makefile; JOBS=1 gives serial, readable output.
-SLOW_TESTS := b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware plus-window-probe
+SLOW_TESTS := b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-tape-dma d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware plus-window-probe
 
 # Original-Plus photographs: unchanged four-page CPR, production T80/ASIC.
 .PHONY: pa7-dma-overlap
@@ -1080,6 +1080,23 @@ d5-boot: d5-boot-build
 .PHONY: d5-cart-timing
 d5-cart-timing: d5-boot-build
 	$(D5_OBJ_DIR)/d5_boot --cart-timing
+
+# Dedicated D5 variant with a GHDL model of the tape player.
+GHDL ?= ghdl
+D5_TAPE := $(abspath obj_dir/d5_tape_dma)
+.PHONY: d5-tape-dma
+d5-tape-dma: $(D5_TAPE)/d5_tape_dma
+	$< $(D5_TAPE)/d5_tape_dma.bin
+
+$(D5_TAPE)/d5_tape_dma: $(D5_BUILD_DEPS) ../../Amstrad.sv prepare_d5_tape.py d5_tape_dma_test.cpp ../../scripts/diagnostics/d5_tape_dma.asm ../../rtl/tzxplayer.vhd
+	mkdir -p $(@D)
+	python3 prepare_d5_tape.py $(D5_SRC_DIR)/p10_boot_test_top.v $(@D)/p10_boot_test_top.v
+	$(GHDL) --synth --std=08 --out=verilog ../../rtl/tzxplayer.vhd -e tzxplayer > $(@D)/tzxplayer.v
+	sjasmplus --nologo --msg=war --raw=$(@D)/d5_tape_dma.bin ../../scripts/diagnostics/d5_tape_dma.asm
+	$(VERILATOR) --cc --exe --build -j 2 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO \
+		--top-module p10_boot_test_top --Mdir $(@D) -Wno-fatal -Wno-PROCASSWIRE -CFLAGS "$(CXXFLAGS)" \
+		-o d5_tape_dma $(@D)/p10_boot_test_top.v $(@D)/tzxplayer.v $(D5_RTL) $(abspath d5_tape_dma_test.cpp)
+	touch $@
 
 # PA6b/d synthetic cartridge: real motherboard tape and production SDRAM
 # gating. Requires the production T80 netlist, but no private firmware.

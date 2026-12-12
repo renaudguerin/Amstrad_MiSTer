@@ -700,12 +700,11 @@ module asic_dma (
 				// data, so asic_dma sees the word at tick 97. Execute is the
 				// next CCLK, 64 ticks after the fetch closes, which leaves
 				// 31 ticks.
-				// The arbiter still serves tape before a video/DMA miss.
-				// Holding tape only through the fetch states still leaves
-				// that 64-tick gap once the last fetch state ends, so that
-				// window was not given priority. Tape that keeps every other
-				// slot through the execute edge, against CPU, cartridge and
-				// refresh, can still deliver a stale word.
+				// A late SAR redirect can leave only two usable SDRAM
+				// slots before execute. Tape reads cannot take consecutive
+				// slots. Amstrad.sv keeps normal CPU timing through tape
+				// coast so a following CPU fetch cannot take the other
+				// slot (sim/plus d5-tape-dma).
 				ST_FETCH_FIRST: state <= ST_IDLE;
 
 				ST_EXEC0_A: execute_word(2'd0, ST_EXEC0_B, exec_after0_state);
