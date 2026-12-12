@@ -1521,8 +1521,10 @@ wire [1:0] serializer_mode = type4_mode_start ? type4_requested_mode : mode_q;
 // 8 dots while only the shift rate follows the outgoing mode for dots 0..3
 // (s[2]=0) before advancing at the incoming rate for
 // dots 4..7 (s[2]=1), matching French ACCC v1.11 s9.3.4.5, 32/32 single-bit
-// bands (0->2, 2->0 in IMG_4431.HEIC; 2->1, 1->0 in IMG_4432.HEIC; AR
-// 0x55/0xAA; BI 0xF6/0x28), and sim/plus plus-followup-hardware.
+// bands (0->2, 2->0 in IMG_4431.HEIC and 2->1, 1->0 in IMG_4432.HEIC,
+// local/captures/plus-probe-20261207-hardware/). See plus-followup-hardware.
+// AR 0x55/0xAA and BI 0xF6/0x28 are multi-bit simulation controls.
+// The BI photos resolve the blank band but leave glyph-dot phase open.
 // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
 // P2/6-P4/6 (IMG_4436-IMG_4438.HEIC under local/captures/plus-openitems-20261208-hardware/): the same rule gives
 // all 48 single-bit bands of 0->1, 1->2, 1->3, 3->1, 2->3 and 3->2, with

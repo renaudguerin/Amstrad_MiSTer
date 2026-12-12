@@ -187,7 +187,8 @@ int main(int argc, char** argv) {
         pass = restore_running_pulse() && pass;
         // HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Follow-up Probe
         // P1/3 (IMG_4431.HEIC: 0->2 and 2->0) and P2/3 (IMG_4432.HEIC: 2->1 and
-        // 1->0) across all 32 single-bit bands (0x80..0x01) + multi-bit controls.
+        // 1->0) across all 32 single-bit bands (0x80..0x01).
+        // The additional AR and BI multi-bit vectors are simulation controls.
         // Mode 2 -> 0 (tail 0xA9 -> {7,7,7,7, 8,8,8,8})
         pass = mixed_byte(2, 2, 0, 0x80, {1,0,0,0,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
         pass = mixed_byte(2, 2, 0, 0x40, {0,1,0,0,0,0,0,0, 7,7,7,7,8,8,8,8}) && pass;
