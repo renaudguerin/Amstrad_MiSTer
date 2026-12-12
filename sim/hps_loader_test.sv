@@ -92,6 +92,64 @@ module hps_loader_test;
         endcase
     end
 
+    // A q1 strobe reaches ioctl_wr at q3.
+    // Close admission at q6 for byte zero. Lose lock after admission at
+    // q1 for the final byte, so only its length still needs preserving.
+    task automatic tape_relock;
+        int prev;
+        word_in('h55); word_in(4); deselect();
+        word_in('h53); word_in('hff); deselect();
+        word_in('h54);
+        for (int n = 0; n < 2; n++) begin
+            prev = writes;
+            repeat (8) begin
+                if (dut.sdram.q == 1) break;
+                @(negedge clk);
+            end
+            word_in(n == 0 ? 'ha5 : 'h3f);
+            repeat (n == 0 ? 1 : 4) @(negedge clk);
+            locked = 0;
+            @(negedge clk);
+            locked = 1;
+            @(negedge clk);
+            if (!dut.sdram.init || !dut.tape_wr ||
+                (n == 0 ? dut.sdram.q != 6 : dut.sdram.q != 1 || !dut.sdram.tape_req))
+                $fatal(1, "missed tape loss phase %0d", n);
+            repeat (32) @(negedge clk);
+            if (!dut.reset || !dut.tape_reset || !bus[37] || writes != prev+n)
+                $fatal(1, "wrong reset or write count during relock");
+            repeat (17000) @(negedge clk);
+            if (bus[37] || writes != prev+1 || bank != 3 || addr != 'h100000 + 23'(n) ||
+                payload != (n == 0 ? 'ha5 : 'h3f)) begin
+                $display("FAIL tape byte %0d lost or repeated across relock", n);
+                failures++;
+            end
+        end
+        deselect();
+        // The final TX 00 strobe can coincide with synchronized loss.
+        // Download then falls before SDRAM closes the following slot.
+        word_in('h53);
+        repeat (8) begin
+            if (dut.sdram.q == 0) break;
+            @(negedge clk);
+        end
+        locked = 0;
+        @(negedge clk);
+        locked = 1;
+        @(negedge clk);
+        if (!dut.sdram.init || dut.sdram.q != 2 || !dut.tape_download)
+            $fatal(1, "missed tape EOF phase");
+        word_in(0); deselect();
+        repeat (17000) @(negedge clk);
+        if (!dut.tape_ready || dut.tape_last_addr != 1 || dut.tape_play_addr != 0 || dut.tape_reset) begin
+            $display("FAIL final tape length lost across relock");
+            failures++;
+        end
+        transfer(4, 0, 1);
+        if (dut.tape_last_addr != 0 || addr != 'h100000 || payload != "R")
+            $fatal(1, "fresh tape failed to replace the image");
+    endtask
+
     task automatic first_byte(input int slot, input int loss_phase = -1);
         int prev;
         prev = writes;
@@ -138,6 +196,7 @@ module hps_loader_test;
         first_byte(0);
         first_byte(0, 0);
         first_byte(0, 1);
+        tape_relock();
         if (failures != 0) $fatal(1, "%d startup failures", failures);
         for (int slot = 0; slot <= 'h48; slot++) begin
             if (!(slot inside {0, 4, 5, 8, 9, 'h48})) continue;
@@ -146,7 +205,7 @@ module hps_loader_test;
             transfer(slot[15:0], 'h4000000, 0);
             transfer(slot[15:0], 0, 1);
         end
-        $display("PASS firmware, tape, Dandanator, slot ROM, CPR and CRO host address boundaries");
+        $display("PASS tape relock and firmware, tape, Dandanator, slot ROM, CPR and CRO host address boundaries");
         $finish;
     end
 endmodule

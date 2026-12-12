@@ -64,9 +64,10 @@ walker = between(amstrad, 'reg         romdl_wait = 0;', '\told_cart_download <=
 apply_inst = instance(amstrad, 'sna_apply sna_apply')
 parser_inst = instance(amstrad, 'plus_sna_parser plus_sna_parser')
 select_inst = instance(amstrad, 'classic_crtc_select classic_crtc_selector')
+cart_hold = re.search(r'^wire cart_reset_hold = ([^;]+);$', amstrad, re.M)
 parser_reset = re.search(r'^wire sna_parser_reset = ((?:.|\n)*?);$', amstrad, re.M)
 asic_reset = re.search(r'^wire plus_asic_reset = (.*);$', amstrad, re.M)
-if not parser_reset or not asic_reset:
+if not cart_hold or not parser_reset or not asic_reset:
     raise SystemExit('Cannot locate production SNA reset terms')
 # Map the production cartridge-load terms onto the fixture's CPR sequencer.
 fixture_names = {'reset_apply': 'reset_btn', 'rom_download': "1'b0", 'dan_download': "1'b0",
@@ -95,6 +96,7 @@ glue = """
 	wire cart_ioctl_wait = 1'b0, tape_queue_wait = 1'b0;
 	wire ioctl_download = sna_download_request;
 """ + select_inst + sna_decl + walker + apply_inst + """
+	wire cart_reset_hold = """ + fixture_expr(cart_hold[1]) + """;
 	wire sna_parser_reset = """ + fixture_expr(parser_reset[1]) + """;
 	assign applied_model = 2'd0;
 	assign applied_distributor = 3'd0;

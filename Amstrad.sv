@@ -881,10 +881,14 @@ end
 
 // MiSTer Main holds status[0] while sending the saved options at cold boot.
 // SDRAM initialization is a full machine reset, so the CPU, ASIC and loaders agree.
-assign reset_apply = reset_sys | !sdram_ready | status[0] | status[32] | buttons[1] | key_reset;
+wire reset_request = reset_sys | status[0] | status[32] | buttons[1] | key_reset;
+assign reset_apply = reset_request | !sdram_ready;
 // The shared CRO stream uses the boot writer under cart_download reset.
 // Exclude it from reset_base, which also resets the cartridge parser/service.
-wire reset_base = reset_apply | (rom_download && !cart_download) | dan_download | sna_owner_reset_hold;
+wire reset_base_request = reset_request | (rom_download && !cart_download) | dan_download | sna_owner_reset_hold;
+wire reset_base = reset_base_request | !sdram_ready;
+wire cart_reset_hold = cart_download | cart_finish_pending |
+                       (old_cart_download_reset & ~cart_download) | (cart_apply_cnt != 3'd0);
 wire [1:0] classic_crtc_applied;
 wire apply_pending;
 
@@ -924,9 +928,7 @@ classic_crtc_select classic_crtc_selector
 // live while sna_download is asserted and retain its CPC+ RMR2/unlock shadows
 // through sna_finish_pending/sna_apply_cnt until the delayed apply pulses.
 // Other reset/download sources still discard an incomplete or retained SNA.
-wire sna_parser_reset = reset_apply | rom_download | dan_download |
-                        cart_download | cart_finish_pending | (old_cart_download_reset & ~cart_download) |
-                        (cart_apply_cnt != 3'd0);
+wire sna_parser_reset = reset_apply | rom_download | dan_download | cart_reset_hold;
 
 wire plus_asic_reset = sna_parser_reset | (sna_download & ~old_sna_download_reset);
 
@@ -935,8 +937,7 @@ always @(posedge clk_sys) begin
 	else if(reset) model <= menu_model;
 	old_sna_download_reset <= sna_download;
 	old_cart_download_reset <= cart_download;
-	reset <= reset_base | cart_download | cart_finish_pending |
-	         (old_cart_download_reset & ~cart_download) | (cart_apply_cnt != 3'd0);
+	reset <= reset_base | cart_reset_hold;
 end
 
 ////////////////////// CDT playback ///////////////////////////////
@@ -960,11 +961,20 @@ wire  [7:0] tape_dout;
 reg  [22:0] tape_play_addr;
 wire        tape_motor;
 
+// The tape image belongs to the host. A memory stall restarts the
+// player but must not eject the image or lose an acknowledged byte.
+// Hold the cold reset until startup. Explicit resets still eject.
+reg tape_queue_reset = 1'b1;
+always @(posedge clk_sys) begin
+	if (reset_base_request | cart_reset_hold) tape_queue_reset <= 1;
+	else if (sdram_ready) tape_queue_reset <= 0;
+end
+
 tape_write_queue tape_queue
 (
 	.clk(clk_sys),
-	.reset(reset),
-	.clear(reset | Fn[2]),
+	.reset(tape_queue_reset),
+	.clear(tape_queue_reset | Fn[2]),
 	.tape_download(tape_download),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_dout(ioctl_dout),
