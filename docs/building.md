@@ -20,3 +20,12 @@ PLL alongside the other reported clocks. The RBF appears at
 `output_files/Amstrad.rbf`. See the [installation instructions](../README.md#install).
 
 On a host with Verilator 5+, GNU Make and a C++17 compiler, run `python3 sim/select_tests.py --run` for benches selected by a change, or `make -C sim` for all fast benches. See the [test guide](../sim/README.md).
+
+## Starting a development build
+
+MiSTer Main asserts status bit 0 while applying the saved options and
+loading firmware. The CPU stays in reset until that first assertion and
+release, so it cannot execute residual SDRAM contents during configuration.
+If you program the FPGA over JTAG with Main stopped, restart Main to
+initialize the core. A standalone test host must send the same reset
+sequence before starting a snapshot, tape or cartridge transfer.

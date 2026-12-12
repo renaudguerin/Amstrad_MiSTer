@@ -297,6 +297,16 @@ module hps_loader_test;
         first_byte(0);
         first_byte(0, 0);
         first_byte(0, 1);
+        // An early firmware transfer can complete before Main sends status.
+        // Its EOF must not release the machine or the first reset notice.
+        if (!dut.reset || !dut.reset_apply || bus[37])
+            $fatal(1, "firmware EOF released startup or blocked Main");
+        status(PLUS | 1);
+        status(PLUS);
+        if (dut.reset || dut.plus_model != 2) $fatal(1, "Plus startup failed");
+        notice(0);
+        status(1);
+        status(0);
         tape_relock();
         if (failures != 0) $fatal(1, "%d startup failures", failures);
         for (int slot = 0; slot <= 'h48; slot++) begin

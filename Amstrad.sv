@@ -910,9 +910,19 @@ always @(posedge clk_sys) begin
 	reset_sys <= reset_meta;
 end
 
-// MiSTer Main holds status[0] while sending the saved options at cold boot.
+// Main releases the external reset while it reads the core ID and can parse a
+// launcher before it raises status[0]. Hold reset across that gap. The first
+// status[0] takes over and lasts until the saved options and boot files are in.
+// Only FPGA configuration arms the hold. Main does not repeat status[0] after
+// an external reset or PLL loss, so rearming there would strand the machine.
+// Keep the hold out of ioctl_wait, which would stall the releasing command.
+reg startup_hold = 1'b1;
+always @(posedge clk_sys) begin
+	if (status[0]) startup_hold <= 1'b0;
+end
+
 // SDRAM initialization is a full machine reset, so the CPU, ASIC and loaders agree.
-wire reset_request = reset_sys | status[0] | status[32] | status[41] | buttons[1] | key_reset;
+wire reset_request = startup_hold | reset_sys | status[0] | status[32] | status[41] | buttons[1] | key_reset;
 assign reset_apply = reset_request | !sdram_ready;
 // The shared CRO stream uses the boot writer under cart_download reset.
 // Exclude it from reset_base, which also resets the cartridge parser/service.

@@ -83,6 +83,16 @@ module emu_cdc_test;
         cart_req = 0;
         #1 reset_pin = 0;
         #1 check(dut.reset_apply && dut.sna_parser_reset, "release cannot bypass the clock");
+        // Main can spend time reading the core ID and parsing a launcher
+        // after the GPO reset releases but before sending its first status.
+        repeat (64) begin
+            @(negedge clk);
+            if (!dut.reset || !dut.reset_apply || dut.ioctl_wait)
+                $fatal(1, "machine ran or blocked Main before initial status");
+        end
+        status[0] = 1;
+        repeat (4) @(negedge clk);
+        status[0] = 0;
         repeat (12) @(negedge clk);
         check(!dut.reset && !dut.reset_apply, "machine released");
 
