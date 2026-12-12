@@ -188,6 +188,7 @@ MBOARD_CORE_RTL := $(abspath ../../rtl/Amstrad_motherboard.v) \
 	$(abspath ../../rtl/plus/asic_video.v) \
 	$(abspath ../../rtl/plus/asic_sprites.v) \
 	$(abspath ../../rtl/plus/asic_dma.v) \
+	$(abspath ../../rtl/full_video_transport.v) \
 	$(abspath ../../rtl/crt_filter.v) \
 	$(abspath ../../rtl/crt_response.sv) \
 	$(abspath ../../rtl/Amstrad_MMU.v) \
@@ -409,6 +410,7 @@ P10DMAMOBO_RTL      := $(abspath ../../rtl/Amstrad_motherboard.v) \
 	$(abspath ../../rtl/plus/asic_video.v) \
 	$(abspath ../../rtl/plus/asic_sprites.v) \
 	$(abspath ../../rtl/plus/asic_dma.v) \
+	$(abspath ../../rtl/full_video_transport.v) \
 	$(abspath ../../rtl/crt_filter.v) \
 	$(abspath ../../rtl/crt_response.sv) \
 	$(abspath ../../rtl/CRTC.v) \
