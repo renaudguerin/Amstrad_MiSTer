@@ -39,7 +39,7 @@ module video (
  output reg BLUE_OE_N, BLUE, GREEN_OE_N, GREEN, RED_OE_N, RED
 );
 
-// HARDWARE VERIFIED: the stock CPC 664 R3=6 one-hot probe shows
+// HARDWARE VERIFIED: the CPC 664 (40010 37AA) R3=6 one-hot probe shows
 // D6 red, D4 blue, D2 green and D0 yellow for both PRE and IN.
 // See private local/captures/shaker-40010-onehot-disk-20261129 and
 // the original SHAKER BI 01E1/01E5 replay.
@@ -53,9 +53,11 @@ module video (
 // latch. pen_mode reaches the pen masks one dot later still, with the
 // enables it was decoded alongside. Upstream drives the masks directly.
 // French ACCC v1.11 §9.3.4.3 p58 requires the old mode on the first
-// exposed dot for CRTC0/2. With a pending request and an ordinary pulse
-// only 2 to 0 exposes the delay, through the Mode 0 mask. The Mode 2 mask
-// and palette path share it by choice.
+// exposed dot for CRTC0/2. On the 37AA, L36X 2 to 0 rejects using
+// colour_mode for the masks. The 1 to 2 bands reject direct latch
+// lookup but also pass with colour_mode. pen_mode aligns the FPGA
+// pipeline. No additional storage cell is established on the die.
+// See docs/ga40010.md for the unresolved L36C/M/B/D ink transients.
 //
 // At a save edge (S=03) all three stages hold the same mode. A pulse
 // opens only after that edge and no mode write lands in the dot before.
