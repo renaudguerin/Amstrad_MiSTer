@@ -447,6 +447,26 @@ void check_first_fetch(const Saved& saved) {
     b.until([&] { return !(b.obs.cpu & (1u << 30)); }, 256, "first HALT did not execute");
 }
 
+// French ACCC v1.11 §12.4.1 pp.97–99. On the last raster the normal
+// R2=46 sync starts well after the line opened. A foreign v3 image has
+// no saved last-line latch, so exercise the fallback through frame wrap.
+void check_type2_frame_end() {
+    Program p(false, 2);
+    const uint8_t regs[] = {63, 40, 46, 0x8e, 38, 0, 25, 30, 0, 7, 0, 0, 0x30, 0};
+    std::copy(std::begin(regs), std::end(regs), p.header.begin() + 0x43);
+    p.header[0xa9] = 50;  // 14 characters left in a 64-character line
+    p.header[0xab] = 38;
+    p.header[0xac] = 7;
+    p.header[0xae] = 4;
+    p.header[0xb0] = 2;   // HSYNC active
+    Bench b(false, 2);
+    b.load(image_of(p), 64);
+    b.until([&] { return b.dut.sna_load; }, 8192, "Type 2 foreign restore");
+    b.tick();
+    b.tick_many(14 * clocks_per_character);
+    require((b.obs.crtc & 0xfffff) == 0, "Type 2 missed frame end after a mid-HSYNC restore");
+}
+
 // A4 is descriptive. ED belongs to the CPU even with another profile.
 // Poison both private owners so a match at frame origin cannot hide a leak.
 void check_fallback(bool plus, unsigned type, const Saved& saved) {
@@ -525,6 +545,7 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
     for (auto& sp : points) {
         saved.push_back(save(plus, type, p, sp));
         if (sp.name == "after-add-hl-bc") {
+            if (type == 2) check_type2_frame_end();
             if (type == 4) check_first_fetch(saved.back());
             check_fallback(plus, type, saved.back());
         }

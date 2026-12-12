@@ -326,13 +326,16 @@ assign SNAP_EXT = {33'd0, HSYNC, hsync_released, vertical_display, horizontal_di
 // Approximate an even field, normal display and the start-address row.
 wire sna_raster_end = SNA_LINE == SNA_REGS[72 +: 5];
 wire sna_origin = SNA_ROW == 0 && SNA_LINE == 0 && !SNA_ADJ;
+// FR §12.4.1 pp.97–99: only an HSYNC already active at C0=0 blocks the
+// last line. C3 reaches C0 exactly when the pulse began by then.
+wire sna_opening_hs = SNA_HS && {4'd0, SNA_HSC} >= SNA_HCC;
 wire sna_vde = !SNA_ADJ && SNA_ROW < SNA_REGS[48 +: 7];
 wire [3:0] sna_ivm = SNA_LINE <= {1'b0, SNA_REGS[76:73]} ? SNA_LINE[3:0] :
                       SNA_LINE[3:0] - SNA_REGS[76:73] - 4'd1;
 wire [62:0] derived = {SNA_HS, 1'b0, sna_vde, SNA_HCC < SNA_REGS[8 +: 8],
                        1'b0, SNA_ROW == SNA_REGS[56 +: 7], SNA_VS,
-                       sna_raster_end, SNA_HCC == 0, !sna_origin && !SNA_HS, 1'b0,
-                       !SNA_ADJ && !SNA_HS && sna_raster_end && SNA_ROW == SNA_REGS[32 +: 7],
+                       sna_raster_end, SNA_HCC == 0, !sna_origin && !sna_opening_hs, 1'b0,
+                       !SNA_ADJ && !sna_opening_hs && sna_raster_end && SNA_ROW == SNA_REGS[32 +: 7],
                        1'b0, sna_origin, 1'b0, !sna_vde, 1'b0, sna_ivm,
                        sna_start_addr, sna_start_addr, sna_start_addr + {6'd0, SNA_HCC}};
 wire [62:0] restore_state = SNA_EXT_VALID ? SNA_EXT[62:0] : derived;
