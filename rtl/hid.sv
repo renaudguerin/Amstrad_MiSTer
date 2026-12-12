@@ -32,9 +32,9 @@ module hid
 
 	input  [3:0] Y,
 	output [7:0] X,
-	output reg   key_nmi,
-	output reg   key_reset,
-	output reg [9:0] Fn
+	output reg   key_nmi = 1'b0,
+	output reg   key_reset = 1'b0,
+	output reg [9:0] Fn = 10'd0
 );
 
 wire row9 = (Y == 9);
