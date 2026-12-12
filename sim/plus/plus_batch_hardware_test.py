@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Replay the photographed 2026-12-07 6128+ probe batch (P2, P3, P4, P7, P8) on production T80."""
+"""Replay the photographed 2026-12-07 6128+ probe batch (P1-P4, P7-P9) on production T80."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from itertools import chain, groupby
 from pathlib import Path
 import subprocess
 import sys
@@ -76,7 +77,60 @@ P8_EXPECTATIONS = (
     ('09 CMB3', 14, '0000  C0   00'),
 )
 
-PAGES = (2, 3, 4, 7, 8)
+PAGES = (1, 2, 3, 4, 7, 8, 9)
+
+
+# HARDWARE VERIFIED on the original CPC 6128 Plus, 7 December 2026.
+# local/captures/plus-probe-20261207-hardware/IMG_4417.HEIC shows three
+# green dashes before recovery in P1's 29-pulse burst. The converter lost
+# sync, so neither absolute widths nor the opposite edge are an oracle.
+def check_release(lines):
+    # Raw HS splits each dash across capture records. Join them in beam
+    # order before counting the short green runs between two wide bars.
+    runs = [len(list(group)) for colour, group in groupby(chain.from_iterable(lines))
+            if colour == '0f0']
+    # A 2 us pulse interval is 32 dots. Only the four Band 1 bursts
+    # contain short green runs. The later reference bars are all wider.
+    bursts = []
+    dashes = []
+    for width in runs:
+        if width <= 32:
+            dashes.append(width)
+        elif dashes:
+            bursts.append(dashes)
+            dashes = []
+    # Across three photographed lines the shortest dash is 56 pixels
+    # and the longest 79. Require comparable widths even allowing a 2:1
+    # stretch. The old tail hold leaves a single green dot in slot one.
+    print(f'P1/9: green dash widths before recovery {bursts}', flush=True)
+    return int(bool(dashes) or len(bursts) != 4 or
+               any(len(b) != 3 or 2 * min(b) < max(b) for b in bursts))
+
+
+# HARDWARE VERIFIED on the same machine, IMG_4429.HEIC and IMG_4416.MOV.
+# Only the last four 2->0 bands survive the tearing. IMG_4431.HEIC
+# (follow-up P1) resolves their one outgoing dot and eight mixed dots.
+def check_split(lines):
+    # R0=31, alternating R2=20/14. The short HS-to-HS interval is
+    # 26 characters. Only the lower 64 intervals belong to the bottom half.
+    short = [row for row in lines if len(row) == 26 * 16]
+    if len(short) != 128:
+        print(f'FAIL P9: expected two groups of 64 short intervals, got {len(short)}')
+        return 1
+    palette = {'000': '.', 'ff0': 'Y', '0ff': 'C', 'f00': 'R', '0f0': 'G'}
+    rows = [''.join(palette.get(c, '?') for c in r[:60]) for r in short[64:]]
+    # Capture origin is raw HS rise. Identify the eight rows for each
+    # byte by the two outgoing Mode 2 copies immediately before blank.
+    errors = 0
+    for bit, want in enumerate(('.C.R.YYYY', '..C.R....', '.G.C.RRRR', 'Y.G.C....')):
+        pattern = '.' * bit + 'Y' + '.' * (7 - bit)
+        # The 32-dot blank spans samples 19..50 in raw HS coordinates.
+        seams = [r[51:60] for r in rows if r.startswith(pattern * 2)]
+        if seams != [want] * 8:
+            print(f'FAIL P9 {8 >> bit:02X}: expected 8 x {want}, got {seams}')
+            errors += 1
+    print(f'P9/9: {4 - errors}/4 readable reverse bands match', flush=True)
+    return errors
 
 
 def check_page(page: int, vram: bytes) -> int:
@@ -109,7 +163,7 @@ def main():
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--out', type=Path, default=ROOT / 'output_files/plus-batch-hardware')
     args = parser.parse_args()
-    binary = args.binary or build_model(ROOT / 'sim/plus/obj_dir/plus_batch_hardware', None)
+    binary = args.binary or build_model(ROOT / 'sim/plus/obj_dir/plus_batch_hardware', None, present=True)
 
     base = probe.build(args.out / 'ref', 0).read_bytes()
     if hashlib.sha256(base).hexdigest() != probe.CPR_SHA256:
@@ -122,6 +176,11 @@ def main():
         if cpr.read_bytes() != (base[:probe.START_PAGE_OFFSET] + bytes([start]) + base[probe.START_PAGE_OFFSET + 1:]):
             raise RuntimeError(f'P{page}: START_PAGE selector must be the only difference from photographed CPR')
         prefix = work / f'p{page}'
+        if page in (1, 9):
+            subprocess.run([str(binary), str(cpr), str(prefix), '50'], check=True)
+            lines = [[line[i:i + 3] for i in range(0, len(line), 3)]
+                     for line in Path(f'{prefix}-present.txt').read_text().split()]
+            return check_release(lines) if page == 1 else check_split(lines)
         subprocess.run([str(binary), str(cpr), str(prefix), '300', '--vram'], check=True)
         return check_page(page, Path(f'{prefix}-vram.bin').read_bytes())
 
