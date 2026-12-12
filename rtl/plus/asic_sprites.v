@@ -320,11 +320,10 @@ end
 // Dual-banked row staging and the fetch machinery.
 //
 // Index conventions:
-//   word w = {sprite[3:0], bank, byte[2:0]}  (8 bits) -> rb_dat/sdone
+//   word w = {sprite[3:0], bank, byte[2:0]}  (8 bits) -> row_bank/sdone
 //   meta m = {sprite[3:0], bank}             (5 bits) -> srowtag/sval
 //----------------------------------------------------------------------
 
-reg  [7:0]   rb_dat [0:255];
 reg  [255:0] sdone;            // delivered (usable for emission)
 reg  [127:0] srowtag;          // [meta*4 +: 4]: staged row per {sprite,bank}
 reg  [31:0]  sval;             // [meta]: bank contents are tagged/meaningful
@@ -441,6 +440,57 @@ wire        pb_fresh = wk_go && !d1w && !c_retarget[wk_s] &&
                        !(wk_spec && c_repredict[wk_s]) &&
                        !sdone[pb_word];
 
+// asic_regs raises ACC_EN for the same sprite on every CPU pixel write, so
+// fq_acc_hit already rejects a fetch that meets one. fq_wr_hit states that
+// exclusion locally: each sprite then needs only one staging write address.
+// A rejected byte stays undelivered and the walker requests it again.
+wire        fq_wr_hit = spr_wr_en && (spr_wr_addr[11:8] == fq_tag[7:4]);
+wire        fill = nRESET && do_pop && !d1w && !c_retarget[fq_tag[7:4]] &&
+                   !fq_stale && !fq_acc_hit && !fq_wr_hit && !fq_repredict;
+
+// Row bytes: two 8-byte banks per sprite, each split into nibble arrays
+// because a CPU write replaces one pixel and a fetch replaces two. A CPU
+// write reaches both banks when both hold its row. Contents are not reset;
+// sdone hides every byte until a fetch has written it whole.
+//
+// The arrays are read asynchronously and may be read at the address being
+// written (no_rw_check). Emission never uses such a read: the byte fetched
+// on the previous clock comes from fill_data_q, and blank_cnt hides a sprite
+// from the edge that stores a CPU pixel until after the write has settled.
+wire [7:0]  row_byte [0:15];   // byte under the dot, from the active bank
+reg         fill_q;
+reg  [7:0]  fill_tag_q;
+reg  [7:0]  fill_data_q;
+always @(posedge CLOCK) begin
+	fill_q      <= fill;
+	fill_tag_q  <= fq_tag;
+	fill_data_q <= FQ_DATA;
+end
+
+genvar gs, gb;
+generate
+	for (gs = 0; gs < 16; gs = gs + 1) begin : row_spr
+		wire       pix   = nRESET && spr_wr_en && (spr_wr_addr[11:8] == gs);
+		wire [2:0] waddr = pix ? spr_wr_addr[3:1] : fq_tag[2:0];
+		wire [7:0] wdata = pix ? {2{spr_wr_data}} : FQ_DATA;
+		wire [2:0] raddr = c_spix[gs][3:1];
+		wire [7:0] rdata [0:1];
+		for (gb = 0; gb < 2; gb = gb + 1) begin : row_bank
+			(* ramstyle = "MLAB, no_rw_check" *) reg [3:0] lo [0:7]; // even pixel
+			(* ramstyle = "MLAB, no_rw_check" *) reg [3:0] hi [0:7]; // odd pixel
+			wire fill_we = fill && (fq_tag[7:3] == 2*gs + gb);
+			wire pix_we  = pix && sval[2*gs + gb] &&
+			               (srowtag[(2*gs + gb)*4 +: 4] == spr_wr_addr[7:4]);
+			always @(posedge CLOCK) begin
+				if (fill_we || (pix_we && !spr_wr_addr[0])) lo[waddr] <= wdata[3:0];
+				if (fill_we || (pix_we &&  spr_wr_addr[0])) hi[waddr] <= wdata[7:4];
+			end
+			assign rdata[gb] = {hi[raddr], lo[raddr]};
+		end
+		assign row_byte[gs] = abit[gs] ? rdata[1] : rdata[0];
+	end
+endgenerate
+
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
 		sdone   <= 256'd0;
@@ -549,30 +599,11 @@ always @(posedge CLOCK) begin
 		end
 
 		//------------------------------------------------------------
-		// CPU pixel write-through: update matching staged row buffers
-		// immediately so the display renders new image data without
-		// cache-invalidation tearing or stalling (Phase P10 CG-3 closure).
-		//------------------------------------------------------------
-		if (spr_wr_en) begin
-			for (i = 0; i < 2; i = i + 1) begin
-				if (sval[{spr_wr_addr[11:8], i[0]}] && (srowtag[{spr_wr_addr[11:8], i[0]}*4 +: 4] == spr_wr_addr[7:4])) begin
-					if (spr_wr_addr[0])
-						rb_dat[{spr_wr_addr[11:8], i[0], spr_wr_addr[3:1]}][7:4] <= spr_wr_data;
-					else
-						rb_dat[{spr_wr_addr[11:8], i[0], spr_wr_addr[3:1]}][3:0] <= spr_wr_data;
-				end
-			end
-		end
-
-		//------------------------------------------------------------
 		// Every ACK releases the port. Discard a stale response without
 		// marking its byte valid, so the walker can retry the new row.
 		if (do_pop) begin
 			FQ_REQ <= 1'b0;
-			if (!d1w && !c_retarget[fq_tag[7:4]] && !fq_stale && !fq_acc_hit && !fq_repredict) begin
-				rb_dat[fq_tag] <= FQ_DATA;
-				sdone[fq_tag]  <= 1'b1;
-			end
+			if (fill) sdone[fq_tag] <= 1'b1;
 		end
 
 		//------------------------------------------------------------
@@ -634,7 +665,7 @@ always @(*) begin
 	for (i = 0; i < 16; i = i + 1) begin
 		c_meta[i] = {i[3:0], abit[i]};
 		c_wsel[i] = {i[3:0], abit[i], c_spix[i][3:1]};
-		c_word[i] = rb_dat[c_wsel[i]];
+		c_word[i] = (fill_q && (fill_tag_q == c_wsel[i])) ? fill_data_q : row_byte[i];
 		c_nibv[i] = c_spix[i][0] ? c_word[i][7:4] : c_word[i][3:0];
 		c_opq[i]  = c_wact[i] && c_lact[i] &&
 		            sval[c_meta[i]] &&

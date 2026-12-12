@@ -46,6 +46,12 @@ module sprite_rgb_phase_lane (
 		.sna_wr(1'b0), .sna_addr(14'd0), .sna_data(8'd0)
 	);
 
+	// Row storage relies on CPU access blanking the same sprite as
+	// the write. A fetch for that sprite must yield to the pixel store.
+	always @(posedge clock)
+		if (!reset && wr_en && (!acc_en || acc_idx != wr_addr[11:8]))
+			$fatal(1, "pixel write outside the selected sprite access");
+
 	asic_sprites #(.H_ORIGIN_DOTS(10'd16)) sprites (
 		.CLOCK(clock), .nRESET(!reset), .PIXEN(pixen), .CLKEN(clken), .HWRAP(hwrap),
 		.LINE(line), .ROW(row), .SPR_X(spr_x), .SPR_Y(spr_y), .SPR_MAG(spr_mag),
