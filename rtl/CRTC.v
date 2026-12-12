@@ -61,6 +61,8 @@ module CRTC
 	// A CPU write whose strobe began before CLKEN and is held off ENABLE
 	// until the clock after it (rtl/Amstrad_motherboard.v crtc_wr_deferred).
 	input            WRITE_HELD,
+	// Type 0 R4 data on DI before the CPU strobe ends. ENABLE owns storage.
+	input            R4_PENDING,
 	input            nCS,
 	input            R_nW,
 	input            RS,
@@ -366,7 +368,7 @@ wire [3:0] e0_vsc_load;
 crtc_type0_engine crtc_type0_engine
 (
 	CLOCK, CLKEN, nCLKEN, nRESET, CRTC_TYPE, SNA_LOAD,
-	ENABLE, nCS, R_nW, RS, DI, addr,
+	ENABLE, nCS, R_nW, RS, DI, addr, R4_PENDING,
 	R0_h_total, R1_h_displayed, R3_h_sync_width, R3_v_sync_width,
 	R4_v_total, R5_v_total_adj, R6_v_displayed, R7_v_sync_pos,
 	R8_skew, R8_interlace, R9_v_max_line,

@@ -713,6 +713,7 @@ public:
 private:
     void idle_bus() {
         dut_->ENABLE = 0;
+        dut_->R4_PENDING = 0;
         dut_->WRITE_HELD = 0;
         dut_->nCS = 1;
         dut_->R_nW = 1;

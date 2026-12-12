@@ -43,6 +43,7 @@ module crtc_type0_engine
 	input            RS,
 	input      [7:0] DI,
 	input      [4:0] addr,
+	input            R4_PENDING,
 
 	input      [7:0] R0_h_total,
 	input      [7:0] R1_h_displayed,
@@ -366,10 +367,19 @@ wire       type0_r4_switch_active = type0_r4_adjust_switch | type0_r4_switch_wri
 // unequal write restored within the same line (section 13.2.1 p.106).
 wire       type0_r9_compare_active = (type0_r9_live_compare | type0_r9_compare_write) &
                                    ~type0_r4_switch_active;
-wire       type0_c0_1_break_write = !CRTC_TYPE && register_write && hcc == 1 &&
-									frame_adj_r && !in_adj &&
-									((addr == 5'd04 && DI[6:0] != row) ||
-									 (addr == 5'd09 && DI[4:0] != line));
+// HARDWARE VERIFIED: stock CRTC0 SHAKER 03AD (CR_03AD_A.webp), R4
+// match and break at C0=0,1,2 give 110 and 001. French ACCC v1.11
+// §12.2 pp.94–95 gives Last Line both opening characters.
+// MODEL LIMIT (B26): Last Line can sample pending R4 data at CLKEN.
+// The adjustment switch (§11.2.2 pp.82–83) sees the store at release,
+// preserving the CPC 664 03FB boundary. A C0=1 break can therefore
+// also set the switch at C0=2. Its overlap with a terminal R9 write
+// and the physical write edge are unmeasured.
+wire       type0_r4_at_c0_write = addr == 5'd04 && hcc < 2 &&
+                                   (register_write || (CLKEN && R4_PENDING && !in_adj));
+wire       type0_c0_1_break_write = !CRTC_TYPE && hcc == 1 && frame_adj_r && !in_adj &&
+                                   ((type0_r4_at_c0_write && DI[6:0] != row) ||
+                                    (register_write && addr == 5'd09 && DI[4:0] != line));
 wire       type0_c0_1_adjust_active = type0_c0_1_adjust | type0_c0_1_break_write;
 // Include the accepting write: with R0=1 this is also the rollover edge,
 // before type0_r9_live_compare can latch the pending R9 phase.
@@ -685,7 +695,6 @@ assign pr6_write = row_r6_landing && !frame_new_w &&
                    (row_new || !(R6_v_displayed == 0 && line == 0));
 assign pr6_value = parity_frame ^ 1'd1;
 
-wire       type0_r4_at_c0_write = register_write && addr == 5'd04 && hcc < 2;
 wire       type0_r9_at_c0_write = register_write && addr == 5'd09 && hcc < 2;
 wire       type0_r5_at_c0_write = type0_r5_write && hcc == 0;
 wire [6:0] type0_c0_r4 = type0_r4_at_c0_write ? DI[6:0] : R4_v_total;

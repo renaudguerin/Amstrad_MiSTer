@@ -279,7 +279,7 @@ module p1_video_test_top (
 	CRTC c_crtc (
 		.CLOCK(clk), .CLKEN(cclk_en_n), .nCLKEN(cclk_en_p),
 		.nRESET(RESET_N), .CRTC_TYPE(1'b0),
-		.ENABLE(vid_enable), .WRITE_HELD(1'b0), .nCS(vid_nCS), .R_nW(vid_R_nW), .RS(vid_RS),
+		.ENABLE(vid_enable), .R4_PENDING(1'b0), .WRITE_HELD(1'b0), .nCS(vid_nCS), .R_nW(vid_R_nW), .RS(vid_RS),
 		.DI(vid_di), .DO(c_crtc_dout),
 		.SNA_LOAD(1'b0), .SNA_ADDR(5'b0), .SNA_REGS(144'b0),
 		.SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_EXT(96'd0), .SNAP_EXT(),

@@ -573,7 +573,8 @@ always @(posedge clk) begin
     classic_r4_write_q <= classic_r4_write;
     if (classic_r4_write) classic_r4_data_q <= D;
 end
-wire classic_r4_store = classic_r4_write_context && classic_r4_write_q && !classic_r4_bus_write;
+wire classic_r4_pending = classic_r4_write_context && classic_r4_write_q;
+wire classic_r4_store = classic_r4_pending && !classic_r4_bus_write;
 wire classic_crtc_enable = (io_rd | io_wr) & ~crtc_wr_deferred;
 wire [7:0] classic_crtc_di = ~RD_n ? 8'hFF : D;
 CRTC crtc
@@ -587,10 +588,11 @@ CRTC crtc
 	.ENABLE(classic_r4_store || (classic_crtc_enable && !classic_crtc2 &&
 	                          !classic_crtc4 && !classic_r4_write)),
 	.WRITE_HELD(crtc_wr_deferred && !classic_crtc2 && !classic_crtc4),
+	.R4_PENDING(classic_r4_pending && !crtc_wr_deferred),
 	.nCS(!classic_r4_store && A[14]),
 	.R_nW(!classic_r4_store && A[9]),
 	.RS(classic_r4_store || A[8]),
-	.DI(classic_r4_store ? classic_r4_data_q : classic_crtc_di),
+	.DI(classic_r4_pending ? classic_r4_data_q : classic_crtc_di),
 	.DO(legacy_crtc_dout),
 
 	.SNA_LOAD(sna_load),

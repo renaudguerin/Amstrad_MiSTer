@@ -82,7 +82,7 @@ module crtc_cpu_phase_top(
  CRTC crtc(
      .HSYNC_WRAP_DISPLAY(),
    .CLOCK(clk), .CLKEN(cn), .nCLKEN(cp), .nRESET(~reset), .CRTC_TYPE(crtc_type),
-   .ENABLE(selected_write), .WRITE_HELD(1'b0), .nCS(1'b0), .R_nW(1'b0), .RS(bus_rs),
+   .ENABLE(selected_write), .R4_PENDING(1'b0), .WRITE_HELD(1'b0), .nCS(1'b0), .R_nW(1'b0), .RS(bus_rs),
    .DI(selected_data), .DO(),
    .SNA_LOAD(sna_load), .SNA_ADDR(sna_addr), .SNA_REGS(sna_regs),
    .SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_EXT(96'd0), .SNAP_EXT(),
