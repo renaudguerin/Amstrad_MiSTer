@@ -33,7 +33,7 @@
 //    0xAA       Unused (0)
 //    0xAB       CRTC character-line counter (Row / C4)
 //    0xAC       CRTC raster-line counter (Line / C9)
-//    0xAD       CRTC vertical total adjust counter (types 1/2: C5; type 0: Line in adj)
+//    0xAD       CRTC vertical total adjust counter (C5 for types 1/2, otherwise line in adjustment)
 //    0xAE       CRTC horizontal sync width counter (HSC)
 //    0xAF       CRTC vertical sync width elapsed counter (vsw_elapsed)
 //    0xB0-0xB1  CRTC state flags (bit 0: VSYNC_r, bit 1: HSYNC, bit 7: in_adj)

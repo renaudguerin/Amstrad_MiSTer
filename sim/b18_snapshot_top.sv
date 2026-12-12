@@ -77,20 +77,17 @@ module b18_snapshot_top #(
     end
 
     wire owner_reset_hold;
-    wire sna_v3, sna_busy, sna_busy_registered, sna_load_armed;
+    wire sna_v3, sna_busy, sna_load_armed;
     wire [1:0] sna_hdr_model;
     wire [1:0] active_crtc;
-    wire sna_admitted, sna_unavailable;
 
     // Keep the fixture's original 0/1 type numbering. The selector takes
     // the MiSTer menu values (0=Type 1, 1=Type 0).
     classic_crtc_select crtc_selector (
         .clk(clk), .reset_apply(reset_btn),
         .requested({crtc_type[1], crtc_type[0] ^ !crtc_type[1]}),
-        .sna_download_request(sna_download), .sna_hold(sna_busy),
-        .crtc_type(active_crtc), .applied_request(),
-        .sna_unavailable(sna_unavailable),
-        .sna_download(sna_admitted)
+        .sna_busy(sna_busy),
+        .crtc_type(active_crtc), .applied_request()
     );
     always @(posedge clk) begin
         owner_reset <= reset_btn | owner_reset_hold;
@@ -140,11 +137,11 @@ module b18_snapshot_top #(
     wire [15:0] std_mem_size = sna_mem_size > 16'd128 ? 16'd128 : sna_mem_size;
     wire [24:0] payload_addr = load_addr - 25'h100;
     wire [24:0] chunk_start = 25'h100 + {std_mem_size[14:0], 10'd0};
-    assign load_mem_wr = sna_admitted && load_wr && load_addr >= 25'h100 &&
+    assign load_mem_wr = sna_download && load_wr && load_addr >= 25'h100 &&
                          load_addr < chunk_start && {9'd0, payload_addr[16:10]} < std_mem_size;
     assign load_mem_addr = {9'd8 + {6'd0, payload_addr[16:14]}, payload_addr[13:0]};
     assign load_mem_bank = sna_hdr_model;
-    wire header_wr = sna_admitted && load_wr && load_addr < 25'h100;
+    wire header_wr = sna_download && load_wr && load_addr < 25'h100;
     wire [211:0] sna_cpu_dir;
     wire [4:0] sna_crtc_addr;
     wire [143:0] sna_crtc_regs;
@@ -210,7 +207,7 @@ wire [335:0] snap_ext;
 plus_sna_header sna_header
 (
 	.clk(clk),
-	.sna_download(sna_admitted),
+	.sna_download(sna_download),
 	.wr(header_wr),
 	.addr(load_addr[7:0]),
 	.data(load_data),
@@ -245,7 +242,7 @@ plus_sna_header sna_header
 sna_cpu_header sna_cpu_header
 (
 	.clk(clk),
-	.sna_download(sna_admitted),
+	.sna_download(sna_download),
 	.wr(header_wr),
 	.addr(load_addr[7:0]),
 	.data(load_data),
@@ -270,9 +267,9 @@ sna_cpu_header sna_cpu_header
     wire [35:0] sna_loop_cnt, sna_pause_cnt;
     wire [47:0] sna_loop_addr;
     wire [23:0] sna_pause_presc;
-    reg sna_admitted_d = 1'b0;
-    always @(posedge clk) sna_admitted_d <= sna_admitted;
-    wire plus_asic_reset = PLUS_SAVE && (reset_btn || (sna_admitted && !sna_admitted_d));
+    reg sna_download_d = 1'b0;
+    always @(posedge clk) sna_download_d <= sna_download;
+    wire plus_asic_reset = PLUS_SAVE && (reset_btn || (sna_download && !sna_download_d));
 
     if (PLUS_SAVE) begin : plus_io
         // Test transport exposes only the uncompressed CPC+ path. Deliver
@@ -284,7 +281,7 @@ sna_cpu_header sna_cpu_header
         always @(posedge clk) begin
             chunk_start_pulse <= 1'b0;
             chunk_wr <= 1'b0;
-            if (sna_admitted && load_wr && load_addr >= chunk_start) begin
+            if (sna_download && load_wr && load_addr >= chunk_start) begin
                 if (chunk_offset < 25'd4)
                     tag <= {tag[23:0], load_data};
                 else if (chunk_offset < 25'd8) begin
@@ -299,7 +296,7 @@ sna_cpu_header sna_cpu_header
         end
 
         plus_sna_parser parser (
-            .clk(clk), .reset(reset_btn), .sna_download(sna_admitted),
+            .clk(clk), .reset(reset_btn), .sna_download(sna_download),
             .cpc_plus_chunk_start(chunk_start_pulse),
             .cpc_plus_byte_wr(chunk_wr), .cpc_plus_byte_data(chunk_data),
             .ioctl_wait(sna_wait), .busy(plus_sna_busy),
@@ -379,12 +376,11 @@ sna_cpu_header sna_cpu_header
     end
 
     sna_apply apply_controller (
-        .clk(clk), .sna_download(sna_admitted), .romdl_wait(1'b0),
+        .clk(clk), .sna_download(sna_download), .romdl_wait(1'b0),
         .boot_wr(load_mem_wr), .sna_rle_pending(1'b0), .sna_abort(1'b0), .plus_sna_busy(plus_sna_busy),
         .phase_ready(plus_cclk), .lead(sna_lead),
         .finish_pending(), .apply_cnt(), .sna_start(sna_start), .sna_load(sna_load),
         .sna_load_armed(sna_load_armed), .sna_hold(sna_hold), .sna_busy(sna_busy),
-        .sna_busy_registered(sna_busy_registered),
         .owner_reset_hold(owner_reset_hold)
     );
 
@@ -659,11 +655,11 @@ sna_hw_header save_hw_header
 
     wire [2047:0] save_header;
     assign saved_header = save_header;
-    wire save_abort = owner_reset | sna_admitted | plus_asic_reset;
+    wire save_abort = owner_reset | sna_download | plus_asic_reset;
     sna_save_capture capture (
         .clk(clk), .reset(save_abort), .save_req(save_req),
         .admit(!owner_reset && !sna_download && !sna_busy && !sna_load &&
-               !sna_unavailable && !cart_service_busy),
+               !cart_service_busy),
         .snapshot_ready(!PLUS_SAVE || snap_dma_idle),
         .plus_mode(PLUS_SAVE), .plus_live({snap_asic, snap_plus_mapping}),
         .plus_state(saved_plus_state),

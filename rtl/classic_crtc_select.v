@@ -4,22 +4,18 @@ module classic_crtc_select (
     input        clk,
     input        reset_apply,
     input  [1:0] requested,
-    input        sna_download_request,
-    input        sna_hold,
+    input        sna_busy,
     output [1:0] crtc_type,
-    output [1:0] applied_request,
-    output       sna_unavailable,
-    output       sna_download
+    output reg [1:0] applied_request
 );
 
-reg [1:0] applied;
-always @(posedge clk)
-    if (reset_apply && !sna_hold) applied <= requested;
+initial applied_request = 2'd0;
 
-assign crtc_type = applied[1] ? applied : {1'b0, !applied[0]};
-assign applied_request = applied;
-assign sna_unavailable = 1'b0;
-assign sna_download = sna_download_request;
-initial applied = 2'd0;
+// Keep the running CRTC through the final character-edge restore,
+// including the interval after the CPU has resumed.
+always @(posedge clk)
+    if (reset_apply && !sna_busy) applied_request <= requested;
+
+assign crtc_type = applied_request[1] ? applied_request : {1'b0, !applied_request[0]};
 
 endmodule

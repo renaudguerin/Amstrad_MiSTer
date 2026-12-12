@@ -70,7 +70,7 @@ save settings once from the MiSTer system menu. Launching Amstrad from
 
 ### Menu
 
-The main menu holds the media loaders (drive, tape and snapshot entries
+The main menu holds the media loaders (drive and tape entries
 appear only when the selected machine has them) and these pages:
 
 - **Hardware**: Plus model, Model, Firmware language, CRTC, Distributor,
@@ -146,7 +146,7 @@ enlarging the picture.
 - A USB or PS/2 mouse appears to software as a Kempston, Symbiface II and Multiplay mouse at once (**Expansions → Mouse (Kempston/SF2/MP)**, on by default; MP is Multiplay). **Expansions → AMX Mouse** instead turns mouse movement into joystick 1 signals, as the AMX mouse does through the joystick port, for AMX-era software such as AMX Art.
 - Plus and GX4000 cartridge loading, ASIC palette and sprites, split screen and scrolling, raster interrupts, and three channel audio DMA.
 - Selectable classic CRTC profiles and sync filtering.
-- CPC+ snapshot loading. **Developer → Save snapshot** saves a classic CPC snapshot as a development aid, but saving it directly to the SD card is not yet available.
+- Classic CPC and CPC+ snapshot loading. **Developer → Save snapshot** captures the running machine for development. Saving directly to the SD card is not yet available.
 
 Compatibility and hardware accuracy vary by title and feature. Please include the core release or commit, machine model, media, reproduction steps and a photograph or capture in [bug reports](https://github.com/renaudguerin/Amstrad_MiSTer/issues).
 

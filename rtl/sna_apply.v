@@ -56,7 +56,6 @@ module sna_apply
 	output wire      sna_load_armed,    // qualify with the owner's character edge
 	output wire      sna_hold,          // CPU execution hold through start
 	output wire      sna_busy,          // hold through sna_load
-	output wire      sna_busy_registered, // sna_busy minus the live download
 	output wire      owner_reset_hold   // combinational owner reset term
 );
 
@@ -71,11 +70,6 @@ module sna_apply
 	assign sna_load_armed = !sna_abort && !sna_download && load_on_edge;
 	assign sna_load  = phase_ready && sna_load_armed;
 	assign sna_busy  = sna_hold | load_on_edge;
-	// The same transaction from registers only. It differs from sna_busy only
-	// on the first clock of a new download, for consumers that can show the
-	// live level cannot matter to them (see classic_crtc_select).
-	assign sna_busy_registered = old_sna_download | finish_pending |
-	                             (apply_cnt != 3'd0) | load_on_edge;
 	assign sna_hold         = sna_download | old_sna_download |
 	                          finish_pending | (apply_cnt != 3'd0);
 	assign owner_reset_hold = sna_download | old_sna_download |

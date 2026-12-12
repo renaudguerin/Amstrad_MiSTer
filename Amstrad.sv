@@ -61,7 +61,7 @@ localparam CONF_STR = {
 	"h4S1,DSK,Mount B:;",
 	"h5F4,CDT,Load tape;",
 	"F8,CPRCRO,Load cart/ROM set;",
-	"H6F6,SNA,Load snapshot;",
+	"F6,SNA,Load snapshot;",
 	"-;",
 	"P1,Hardware;",
 	"P2,Expansions;",
@@ -121,7 +121,7 @@ localparam CONF_STR = {
 	"P6O[36:35],Sync filter,Full,Raw pixels,Raw CRT;",
 `endif
 	"P6O[37],SSM markers,Off,On;",
-	"H6P6T[38],Save snapshot;",
+	"P6T[38],Save snapshot;",
 
 	"-;",
 	"R0,Reset;",
@@ -308,9 +308,7 @@ always @(posedge clk_sys) begin
 end
 wire        dan_download = ioctl_download && dan_index_sel;
 wire        dan_write_accepted;
-wire        sna_download_request = ioctl_download && sna_index_sel;
-wire        sna_download;
-wire        sna_unavailable;
+wire        sna_download = ioctl_download && sna_index_sel;
 wire  [1:0] classic_crtc_type;
 wire        cart_download;
 wire        cart_load_published;
@@ -373,7 +371,6 @@ wire        sna_start;
 wire        sna_load, sna_load_armed;
 wire        sna_hold;
 wire        sna_busy;
-wire        sna_busy_registered;
 wire        sna_v3;
 wire        sna_owner_reset_hold;
 reg         old_sna_download_reset = 1'b0;
@@ -692,7 +689,6 @@ sna_apply sna_apply
 	.sna_load_armed(sna_load_armed),
 	.sna_hold(sna_hold),
 	.sna_busy(sna_busy),
-	.sna_busy_registered(sna_busy_registered),
 	.owner_reset_hold(sna_owner_reset_hold)
 );
 
@@ -914,12 +910,9 @@ classic_crtc_select classic_crtc_selector
 	.clk(clk_sys),
 	.reset_apply(reset_apply),
 	.requested(status[3:2]),
-	.sna_download_request(sna_download_request),
-	.sna_hold(sna_busy),
+	.sna_busy(sna_busy),
 	.crtc_type(classic_crtc_type),
-	.applied_request(classic_crtc_applied),
-	.sna_unavailable(sna_unavailable),
-	.sna_download(sna_download)
+	.applied_request(classic_crtc_applied)
 );
 
 // The SNA parser owns its download lifecycle.  In particular it must remain
@@ -1350,7 +1343,6 @@ plus_menu_capability_mask menu_capability_mask
 	.plus_mode(plus_mode),
 	.plus_has_fdc(plus_has_fdc),
 	.plus_has_tape(plus_has_tape),
-	.sna_unavailable(sna_unavailable),
 	.apply_pending(apply_pending),
 	.dandanator_attached(dan_eeprom_loaded),
 	.classic_requested(plus_model_requested == 2'd0),
@@ -1958,12 +1950,11 @@ reg old_save_osd = 1'b0;
 always @(posedge clk_sys) old_save_osd <= status[38];
 wire save_req = status[38] & ~old_save_osd;
 
-// Classic types 0/1 and Plus. The Plus cartridge may finish a CPU fetch
+// The Plus cartridge may finish a CPU fetch
 // while held, but a cartridge download or an active legacy overlay excludes
 // saving. Dandanator attachment is inert in Plus mode.
 wire save_admit = !reset && !ioctl_download && !sna_busy && !sna_load &&
-                  !sna_unavailable && (!dan_eeprom_loaded || plus_mode) &&
-                  !mf2_en && !cart_service_busy;
+                  (!dan_eeprom_loaded || plus_mode) && !mf2_en && !cart_service_busy;
 
 // Abort before a load or reset can change memory being dumped. Plus ASIC
 // reset can precede CPU reset or occur during a ROM/Dandanator download.

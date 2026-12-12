@@ -1619,7 +1619,7 @@ void test_top_level_wiring(TestState &test) {
     const auto mount_b = source.find("\"h4S1,DSK,Mount B:;\"");
     const auto tape = source.find("\"h5F4,CDT,Load tape;\"");
     const auto load = source.find(entry);
-    const auto snapshot = source.find("\"H6F6,SNA,Load snapshot;\"");
+    const auto snapshot = source.find("\"F6,SNA,Load snapshot;\"");
     const auto hardware = source.find("\"P1,Hardware;\"");
     test.check(mount_a < mount_b && mount_b < tape && tape < load &&
                    load < snapshot && snapshot < hardware && hardware != std::string::npos,

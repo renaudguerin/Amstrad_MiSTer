@@ -22,12 +22,13 @@ module b16_load_model_test_top (
  output [15:0] status_menumask
 );
  wire [2:0] apply_cnt;
+ wire sna_busy;
  wire [1:0] plus_model_requested;
  sna_apply apply_sequence (
   .clk(clk), .sna_download(sna_download), .romdl_wait(drain_busy),
   .boot_wr(1'b0), .sna_rle_pending(1'b0), .sna_abort(1'b0), .plus_sna_busy(1'b0),
   .phase_ready(1'b1), .lead(6'd0),
-  .finish_pending(), .apply_cnt(apply_cnt), .sna_start(), .sna_load(sna_load), .sna_load_armed(), .sna_busy(), .sna_busy_registered(),
+  .finish_pending(), .apply_cnt(apply_cnt), .sna_start(), .sna_load(sna_load), .sna_load_armed(), .sna_busy(sna_busy),
   .sna_hold(sna_hold), .owner_reset_hold(owner_reset_hold)
  );
  plus_load_model selection (
@@ -45,12 +46,9 @@ module b16_load_model_test_top (
   .has_fdc(plus_has_fdc), .has_tape(plus_has_tape)
  );
  wire [1:0] crtc_applied;
- wire sna_unavailable;
  classic_crtc_select crtc_selector (
   .clk(clk), .reset_apply(reset_apply), .requested(status[3:2]),
-  .sna_download_request(1'b0), .sna_hold(1'b0),
-  .crtc_type(crtc_type), .applied_request(crtc_applied),
-  .sna_unavailable(sna_unavailable), .sna_download()
+  .sna_busy(sna_busy), .crtc_type(crtc_type), .applied_request(crtc_applied)
  );
  // Stand-in for classic_rom_loader's reset latch of the firmware language.
  reg [1:0] language_applied = 2'd0;
@@ -72,7 +70,7 @@ module b16_load_model_test_top (
  );
  plus_menu_capability_mask menu_decode (
   .en270p(1'b0), .plus_mode(plus_mode), .plus_has_fdc(plus_has_fdc),
-  .plus_has_tape(plus_has_tape), .sna_unavailable(sna_unavailable),
+  .plus_has_tape(plus_has_tape),
   .apply_pending(apply_pending), .dandanator_attached(dan_loaded),
   .classic_requested(plus_model_requested == 2'd0),
 	.gx4000_requested(plus_model_requested == 2'd1),

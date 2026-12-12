@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
     dut.clk = 0;
     dut.reset_apply = 0;
     dut.crtc_request = 0;
-    dut.sna_download_request = 0;
+    dut.sna_download = 0;
     for (const auto& model : kModels) {
         dut.plus_model = model.model;
 
@@ -96,11 +96,16 @@ int main(int argc, char** argv) {
     };
 
     auto retire_snapshot = [&](std::uint8_t classic_type) {
-        dut.sna_download_request = 0;
-        for (unsigned clock = 0; clock < 12 && !dut.sna_load; ++clock) tick();
+        dut.sna_download = 0;
+        for (unsigned clock = 0; clock < 160 && !dut.sna_load; ++clock) tick();
         passed &= check("admitted F6 reaches snapshot apply", dut.sna_load, 1);
         passed &= check("classic selection at snapshot apply", dut.crtc_type, classic_type);
+        // CPU hold has already ended. The character-edge load must
+        // still see the same hardware even with reset_apply asserted.
+        dut.reset_apply = 1;
         tick();
+        dut.reset_apply = 0;
+        passed &= check("restore edge defers CRTC change", dut.crtc_type, classic_type);
     };
 
     dut.plus_model = 0;
@@ -116,9 +121,9 @@ int main(int argc, char** argv) {
     tick();
     passed &= check("pending Type 2 keeps Type 0 running", dut.crtc_type, 0);
     passed &= check("pending Type 2 keeps snapshot menu", b6_bits(dut.status_menumask), 0x38);
-    dut.sna_download_request = 1;
+    dut.sna_download = 1;
     tick();
-    passed &= check("pending Type 2 admits classic F6", dut.sna_download, 1);
+    passed &= check("pending Type 2 admits classic F6", dut.sna_busy, 1);
     apply();
     passed &= check("in-flight snapshot defers Type 2", dut.crtc_type, 0);
     retire_snapshot(0);
@@ -126,14 +131,14 @@ int main(int argc, char** argv) {
     apply();
     passed &= check("applied Type 2", dut.crtc_type, 2);
     passed &= check("Type 2 permits snapshots", b6_bits(dut.status_menumask), 0x38);
-    dut.sna_download_request = 1;
+    dut.sna_download = 1;
     tick();
-    passed &= check("Type 2 admits F6", dut.sna_download, 1);
+    passed &= check("Type 2 admits F6", dut.sna_busy, 1);
     retire_snapshot(2);
     dut.crtc_request = 3;
     tick();
     passed &= check("pending Type 4 keeps Type 2 running", dut.crtc_type, 2);
-    dut.sna_download_request = 1;
+    dut.sna_download = 1;
     tick();
     dut.plus_model = 2;
     tick();
@@ -144,9 +149,9 @@ int main(int argc, char** argv) {
     apply();
     passed &= check("applied Type 4", dut.crtc_type, 3);
     passed &= check("Type 4 exposes snapshots", b6_bits(dut.status_menumask), 0x38);
-    dut.sna_download_request = 1;
+    dut.sna_download = 1;
     tick();
-    passed &= check("active Type 4 admits external F6", dut.sna_download, 1);
+    passed &= check("active Type 4 admits external F6", dut.sna_busy, 1);
     retire_snapshot(3);
 
     dut.crtc_request = 1;
@@ -168,7 +173,7 @@ int main(int argc, char** argv) {
         dut.crtc_request = type;
         apply();
         dut.plus_model = 2;
-        dut.sna_download_request = 1;
+        dut.sna_download = 1;
         tick();
         dut.crtc_request = 1;
         dut.plus_model = 0;
@@ -186,6 +191,6 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    std::cout << "PASS: B6 menu mask, CRTC selection and snapshot upload admission\n";
+    std::cout << "PASS: B6 menu mask, CRTC selection and snapshot restore\n";
     return 0;
 }

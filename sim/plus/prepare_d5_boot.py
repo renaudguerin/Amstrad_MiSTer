@@ -41,11 +41,10 @@ for port in ('oe', 'we'):
 s = s.replace('wire plus_aspage_sel =',
               "wire mf2_ram_en = 1'b0, mf2_rom_en = 1'b0, boot_wr = 1'b0;\n\twire plus_aspage_sel =")
 # Production SNA loader. The chunk walker, header decoders, apply sequencer,
-# CPC+ parser and classic_crtc_select admission are sliced out of Amstrad.sv
-# verbatim, so the capture tool executes the shipped loader rather than a C++
-# copy. Only the surrounding names (clock, SDRAM mux, cartridge/ROM-loader
-# terms) are fixture glue. The capture CLI's --sna drives d5_sna_dl and the
-# shared ioctl_* bus the way hps_io does for index 6.
+# and CPC+ parser come from Amstrad.sv verbatim so the capture tool
+# executes the shipped loader. The surrounding names (clock, SDRAM mux,
+# cartridge/ROM-loader terms) are fixture glue. The capture CLI's --sna
+# drives d5_sna_dl and the shared ioctl_* bus like hps_io for index 6.
 amstrad = (root / 'Amstrad.sv').read_text()
 
 def between(text, start, end):
@@ -64,7 +63,6 @@ sna_decl = sna_decl.replace(ioctl_wait_expr[0], '')
 walker = between(amstrad, 'reg         romdl_wait = 0;', '\told_cart_download <= cart_download;') + 'end\n'
 apply_inst = instance(amstrad, 'sna_apply sna_apply')
 parser_inst = instance(amstrad, 'plus_sna_parser plus_sna_parser')
-select_inst = instance(amstrad, 'classic_crtc_select classic_crtc_selector')
 cart_hold = re.search(r'^wire cart_reset_hold = ([^;]+);$', amstrad, re.M)
 parser_reset = re.search(r'^wire sna_parser_reset = ((?:.|\n)*?);$', amstrad, re.M)
 asic_reset = re.search(r'^wire plus_asic_reset = (.*);$', amstrad, re.M)
@@ -82,21 +80,15 @@ glue = """
 	// ---- Production SNA loader (sliced from Amstrad.sv by prepare_d5_boot.py) ----
 	wire clk_sys = clk;
 	wire ce_ref = clkref_int;
-	wire sna_download_request = d5_sna_dl;
-	wire sna_download;
-	wire sna_unavailable;
-	wire [1:0] classic_crtc_type;
-	wire [1:0] classic_crtc_applied;
-	wire reset_apply = reset_btn;
-	wire [63:0] status = 64'd0;
+	wire sna_download = d5_sna_dl;
 	wire rom_download = 1'b0, dan_write_accepted = 1'b0;
 	wire rom_route_valid = 1'b0, rom_route_promote = 1'b0;
 	wire [1:0] rom_route_initial_bank = 2'd0;
 	wire [8:0] rom_route_dest_a_hi = 9'd0;
 	wire [13:0] rom_route_dest_a_lo = 14'd0;
 	wire cart_ioctl_wait = 1'b0, tape_queue_wait = 1'b0;
-	wire ioctl_download = sna_download_request;
-""" + select_inst + sna_decl + walker + apply_inst + """
+	wire ioctl_download = sna_download;
+""" + sna_decl + walker + apply_inst + """
 	wire cart_reset_hold = """ + fixture_expr(cart_hold[1]) + """;
 	wire sna_parser_reset = """ + fixture_expr(parser_reset[1]) + """;
 	assign applied_model = 2'd0;

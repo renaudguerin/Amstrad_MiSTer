@@ -9,7 +9,6 @@ module b18_save_admission_test;
     reg sna_busy = 1'b0;
     reg sna_load = 1'b0;
     reg plus_mode = 1'b0;
-    wire sna_unavailable = 1'b0;
     reg mf2_en = 1'b0;
     reg cart_mem_req = 1'b0;
     reg cart_service_busy = 1'b0;
