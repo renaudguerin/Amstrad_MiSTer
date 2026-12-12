@@ -37,3 +37,37 @@ foreach_in_collection op [get_available_operating_conditions] {
 }
 set_operating_conditions $original_op
 update_timing_netlist
+
+# Diagnostic only. Constrain the fitted bus after default timing analysis.
+# MiSTer XS-DS 3.0, AS4C32M16SB at CL2. Zero PCB delay to expose the
+# required board budget. At BL1 release take no credit for bus retention.
+set dq [get_ports {SDRAM_DQ[*]}]
+set fwd [get_ports {SDRAM_CLK}]
+if {[get_collection_size $core_clock] != 1} {error "Expected one machine PLL output"}
+foreach_in_collection clock_id $core_clock {
+    set pll_out [get_clock_info -targets $clock_id]
+}
+if {[get_collection_size $dq] != 16 || [get_collection_size $pll_out] != 1 ||
+    [get_collection_size $fwd] != 1} {error "Unexpected SDRAM pin or clock count"}
+create_generated_clock -name dq_fwd -source $pll_out -edges {2 3 4} $fwd
+set_input_delay -clock dq_fwd -max 6.0 $dq
+set_input_delay -clock dq_fwd -min 0.0 $dq
+# State 3 issues READ on a rising core edge. Launch from the next
+# forwarded clock after READ. q6 is 1.5 core periods from that launch,
+# and 0.5 periods after the release reference. Preserve that hold check.
+set_multicycle_path -setup -end -from $dq -to $core_clock 2
+derive_clock_uncertainty
+foreach_in_collection op [get_available_operating_conditions] {
+    set_operating_conditions $op
+    update_timing_netlist
+    set model [get_operating_conditions_info $op -model]
+    set mv [get_operating_conditions_info $op -voltage]
+    set temp [get_operating_conditions_info $op -temperature]
+    foreach check {setup hold} {
+        set file output_files/Amstrad.sta.dq.${model}.${mv}mV.${temp}C.${check}.rpt
+        report_timing -$check -from $dq -to_clock $core_clock -npaths 16 -nworst 1 \
+            -detail full_path -file $file
+    }
+}
+set_operating_conditions $original_op
+update_timing_netlist
