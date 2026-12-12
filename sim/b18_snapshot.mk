@@ -55,7 +55,7 @@ $(1): $(B18_PLUS_MODEL) $(2) verilator_link.mk Makefile
 endef
 $(eval $(call b18_plus_bench,$(B18_PLUS_BIN),b18_plus_snapshot_test.cpp))
 
-# Five classic benches elaborate the same wrapper, parameters and RTL. Build
+# Classic benches elaborate the same wrapper, parameters and RTL. Build
 # that model once and link each bench's own test translation unit into its
 # existing binary path.
 CLASSIC_BOUNDARY_MDIR := $(OBJ_DIR)/classic_boundary_model
@@ -154,11 +154,14 @@ $(ASIC_BLANK_BIN): $(B18_SNAPSHOT_RTL) asic_blank_alignment_top.sv asic_blank_al
 
 # Asset-free classic byte/mode boundaries on the same production T80 and RAM owners.
 CLASSIC_MODE_BOUNDARY_BIN := $(OBJ_DIR)/classic_mode_boundary/classic_mode_boundary_tests
+CLASSIC_L36X_BIN := $(OBJ_DIR)/classic_mode_boundary/classic_l36x
 .PHONY: classic-mode-boundary-test
-classic-mode-boundary-test: $(CLASSIC_MODE_BOUNDARY_BIN)
+classic-mode-boundary-test: $(CLASSIC_MODE_BOUNDARY_BIN) $(CLASSIC_L36X_BIN)
 	$<
+	python3 classic_l36x.py | $(CLASSIC_L36X_BIN)
 
 $(eval $(call classic_boundary_bench,$(CLASSIC_MODE_BOUNDARY_BIN),classic_mode_boundary_test.cpp))
+$(eval $(call classic_boundary_bench,$(CLASSIC_L36X_BIN),classic_l36x.cpp))
 
 # Public classic Full rendered-line positioning and context boundaries.
 CLASSIC_R3_POSITION_BIN := $(OBJ_DIR)/classic_r3_position/classic_r3_position_tests
