@@ -55,30 +55,38 @@ makes timing choices of its own, and upstream `121baba` later qualified
 its synchronous mode strobe so short sync pulses that never raise
 shaped HSYNC cannot trigger a mode change.
 
-The largest remaining departure is in [video.sv](../rtl/GA40010/video.sv).
-The earlier circuit changes mode on the falling edge of shaped HSYNC,
-shifts bits destructively out of an eight-bit register, and clears the
-RGB outputs asynchronously on `FORCE_BLANK`. The FPGA now pipelines DAC
-blanking, samples Mode 2 inks and border one dot early, and shifts the byte
-through an eight-bit register with one provisional shift. A byte loaded during shaped HSYNC takes
-the requested colour mode immediately. The falling edge queues a mode update.
-The next eligible PHI phase applies it to blanking and to any outgoing
-byte still in the old mode. The physical latch timing remains open.
+[The classic serializer](../rtl/GA40010/video.sv) uses the upstream
+eight-bit shift register and its LOAD, SHIFT and KEEP equations. A shift
+discards the outgoing bit. The mode used to decide whether to shift can
+change while a byte is in flight.
 
-The sequencer places two dots between positive and negative PHI enables.
-One pending shift lets the lookup see the next bit immediately while the
-register waits one dot to commit it. A mode change on the negative enable
-can therefore change both shifts in that interval. This is an FPGA model
-of the handoff. The schematic does not show a pending shift register.
+Two decisions govern a mode change in flight.
 
-With the 40010, snapshot video state is captured and restored at
-`CCLK_EN_N`, which is also a negative PHI enable. The previous positive
-PHI position is obsolete by the next lookup that could use it. New
-40010 images write zeros to header byte `C4` and bits 1–0 of `C5`.
-The saved byte now contains the value at the pen taps, with a zero
-shift count. The loader shifts the byte once by the saved count on
-restore, so older images work too. The count no longer drives a
-variable shift on the live colour path.
+* **Mode acquisition.** While shaped HSYNC is high, the mode follows
+  the requested bits. A hold register retains them when the pulse ends.
+  Sampling at 64 MHz captures pulses as short as one system clock.
+  The 16 MHz enable publishes the mode to the shift controls.
+* **Colour lookup.** The pen width travels with the ink or border select.
+  An ordinary Type 0 transition from Mode 2 to Mode 0 exposes one last
+  Mode 2 dot. The [CPU test](../sim/classic_mode_boundary_test.cpp) uses byte
+  `CE` from BI `01E4` and expects pen 1 on that dot.
+  Decoding it immediately as Mode 0 selects pen 5. The source of this
+  delay inside the chip remains uncertain.
+
+The [36AA contact trace](#reading-the-mode-latch-on-the-36aa-die)
+supports level-sensitive storage. It cannot establish either lookup
+latency or an extra physical register. Blanking still uses the qualified
+falling edge and its own validity pipeline. The DAC retains the earlier
+Mode 2 palette sample for the common ink-change position.
+
+Snapshot save and restore occur at `CCLK_EN_N` (sequencer state `03`).
+The shift and colour refresh commands on this edge are independent of
+mode. The display tag recovers ink versus border. The saved byte holds
+the current shift register at cursor zero. The loader shifts older bytes
+by their saved cursor once on restore. In the classic video extension,
+header byte `C4` and bits 1–0 of `C5` are reserved and written as zero. An older core can have a different
+byte in flight at the save point. Restoring its state can therefore
+change the first few dots compared with an uninterrupted run on this core.
 
 A useful discriminator is a Mode 2 to Mode 0 write late in an R3=6
 pulse. On a CPC 664 with CRTC 0, setting one bit at a time in the
@@ -122,8 +130,8 @@ To compare a replacement, drive both serializers with the same
 buffered byte, display enable, mode request,
 qualified strobe, `PHI_N`, palette, blanking and sequencer. Check LOAD
 and the first shift before comparing RGB. In the D6 pin test at
-`be0a6d7`, both paths load `0x40`. Four master clocks later the current
-path still holds `0x40` and the `489f340` serializer has shifted to
+`be0a6d7`, both paths load `0x40`. Four master clocks later the fork
+still holds `0x40` and the `489f340` serializer has shifted to
 `0x80`. Both see the same shaped HSYNC fall eight clocks later, driven
 by the Gate Array's internal 4 µs cap. Raw CRTC HSYNC falls one
 master clock later.
@@ -131,7 +139,7 @@ Applying the current output blanking to the earlier serializer still
 leaves only D3 (red) and D1 (blue) in the four-dot witness window, with
 D6 dark throughout and only one-dot release fringes on D4, D2 and D0.
 Changing output blanking or the display window alone cannot recover the
-missing colours. Before restoring the earlier serializer, capture raw
+missing colours. To qualify the physical timing, capture raw
 HSYNC, `CCLK`, C-SYNC, video fetch and RGB on a common timebase on a
 board with a confirmed 40010 marking.
 
@@ -208,10 +216,11 @@ the upstream Gate Array driving the CPU, a delay of +22 clocks already
 misses the interrupt sample on B25 ADD HL,DE pad 1. All eight trials
 give `044C` instead of the 664's `044B`.
 
-The original shift register can produce the required pens if the mode
-event is retimed separately and blanking is supplied independently.
-That experiment changes the connections inside the Gate Array. The
-evidence still leaves open how the 40010 handles the outgoing byte.
+Using the opening of shaped sync instead gives a common reference for
+a mode written before the pulse. On the two CPU schedules, the opening
+occurs 132 master clocks after the source origin. With the sampled mode,
+the first shift decision using it falls on dot 35 for both. This preserves
+the original LOADs and the five shifts from `5D` to `A0`.
 
 ## Tracing a horizontal video error
 

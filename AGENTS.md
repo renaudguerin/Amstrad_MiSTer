@@ -12,7 +12,7 @@ For a timing rule established on original hardware, mark the observed behaviour 
 
 Every original-hardware result also gets a deterministic regression that replays its test case (same program and inputs) and asserts each measured value, with the same citation in its source comment. This test belongs in the suite: hardware runs are costly to repeat, and later changes routinely touch the timing they pin. When a result settles a `MODEL LIMIT`, remove the marker and keep it only for the part the observation cannot resolve, such as phase below the test's resolution.
 
-Use the decap-derived 40010 circuit as the topology and phase reference for the classic Gate Array. See [CREDITS.md](CREDITS.md) and upstream commit `489f340`. Before changing its mode latch, shifter or sync, locate the first divergence with the same accepted inputs. Check motherboard timing and presentation at their own boundaries. The current video serializer includes a behavioural adaptation introduced in `d2fceca`.
+Use the decap-derived 40010 circuit as the topology and phase reference for the classic Gate Array. See [CREDITS.md](CREDITS.md) and upstream commit `489f340`. Before changing its mode latch, shifter or sync, locate the first divergence with the same accepted inputs. Check motherboard timing and presentation at their own boundaries. The one-way shifter follows upstream. See [mode acquisition and timing limits](docs/README.md#classic-gate-array-video-timing) for the 36AA latch evidence and the separate pen and blank timing models.
 
 ## Consolidate shared decisions
 
