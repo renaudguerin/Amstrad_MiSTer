@@ -509,7 +509,7 @@ jobs:
       - name: Require setup and hold timing closure
         shell: bash
         run: |
-          scripts/ci/check-quartus-timing.sh output_files/Amstrad.sta.summary | \
+          scripts/ci/check-quartus-timing.sh --multicorner output_files/Amstrad.sta.summary | \
             tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Record synthesis provenance
