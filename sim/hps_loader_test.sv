@@ -3,10 +3,10 @@ module hps_loader_test;
     timeunit 1ns;
     timeprecision 1ns;
 
-    bit clk, enable, strobe;
+    bit clk, enable, uio, strobe;
     bit [15:0] data;
     wire [45:0] bus;
-    assign bus[35:33] = {enable, 1'b0, strobe};
+    assign bus[35:33] = {enable, uio, strobe};
     assign bus[31:16] = data;
     always #1 clk = !clk;
     emu dut (.CLK_50M(clk), .RESET(1'b0), .HPS_BUS(bus));
@@ -24,7 +24,7 @@ module hps_loader_test;
     end
 
     task automatic word_in(input bit [15:0] value);
-        enable = 1;
+        enable = !uio;
         data = value;
         strobe = 1;
         @(negedge clk);
@@ -34,6 +34,7 @@ module hps_loader_test;
 
     task automatic deselect;
         enable = 0;
+        uio = 0;
         repeat (3) @(negedge clk);
     endtask
 
@@ -191,6 +192,78 @@ module hps_loader_test;
         repeat (32) @(negedge clk);
     endtask
 
+    task automatic status(input bit [63:0] value);
+        uio = 1;
+        word_in('h1e);
+        for (int i = 0; i < 4; i++) word_in(value[16*i +: 16]);
+        repeat (4) word_in(0);
+        deselect();
+    endtask
+
+    task automatic notice(input int expected);
+        uio = 1;
+        word_in('h36);
+        if (bus[15:0] != expected[15:0]) $fatal(1, "notice %d expected %d", bus[15:0], expected);
+        deselect();
+    endtask
+
+    // Follow Main through hps_io, including a status echo after the bytes
+    // but before stop. The picker crosses a 16-bit status word boundary.
+    localparam bit [63:0] PLUS = 64'd2 << 33;
+    localparam bit [63:0] SLOT = PLUS | (64'd13 << 45);
+    task automatic board_file(input int size, input bit echo, input int expected);
+        int prev;
+        prev = writes;
+        status(SLOT);
+        word_in('h55); word_in(7); deselect();
+        word_in('h56); word_in(".R"); word_in("OM"); deselect();
+        word_in('h53); word_in('hff); deselect();
+        word_in('h54);
+        for (int i = 0; i < size; i++) begin
+            if (bus[37]) $fatal(1, "stalled before byte %d", i);
+            word_in(i[15:0]);
+            @(negedge clk);
+            if (i+1 < size) repeat (24) begin
+                if (!bus[37]) break;
+                @(negedge clk);
+            end
+        end
+        deselect();
+        if (echo) status(PLUS);
+        // Do not wait for the last byte. Exercise EOF during retirement.
+        word_in('h53); word_in(0); deselect();
+        repeat (32) begin
+            if (bus[37] && !dut.reset) $fatal(1, "board write escaped reset");
+            @(negedge clk);
+        end
+        if (dut.reset || writes-prev != (size > 16384 ? 16384 : size))
+            $fatal(1, "board size %d physical count %d", size, writes-prev);
+        if (size && (bank != 1 || addr != 'h1b4000 + (writes-prev-1)))
+            $fatal(1, "board file wrote %d:%h", bank, addr);
+        notice(expected);
+    endtask
+
+    task automatic board_uploads;
+        status(SLOT | 1);
+        status(SLOT);
+        notice(8); // no cartridge on this reset
+        board_file(0, 0, 0);
+        board_file(16384, 1, 0);
+        if (!dut.plus_rom_board.fitted[13]) $fatal(1, "status echo redirected the upload");
+        board_file(0, 0, 0);
+        if (!dut.plus_rom_board.fitted[13]) $fatal(1, "empty replacement removed the ROM");
+        board_file(17, 0, 9);
+        if (dut.plus_rom_board.fitted[13]) $fatal(1, "short replacement published");
+        board_file(16385, 0, 9);
+        if (dut.plus_rom_board.fitted[13]) $fatal(1, "long replacement published");
+        board_file(16384, 0, 0);
+        if (!dut.plus_rom_board.fitted[13] || payload != 'hff) $fatal(1, "last byte lost");
+        status(SLOT | (64'd1 << 41));
+        if (!dut.reset || dut.plus_rom_board.fitted[13]) $fatal(1, "clear failed");
+        status(SLOT);
+        if (dut.reset) $fatal(1, "clear held reset");
+    endtask
+
     initial begin
         repeat (16) @(negedge clk);
         first_byte(0);
@@ -205,7 +278,8 @@ module hps_loader_test;
             transfer(slot[15:0], 'h4000000, 0);
             transfer(slot[15:0], 0, 1);
         end
-        $display("PASS tape relock and firmware, tape, Dandanator, slot ROM, CPR and CRO host address boundaries");
+        board_uploads();
+        $display("PASS Plus board uploads and clear, tape relock and firmware, tape, Dandanator, slot ROM, CPR and CRO host address boundaries");
         $finish;
     end
 endmodule

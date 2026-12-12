@@ -1,17 +1,17 @@
 // MiSTer disables d<n> items on clear bits and hides H<n> items on set bits
 // (h<n> hides on clear bits). Keep the machine capability mask separate from
-// the HPS transport. Bits 10-11 are reserved for the ROM page. Bit 12
-// follows the machine the next reset will start, so Model and CRTC appear
-// as soon as Plus model is set to Off, in the same menu visit. Bit 3
-// (classic running) also hides the ROMs page and the Dandanator loader on
-// Plus machines, which have no external ROM path in this core. Bit 8
-// follows the requested model like bit 12 and hides Distributor for the
+// the HPS transport. Bit 10 enables the ROMs page on computers.
+// Bit 3 enables its classic rows and Dandanator. Bit 11 enables the Plus
+// board rows. These follow the running model. Bit 12 follows the requested
+// model so Model and CRTC appear as soon as Plus model is set to Off.
+// Bit 8 follows the requested model too. It hides Distributor for the
 // GX4000, which has no firmware to read the jumpers.
 
 module plus_menu_capability_mask
 (
 	input  en270p,
 	input  plus_mode,
+	input  plus_computer,
 	input  plus_has_fdc,
 	input  plus_has_tape,
 	input  apply_pending,
@@ -23,7 +23,8 @@ module plus_menu_capability_mask
 
 assign status_menumask = {3'b0,
 	classic_requested,
-	2'b0,
+	plus_computer,
+	(!plus_mode || plus_computer),
 	dandanator_attached,
 	gx4000_requested,
 	apply_pending,

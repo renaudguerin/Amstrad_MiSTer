@@ -64,13 +64,13 @@ int main(int argc,char**argv) {
    check(b.d.plus_model==0 && b.requests.empty(),"invalid CPR must preserve classic mode"); }
  // B16 contract: Off -> 6128+ before CPR reset countdown releases; no Main echo.
  for(int model=0;model<4;model++) {
-  Bench b; b.d.status=(uint64_t(model)<<33) | (1ULL<<44) | (1ULL<<32) | (1ULL<<38) | 0x12341;
+  Bench b; b.d.status=(uint64_t(model)<<33) | (13ULL<<45) | (1ULL<<44) | (1ULL<<41) | (1ULL<<32) | (1ULL<<38) | 0x12341;
   b.reset(); b.d.cpr_apply=1; b.tick(); b.d.cpr_apply=0; b.ticks();
   check(b.d.plus_model==(model ? model:2),"CPR Off must select 6128+ without waiting for Main");
   check(!b.d.apply_pending,"a load selection is not a pending menu change");
   if(!model) {
    check(b.requests.size()==1,"CPR publishes one update");
-   check(b.requests.back()==((b.d.status | (2ULL<<33)) & ~((1ULL<<32)|(1ULL<<38)|1ULL)),"CPR preserves settings without replaying reset/save triggers");
+   check(b.requests.back()==((b.d.status | (2ULL<<33)) & ~((1ULL<<32)|(1ULL<<38)|(1ULL<<41)|1ULL)),"CPR preserves settings without replaying reset/save/clear triggers");
    b.d.status=b.requests.back(); b.ticks();
    b.d.status=(b.d.status & ~(3ULL<<33)) | (3ULL<<33); b.ticks();
    check(b.d.plus_model==2 && b.pending_menu(),"manual selection after echo waits for reset");
@@ -143,7 +143,10 @@ int main(int argc,char**argv) {
    b.d.status=0; b.ticks();
    check(b.d.plus_model==2 && (b.d.status_menumask>>12 & 1) && !(b.d.status_menumask>>3 & 1),"Plus model Off shows Model and CRTC before reset");
    b.d.status=1ULL<<33; b.ticks();
-   check(!(b.d.status_menumask>>12 & 1),"choosing another Plus model hides them again"); }
+   check(!(b.d.status_menumask>>12 & 1),"choosing another Plus model hides them again");
+   check((b.d.status_menumask & 0xc00)==0xc00,"pending GX keeps the running Plus ROM menu");
+   b.reset();
+   check(!(b.d.status_menumask & 0xc00),"applied GX hides the ROM menu"); }
  // Hidden classic fields don't hold Reset & apply changes: running Plus, a
  // Model/CRTC change made while Off was shown, then the running Plus model
  // chosen again, leaves nothing visible to apply.

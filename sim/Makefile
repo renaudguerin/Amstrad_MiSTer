@@ -64,7 +64,7 @@ test full:
 	@"$(MAKE)" --no-print-directory $(PARALLEL) $@-run
 
 list-tests:
-	@echo $(SIM_TESTS) classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ssm-s-trace-provider-test ascal-field-test crtc-t80-test
+	@echo $(SIM_TESTS) plus-rom-board-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ssm-s-trace-provider-test ascal-field-test crtc-t80-test
 
 # One sub-make per directory: plus-test and plus-full never run together.
 test-run: $(SIM_TESTS) plus-test
@@ -241,6 +241,22 @@ T80_NETLIST  := $(OBJ_DIR)/t80/T80pa.v
 include b18_snapshot.mk
 include ssm_provider.mk
 include shaker_e_c1.mk
+
+# Real HPS and SDRAM pins, including the production CPU used by B18.
+BOARD_RTL := $(filter-out ../rtl/Amstrad_motherboard.v plus/t80pa_lint_stub.v,$(EMU_LINT_RTL)) \
+	$(B18_MBOARD) $(T80_NETLIST)
+.PHONY: plus-rom-board-test
+plus-rom-board-test: $(OBJ_DIR)/plus_rom_board/Vplus_rom_board_test
+	$<
+
+$(OBJ_DIR)/plus_rom_board/Vplus_rom_board_test: plus_rom_board_test.sv plus_rom_board_test.cpp \
+		plus/cartridge_test_image.h $(BOARD_RTL) ../files.qip emu-lint-waivers.vlt Makefile
+	@mkdir -p "$(@D)"
+	@printf '\140define BUILD_ID "sim"\n' > "$(@D)/build_id.v"
+	$(VERILATOR) --cc --exe --build --language 1364-2001 +1800-2017ext+.sv -UVERILATOR \
+		--top-module plus_rom_board_test --Mdir "$(@D)" -I"$(@D)" -I.. \
+		-Wno-fatal -Wno-PINMISSING -Wno-TIMESCALEMOD emu-lint-waivers.vlt \
+		$< $(BOARD_RTL) plus_rom_board_test.cpp
 
 .DELETE_ON_ERROR:
 

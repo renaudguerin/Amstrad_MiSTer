@@ -79,8 +79,9 @@ appear only when the selected machine has them) and these pages:
   Dandanator loader (classic machines only).
 - **Audio & Video**: picture, display, stereo and tape sound settings.
 - **Input**: joystick swap, SNAC and keyboard mapping.
-- **ROMs**: load individual ROMs into a selected classic slot. The page is
-  hidden while a Plus machine runs.
+- **ROMs** loads individual ROMs into classic slots or the shared
+  [32-slot Plus board](roms/README.md#plus-upper-roms) on the 6128+ and
+  464+. The GX4000 hides this page.
 - **Developer**: sync filter, SSM markers and snapshot saving, which are
   development aids.
 

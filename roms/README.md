@@ -90,9 +90,40 @@ all three, and a different firmware bundle is installed by copying it to
 **Load expansion** entry; use a startup filename or a ROM set instead.
 
 The core still accepts the old ioctl indexes 0, 1 and 3, so MGL launchers
-that use them keep working; index 7 (Load CPC464 ROM) is retired. Index 2 now carries a ROM set, so an
+that use them keep working. The old index 7 (Load CPC464 ROM) is ignored
+on classic machines and now loads a Plus upper ROM on a running Plus computer.
+Index 2 now carries a ROM set, so an
 old MGL that sent a `.eXX` file on index 2 no longer works. Main's own
 startup loads use indexes 0 and 0x40/0x80/0xC0 and are unaffected.
+
+### Plus upper ROMs
+
+On a running **6128+** or **464+**, use **ROMs → Load upper ROM**.
+You still need a cartridge to boot the computer.
+
+Load one headerless 16 KiB image per slot. For a `.rom` file, choose
+**Upper ROM slot** (0–15) first. An extension from `.e00` to `.e1F`
+selects the slot in hexadecimal and overrides the picker. For example,
+`tools.e10` goes to slot 16. The stock v4 firmware scans up to slot 15.
+Software can select slots 16–31 directly.
+
+A fitted ROM takes priority over the cartridge at its own number, including
+0 (normally BASIC) and 7 (disc firmware). Other numbers keep their cartridge
+mapping. **Choose slot 7 carefully.** The stock system cartridge calls
+slot 7 at `&C072` before scanning ROMs. An incompatible ROM such as classic
+AMSDOS can prevent boot. **Clear Plus ROMs and reset** empties all 32 slots
+and applies pending hardware changes.
+
+Loading resets the machine. **Plus ROM refused** means the extension or
+size was invalid. A 16,512-byte image may still have its 128-byte AMSDOS
+header. A short or oversized replacement leaves that slot empty. An invalid
+name or an empty file leaves existing ROMs alone.
+
+The two Plus computers share the board. It survives resets, cartridge
+loads, snapshot restores and model changes. Classic machines and the
+GX4000 ignore it. Snapshots omit the ROM images, so fit the same ROMs
+before restoring. Reloading the FPGA clears the board. Startup files
+such as `boot.e0A` still load only the classic banks.
 
 ### Load a ROM set (.cro)
 

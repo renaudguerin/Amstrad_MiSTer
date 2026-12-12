@@ -13,6 +13,7 @@ struct ModelCase {
     std::uint8_t ram_128k;
     std::uint16_t mask_without_crop;
     std::uint16_t mask_with_crop;
+    std::uint16_t rom_menu; // bit 0 = page, bit 1 = Plus rows
     const char* name;
 };
 
@@ -23,16 +24,16 @@ constexpr std::array<ModelCase, 4> kModels = {{
 // cover ram_128k, so this fixture pins it directly; it is the only
 // consumer-side check of that output alongside the production RAM gates.
     // Classic keeps both media controls and the classic-only options.
-    {0, 0, 0x38, 0x3a, "classic"},
+    {0, 0, 0x38, 0x3a, 1, "classic"},
     // Plus-only visibility is independent of the selected media capability.
-    {1, 0, 0x104, 0x106, "GX4000"},
-    {2, 1, 0x14, 0x16, "6128+"},
-    {3, 0, 0x24, 0x26, "464+"},
+    {1, 0, 0x104, 0x106, 0, "GX4000"},
+    {2, 1, 0x14, 0x16, 3, "6128+"},
+    {3, 0, 0x24, 0x26, 3, "464+"},
 }};
 
-// This bench drives the machine-capability bits [6:0] only. The reset-apply
-// and Dandanator bits [7:9] and bit 12 are tied off here and covered with
-// their real sources by b16_load_model_tests.
+// Check the ROMs page (10) and its Plus rows (11) separately from
+// the existing media and classic-only controls. The requested model can
+// differ from the running one in the B16 integration fixture.
 std::uint16_t b6_bits(std::uint16_t mask) { return mask & 0x017f; }  // bit 8: GX4000 hides Distributor
 
 bool check(const char* name, std::uint16_t actual, std::uint16_t expected) {
@@ -74,11 +75,13 @@ int main(int argc, char** argv) {
         dut.en270p = 0;
         dut.eval();
         passed &= check(model.name, b6_bits(dut.status_menumask), model.mask_without_crop);
+        passed &= check(model.name, (dut.status_menumask >> 10) & 3, model.rom_menu);
         passed &= check_ram(model.name, dut.ram_128k, model.ram_128k);
 
         dut.en270p = 1;
         dut.eval();
         passed &= check(model.name, b6_bits(dut.status_menumask), model.mask_with_crop);
+        passed &= check(model.name, (dut.status_menumask >> 10) & 3, model.rom_menu);
         passed &= check_ram(model.name, dut.ram_128k, model.ram_128k);
     }
 

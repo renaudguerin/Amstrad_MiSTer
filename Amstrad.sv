@@ -42,7 +42,7 @@ assign HDMI_BOB_DEINT = 0;
 // 0         1         2         3          4         5         6
 // 01234567890123456789012345678901 23456789012345678901234567890123
 // 0123456789ABCDEFGHIJKLMNOPQRSTUV 0123456789ABCDEFGHIJKLMNOPQRSTUV
-// XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX  XXXXXXX   XXX
+// XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXXXXX  XX
 
 `include "build_id.v"
 // Explicit private build profile; disabled builds keep the three-choice OSD
@@ -67,7 +67,7 @@ localparam CONF_STR = {
 	"P2,Expansions;",
 	"P3,Audio & Video;",
 	"P4,Input;",
-	"h3P5,ROMs;",
+	"hAP5,ROMs;",
 	"P6,Developer;",
 
 	"P1-;",
@@ -113,6 +113,10 @@ localparam CONF_STR = {
 	"h3P5-;",
 	"h3P5O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
 	"h3P5F9,ROME??,Load into slot;",
+	"hBP5-;",
+	"hBP5O[48:45],Upper ROM slot,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15;",
+	"hBP5F7,ROME??,Load upper ROM;",
+	"hBP5R[41],Clear Plus ROMs and reset;",
 
 	"P6-;",
 `ifdef V1_CRT_RESPONSE_PRIVATE
@@ -126,7 +130,7 @@ localparam CONF_STR = {
 	"-;",
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
-	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge;",
+	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge,Plus ROM refused;",
 	"V,v",`BUILD_ID
 };
 
@@ -192,7 +196,8 @@ wire        ioctl_wr;
 wire [26:0] ioctl_addr;
 wire  [7:0] ioctl_dout;
 wire        ioctl_download;
-wire  [7:0] ioctl_index;
+wire [15:0] file_index;
+wire  [7:0] ioctl_index = file_index[7:0];
 wire [31:0] ioctl_file_ext;
 wire        ioctl_wait;
 
@@ -287,7 +292,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
 	.ioctl_download(ioctl_download),
-	.ioctl_index(ioctl_index),
+	.ioctl_index(file_index),
 	.ioctl_file_ext(ioctl_file_ext),
 	.ioctl_wait(ioctl_wait),
 
@@ -529,6 +534,9 @@ wire  [7:0] rom_slot;
 wire        rom_present;
 
 wire        rom_download;
+wire        board_write, board_hold, board_refused;
+wire        board_present, board_read;
+wire  [8:0] board_write_page, board_read_page;
 // Firmware language applied at the last reset_apply (0 English, 1 French,
 // 2 Spanish, 3 Danish); the OSD request is status[40:39].
 wire  [1:0] firmware_language;
@@ -549,6 +557,27 @@ wire  [8:0] rom_route_dest_a_hi;
 wire        rom_route_promote;
 wire        rom_write_done = ce_ref && boot_wr && romdl_wait &&
                              !(rom_download && rom_route_promote && boot_bank == 2'd0);
+
+plus_rom_board plus_rom_board
+(
+	.clk(clk_sys),
+	.plus_computer(plus_model[1]),
+	.clear(status[41]),
+	.ioctl_download(ioctl_download),
+	.ioctl_index(file_index),
+	.ioctl_file_ext(ioctl_file_ext),
+	.ioctl_addr(ioctl_addr),
+	.ioctl_wr(ioctl_wr),
+	.menu_slot(status[48:45]),
+	.write_busy(romdl_wait),
+	.write_byte(board_write),
+	.write_page(board_write_page),
+	.hold(board_hold),
+	.refused(board_refused),
+	.read_slot(snap_plus_romsel[4:0]),
+	.present(board_present),
+	.read_page(board_read_page)
+);
 
 classic_rom_loader classic_rom_loader
 (
@@ -636,13 +665,17 @@ always @(posedge clk_sys) begin
 		boot_a <= {6'd1, sna_chunk_wr ? sna_chunk_addr : sna_mem_addr[16:0]};
 		boot_dout <= sna_chunk_wr ? sna_chunk_data : ioctl_dout;
 	end
-	else if ((rom_download && ioctl_wr) || dan_write_accepted) begin
+	else if ((rom_download && ioctl_wr) || board_write || dan_write_accepted) begin
 		romdl_wait <= 1;
 		boot_dout <= ioctl_dout;
 		boot_a[13:0] <= ioctl_addr[13:0];
 		if (dan_write_accepted) begin
 			boot_bank <= 2'b11;
 			boot_a[22:14] <= ioctl_addr[22:14];
+		end
+		else if (board_write) begin
+			boot_bank     <= 2'd1;
+			boot_a[22:14] <= board_write_page;
 		end
 		else if (rom_route_valid) begin
 			boot_bank     <= rom_route_initial_bank;
@@ -832,8 +865,9 @@ sdram sdram
 
 	.oe  (reset ? 1'b0      : mem_rd & ~mf2_ram_en & ~plus_cart_own & ~plus_aspage_sel),
 	.we  (reset ? boot_wr   : mem_wr & ~mf2_ram_en & ~mf2_rom_en & ~plus_aspage_sel),
-	.addr(reset ? boot_a    : (dan_ena && !mf2_rom_en) ? {4'd0, dan_bank, cpu_addr[13:0]} : {cpu_mem_page, cpu_mem_a[13:0]}),
-	.bank(reset ? boot_bank : dan_ena ? 2'b11 : cpu_mem_bank),
+	.addr(reset ? boot_a    : board_read ? {board_read_page, cpu_addr[13:0]} :
+	      (dan_ena && !mf2_rom_en) ? {4'd0, dan_bank, cpu_addr[13:0]} : {cpu_mem_page, cpu_mem_a[13:0]}),
+	.bank(reset ? boot_bank : board_read ? 2'd1 : dan_ena ? 2'b11 : cpu_mem_bank),
 	.din (reset ? boot_dout : cpu_dout),
 	.dout(ram_dout),
 	// Cartridge memory service (P-1 contract, production-connected at P0).
@@ -877,11 +911,11 @@ end
 
 // MiSTer Main holds status[0] while sending the saved options at cold boot.
 // SDRAM initialization is a full machine reset, so the CPU, ASIC and loaders agree.
-wire reset_request = reset_sys | status[0] | status[32] | buttons[1] | key_reset;
+wire reset_request = reset_sys | status[0] | status[32] | status[41] | buttons[1] | key_reset;
 assign reset_apply = reset_request | !sdram_ready;
 // The shared CRO stream uses the boot writer under cart_download reset.
 // Exclude it from reset_base, which also resets the cartridge parser/service.
-wire reset_base_request = reset_request | (rom_download && !cart_download) | dan_download | sna_owner_reset_hold;
+wire reset_base_request = reset_request | (rom_download && !cart_download) | board_hold | dan_download | sna_owner_reset_hold;
 wire reset_base = reset_base_request | !sdram_ready;
 wire cart_reset_hold = cart_download | cart_finish_pending |
                        (old_cart_download_reset & ~cart_download) | (cart_apply_cnt != 3'd0);
@@ -919,7 +953,7 @@ classic_crtc_select classic_crtc_selector
 // live while sna_download is asserted and retain its CPC+ RMR2/unlock shadows
 // through sna_finish_pending/sna_apply_cnt until the delayed apply pulses.
 // Other reset/download sources still discard an incomplete or retained SNA.
-wire sna_parser_reset = reset_apply | rom_download | dan_download | cart_reset_hold;
+wire sna_parser_reset = reset_apply | rom_download | board_hold | dan_download | cart_reset_hold;
 
 wire plus_asic_reset = sna_parser_reset | (sna_download & ~old_sna_download_reset);
 
@@ -1341,6 +1375,7 @@ plus_menu_capability_mask menu_capability_mask
 (
 	.en270p(en270p),
 	.plus_mode(plus_mode),
+	.plus_computer(plus_model[1]),
 	.plus_has_fdc(plus_has_fdc),
 	.plus_has_tape(plus_has_tape),
 	.apply_pending(apply_pending),
@@ -1373,6 +1408,8 @@ plus_mmu plus_mmu
 	.D((rd & asic_iorq) ? plus_io_bus_byte : cpu_dout),
 	.rom_en(romen),
 	.exp_n(plus_exp_n),
+	.board_present(board_present),
+	.board_read(board_read),
 
 	.cart_valid(plus_cart_valid),
 	.cart_page(plus_cart_page),
@@ -2189,6 +2226,10 @@ always @(posedge clk_sys) begin
 	end
 	else if (plus_no_cartridge) begin
 		save_info     <= 8'd8;
+		save_info_req <= 1'b1;
+	end
+	else if (board_refused) begin
+		save_info     <= 8'd9;
 		save_info_req <= 1'b1;
 	end
 end

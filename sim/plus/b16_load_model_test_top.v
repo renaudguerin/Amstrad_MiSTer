@@ -73,7 +73,8 @@ module b16_load_model_test_top (
   .plus_has_tape(plus_has_tape),
   .apply_pending(apply_pending), .dandanator_attached(dan_loaded),
   .classic_requested(plus_model_requested == 2'd0),
-	.gx4000_requested(plus_model_requested == 2'd1),
+  .plus_computer(plus_model[1]),
+  .gx4000_requested(plus_model_requested == 2'd1),
   .status_menumask(status_menumask)
  );
 endmodule

@@ -46,12 +46,12 @@ module plus_load_model (
  // The menu value, or a load selection that Main has not yet echoed.
  assign plus_model_requested = model_pending ? selected : status[34:33];
  wire effective_sound = sound_pending ? sound : status[20];
- // Reset/apply, detach and snapshot-save are actions, not persisted settings.
+ // Reset/apply, detach, board clear and snapshot-save are actions, not persisted settings.
  // Do not replay a momentary high value through a delayed Main echo.
  wire [63:0] effective_status = {status[63:35], plus_model_requested,
                                1'b0,
                                status[31:21], effective_sound, status[19:0]} &
-                               ~((64'h1 << 38) | 64'h1);
+                               ~((64'h1 << 41) | (64'h1 << 38) | 64'h1);
  always @(posedge clk) begin
   old_fn <= fn_toggle;
   old_reset_apply <= reset_apply;
