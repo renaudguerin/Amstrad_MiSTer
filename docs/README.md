@@ -128,6 +128,15 @@ A constant offset fails two independent checks.
   and 44 master clocks apart. Only the serializer LOADs are evenly
   spaced at 32 clocks.
 
+Two other programs constrain the same adjustment. A sweep of 0–64
+master clocks of HSYNC delay and zero, one or two delayed video bytes
+found no common setting for BI3 and BI6. With one byte delayed, the
+photographed BI3 colours require +18…24 clocks and BI6 requires +35…50.
+These runs replay the same CPU writes. In a separate Type 0 run with
+the upstream Gate Array driving the CPU, a delay of +22 clocks already
+misses the interrupt sample on B25 ADD HL,DE pad 1. All eight trials
+give `044C` instead of the 664's `044B`.
+
 The original shift register can produce the required pens if the mode
 event is retimed separately and blanking is supplied independently.
 That experiment changes the connections inside the Gate Array. The
