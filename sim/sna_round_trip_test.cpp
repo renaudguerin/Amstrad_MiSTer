@@ -529,7 +529,37 @@ void check_fallback(bool plus, unsigned type, const Saved& saved) {
     }
 }
 
+// A GA update can be registered on the sampled edge, one master clock
+// before the decoder takes it. Compare against the uninterrupted guest
+// for 32 characters, including visible pixels after a short HSYNC.
+void check_mode_handoff(bool plus, unsigned type) {
+    Program p(plus, type);
+    p.header[0x46] = 0x82;  // R2=22, width 2
+    std::fill(p.ram.begin() + 0x8000, p.ram.end(), 0);
+    p.org(0x8001);
+    p.db({0x01, 0x8e, 0x7f, 0xed, 0x49});  // LD BC,7F8E / OUT (C),C, then NOPs
+    SavePoint point{"mode-handoff", 25 * clocks_per_character,
+        [](const Bench&, bool, const Program&) { return true; },
+        [](const std::vector<uint8_t>& s) {
+            return s[0xa9] == 25 && (s[0x40] & 3) == 2 ? "" : "missed mode handoff";
+        }};
+    auto saved = save(plus, type, p, point);
+    Bench ref(plus, type), replay(plus, type);
+    start(ref, p);
+    ref.tick_many(saved.launch + saved.image[0xed]);
+    replay.load(saved.image, 64);
+    replay.until([&] { return replay.dut.sna_load; }, 4096, "mode handoff load");
+    replay.tick();
+    for (unsigned i = 0; i < 32 * clocks_per_character; ++i) {
+        require(ref.obs.video == replay.obs.video,
+                "mode handoff video mismatch at E+" + std::to_string(i));
+        ref.tick();
+        replay.tick();
+    }
+}
+
 int run(bool plus, unsigned type, const std::vector<std::string>& only) {
+    if ((plus || type == 4) && only.empty()) check_mode_handoff(plus, type);
     const Program p(plus, type);
     const std::string machine = plus ? "Plus" : "CRTC" + std::to_string(type);
     const uint64_t window = 2 * frame_clocks;

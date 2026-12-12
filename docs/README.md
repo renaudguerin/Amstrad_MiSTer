@@ -41,6 +41,12 @@ and 3 for Plus/GX4000. A valid extension supplies the CPU lead on any
 profile. The CRTC and Gate Array use the extra state only when the profile
 matches. A foreign v3 file or a mismatched profile seeds video from standard
 SNA fields, which cannot recover all phase, address history or field parity.
+
+For Type 4 and Plus/GX4000, bit 5 of byte `C0` records a mode change
+waiting for the video decoder on the next master clock. Older saves left
+this bit clear. If saved on that exact edge, they can resume with the
+previous display mode until the next mode transfer.
+
 [Header decoder](../rtl/plus/plus_sna_header.v) ·
 [Profile selection](../rtl/Amstrad_motherboard.v)
 

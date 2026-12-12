@@ -203,7 +203,7 @@ module asic_ga_timing
 	wire [47:0] gx;
 	wire [47:0] sna_ga_derived;
 	assign gx = SNA_EXT_VALID ? SNA_GA_EXT : sna_ga_derived;
-	wire unused_sna_ga_reserved = |gx[47:45];
+	wire unused_sna_ga_reserved = |gx[47:46];
 
 
 //----------------------------------------------------------------------
@@ -650,8 +650,9 @@ module asic_ga_timing
 			mode_elapsed <= 3'd0;
 		end
 		else if (SNA_LOAD) begin
-			// The decoder separately restores settled SNA_MODE. No event
-			// may escape from the pre-restore or already-running pulse.
+			// Capture samples just after the character edge. The decoder
+			// consumes this registered event on the following clock.
+			ASIC_MODE_SYNC_EN <= gx[45];
 			mode_hsync_d  <= gx[31];
 			mode_tracking <= gx[32];
 			mode_fell     <= gx[33];
@@ -961,8 +962,8 @@ module asic_ga_timing
 	assign VBLANK  = VBLANK_comb;
 
 	// Foreign-image seeds (the derivations documented at each owner) and the
-	// extension layout. Bits 47:45 are zero.
-	assign sna_ga_derived = {3'd0,
+	// extension layout. Bits 47:46 are zero.
+	assign sna_ga_derived = {3'd0,                     // 47:46 reserved, 45 no mode event
 		1'b0, 1'b0,                                   // 44:43 ack_raster, last_raster
 		1'b0, ~(SNA_INT && (pri != 8'd0)),            // 42:41 raster pending, programmed
 		~(SNA_INT && (pri == 8'd0)), SNA_INTCNT[5],   // 40:39 classic_int_n, cnt5
@@ -972,7 +973,7 @@ module asic_ga_timing
 		sna_vsync_o_seed, SNA_VS, ~SNA_HS,            // 18:16 edge detectors
 		1'b0, ~SNA_HS, 4'd0,                          // 15:10 hdelay
 		sna_hcnt_next_seed, sna_hcnt_seed};           // 9:0 hcnt
-	assign SNAP_GA_EXT = {3'd0, ack_raster, last_raster,
+	assign SNAP_GA_EXT = {2'd0, ASIC_MODE_SYNC_EN, ack_raster, last_raster,
 		raster_fire_pending, programmed_int_n, classic_int_n, cnt5,
 		irqack_hold, intcntclr_52_hold,
 		mode_elapsed, mode_fell, mode_tracking, mode_hsync_d,
