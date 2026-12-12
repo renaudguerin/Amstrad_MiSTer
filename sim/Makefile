@@ -381,6 +381,7 @@ $(CRTC_OLD_ENGINES_DIR)/crtc_type0_engine.v: Makefile
 	mkdir -p $(CRTC_OLD_ENGINES_DIR)
 	git show d46609d066aafb6b182fd6fa504a91719500cd91:rtl/crtc_type0_engine.v | \
 		sed -e 's/input            CLKEN,/input            CLKEN, input nCLKEN,/' \
+		    -e 's/input      \[4:0\] addr,/input      [4:0] addr, input R4_PENDING,/' \
 		    -e 's/input            frame_adj_r,/input            frame_adj_r, input row_r6_landing,/' \
 		    -e 's/output           r0_frozen,/output           r0_frozen, output hcc_terminal,/' \
 		    -e 's/output           c0_row_last,/output           c0_row_last, output c1_last_line_validate,/' \
