@@ -13,9 +13,10 @@ sys.path.insert(0, str(ROOT / 'scripts/diagnostics'))
 import pa7_dma_overlap
 import plus_hw_probes_sim
 
-# Authority: Plus probe results,
-# full photograph transcription (all four pages, 17 rows x eight repeats).
-# Expectations are the observed software records, not internal ASIC timing.
+# HARDWARE VERIFIED on CPC 6128 Plus, 28 September 2026, PA7 DMA overlap.
+# Four pages of 17 records, eight repeats per row. The two disputed offsets
+# on each page give DMA0 vector 04 followed by raster vector 06.
+# local/captures/b34-pa7-20261212/stock/s19/IMG_3981–3984.HEIC
 ANCHORS = (0, -1, 0, 0)
 CPR_SHA256 = '0f499bc6c50f935b0f9a455ec953db44a97a6a2db5da57aa215914c80c7c7106'
 OFFSETS = (-1600, 24, 0, *range(-3, 3), *range(-6, 2))

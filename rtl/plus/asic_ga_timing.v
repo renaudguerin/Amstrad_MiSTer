@@ -831,8 +831,11 @@ module asic_ga_timing
 	// falsely asserting and dropping the event. The fire is latched in
 	// raster_fire_pending and pulled low on the cycle following deassertion.
 	// (Modelling choice: MRER D4 clear during coincident fire similarly holds
-	// programmed pending). Compatible creation during DMA ACK is retained,
-	// as required by the original-Plus overlap observations.
+	// programmed pending).
+	// HARDWARE VERIFIED on CPC 6128 Plus, PA7 DMA overlap, 28 Sep 2026.
+	// At s*-3 and s*-2 on all four pages, DMA0 (04) is followed by
+	// raster (06). A DMA acknowledge must preserve the raster request.
+	// See sim/plus/pa7_dma_overlap_test.py and the photos cited there.
 	wire int_reset = irq_reset | irqack_rst;
 	wire int_ack_active = int_reset | intack;
 	wire classic_ack_active = int_reset | (intack & ack_raster_selected);
