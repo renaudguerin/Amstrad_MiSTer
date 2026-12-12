@@ -196,6 +196,37 @@ module sna_mem_drain_test;
         expect_idle("complete MEM1 final run", 1);
     endtask
 
+    // Data after a v1 or v2 dump cannot make the restore incomplete. AmSpirit
+    // v2 files end in private SPRT and SPR2 chunks. In v3 the same partial
+    // chunk rejects the image.
+    task automatic trailing_data_cases;
+        for (int version = 1; version <= 3; version++)
+            for (int cut = 0; cut < 3; cut++) begin
+                string tail;
+                tail = "one trailing byte";
+                if (cut == 1) tail = "a truncated SPRT chunk";
+                if (cut == 2) tail = "a MEM0 signature in trailing data";
+                upload_begin(8'(version), 2, 64);
+                for (int i = 0; i < 65536; i++) begin
+                    send(i[7:0]);
+                    expected.push_back({2'd0, 23'h020000 + 23'(i), i[7:0]});
+                end
+                if (cut == 0) send('h1a);
+                else if (cut == 2) begin
+                    // Distinguish ignoring a trailer from merely accepting EOF
+                    // after it has already overwritten the fixed RAM image.
+                    mem_header("0", 1);
+                    send('ha5);
+                    if (version == 3) expected.push_back({2'd0, 23'h020000, 8'ha5});
+                end else begin
+                    send("S"); send("P"); send("R"); send("T");
+                    send(16); send(0); send(0); send(0);
+                    for (int i = 0; i < 3; i++) send(i[7:0]);
+                end
+                expect_idle($sformatf("v%0d dump then %s", version, tail), version != 3 || cut == 2);
+            end
+    endtask
+
     typedef enum {STANDARD, MEM_RAW, MEM_RLE} format_t;
 
     task automatic bank_case(input bit [1:0] applied_plus, input bit [7:0] version, machine,
@@ -395,6 +426,7 @@ module sna_mem_drain_test;
 
         interrupted_restore();
         split_bank_cases();
+        trailing_data_cases();
         bank_case(0, 3, 0, STANDARD, 2); // Classic CPC464
         bank_case(0, 3, 1, MEM_RLE, 1);  // Classic CPC664
         bank_case(0, 3, 2, MEM_RAW, 0);  // Classic CPC6128

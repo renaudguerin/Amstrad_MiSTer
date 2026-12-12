@@ -636,7 +636,9 @@ sna_chunks sna_chunks
 	.start(sna_begin || sna_parser_reset),
 	.can_promote(sna_can_promote),
 	.download(sna_download),
-	.wr(sna_byte_wr && sna_fixed_done),
+	// Only v3 defines chunks. Private v1/v2 trailers must neither
+	// invalidate the fixed dump nor dispatch writes over restored RAM.
+	.wr(sna_byte_wr && sna_fixed_done && sna_v3),
 	.data(ioctl_dout),
 	.mem_ready(!romdl_wait),
 	.mem_wr(sna_chunk_wr),
