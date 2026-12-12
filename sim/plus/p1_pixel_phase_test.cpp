@@ -199,13 +199,13 @@ void trace_raw(Bench& b) {
 		const bool dot = (b.cen_phase == 0);
 		b.tick();
 		if (dot || b.clken()) {
-			std::printf("[raw] d=%02u ma=%04X p=%d n=%d ep=%d vd=%02X vbs=%d vw=%04X de=%d pen=%02X va=%04X pc=%u ve=%02X vo=%02X\n",
+			std::printf("[raw] d=%02u ma=%04X p=%d n=%d ep=%d vd=%02X vbs=%d vw=%04X de=%d pen=%02X va=%04X pc=%u shift=%02X\n",
 			            dots, b.dut.dbg_ma, (int)b.cen_phase,
 			            (int)(b.dut.dbg_cclk_en_n != 0), (int)b.dut.dbg_ep,
 			            b.dut.dbg_vram_d, (int)b.dut.dbg_vbs,
 			            b.dut.dbg_vidword, (int)b.dut.dbg_de, b.dut.dbg_pen,
 			            b.dut.dbg_vaddr, b.dut.dbg_ra,
-			            b.dut.dbg_pixcnt, b.dut.dbg_veven, b.dut.dbg_vodd);
+			            b.dut.dbg_pixcnt, b.dut.dbg_shift);
 			if (dot) ++dots;
 			if (++guard > (1u << 23)) fail("trace: stall");
 		}

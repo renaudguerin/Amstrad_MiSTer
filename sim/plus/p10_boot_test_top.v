@@ -135,12 +135,12 @@ module p10_boot_test_top #(
 	output            dbg_sdram_vram_req,
 	// B8-4 byte-to-pixel association: read-only pixel/load/CE taps so the
 	// test pins the consumed even byte at its pixel-load edge instead of a
-	// guessed window. PIXEN is ce_16; CLKEN is cclk_en_n (vid_even load);
+	// guessed window. PIXEN is ce_16; CLKEN is cclk_en_n (shift_q load);
 	// cclk_p is the plus_vidword low-half load consuming vram_d.
 	output            dbg_video_ce16,
 	output            dbg_video_cclk_p,
 	output            dbg_video_cclk_n,
-	output      [7:0] dbg_video_vid_even,
+	output      [7:0] dbg_video_shift,
 	output      [3:0] dbg_video_pixcnt,
 	output      [1:0] dbg_video_modeq,
 	output      [1:0] dbg_video_gamode,
@@ -832,7 +832,7 @@ module p10_boot_test_top #(
 	assign dbg_video_ce16         = ce_16;
 	assign dbg_video_cclk_p       = mb.cclk_en_p;
 	assign dbg_video_cclk_n       = cclk_en_n;
-	assign dbg_video_vid_even     = mb.asic_vid.vid_even;
+	assign dbg_video_shift     = mb.asic_vid.shift_q; // even byte until dot 0 ends
 	assign dbg_video_pixcnt       = mb.asic_vid.pix_cnt;
 	assign dbg_video_modeq        = mb.asic_vid.mode_q;
 	assign dbg_video_gamode       = mb.plus_gamode;

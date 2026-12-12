@@ -125,7 +125,7 @@ module asic_video #(
 	input               VIDEO_BYTE_CLEAR,
 	/* verilator lint_on UNUSEDSIGNAL */
 	output              VIDEO_DE_SAMPLE,
-	input               MODE_UPDATE_EN, // qualified GA event; one CLOCK pulse
+	input               MODE_UPDATE_EN, // registered GA pulse at pix_cnt=0 before PIXEN
 	input      [1:0]    GAMODE,    // legacy GA screen mode (RMR VM bits)
 	input      [4:0]    BORDER_I,  // border hardware colour number
 	input      [79:0]   INKR_I,    // 16 x 5-bit ink hardware colours; entry
@@ -408,11 +408,11 @@ assign HSYNC_WRAP_REARM = EXTERNAL_VIDEO_HSYNC && !ASIC_40226 &&
 // Extension layout (SNAP_EXT at the end of this module); bits 167:116 zero.
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
 wire [167:0] sna_ext_derived = {52'd0,
-	2'd0,                                  // 115:114 type3_previous_mode
+	2'd0,                                  // 115:114 zero
 	1'b0, 5'd0, 12'd0,                     // 113:96 de_first_char, PEN, RGB
 	4'd0,                                  // 95:92 byte display tags
 	3'd0, SNA_MODE,                        // 91:87 mode decoder
-	1'b0, 8'd0, 8'd0,                      // 86:70 de_hold, odd, even bytes
+	1'b0, 8'd0, 8'd0,                      // 86:70 de_hold, zero, even byte
 	{17{SNA_HS}}, {4{SNA_HS}},             // 69:49 blank and mode HSYNC history
 	SNA_REGS[64],                          // 48 presentation_interlace
 	1'b0, 4'd0,                            // 47:43 frame16 toggle, count
@@ -423,7 +423,7 @@ wire [167:0] sna_ext_derived = {52'd0,
 	1'b0, sna_r12r13, sna_r12r13};         // 28:0 split_held, pointers
 wire [167:0] sx = SNA_EXT_VALID ? SNA_EXT : sna_ext_derived;
 // Reserved fields and byte metadata in instances with metadata disabled.
-wire unused_sna_ext = |{sx[167:116], sx[95:92], sx[91:89], sx[69:68]};
+wire unused_sna_ext = |{sx[167:114], sx[95:89], sx[85:78], sx[69:68]};
 
 // Compare the write byte and the stored total in parallel. Status and
 // terminal split capture share the live match, even on the commit edge.
@@ -1339,8 +1339,6 @@ end
 //----------------------------------------------------------------------
 
 reg  [3:0] pix_cnt;    // dot index within the character (0..15)
-reg  [7:0] vid_even;   // byte displayed during dots 0-7
-reg  [7:0] vid_odd;    // byte displayed during dots 8-15
 reg        de_hold;    // DE captured at the character edge (post-skew)
 // MODEL LIMIT (40489): the original SHAKER A2/C 0009 comparison places
 // the display response 31–94 master clocks after the current stored-R8
@@ -1390,49 +1388,24 @@ endgenerate
 
 reg  [1:0] mode_q;     // GAMODE latched on the qualified GA event
 reg  [3:0] mode_hsync_history;
-reg  [1:0] type4_previous_mode;
 reg  [1:0] type4_requested_mode;
 reg        type4_mode_pending;
-reg        type4_mixed_byte;
 reg  [1:0] type3_previous_mode;
 reg        type3_mixed_byte;
-wire       short_mode_handoff = mode_hsync_history == 4'b0110 && pix_cnt == 4'd0;
+wire       short_mode_handoff = mode_hsync_history == 4'b0110 &&
+                                pix_cnt == 4'd0 && mode_q != GAMODE;
 wire       type4_mode_start = type4_mode_pending && PIXEN && pix_cnt == 4'd2;
 
 always @(posedge CLOCK) begin
 	if (!nRESET) pix_cnt <= 4'd0;
-	else if (SNA_LOAD) pix_cnt <= 4'd0;   // serializer phase not serialized
+	else if (SNA_LOAD) pix_cnt <= 4'd0;   // capture always precedes dot 0
 	else if (PIXEN) pix_cnt <= CLKEN ? 4'd0 : (pix_cnt + 4'd1);
 end
 
-// Byte latches mirror ga40010's twice-per-character VIDEO_BUF capture.
 always @(posedge CLOCK) begin
-	if (!nRESET) begin
-		vid_even <= 8'd0;
-		vid_odd  <= 8'd0;
-		de_hold  <= 1'b0;
-	end
-	else if (SNA_LOAD) begin
-		// Pre-restore fetches must not escape after resume: the extension
-		// carries the bytes this edge latched (a foreign image clears them).
-		vid_even <= sx[77:70];
-		vid_odd  <= sx[85:78];
-		de_hold  <= sx[86];
-	end
-	// Each half must be latched on the edge BEFORE the first dot that
-	// displays it: the even byte at the CLKEN edge that resets pix_cnt to
-	// 0, the odd byte at the edge that ends dot 7. Latching the odd byte
-	// at pix_cnt==8 instead leaves dot 8 showing the previous character's
-	// odd byte, which is invisible whenever VIDEOD is held constant (t05h).
-	else if (PIXEN) begin
-		if (CLKEN) begin
-			vid_even <= VIDEOD[7:0];
-			de_hold  <= display_sample_de;
-		end
-		else if (pix_cnt == 4'd7) begin
-			vid_odd <= VIDEOD[15:8];
-		end
-	end
+	if (!nRESET) de_hold <= 1'b0;
+	else if (SNA_LOAD) de_hold <= sx[86];
+	else if (PIXEN && CLKEN) de_hold <= display_sample_de;
 end
 
 // The GA qualifies one character after a short raw HSYNC falls. Its
@@ -1454,10 +1427,8 @@ end
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
 		mode_q <= 2'b00;
-		type4_previous_mode <= 2'b00;
 		type4_requested_mode <= 2'b00;
 		type4_mode_pending <= 1'b0;
-		type4_mixed_byte <= 1'b0;
 		type3_previous_mode <= 2'b00;
 		type3_mixed_byte <= 1'b0;
 	end
@@ -1465,21 +1436,18 @@ always @(posedge CLOCK) begin
 		// The settled header owns the decoder while the GA restores its
 		// shadow on this same edge; sampling GAMODE would read old state.
 		mode_q <= sx[88:87];
-		// Native MiST v1 saves sample the character edge before a new
-		// handoff begins. Ignore impossible in-byte flags (F9h bits 1..3).
-		// The GA restores its queued event separately at C0h bit 5.
+		// A save samples the character edge, before a queued mode event
+		// reaches this decoder, so a saved image never holds a handoff in
+		// flight. Ignore its flags (F9h bits 1..3). The GA restores the
+		// queued event (C0h bit 5).
 		type4_mode_pending <= 1'b0;
-		type4_mixed_byte <= 1'b0;
-		type3_previous_mode <= sx[115:114];
 		type3_mixed_byte <= 1'b0;
 	end
 	else if (MODE_UPDATE_EN) begin
-		type4_mixed_byte <= 1'b0;
-		type3_mixed_byte <= !ASIC_40226 && short_mode_handoff && (mode_q != GAMODE);
-		if (!ASIC_40226 && short_mode_handoff && (mode_q != GAMODE))
+		type3_mixed_byte <= !ASIC_40226 && short_mode_handoff;
+		if (!ASIC_40226 && short_mode_handoff)
 			type3_previous_mode <= mode_q;
-		if (ASIC_40226 && mode_q != GAMODE && short_mode_handoff) begin
-			type4_previous_mode <= mode_q;
+		if (ASIC_40226 && short_mode_handoff) begin
 			type4_requested_mode <= GAMODE;
 			type4_mode_pending <= 1'b1;
 		end else begin
@@ -1490,41 +1458,23 @@ always @(posedge CLOCK) begin
 	else if (type4_mode_start) begin
 		mode_q <= type4_requested_mode;
 		type4_mode_pending <= 1'b0;
-		type4_mixed_byte <= 1'b1;
 	end
 	else if (PIXEN && pix_cnt == 4'd7) begin
-		type4_mixed_byte <= 1'b0;
 		type3_mixed_byte <= 1'b0;
 	end
 end
 
-wire [7:0] vbyte = pix_cnt[3] ? vid_odd : vid_even;
-wire [2:0] s     = pix_cnt[2:0];
-// The pen decoder sees the same four taps in every mode. Only the number
-// of shifts since the byte load and the enabled taps change. Modes 0 and
-// 3 advance once per four dots, Mode 1 every two, and Mode 2 every dot.
-function [2:0] shifts;
-	input [1:0] pixel_mode_arg;
-	input [2:0] dots;
-	begin
-		case (pixel_mode_arg)
-			2'd2: shifts = dots;
-			2'd1: shifts = {1'b0, dots[2:1]};
-			default: shifts = {2'b00, dots[2]};
-		endcase
-	end
-endfunction
-
+wire [2:0] s = pix_cnt[2:0];
 wire [1:0] serializer_mode = type4_mode_start ? type4_requested_mode : mode_q;
 
 // HARDWARE VERIFIED (CPC 6128 Plus / Type 3 ASIC): on short mode handoffs
-// (!ASIC_40226 && short_mode_handoff && mode_q != GAMODE), any single visible
+// (!ASIC_40226 && short_mode_handoff), any single visible
 // dot at the end of horizontal blank uses the outgoing decoder; within the next
 // byte (s=0..7) the incoming pen decoder reads the shift-register taps for all
 // 8 dots while only the shift rate follows the outgoing mode for dots 0..3
 // (s[2]=0) before advancing at the incoming rate for
-// dots 4..7 (s[2]=1), matching French ACCC v1.11 s9.3.4.5, 32/32 single-bit
-// bands (0->2, 2->0 in IMG_4431.HEIC and 2->1, 1->0 in IMG_4432.HEIC,
+// dots 4..7 (s[2]=1). All 32 single-bit bands agree
+// (0->2, 2->0 in IMG_4431.HEIC and 2->1, 1->0 in IMG_4432.HEIC,
 // local/captures/plus-probe-20261207-hardware/). See plus-followup-hardware.
 // AR 0x55/0xAA and BI 0xF6/0x28 are multi-bit simulation controls.
 // The BI photos resolve the blank band but leave glyph-dot phase open.
@@ -1534,63 +1484,42 @@ wire [1:0] serializer_mode = type4_mode_start ? type4_requested_mode : mode_q;
 // Mode 3 shifting at the Mode 0 rate (e.g. 0->1 band 0x80 shows YYYY....,
 // 2->3 band 0x08 shows C...YYYY). Regression: sim/plus plus-openitems-hardware.
 // 0->3 and 3->0 are untested: this rule and a clean decode agree there.
-wire [2:0] type3_shift = s[2] ?
-	shifts(type3_previous_mode, 3'd4) + shifts(serializer_mode, {1'b0, s[1:0]}) :
-	shifts(type3_previous_mode, s);
+//
+// MODEL LIMIT (B26): the 40489 photographs above fix the pens and the 40226
+// rule is French ACCC only. Neither shows the circuit. Both fit a one-way
+// shifter like the 40010's (rtl/GA40010/video.sv), where a mode change
+// alters the rate and the decoder, never bits already shifted out.
+// The byte loads on the edge before its first dot: the even byte at CLKEN
+// (every 16 dots), the odd byte at the end of dot 7. Every other dot reads the taps after
+// that dot's step. Dot 0 steps only for the 40226 Mode 2 lead, decided
+// there because the GA can still change the mode after the load. Dot 4
+// steps at every rate. During a 40489 handoff dots 1..3 keep the outgoing
+// rate. On the 40226 the decoder changes on enabled dot 2 while mode_q
+// still clocks that step at the old rate (French ACCC v1.11 §9.3.4.5
+// pp.69–73).
+wire [1:0] shift_mode = type3_mixed_byte && !s[2] ? type3_previous_mode : mode_q;
+wire advance = s == 3'd0 ? (ASIC_40226 && mode_q == 2'd2) :
+               (shift_mode == 2'd2 || (shift_mode == 2'd1 && !s[0]) || s == 3'd4);
 
-// French ACCC v1.11 §9.3.4.5 pp.69–73. The 40226 changes decoder
-// at dot 2. The old stream has advanced three positions in Mode 2
-// (including its one-dot lead), one in Mode 1, none in Modes 0 and 3.
-// Mode 1 then advances at dots 4 and 6. The default pair also covers
-// dots 0/1, before a live 40226 handoff can occur.
-wire [2:0] type4_prefix = type4_previous_mode == 2'd2 ? 3'd3 :
-                          type4_previous_mode == 2'd1 ? 3'd1 : 3'd0;
-wire [2:0] type4_pairs = s[2:1] == 2'd1 ? 3'd0 :
-                         s[2:1] == 2'd2 ? 3'd1 : 3'd2;
-
-reg [1:0] tap_mode;
-reg [2:0] tap_shift;
-reg [7:0] tap_byte;
-always @(*) begin
-	tap_mode = serializer_mode;
-	tap_byte = vbyte;
-	tap_shift = shifts(serializer_mode, s);
-	// French ACCC v1.11 §9.1 p.48. At dot 7 the 40226 Mode 2
-	// lead already selects the byte being latched, even during a handoff.
-	if (ASIC_40226 && serializer_mode == 2'd2) begin
-		tap_shift = s + 3'd1;
-		if (s == 3'd7) tap_byte = pix_cnt[3] ? VIDEOD[7:0] : VIDEOD[15:8];
-	end
-	if (type3_mixed_byte && !pix_cnt[3]) begin
-		tap_byte = vbyte;
-		tap_shift = type3_shift;
-	end
-	if (type4_mode_start || type4_mixed_byte) begin
-		case (type4_requested_mode)
-			2'd2: if (type4_previous_mode != 2'd2 && s != 3'd7) begin
-				tap_mode = 2'd2;
-				tap_byte = vbyte;
-				tap_shift = type4_prefix + (s - 3'd2);
-			end
-			2'd1: begin
-				tap_mode = 2'd1;
-				tap_byte = vbyte;
-				tap_shift = (type4_previous_mode == 2'd2 ? 3'd3 : 3'd0) + type4_pairs;
-			end
-			default: if (type4_prefix != 3'd0) begin
-				tap_mode = type4_requested_mode;
-				tap_byte = vbyte;
-				tap_shift = type4_prefix + {2'b00, s[2]};
-			end
-		endcase
-	end
+reg [7:0] shift_q;
+wire [7:0] taps = advance ? {shift_q[6:0], 1'b0} : shift_q;
+always @(posedge CLOCK) begin
+	if (!nRESET) shift_q <= 8'd0;
+	// Pre-restore fetches must not escape after resume. A save is taken
+	// before dot 0 advances, so the extension carries the whole even byte
+	// (a foreign image clears it).
+	else if (SNA_LOAD) shift_q <= sx[77:70];
+	else if (PIXEN) shift_q <= CLKEN ? VIDEOD[7:0] :
+	                           pix_cnt == 4'd7 ? VIDEOD[15:8] : taps;
 end
 
-/* verilator lint_off UNUSEDSIGNAL */
-wire [7:0] taps = tap_byte << tap_shift;
-/* verilator lint_on UNUSEDSIGNAL */
-wire [3:0] pen_nib = {tap_mode == 2'd0 && taps[1], tap_mode == 2'd0 && taps[5],
-                      tap_mode != 2'd2 && taps[3], taps[7]};
+// French ACCC v1.11 §9.1 pp.47–48. Only the first pen bit can
+// precede byte capture at the 40226 Mode 2 seam. Sample the live bus.
+wire early_msb = ASIC_40226 && serializer_mode == 2'd2 && s == 3'd7;
+wire [3:0] pen_nib = {serializer_mode == 2'd0 && taps[1],
+                      serializer_mode == 2'd0 && taps[5],
+                      serializer_mode != 2'd2 && taps[3],
+                      early_msb ? (pix_cnt[3] ? VIDEOD[7] : VIDEOD[15]) : taps[7]};
 
 // [KT] measured legacy-colour table (Palette section): hardware colour
 // number -> {R,G,B} nibbles, mid level = 6. Verified entry-by-entry
@@ -1776,9 +1705,11 @@ end
 
 // Snapshot extension (see sna_ext_derived for the foreign-image seeds).
 wire [16:0] blank_history_ext = horizontal_blank_history;
-assign SNAP_EXT = {52'd0, type3_previous_mode, de_first_char, PEN, RGB_R, RGB_G, RGB_B,
-                   byte_display_state, type3_mixed_byte, type4_mixed_byte,
-                   type4_mode_pending, mode_q, de_hold, vid_odd, vid_even,
+// Zero fields: 115:114 and 91:89 (no handoff at a save edge) and 85:78
+// (the odd byte is fetched again before dot 8). Older images may hold the
+// consumed odd byte there. Neither old nor new readers display it.
+assign SNAP_EXT = {54'd0, de_first_char, PEN, RGB_R, RGB_G, RGB_B,
+                   byte_display_state, 3'd0, mode_q, de_hold, 8'd0, shift_q,
                    blank_history_ext, mode_hsync_history,
                    presentation_interlace,
                    frame16_toggle, frame16_cnt,

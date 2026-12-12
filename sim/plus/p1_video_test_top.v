@@ -87,8 +87,7 @@ module p1_video_test_top (
 	output wire [14:0] dbg_vaddr,
 	output wire [4:0]  dbg_ra,
 	output wire [3:0]  dbg_pixcnt,
-	output wire [7:0]  dbg_veven,
-	output wire [7:0]  dbg_vodd
+	output wire [7:0]  dbg_shift
 );
 
 	// ---- asic_ga_timing ----
@@ -217,8 +216,7 @@ module p1_video_test_top (
 	assign dbg_vaddr = vram_addr_r;
 	assign dbg_ra = ra;
 	assign dbg_pixcnt = vid.pix_cnt;
-	assign dbg_veven = vid.vid_even;
-	assign dbg_vodd = vid.vid_odd;
+	assign dbg_shift = vid.shift_q;
 
 	// ---- [functional model — see header] VRAM fetch block (cf. Amstrad_motherboard.v) ----
 	wire [14:0] crtc_vram_addr = {ma[13:12], ra[2:0], ma[9:0]};

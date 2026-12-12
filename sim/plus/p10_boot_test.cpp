@@ -1538,7 +1538,7 @@ void test_b3_repeat_capture_stable(const std::string &simulator_identity) {
 // the pixel decoder never re-latches: mode_q stays 0, so this fixture pins
 // mode-0 mapping, not mode-2 accuracy. Pen 0/border HW20 black, pens 1..15
 // HW11 white. Byte path (Amstrad_motherboard/asic_video): vram_dout word ->
-// vram_d byte -> plus_vidword low half on cclk_p -> vid_even on
+// vram_d byte -> plus_vidword low half on cclk_p -> shift_q on
 // CLKEN(cclk_n)&PIXEN(ce_16) with pix_cnt reset to 0 -> mode-0 pen ->
 // palette -> RGB registered on the next PIXEN (one-dot presentation
 // latency). Mode-0 byte 0xFF gives pen 15 ({b1,b5,b3,b7}/{b0,b4,b2,b6} all
@@ -1642,7 +1642,7 @@ void test_p10b_video_coherence_pixel() {
         const bool pre_cclk_n = h.dut.dbg_video_cclk_n;
         const uint8_t pre_plus_lo =
             static_cast<uint8_t>(h.dut.dbg_video_plus_vidword & 0xffU);
-        const uint8_t pre_vid_even = h.dut.dbg_video_vid_even;
+        const uint8_t pre_shift = h.dut.dbg_video_shift;
         const uint8_t pre_pixcnt = h.dut.dbg_video_pixcnt;
         const uint8_t pre_modeq = h.dut.dbg_video_modeq;
 
@@ -1669,7 +1669,7 @@ void test_p10b_video_coherence_pixel() {
         const bool hsync = h.dut.dbg_raw_hsync;
         const uint8_t post_plus_lo =
             static_cast<uint8_t>(h.dut.dbg_video_plus_vidword & 0xffU);
-        const uint8_t post_vid_even = h.dut.dbg_video_vid_even;
+        const uint8_t post_shift = h.dut.dbg_video_shift;
         const uint8_t post_pixcnt = h.dut.dbg_video_pixcnt;
         const uint8_t post_modeq = h.dut.dbg_video_modeq;
 
@@ -1708,23 +1708,23 @@ void test_p10b_video_coherence_pixel() {
             }
 
             // Pixel-load boundary: pre-edge CLKEN&PIXEN with source low
-            // half FF must load vid_even on this posedge and reset
-            // pix_cnt to 0 (asic_video: PIXEN&&CLKEN -> vid_even<=VIDEOD,
-            // pix_cnt<=0). A held vid_even with nonzero pix_cnt is not a
+            // half FF must load shift_q on this posedge and reset
+            // pix_cnt to 0 (asic_video: PIXEN&&CLKEN -> shift_q<=VIDEOD,
+            // pix_cnt<=0). A held shift_q with nonzero pix_cnt is not a
             // load. Must follow the byte load within two chars (2x64).
             if (byte_ok && !load_ok && pre_ce16 && pre_cclk_n &&
                 pre_plus_lo == 0xFF) {
-                require(post_vid_even == 0xFF,
-                        "CLKEN&PIXEN pre-edge source FF did not load vid_even");
+                require(post_shift == 0xFF,
+                        "CLKEN&PIXEN pre-edge source FF did not load shift_q");
                 require(post_pixcnt == 0,
-                        "vid_even load did not reset pix_cnt to 0 (held level, not load)");
+                        "shift_q load did not reset pix_cnt to 0 (held level, not load)");
                 require(post_modeq == 0,
                         "pixel latch ran with mode_q!=0; fixture pins mode-0 mapping");
                 require(h.cycles - byte_tick <= 128,
-                        "vid_even load did not follow consumed byte within 2 chars");
+                        "shift_q load did not follow consumed byte within 2 chars");
                 load_ok = true;
                 load_tick = h.cycles;
-                std::cout << "  load: pre CLKEN&PIXEN src=0xff -> post vid_even=0xff pix=0 @t=" << load_tick
+                std::cout << "  load: pre CLKEN&PIXEN src=0xff -> post shift_q=0xff pix=0 @t=" << load_tick
                           << " (pre_pix=" << (unsigned)pre_pixcnt << ")\n";
             }
 
@@ -1733,13 +1733,13 @@ void test_p10b_video_coherence_pixel() {
             // pen 15 on both pixels ({b1,b5,b3,b7}/{b0,b4,b2,b6} all ones,
             // programmed white). Post-edge RGB on that PIXEN is the
             // presentation; require white within two dots with DE/no blank.
-            if (load_ok && !white_ok && pre_ce16 && pre_vid_even == 0xFF &&
+            if (load_ok && !white_ok && pre_ce16 && pre_shift == 0xFF &&
                 pre_modeq == 0 && ((pre_pixcnt & 0x8U) == 0U)) {
                 require(de && !hsync, "white outside active display");
                 require(h.cycles - load_tick <= 8,
                         "white did not follow pixel load within 2 dots");
                 require(is_white,
-                        "PIXEN presentation of mode-0 vid_even=FF was not white");
+                        "PIXEN presentation of mode-0 shift_q=FF was not white");
                 white_ok = true;
                 white_tick = h.cycles;
                 std::cout << "  pixel: pre PIXEN even=0xff mode0 -> post white RGB @t=" << white_tick
@@ -1759,8 +1759,8 @@ void test_p10b_video_coherence_pixel() {
                 msg << "B8-4: stale video after accepted 0xff to phys 0x20000 @t="
                     << accepted_tick << " (word=0x" << std::hex
                     << h.dut.dbg_video_vram_word << " byte=0x"
-                    << (unsigned)h.dut.dbg_video_vram_byte << " vid_even=0x"
-                    << (unsigned)h.dut.dbg_video_vid_even << " rgb=0x" << rgb
+                    << (unsigned)h.dut.dbg_video_vram_byte << " shift_q=0x"
+                    << (unsigned)h.dut.dbg_video_shift << " rgb=0x" << rgb
                     << std::dec << " word/byte/load/white="
                     << word_ok << "/" << byte_ok << "/" << load_ok << "/" << white_ok << ")";
                 throw TestFailure(msg.str());

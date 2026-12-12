@@ -384,7 +384,7 @@ public:
     }
 
     // Advance to the tick boundary so the next clock_tick() executes dot 0
-    // of a character (the CLKEN edge that latches vid_even and de_hold).
+    // of a character (the CLKEN edge that latches shift_q and de_hold).
     void align_to_character_start() {
         while (tick_in_character_ != kClkEnPhase) {
             clock_tick();
@@ -3513,7 +3513,7 @@ void t08f_sscr_horizontal_pixel_delay(TestBench& test) {
     test.run_until_vsync_idle();
     test.run_to_frame_start();
     test.align_to_character_start();
-    test.run_dots(1); // CLKEN edge: latches vid_even and decodes dot 0 pen
+    test.run_dots(1); // CLKEN edge: loads the shifter for dot 0
 
     // Delay 0: bit 7 (ink 1 = white) is at dot 0 -> output RGB at dot 1 is white.
     test.set_sscr(0x00);
