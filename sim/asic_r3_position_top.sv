@@ -27,7 +27,7 @@ module asic_r3_position_top (
  output [15:0] filter_observation
 );
  b18_snapshot_top #(.PLUS_MODE(1'b1), .VIDEO_RAM(1'b1)) machine (
-        .cart_load(1'b0), .cart_grant(1'b0), .cart_wr(), .cart_load_ready(),
+        .fast(1'b0), .cart_load(1'b0), .cart_grant(1'b0), .cart_wr(), .cart_load_ready(),
         .cart_service_busy(), .cart_owned(), .cart_wdata(), .sna_wait(), .snap_dma_idle(),
  .clk(clk), .reset_btn(reset_btn), .pause(1'b0), .filter_request(filter_request), .model(2'd0), .crtc_type(2'd1),
  .save_req(1'b0), .sna_download(sna_download), .load_wr(load_wr),

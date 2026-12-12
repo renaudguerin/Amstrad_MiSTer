@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <initializer_list>
 #include <iostream>
 #include <string>
@@ -111,6 +112,7 @@ struct Result {
 // to the menu value). Write::early writes R2 two characters early.
 bool run(unsigned type, Write write, Result& r) {
     Vb18_snapshot_top d;
+    d.fast = 0;
     std::vector<uint8_t> memory(0x800000, 0xff);
     const bool outi = write == Write::outi_jit;
     const auto prog = program(outi);
@@ -208,10 +210,80 @@ bool run(unsigned type, Write write, Result& r) {
     return true;
 }
 
+// Regression for board and save consistency, not a silicon timing claim.
+// Fast OUT overlaps the CRTC1 R3=2 fall. The GA request changes on the
+// closing clock, too late for the open latch. Check the saved modes after
+// the next PHI, independent of the pending flag on the closing clock.
+bool fast_close_save() {
+    Vb18_snapshot_top d;
+    d.crtc_type = 1;
+    d.fast = 1;
+    std::vector<uint8_t> ram(0x800000, 0xff);
+    std::fill_n(ram.begin(), 16, 0);
+    int p = 16;
+    auto emit = [&](std::initializer_list<int> bytes) {
+        for (int b : bytes) ram[p++] = b;
+    };
+    emit({0xc3,0,0x80});                  // JP 8000h
+    p = 0x28000;
+    auto out = [&](int b, int a) { emit({1,0,b,0x3e,a,0xed,0x79}); };
+    emit({0xf3});                         // DI
+    out(0x7f,0x8c);                       // Mode 0, ROMs off
+    const int regs[] = {63,40,22,2,38,0,25,30,0,7,0,0,0x30,0};
+    for (int r=0; r<14; ++r) { out(0xbc,r); out(0xbd,regs[r]); }
+    emit({1,0,0x7f,0x3e,0x8e,0x16,0x8c,0x21,0,0x40});
+    for (int i=0; i<14; ++i) emit({0});
+    emit({0x23,0xed,0x79,0x76});          // INC HL / OUT (C),A / HALT
+    auto mode = [&] { return (d.hw_header[(0x40-0x2e)/4] >> 16) & 3; };
+    auto shaped = [&] { return (d.obs_ga >> 12) & 1; };
+    int out_at=-1, close=-1, opened=-1, saved=-1, changed=-1;
+    int saved_modes=-1, request=-1;
+    for (int t=-1024; t<22000; ++t) {
+        d.reset_btn = t<0;
+        d.save_req = close>=0 && t==close+1;
+        d.clk=0; d.eval();
+        d.mem_din=ram.at(d.mem_addr);
+        int v=0x20000+2*d.video_addr;
+        d.video_word=ram.at(v)+256*ram.at(v+1);
+        d.eval();
+        if (d.mem_wr) ram.at(d.mem_addr)=d.mem_dout;
+        if (d.cpu_iorq && d.cpu_wr && d.cpu_addr==0x7f00 && d.mem_dout==0x8e && out_at<0) out_at=t;
+        bool edge=d.plus_cclk;             // CCLK_EN_N on classic too
+        bool high=d.video_hs && shaped();
+        unsigned before=mode();
+        d.clk=1; d.eval();
+        if (out_at>=0 && edge && opened<0 && shaped()) opened=t;
+        if (before==0 && mode()==2) changed=t;
+        if (out_at>=0 && high && !d.video_hs && !shaped() && close<0) close=t;
+        if (d.captured) {
+            saved=t;
+            // 168 CRTC + 48 sync + 17 video bits, extension split at byte 18.
+            saved_modes=(d.saved_header[0xc3/4]>>25)&127;
+            request=d.saved_header[0x40/4]&3;
+            break;
+        }
+    }
+    std::printf("CRTC1 Fast OUT=%d E=%d close=%d saved=%d requested=%d colour=%d blank=%d pending=%d changed=%d\n",
+           out_at,opened,close,saved,request,saved_modes&3,(saved_modes>>2)&3,saved_modes>>6,changed);
+    if (out_at<0 || opened-out_at!=7 || close-opened!=5 || saved<=close+8 ||
+        saved>=opened+4096 || request!=2 || changed!=close) {
+        std::cerr << "CRTC1 Fast: missed closing OUT or save window\n";
+        return false;
+    }
+    // This pulse missed Mode 2. Both consumers must still report Mode 0
+    // at a real save between pulses. Ignore the inactive queue payload.
+    if ((saved_modes & 0x4f) != 0) {
+        std::cerr << "CRTC1 Fast: saved colour and blank should both remain Mode 0\n";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
+    if (!fast_close_save()) return 1;
     bool pass = true;
     // FR §14.9 p.146: OUT(C),r8 R2.JIT blanks 4/3/4 Pixel-M2 after an early
     // write on CRTC 0/1/2; OUTI R2.JIT sits on the early (R2-NJIT) timeline.

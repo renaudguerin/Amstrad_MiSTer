@@ -20,7 +20,7 @@ module video_window_origin_top (
  output ce16, selected_hb, selected_vb
 );
  b18_snapshot_top #(.PLUS_MODE(1'b0), .VIDEO_RAM(1'b1)) machine (
-  .cart_load(1'b0), .cart_grant(1'b0), .cart_wr(), .cart_load_ready(),
+  .fast(1'b0), .cart_load(1'b0), .cart_grant(1'b0), .cart_wr(), .cart_load_ready(),
   .cart_service_busy(), .cart_owned(), .cart_wdata(), .sna_wait(), .snap_dma_idle(),
   .clk(clk), .reset_btn(reset_btn), .pause(1'b0), .filter_request(2'd0), .model(2'd0),
   .crtc_type(crtc_type), .save_req(1'b0), .sna_download(1'b0), .load_wr(1'b0),

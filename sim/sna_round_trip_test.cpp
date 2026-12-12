@@ -195,7 +195,7 @@ public:
         dut.crtc_type = crtc_type == 4 ? 3 : crtc_type;
         dut.reset_btn = 1;
         dut.filter_request = 0;
-        dut.pause = 0;
+        dut.fast = 0; dut.pause = 0;
         dut.save_req = 0;
         dut.sna_download = 0;
         dut.load_wr = 0;

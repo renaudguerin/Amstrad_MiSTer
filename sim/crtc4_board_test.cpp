@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
     std::fill_n(memory.begin() + ram_base + 0xc000, 0x4000, 0);
     std::fill_n(memory.begin() + ram_base + 2 * patch_addr, 2 * patch_words, 0xff);
 
-    d.pause = 0;
+    d.fast = 0; d.pause = 0;
     d.filter_request = 0;
     d.model = 0; // Classic CPC 6128.
     d.crtc_type = 1;

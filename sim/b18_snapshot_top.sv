@@ -9,7 +9,7 @@ module b18_snapshot_top #(
     parameter VIDEO_RAM = 1'b0,
     parameter PLUS_SAVE = 1'b0
 ) (
-    input clk, reset_btn,
+    input clk, reset_btn, fast,
     input pause,
     input [1:0] filter_request,
     input [1:0] model,
@@ -413,7 +413,7 @@ sna_cpu_header sna_cpu_header
         .ppi_jumpers(4'b1010),
         .crtc_type(active_crtc),
         .sync_filter(filter_request),
-        .no_wait('0),
+        .no_wait(fast),
         .sna_start(sna_start),
         .sna_load_armed(sna_load_armed),
         .sna_v3(sna_v3),

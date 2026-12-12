@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
     std::fill_n(memory.begin() + ram_base + 2 * scanline_zero, 2 * displayed_characters, 0xff);
     std::fill_n(memory.begin() + ram_base + 2 * scanline_one, 2 * displayed_characters, 0xff);
 
-    d.pause = 0;
+    d.fast = 0; d.pause = 0;
     d.filter_request = 0;
     d.model = 0;
     d.crtc_type = 2;
