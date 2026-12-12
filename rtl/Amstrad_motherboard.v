@@ -539,13 +539,6 @@ wire  [7:0] plus_crtc_dout;
 wire  [7:0] crtc_dout_sel = plus_mode ? plus_crtc_dout :
                             classic_crtc4 ? type4_crtc_dout : crtc_dout;
 
-// HARDWARE VERIFIED: the 2026-11-29 CPC 664 CRTC0 SHAKER 03FB
-// base and R4-only-later photos change counts one character before
-// the early-store model (shaker-c0-more-664-20261129).
-// MODEL LIMIT (B26): store the CRTC0 R4 CPU write at its strobe end.
-// The photos establish the count boundary. The physical write edge
-// remains unmeasured. The CRTC input retains its inclusive R4 window
-// (French ACCC v1.11 §11.2.2 pp.82–83).
 wire [95:0] classic_snap_crtc_ext;
 wire [167:0] classic_snap_ga_ext;
 wire [167:0] plus_snap_crtc_ext;
@@ -553,9 +546,17 @@ wire  [47:0] plus_snap_ga_ext;
 wire [95:0] type2_snap_crtc_ext;
 wire [167:0] type4_snap_crtc_ext;
 wire [2:0] snap_profile = plus_mode ? 3'b100 : {1'b0, crtc_type};
-wire sna_ext_match = sna_ext_valid && (sna_ext[335] == plus_mode) &&
-                     (plus_mode || (sna_ext[334:333] == crtc_type));
+// ED describes the CPU phase on every tagged image. Only the private
+// video and GA state requires an exact owner match, including on Plus.
+wire sna_ext_match = sna_ext_valid && (sna_ext[335:333] == snap_profile);
 
+// HARDWARE VERIFIED: the 2026-11-29 CPC 664 CRTC0 SHAKER 03FB
+// base and R4-only-later photos change counts one character before
+// the early-store model (shaker-c0-more-664-20261129).
+// MODEL LIMIT (B26): store the CRTC0 R4 CPU write at its strobe end.
+// The photos establish the count boundary. The physical write edge
+// remains unmeasured. The CRTC input retains its inclusive R4 window
+// (French ACCC v1.11 §11.2.2 pp.82–83).
 // Type 0 R4 CPU writes are stored at the end of their strobe. A restore
 // needs no veto here, which keeps host download and snapshot admission
 // logic off the CRTC write path. Owner reset holds through the drain and the

@@ -620,21 +620,23 @@ sna_hw_header save_hw_header
     // Round-trip observations. Integrated timing covers Plus and classic CRTC4.
     wire obs_integrated = PLUS_MODE || active_crtc == 2'd3;
     wire obs_asic4 = !PLUS_MODE && active_crtc == 2'd3;
-    assign obs_cpu = {32'd0, motherboard.INT_n, cpu_halt_n, motherboard.RFSH_n,
+    assign obs_cpu = {24'd0, motherboard.cpu_data_bus, motherboard.INT_n, cpu_halt_n, motherboard.RFSH_n,
                       motherboard.M1_n, motherboard.MREQ_n, motherboard.IORQ_n,
                       motherboard.RD_n, motherboard.WR_n, motherboard.D, motherboard.A};
-    wire [7:0] obs_hcc = PLUS_MODE ? motherboard.asic_vid.hcc :
-                         obs_asic4 ? motherboard.crtc4_vid.hcc :
-                         active_crtc == 2'd2 ? motherboard.crtc2.hcc : motherboard.crtc.hcc;
-    wire [6:0] obs_row = PLUS_MODE ? motherboard.asic_vid.charline :
-                         obs_asic4 ? motherboard.crtc4_vid.charline :
-                         active_crtc == 2'd2 ? motherboard.crtc2.row : motherboard.crtc.row;
-    wire [4:0] obs_line = PLUS_MODE ? motherboard.asic_vid.raster :
-                          obs_asic4 ? motherboard.crtc4_vid.raster :
-                          active_crtc == 2'd2 ? motherboard.crtc2.raster : motherboard.crtc.line;
-    wire obs_adj = PLUS_MODE ? motherboard.asic_vid.in_adj :
-                   obs_asic4 ? motherboard.crtc4_vid.in_adj :
-                   active_crtc == 2'd2 ? motherboard.crtc2.in_adjustment : motherboard.crtc.in_adj;
+    // Sample the live owner independently of the save taps under test.
+    wire [7:0] obs_hcc;
+    wire [6:0] obs_row;
+    wire [4:0] obs_line;
+    wire obs_adj;
+    assign {obs_adj, obs_line, obs_row, obs_hcc} =
+        PLUS_MODE ? {motherboard.asic_vid.in_adj, motherboard.asic_vid.raster,
+                     motherboard.asic_vid.charline, motherboard.asic_vid.hcc} :
+        obs_asic4 ? {motherboard.crtc4_vid.in_adj, motherboard.crtc4_vid.raster,
+                     motherboard.crtc4_vid.charline, motherboard.crtc4_vid.hcc} :
+        active_crtc == 2'd2 ? {motherboard.crtc2.in_adjustment, motherboard.crtc2.raster,
+                               motherboard.crtc2.row, motherboard.crtc2.hcc} :
+                    {motherboard.crtc.in_adj, motherboard.crtc.line,
+                     motherboard.crtc.row, motherboard.crtc.hcc};
     assign obs_crtc = {21'd0, motherboard.ra_sel, motherboard.ma_sel,
                        motherboard.de_sel, motherboard.vs_sel, motherboard.hs_sel,
                        obs_adj, obs_line, obs_row, obs_hcc};
