@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PUBLIC_DOCS = {
-    "docs/README.md", "docs/building.md", "docs/roadmap.md",
+    "docs/README.md", "docs/building.md", "docs/ga40010.md", "docs/roadmap.md",
     "docs/known-issues.md", "docs/images/banner.jpg", "docs/GX4000.mgl",
 }
 TOP = {
