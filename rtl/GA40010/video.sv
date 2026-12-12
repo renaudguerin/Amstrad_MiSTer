@@ -47,21 +47,35 @@ module video (
 // U1003/4 appear transparent while U818.QN is low (SHAPED_HSYNC high).
 // See the 36AA contact trace in docs/README.md.
 // Track on every master clock, including pulses shorter than a dot.
-// MODEL LIMIT (B26): the die does not establish propagation time. Publish
-// on cen_16 for use by the shifter controls and lookup on the next dot.
-// At a save edge both the hold and published mode sample the same bits.
-reg [1:0] mode_hold = 0, colour_mode = 0;
+//
+// MODEL LIMIT (B26): the die does not establish propagation time.
+// colour_mode reaches the shift and lookup enables one dot after the
+// latch. pen_mode reaches the pen masks one dot later still, with the
+// enables it was decoded alongside. Upstream drives the masks directly.
+// French ACCC v1.11 §9.3.4.3 p58 requires the old mode on the first
+// exposed dot for CRTC0/2. With a pending request and an ordinary pulse
+// only 2 to 0 exposes the delay, through the Mode 0 mask. The Mode 2 mask
+// and palette path share it by choice.
+//
+// At a save edge (S=03) all three stages hold the same mode. A pulse
+// opens only after that edge and no mode write lands in the dot before.
+reg [1:0] mode_hold = 0, colour_mode = 0, pen_mode = 0;
 wire [1:0] latch_mode = SHAPED_HSYNC ? MODE : mode_hold;
 always @(posedge clk) begin
     if (MODEL_RESET) begin
         mode_hold <= 0;
         colour_mode <= 0;
+        pen_mode <= 0;
     end else if (SNA_SEED) begin
         mode_hold <= SNA_STATE[18:17];
         colour_mode <= SNA_STATE[18:17];
+        pen_mode <= SNA_STATE[18:17];
     end else begin
         if (SHAPED_HSYNC) mode_hold <= MODE;
-        if (cen_16) colour_mode <= latch_mode;
+        if (cen_16) begin
+            colour_mode <= latch_mode;
+            pen_mode <= colour_mode;
+        end
     end
 end
 wire mode_is_0 = colour_mode == 0;
@@ -115,24 +129,8 @@ end
 // delaying the serializer instead would move ordinary static pixels.
 reg [4:0] mode2_ink0 = 0, mode2_ink1 = 0, mode2_border = 0;
 reg [4:0] colour = 0;
-// MODEL LIMIT (B26): carry the pen width with the lookup enables.
-// The first exposed dot still uses the departing mode (French ACCC
-// v1.11 §9.3.4.3.1 pp58–59). The diagram does not locate the delay.
-// At S=03 the request cannot have changed since the previous dot and
-// a new shaped pulse opens only after the edge.
-reg full_pen = 1, mono_pen = 0;
-always @(posedge clk) begin
-    if (MODEL_RESET) begin
-        full_pen <= 1;
-        mono_pen <= 0;
-    end else if (SNA_SEED) begin
-        full_pen <= SNA_STATE[18:17] == 0;
-        mono_pen <= SNA_STATE[18:17] == 2;
-    end else if (cen_16) begin
-        full_pen <= mode_is_0;
-        mono_pen <= mode_is_2;
-    end
-end
+wire full_pen = pen_mode == 0;
+wire mono_pen = pen_mode == 2;
 wire [3:0] cidx = {shift_reg[1], shift_reg[5], shift_reg[3], shift_reg[7]};
 wire [3:0] pen = full_pen ? cidx : mono_pen ? {3'd0, cidx[0]} : {2'd0, cidx[1:0]};
 wire [4:0] display_ink = mono_pen ? (pen[0] ? mode2_ink1 : mode2_ink0) : INKR[pen];
@@ -172,6 +170,8 @@ always @(posedge clk) begin
     end else if (SNA_SEED) begin
         {mode_pending, pending_mode, blank_mode} <= SNA_STATE[23:19];
     end else begin
+        // The latch owns the mode for both paths. MODE can already hold a
+        // newer write on this clock, which the closed latch rejected.
         // Capture on any master clock. A coincident accept consumes the
         // previous request and leaves this one queued for the next PHI.
         if (MODE_SYNC_EN) begin
