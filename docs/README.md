@@ -105,3 +105,24 @@ Changing output blanking or the display window alone cannot recover the
 missing colours. Before restoring the earlier serializer, capture raw
 HSYNC, `CCLK`, C-SYNC, video fetch and RGB on a common timebase on a
 board with a confirmed 40010 marking.
+
+## Tracing a horizontal video error
+
+Start at the first point where a signal differs. A character is 64 system
+clocks at 64 MHz. A native dot is four of those clocks. An eight-dot byte
+delay and an eight-clock delay therefore move the picture by different
+amounts.
+
+| Boundary | What to compare |
+| --- | --- |
+| [Motherboard](../rtl/Amstrad_motherboard.v) | At the selected CRTC, trace the address, display enable and raw sync (`ma_sel`, `ra_sel`, `de_sel`, `hs_sel`, `vs_sel`). The classic Type 4 uses integrated timing even when Plus mode is off. |
+| [40010](../rtl/GA40010/ga40010.sv) or [ASIC](../rtl/plus/asic_ga_timing.v) | Compare the shaped pulse (`hsync_ga`) with the raw pulse. Check the fetched byte, mode strobe, pen and palette before comparing output RGB. |
+| [Full filter](../rtl/crt_filter.v) and [video transport](../rtl/full_video_transport.v) | The filter reports pulse boundaries and byte displacement. Transport aligns the display blanking aperture and selects a tap from RGB history. On the 40010, `VIDEO_HSYNC_I` blanks colour while `HSYNC_I` still drives chip timing. |
+| [Presentation](../rtl/amstrad_video_presentation.v) | Follow the eight-clock delay through sync, field tags and pixels. A qualified Full phase replaces RGB only inside the visible window. Check this boundary before diagnosing the [MiSTer output stage](../rtl/amstrad_video_output.sv). |
+
+For example, a correct dark-band width and incorrect colours after the
+band can coexist. The BI comparison above holds the output blanking
+constant to separate the two. For a line-position error, compare the
+raw pulse and the visible aperture with `make -C sim classic-r3-position-test
+asic-r3-position-test`. The [test index](../sim/TESTS.md) lists the
+changing-width and receiver controls.
