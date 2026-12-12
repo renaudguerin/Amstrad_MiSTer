@@ -34,7 +34,7 @@ module tape_write_queue
 	input             tape_download,
 	input             ioctl_wr,
 	input       [7:0] ioctl_dout,
-	input      [24:0] ioctl_addr,
+	input      [26:0] ioctl_addr,
 	input             tape_wr_ack,    // synchronous acknowledge from sdram.v
 	input      [22:0] tape_play_addr, // parked playback address (0 during download)
 	output reg        tape_wr,        // held write request to sdram.v
@@ -74,7 +74,7 @@ module tape_write_queue
 			// the sender stalls on wait, so no retry is expected.
 			// Bank 3 at 0x480000 and above belongs to CRO. Compare the
 			// full ioctl address so a very large download cannot wrap.
-			if (tape_download && ioctl_wr && ioctl_addr < 25'h0380000 &&
+			if (tape_download && ioctl_wr && ioctl_addr < 27'h0380000 &&
 			    (!tape_wr || tape_wr_ack)) begin
 				tape_wr <= 1'b1;
 				tape_din <= ioctl_dout;

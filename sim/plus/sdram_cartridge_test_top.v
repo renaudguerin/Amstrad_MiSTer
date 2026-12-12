@@ -44,7 +44,7 @@ module sdram_cartridge_test_top
 	input             tape_seam_download,
 	input             tape_seam_ioctl_wr,
 	input       [7:0] tape_seam_ioctl_dout,
-	input      [24:0] tape_seam_ioctl_addr,
+	input      [26:0] tape_seam_ioctl_addr,
 	input      [22:0] tape_seam_play_addr,
 	input             tape_seam_reset,
 	input             tape_seam_clear,

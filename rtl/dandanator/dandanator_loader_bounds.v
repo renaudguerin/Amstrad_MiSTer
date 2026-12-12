@@ -3,11 +3,11 @@ module dandanator_loader_bounds
 (
 	input             dan_download,
 	input             ioctl_wr,
-	input      [24:0] ioctl_addr,
+	input      [26:0] ioctl_addr,
 	output            write_accepted
 );
 
 	assign write_accepted = dan_download && ioctl_wr &&
-	                        (ioctl_addr < 25'h080000);
+	                        (ioctl_addr < 27'h080000);
 
 endmodule

@@ -32,7 +32,7 @@ int main(int argc, char **argv) {
     expect(dut, true,  true,  0x000000, true,  "first byte accepted");
     expect(dut, true,  true,  0x07ffff, true,  "last byte accepted");
     expect(dut, true,  true,  0x080000, false, "first overflow byte rejected");
-    expect(dut, true,  true,  0x1ffffff, false, "maximum address rejected");
+    expect(dut, true,  true,  0x7ffffff, false, "maximum address rejected");
 
     expect(dut, false, true,  0x000000, false, "inactive download rejected");
     expect(dut, true,  false, 0x000000, false, "inactive write rejected");

@@ -56,7 +56,7 @@ JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 PARALLEL := -j$(JOBS) $(if $(filter 3.%,$(MAKE_VERSION)),,-Otarget)
 SIM_TESTS := crtc-test crtc-type2-test crtc-type4-blank-test \
 	crt-filter-blank-test crtc-cpu-phase-test video-color-test \
-	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test sna-mem-drain-test emu-cdc-test video-mixer-rgb-test \
+	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test sna-mem-drain-test emu-cdc-test hps-loader-test video-mixer-rgb-test \
 	ga40010-test u765-test b18-save-admission-test hardware-loop-host-test crt-response-test
 
 .PHONY: full test-run full-run list-tests crtc-test plus-test plus-full ga40010-test u765-test
@@ -161,17 +161,24 @@ EMU_LINT_DIR := $(OBJ_DIR)/emu_lint
 SNA_MEM_BIN := $(OBJ_DIR)/sna_mem_drain/Vsna_mem_drain_test
 EMU_CDC_BIN := $(OBJ_DIR)/emu_cdc/Vemu_cdc_test
 
-.PHONY: sna-mem-drain-test emu-cdc-test
+HPS_LOADER_BIN := $(OBJ_DIR)/hps_loader/Vhps_loader_test
+EMU_TEST_BINS := $(SNA_MEM_BIN) $(EMU_CDC_BIN) $(HPS_LOADER_BIN)
+
+.PHONY: sna-mem-drain-test emu-cdc-test hps-loader-test
 sna-mem-drain-test: $(SNA_MEM_BIN)
 	$(SNA_MEM_BIN)
 
 emu-cdc-test: $(EMU_CDC_BIN)
 	$(EMU_CDC_BIN)
 
+hps-loader-test: $(HPS_LOADER_BIN)
+	$(HPS_LOADER_BIN)
+
+$(HPS_LOADER_BIN): hps_loader_test.sv
 $(SNA_MEM_BIN): sna_mem_drain_test.sv
 $(EMU_CDC_BIN): emu_cdc_test.sv
-$(SNA_MEM_BIN) $(EMU_CDC_BIN): EMU_TEST = $(patsubst V%,%,$(@F))
-$(SNA_MEM_BIN) $(EMU_CDC_BIN): $(EMU_LINT_RTL) ../files.qip emu-lint-waivers.vlt Makefile
+$(EMU_TEST_BINS): EMU_TEST = $(patsubst V%,%,$(@F))
+$(EMU_TEST_BINS): $(EMU_LINT_RTL) ../files.qip emu-lint-waivers.vlt Makefile
 	@mkdir -p "$(@D)"
 	@printf '\140define BUILD_ID "sim"\n' > "$(@D)/build_id.v"
 	$(VERILATOR) --binary --timing --language 1364-2001 +1800-2017ext+.sv -UVERILATOR \

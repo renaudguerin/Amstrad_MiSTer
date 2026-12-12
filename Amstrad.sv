@@ -320,7 +320,7 @@ dandanator_loader_bounds dandanator_loader_bounds
 (
 	.dan_download(dan_download),
 	.ioctl_wr(ioctl_wr),
-	.ioctl_addr(ioctl_addr[24:0]),
+	.ioctl_addr(ioctl_addr),
 	.write_accepted(dan_write_accepted)
 );
 wire [24:0] sna_mem_addr = ioctl_addr[24:0] - 25'h100;
@@ -965,7 +965,7 @@ tape_write_queue tape_queue
 	.tape_download(tape_download),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_dout(ioctl_dout),
-	.ioctl_addr(ioctl_addr[24:0]),
+	.ioctl_addr(ioctl_addr),
 	.tape_wr_ack(tape_wr_ack),
 	.tape_play_addr(tape_play_addr),
 	.tape_wr(tape_wr),
