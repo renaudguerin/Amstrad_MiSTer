@@ -13,7 +13,7 @@
 #include <vector>
 
 namespace {
-enum class Probe { rollover, opening, adjustment };
+enum class Probe { rollover, opening, adjustment, outi };
 
 struct Program {
     std::vector<uint8_t> rom = std::vector<uint8_t>(16'384, 0xff);
@@ -73,12 +73,18 @@ struct Program {
             byte(0x76);
             return;
         }
-        if (probe == Probe::opening) {
+        if (probe == Probe::opening || probe == Probe::outi) {
             out(0xbc00, 4);
             for (unsigned i = 0; i < delay; ++i) byte(0);
-            byte(0x01); byte(1); byte(0xbd);
+            const bool outi = probe == Probe::outi;
+            if (outi) {
+                rom[0x80] = 1;
+                byte(0x21); byte(0x80); byte(0); // LD HL,0080
+            }
+            // OUTI decrements B first. Both forms write 1 to BD01.
+            byte(0x01); byte(1); byte(outi ? 0xbe : 0xbd);
             write_pc = pos;
-            byte(0xed); byte(0x49); // 4934  OUT (C),C
+            byte(0xed); byte(outi ? 0xa3 : 0x49); // OUTI or 4934 OUT (C),C
             // A50B executes 54 NOPs plus CALL and RET (62 characters).
             for (unsigned i = 0; i < 62; ++i) byte(0);
             byte(0x01); byte(7); byte(0xbc);
@@ -116,7 +122,7 @@ bool run(const Case& test) {
     top.load_addr = top.load_data = top.video_word = 0;
     top.cart_dout = 255;
     const bool adjustment = test.probe == Probe::adjustment;
-    const unsigned port = adjustment ? 0xbd0a : test.probe == Probe::opening ? 0xbd01 : 0xbd00;
+    const unsigned port = adjustment ? 0xbd0a : test.probe == Probe::rollover ? 0xbd00 : 0xbd01;
     unsigned pc = 0, low = 0;
     bool old_insn = false, saw_write = false, saw_result = false, match = false;
     for (unsigned now = 0; now < 3'000'000; ++now) {
@@ -132,7 +138,8 @@ bool run(const Case& test) {
             saw_write = true;
             if (top.c0 != test.c0 || top.c4 != test.c4 || top.c9 != test.c9)
                 throw std::runtime_error("R4 OUT missed its target raster and character");
-            std::cout << "R4 OUT C0/C4/C9 " << test.c0 << "/" << test.c4
+            std::cout << (test.probe == Probe::outi ? "R4 OUTI" : "R4 OUT")
+                      << " C0/C4/C9 " << test.c0 << "/" << test.c4
                       << "/" << test.c9;
         }
         if (top.mem_wr && !top.owner_reset && !top.reset_btn) {
@@ -183,6 +190,12 @@ int main(int argc, char** argv) {
         for (const auto& test : last_line) pass &= run(test);
         for (const auto& test : cases) pass &= run(test);
         for (const auto& test : adjustment) pass &= run(test);
+        // Derived 03AD controls, unverified on hardware. French ACCC v1.11
+        // §4.4.3 p.26, §4.4.4 diagram B p.31 and §12.2 pp.94–95. OUTI
+        // updates in its fifth microsecond. Strobes late in C0=0 and 1
+        // take effect at 1 (forced adjustment) and 2 (frame reset).
+        pass &= run({4520, 0, 38, 7, 0, Probe::outi});
+        pass &= run({4521, 1, 38, 7, 1, Probe::outi});
         if (!pass) throw std::runtime_error("CPU read the wrong VSYNC after the R4 OUT");
         return 0;
     } catch (const std::exception& error) {
