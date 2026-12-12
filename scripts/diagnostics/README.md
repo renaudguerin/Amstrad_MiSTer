@@ -182,3 +182,18 @@ python3 scripts/diagnostics/pa10_dma_probe.py --start 2 --decode PREFIX-overlap-
 
 The page tables and decoder share their row descriptors. The simulator
 captures are predictions for the eventual hardware comparison.
+
+## Keyboard input during a Plus cartridge replay
+
+The production T80 probe runner accepts `--tap=FRAME:HEX` after the
+frame count and any acquisition mode. FRAME counts VSYNC rising edges
+from 1. HEX is the unextended Set 2 make code. A bare decimal frame
+still taps Space. Each key stays down for three frames, so start taps
+at least four frames apart.
+
+```sh
+plus_hw_probes_sim IMAGE.cpr PREFIX 300 --tap=45:2d 176
+```
+
+This presses R at frame 45 and Space at frame 176. Allow time for the
+guest to finish drawing before interpreting the captured raster.

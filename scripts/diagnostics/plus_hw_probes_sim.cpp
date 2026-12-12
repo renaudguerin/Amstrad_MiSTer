@@ -3,27 +3,43 @@
 #define main p10_unused_main
 #include "p10_boot_test.cpp"
 #undef main
+#include <charconv>
 #include <fstream>
 #include <sstream>
 
 int main(int argc, char **argv) {
 	try {
 		Verilated::commandArgs(argc, argv);
-		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--b20 | --vram | --overlap [--contend] [--records=N] [tap_frame...]]");
+		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--b20 | --vram | --overlap [--contend] [--records=N] [tap_frame | --tap=FRAME:HEX]...]");
 		const unsigned frames = std::stoul(argv[3]);
 		const bool overlap = argc > 4 && std::string(argv[4]) == "--overlap";
 		const bool b20 = argc > 4 && std::string(argv[4]) == "--b20";
 		const bool vram = argc > 4 && std::string(argv[4]) == "--vram";
 		bool contend = false;
 		unsigned records = 20;
-		std::vector<unsigned> taps;
+		struct Tap { unsigned frame, scan; };
+		std::vector<Tap> taps;
+		auto number = [](const std::string &text, int base) {
+			unsigned value = 0;
+			const auto end = text.data() + text.size();
+			const auto parsed = std::from_chars(text.data(), end, value, base);
+			require(parsed.ec == std::errc{} && parsed.ptr == end, "invalid tap frame or scan code");
+			return value;
+		};
 		for (int i = overlap || b20 || vram ? 5 : 4; i < argc; ++i) {
 			const std::string arg(argv[i]);
 			if (arg == "--contend") contend = true;
 			else if (arg.rfind("--records=", 0) == 0) {
 				records = std::stoul(arg.substr(10));
 				require(overlap && records >= 1 && records <= 64, "--records requires --overlap and a count in 1..64");
-			} else taps.push_back(std::stoul(arg));
+			} else if (arg.rfind("--tap=", 0) == 0) {
+				const auto colon = arg.find(':');
+				require(colon != std::string::npos, "expected --tap=FRAME:HEX");
+				const unsigned at = number(arg.substr(6, colon - 6), 10);
+				const unsigned scan = number(arg.substr(colon + 1), 16);
+				require(at && at <= frames && scan && scan <= 255, "tap outside run or invalid scan code");
+				taps.push_back({at, scan});
+			} else taps.push_back({number(arg, 10), 0x29}); // bare frame means Space
 		}
 		// Once DCSR changes in a DMA fetch slot, contend with tape reads
 		// until that slot closes. Include later slots opened by a lower
@@ -228,14 +244,23 @@ int main(int argc, char **argv) {
 				} else if ((overlap || vram) && byte(0xbf01) == 0x80) {
 					if (!done_frame) done_frame = frame;
 					bool pending_key = key_down;
-					for (unsigned t : taps) pending_key |= t >= frame;
+					for (const auto &tap : taps) pending_key |= tap.frame >= frame;
 					if (frame >= done_frame + 2 && !pending_key) break;
 				} else if (overlap || vram) {
 					done_frame = 0;
 				}
-				for (unsigned t : taps)
-					if (t == frame) { d.d5_key = 0x629; key_down = true; key_frame = frame; }
-				if (key_down && frame >= key_frame + 3) { d.d5_key = 0x029; key_down = false; }
+				// PS/2 event toggle, pressed flag, and unextended Set 2 code.
+				for (const auto &tap : taps) {
+					if (tap.frame != frame) continue;
+					require(!key_down, "key taps must be at least four frames apart");
+					d.d5_key = 0x600 | tap.scan;
+					key_down = true;
+					key_frame = frame;
+				}
+				if (key_down && frame >= key_frame + 3) {
+					d.d5_key &= 0xff;
+					key_down = false;
+				}
 			}
 			old_vs = vs;
 		}
