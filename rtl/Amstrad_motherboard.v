@@ -19,6 +19,7 @@ module Amstrad_motherboard #(
 	parameter ENABLE_CRT_RESPONSE = 0
 )
 (
+	output [15:0] irq_taps,
 	input         reset,
 
 	input         clk,
@@ -781,6 +782,7 @@ wire integrated_romen_n;
 
 asic_ga_timing asic_ga
 (
+	.irq_taps(irq_taps),
 	.clk(clk),
 	.cen_16(ce_16),
 	.fast(no_wait),

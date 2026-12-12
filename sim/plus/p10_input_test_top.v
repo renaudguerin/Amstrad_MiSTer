@@ -88,6 +88,7 @@ module p10_input_test_top (
 	// and crtc_adj suppresses PRI comparisons.
 	asic_ga_timing timing
 	(
+	    .irq_taps(),
 		.clk(clk),
 		.cen_16(ce_16),
 		.fast(1'b0),

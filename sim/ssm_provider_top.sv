@@ -41,6 +41,7 @@ module ssm_provider_top #(parameter CRTC_KIND=0) (
  trace_sel,trace_vs,trace_hidden,trace_adj,trace_c5,trace_line,trace_row,trace_hcc};
 `endif
  Amstrad_motherboard mb (
+     .irq_taps(),
  .reset(reset),
  .clk(clk),
  .ce_16(ce_16),

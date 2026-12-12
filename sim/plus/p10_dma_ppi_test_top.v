@@ -102,6 +102,7 @@ module p10_dma_ppi_test_top (
 	wire timing_ready;
 	asic_ga_timing timing
 	(
+	    .irq_taps(),
 		.clk(clk),
 		.cen_16(ce_16),
 		.fast(1'b0),

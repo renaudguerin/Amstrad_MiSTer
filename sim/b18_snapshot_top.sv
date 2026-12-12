@@ -386,6 +386,7 @@ sna_cpu_header sna_cpu_header
     );
 
     Amstrad_motherboard motherboard (
+        .irq_taps(),
         .reset(owner_reset),
         .clk(clk),
         .ce_16(ce_16),

@@ -52,6 +52,7 @@ module plus_vblank_release_top (
 
 	Amstrad_motherboard mb
 	(
+	    .irq_taps(),
 		.ssm_m1_fetch(),
 		.ssm_bus_data(),
 		.ssm_sync_observation(),
