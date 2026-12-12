@@ -59,7 +59,7 @@ struct TestCase {
     bool short_r3_jit = false;
 };
 
-// All 34 retained cases: 26 mixed/same-mode controls and 8 fixed ordinary 2->0 controls
+// 27 mixed/same-mode controls and 8 fixed ordinary 2->0 controls
 const std::vector<TestCase> ALL_CASES = {
     // --- Retained mixed/same-mode cases ---
     {"ordinary_2to0-type0-2to0", true, false, 2, 22, 22, 2, 0, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}},
@@ -76,6 +76,11 @@ const std::vector<TestCase> ALL_CASES = {
     {"ordinary_2to1-type1-2to1", true, false, 2, 22, 22, 2, 1, 1, {{182, 109, 227, 156, 93, 165}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}},
     {"jit_2to1-type0-2to1", false, false, 14, 20, 2, 2, 1, 0, {{182, 109, 227, 156, 93, 165}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}},
     {"jit_2to1-type1-2to1", false, false, 14, 20, 2, 2, 1, 1, {{182, 109, 227, 156, 93, 165}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}},
+
+    // French ACCC v1.11 §9.3.4.3.1 pp58–59. Slot 36 still uses Mode 2
+    // bit 3. SHAKER BI 01E4's CE has bit 1 set too, so an early Mode 0
+    // lookup selects pen 5 instead of 1. The 5D control aliases both.
+    {"ordinary_2to0-type0-CE", true, false, 2, 22, 22, 2, 0, 0, {{182, 109, 227, 156, 0xce, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}},
     // --- 8 retained fixed ordinary 2->0 controls ---
     {"ordinary_2to0-type0-fixed0", true, true, 2, 46, 46, 0, 0, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}},
     {"ordinary_2to0-type0-fixed1", true, true, 2, 46, 46, 1, 1, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}},
