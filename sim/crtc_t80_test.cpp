@@ -58,7 +58,8 @@ struct Bench {
   }
 
   Bench(bool type = 1, unsigned reg = 5, unsigned r0 = 15, unsigned r6 = 3,
-        unsigned r4 = 3, unsigned r7 = 2, unsigned r9 = 3) {
+        unsigned r4 = 3, unsigned r7 = 2, unsigned r9 = 3,
+        unsigned r2 = 10, unsigned r3 = 0x22) {
     d.reset = 1;
     d.cpu_reset = 1;
     d.sna_load = 1;
@@ -69,7 +70,7 @@ struct Bench {
     for (int i = 0; i < 5; i++) d.sna_regs[i] = 0;
     const unsigned char r[18] = {
       static_cast<unsigned char>(r0),
-      8, 10, 0x22, static_cast<unsigned char>(r4), 0,
+      8, static_cast<unsigned char>(r2), static_cast<unsigned char>(r3), static_cast<unsigned char>(r4), 0,
       static_cast<unsigned char>(r6), static_cast<unsigned char>(r7),
       0, static_cast<unsigned char>(r9), 0, 0, 0x12, 0x34, 0, 0, 0, 0
     };
@@ -446,6 +447,35 @@ void p124_zero_outi(bool type1) {
   b.check(b.d.line==previous_line&&b.d.row==previous_row,
           "p124 zero departure must preserve C9/C4");
 }
+// French ACCC v1.11 §14.5.4 p.140 and §14.5.4.3 p.142, Type 1.
+// HARDWARE VERIFIED: stock CRTC 1, SHAKER BI 01E2 has continuous paper.
+// https://shaker.logonsystem.eu/images/cpc/CPC/BI_CRTC1_E.webp
+// The pin timing is inferred from the caller. Its
+// 5AFA OUTI writes zero on C0=R2. 5AFC restores 14 with OUT (C),H.
+// Watch through the restore: even a delayed start would black out paper.
+void test_type1_outi_zero() {
+  Bench b(true, 3, 63, 25, 38, 30, 7, 14, 14);
+  // Select R3, set BC=BE03 and HL=0E2E (RAM aliases on the low byte).
+  b.load_prog(0, {0x01,0x03,0xbc,0xed,0x49,0x01,0x03,0xbe,0x21,0x2e,0x0e,
+                  0xed,0xa3,0xed,0x61,0x76});
+  b.prog_byte(0x2e, 0);
+  b.pos(1, 0, 60);
+  b.d.cpu_reset = 0;
+  b.until([&] { return b.d.write_active && b.d.t80_a == 0xbd03; });
+  b.check(b.d.crtc_addr == 3 && b.d.c0 == 13 && !b.d.t80_dout,
+          "OUTI did not straddle entry to C0=14");
+  bool restored = false;
+  for (unsigned i = 0; i < 32 * 64; ++i) {
+    if (b.d.write_active && b.d.crtc_addr == 3 && b.d.t80_dout == 14)
+      restored = true;
+    b.check(!b.d.raw_hs, restored ? "stale HSYNC after R3 restore" : "OUTI failed to suppress HSYNC");
+    b.tick();
+  }
+  b.check(restored, "missing R3 restore");
+  b.pos(1, 2, 15);
+  b.check(b.d.raw_hs, "next ordinary pulse missing");
+}
+
 int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
@@ -466,6 +496,7 @@ int main(int argc, char **argv) {
     }
   };
 
+  run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", test_type1_outi_zero);
   run_case("Type 1 OUT (C), C for R5 RFD", test_out_r5_rfd);
   run_case("Type 1 OUTI for R5 RFD", test_outi_r5_rfd);
   run_case("Type 0 OUT (C), C for R0 widening", test_out_r0_type0_widen);

@@ -796,7 +796,10 @@ always @(posedge CLOCK) begin
 		else if (type0_short_r3_jit_write) type0_short_r3_jit <= 1;
 
 		if (r2_jit_write) r2_jit_pending <= 1;
-		if (!CRTC_TYPE) type1_hsync_start_pending <= 0;
+		// French ACCC v1.11 §14.5.4 p.140, §14.5.4.3 p.142: OUTI R3=0
+		// at C0=R2 prevents the pulse. Cancel the delayed Type 1 start
+		// so a later width restore cannot launch it past R2 (BI 01E2).
+		if (!CRTC_TYPE || R3_h_sync_width == 0) type1_hsync_start_pending <= 0;
 		// The old comparison survives only the rest of its C0 character.
 		if (SNA_LOAD || CRTC_TYPE || CLKEN) type0_hsync_terminal_age <= 0;
 		else if (type0_hsync_terminal_live)

@@ -54,6 +54,7 @@ module crtc_t80_top(
   output t80_m1_n,
   output t80_halt_n,
   output write_active,
+  output raw_hs,
   output vsync
 );
 
@@ -126,6 +127,7 @@ module crtc_t80_top(
     ((!crtc_wr_d && crtc_wr_late_phase) | crtc_wr_hold);
   wire hs, vs, de, de_sample_next;
   wire hs_restart;
+  assign raw_hs = hs;
 
   // Motherboard wait state logic: ready | (IORQ_n & MREQ_n)
   wire cpu_wait_n = ready_o | (IORQ_n & MREQ_n);
