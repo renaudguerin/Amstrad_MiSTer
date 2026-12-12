@@ -30,9 +30,9 @@ module sdram
 	output            SDRAM_DQMH, // byte mask
 	output reg  [1:0] SDRAM_BA,   // two banks
 	output            SDRAM_nCS,  // a single chip select
-	output reg        SDRAM_nWE,  // write enable
-	output reg        SDRAM_nRAS, // row address select
-	output reg        SDRAM_nCAS, // columns address select
+	output            SDRAM_nWE,  // write enable
+	output            SDRAM_nRAS, // row address select
+	output            SDRAM_nCAS, // columns address select
 	output            SDRAM_CLK,
 	output            SDRAM_CKE,
 
@@ -300,35 +300,37 @@ assign cart_dout = a[0] ? data[15:8] : data[7:0];
 
 wire slot_active = ram_req | vram_req | tape_req | cart_active;
 
-// SDRAM state machines
+// Register command and address together. A10 selects all banks during
+// precharge and auto-precharge on column accesses. A12:A11 drive DQM.
+reg [2:0] command;
+assign {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} = command;
+
 always @(posedge clk) begin
-	// A returning init can catch PRECHARGE, LOAD MODE or a refresh
-	// already selected for this slot. Only finish admitted transfers.
-	if((init || init_old) && !slot_active)
-		{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_NOP;
-	else casex({slot_active,wr,mode,q})
-		{2'b1X, MODE_NORMAL, STATE_START}: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_ACTIVE;
-		{2'b11, MODE_NORMAL, STATE_CONT }: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_WRITE;
-		{2'b10, MODE_NORMAL, STATE_CONT }: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_READ;
-		{2'b0X, MODE_NORMAL, STATE_START}: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_AUTO_REFRESH;
-
-		// init
-		{2'bXX,    MODE_LDM, STATE_START}: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_LOAD_MODE;
-		{2'bXX,    MODE_PRE, STATE_START}: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_PRECHARGE;
-
-		                          default: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_NOP;
+	command <= CMD_NOP;
+	SDRAM_A <= 13'd0;
+	case ({mode, q})
+		{MODE_PRE, STATE_START}: begin
+			command <= CMD_PRECHARGE;
+			SDRAM_A <= 13'h400;
+		end
+		{MODE_LDM, STATE_START}: begin
+			command <= CMD_LOAD_MODE;
+			SDRAM_A <= MODE;
+		end
+		{MODE_NORMAL, STATE_START}: begin
+			command <= slot_active ? CMD_ACTIVE : CMD_AUTO_REFRESH;
+			if(slot_active) SDRAM_A <= a[21:9];
+		end
+		{MODE_NORMAL, STATE_CONT}: if(slot_active) begin
+			command <= wr ? CMD_WRITE : CMD_READ;
+			SDRAM_A <= {~a[0] & wr, a[0] & wr, 2'b10, a[22], a[8:1]};
+		end
+		default: ;
 	endcase
 
-	casex({slot_active,mode,q})
-		{1'b1,  MODE_NORMAL, STATE_START}: SDRAM_A <= a[21:9];
-		{1'b1,  MODE_NORMAL, STATE_CONT }: SDRAM_A <= {~a[0] & wr, a[0] & wr, 2'b10, a[22], a[8:1]};
-
-		// init
-		{1'bX,     MODE_LDM, STATE_START}: SDRAM_A <= MODE;
-		{1'bX,     MODE_PRE, STATE_START}: SDRAM_A <= 13'b0010000000000;
-
-		                          default: SDRAM_A <= 13'b0000000000000;
-	endcase
+	// Hold off initialization and refresh if init returns mid-slot,
+	// but let an admitted transfer complete.
+	if((init || init_old) && !slot_active) command <= CMD_NOP;
 
 	if(q == STATE_START) begin
 		SDRAM_BA <= (mode == MODE_NORMAL) ? active_bank : 2'b00;
