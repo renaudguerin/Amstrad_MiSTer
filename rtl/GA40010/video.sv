@@ -175,7 +175,7 @@ always @(posedge clk) begin
         // Capture on any master clock. A coincident accept consumes the
         // previous request and leaves this one queued for the next PHI.
         if (MODE_SYNC_EN) begin
-            pending_mode <= MODE;
+            pending_mode <= mode_hold;
             mode_pending <= 1;
         end else if (accept) mode_pending <= 0;
 
