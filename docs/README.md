@@ -135,6 +135,48 @@ missing colours. Before restoring the earlier serializer, capture raw
 HSYNC, `CCLK`, C-SYNC, video fetch and RGB on a common timebase on a
 board with a confirmed 40010 marking.
 
+### Reading the mode latch on the 36AA die
+
+The difference between a level and an edge matters here. With a latch
+open during shaped HSYNC, a previously written mode becomes available at
+the start of the pulse. A second write can still change it before the
+pulse ends. Sampling only the closing edge loses that distinction.
+
+The following is a reading of Sean Riddle's [metal](https://www.cpcwiki.eu/imgs/0/0f/40010_am2_metal.jpg)
+and [stripped](https://www.cpcwiki.eu/imgs/c/cf/40010_am2_acid.jpg)
+photographs posted by Robcfg. The [CPCWiki archive](https://archive.org/details/wiki-www.cpcwiki.eu-20260414)
+also contains both originals. The metal reads AA above 36. Coordinates
+below are pixels from the upper left of the full metal image. Align the
+stripped image locally on the gate and diffusion contacts.
+
+* Follow D1 and D0 through the two register cells selected together
+  with D7 high and D6 low. The stored bits at (6281,2051) and
+  (6779,2051) feed the next pair at (6334,1987) and (6831,1987).
+* V03's U818 corresponds to the third stage of the HS divider. Its
+  reset-high output branches at (3139,6309), crosses under the HS
+  tracks and turns north at (6411,6367). Check the long feedthrough at
+  x=6483 between y=3836 and 3684 against the stripped layer. The route
+  reaches both control gates at (6437,1930) and (6935,1930).
+* Each cell has complementary switches. With the control low the input
+  drives the storage node. With it high the two-inverter return path
+  holds the value. The first decode gates take the outputs directly.
+  With L=D1 and R=D0, the gates near y=2294 at x=6593, 6447 and 6500
+  give `!(L | R)`, `!(L & !R)` and `!(L | !R)`. These select Mode 0,
+  all modes except 2, and Mode 1 respectively.
+
+This supports V03's steady-state decode and suggests transparent storage
+at U1003/U1004 where V03 draws rising-edge capture. The photographs
+cannot establish the propagation time to the shift and ink controls.
+They also leave open which revision was used for V03 and whether the
+37AA uses the same circuit.
+
+A useful additional check on CRTC 0 replaces byte five of the ordinary
+Mode 2→0 test with `02` and then `0A`. On the first exposed dot after
+four shifts, Mode 2 sees D3 alone and Mode 0 sees D3 + 4×D1. This gives
+pens 0 and 1 versus 4 and 5. The usual `5D` has D1 clear and cannot
+distinguish those lookups. After five shifts both test bytes give pen 0.
+CRTC 1 blanks the distinguishing dot on the tested schedule.
+
 ### Can a motherboard phase change recover the earlier circuit?
 
 A constant offset fails two independent checks.
