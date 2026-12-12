@@ -51,7 +51,8 @@ TIMING = {
 # Sec-B rows 01, 05) read C0, and moving the PAUSE poll path by 2 us flips
 # row 03 between C8 and C0. Bit 3 alone is excused here; the other seven
 # bits stay exact. An XPASS means the replay now reproduces the read phase
-# and the entry can go. Every other ST cell, bit 3 included, is exact.
+# and fails the test until the obsolete exception is removed. Every other
+# ST cell, bit 3 included, is exact.
 BIT3_EXPECTED = {
     ('ppr', 'PPR0 0F', 'ST'),        # hardware C8, replay C0
     ('ppr', 'RAM 07 REPEAT', 'ST'),  # hardware C0, replay C8
@@ -79,23 +80,31 @@ def rows(name, ram):
             yield f'{delay:02X}/F{fine}', 'PRE POST ER', photo, ram[0x100+3*i:0x103+3*i]
 
 
-def check(name, ram):
+def check(name, ram, *, strict=False):
     if len(ram) != 0x200 or ram[0x30] != 0xa5:
         raise RuntimeError(f'{name}: incomplete or invalid guest RAM result')
     errors = 0
     for i, (label, columns, photo, observed) in enumerate(rows(name, ram)):
         for col, want, got in zip(columns.split(), photo, observed):
-            expected = (name, label, col) in BIT3_EXPECTED
+            expected = not strict and (name, label, col) in BIT3_EXPECTED
             mask = 0xF7 if expected else 0xFF
             if (got ^ want) & mask:
                 errors += 1
                 print(f'FAIL {name} {label} {col}: hardware={want:02X} rtl={got:02X}')
             elif expected and got == want:
+                errors += 1
                 print(f'XPASS {name} {label} {col}: bit 3 now matches; drop it from BIT3_EXPECTED')
         if name not in TIMING:
             continue
         got_count = int.from_bytes(observed[4:], 'big')
         want_count = int.from_bytes(photo[4:], 'big')
+        # A relative check alone accepts any uniform shift, including
+        # extra complete polling loops before the first sample.
+        if abs(got_count - want_count) > (0 if strict else 1):
+            errors += 1
+            print(f'FAIL {name} {label}: polls hardware={want_count} rtl={got_count}')
+        if strict:
+            continue
         if i == 0:
             got_base, want_base = got_count, want_count
         got_delta, want_delta = got_count - got_base, want_count - want_base
@@ -113,6 +122,8 @@ def check(name, ram):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--case', choices=IMAGES, nargs='+', default=tuple(IMAGES))
+    parser.add_argument('--strict', action='store_true',
+                        help='compare every photographed poll and STOP bit literally, including known phase differences')
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--out', type=Path, default=ROOT / 'output_files/b20-dma-hardware')
     args = parser.parse_args()
@@ -123,7 +134,7 @@ def main():
         cpr = build(work, name)
         prefix = work / name
         subprocess.run([str(binary), str(cpr), str(prefix), '120', '--b20'], check=True)
-        return check(name, Path(f'{prefix}-b20-results.bin').read_bytes())
+        return check(name, Path(f'{prefix}-b20-results.bin').read_bytes(), strict=args.strict)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         return bool(sum(pool.map(run, args.case)))
