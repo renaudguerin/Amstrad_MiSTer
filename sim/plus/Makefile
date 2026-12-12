@@ -639,8 +639,7 @@ $(B20MAT_TEST_BIN): $(B20MAT_TEST_SRC) $(B20MAT_NETLIST) Makefile | $(OBJ_DIR)
 b20-ack-matrix: $(B20MAT_TEST_BIN)
 	./$(B20MAT_TEST_BIN)
 
-# B23 requires GHDL. Transfer parity is required; IRQ/startup differences
-# are reported by the diagnostic, and --strict rejects every difference.
+# B23 requires GHDL. Compare from reset through the final HALT, including IRQ.
 B23DIFF_OBJ_DIR  := obj_dir/b23_cpu_diff
 B23DIFF_TEST_SRC := $(abspath b23_cpu_diff_test.cpp)
 B23DIFF_TEST_TOP := $(abspath b23_diff_top.v)
@@ -658,7 +657,7 @@ $(B23DIFF_TEST_BIN): $(B23DIFF_TEST_SRC) $(B23DIFF_TEST_TOP) $(B23DIFF_NETLIST) 
 		$(B23DIFF_TEST_TOP) $(B23DIFF_NETLIST) $(B23DIFF_TV80_RENAMED) $(B23DIFF_TV80_SRC) $(B23DIFF_TEST_SRC)
 .PHONY: b23-cpu-diff
 b23-cpu-diff: $(B23DIFF_TEST_BIN)
-	./$(B23DIFF_TEST_BIN) --require-memory-parity
+	./$(B23DIFF_TEST_BIN) --strict
 
 $(ASIC_TEST_BIN): $(ASIC_RTL) $(ASIC_TEST_SRC) Makefile | $(OBJ_DIR)
 	$(VERILATOR) $(VERILATOR_FLAGS) --top-module $(ASIC_TOP) \

@@ -41,7 +41,11 @@ module tv80_core #(
 );
 
   reg [2:0]  tstate;
-  reg        io_tw;   // automatic I/O wait state already taken in this T2
+  reg [1:0]  auto_wait;
+  reg        int_sample_n;
+  reg [7:0]  i_reg;
+  reg [6:0]  refresh_count;
+  reg [15:0] refresh_addr;
   reg [2:0]  mcycle;
   reg [7:0]  ir;
   reg [15:0] pc;
@@ -71,7 +75,8 @@ module tv80_core #(
   wire        jump_e;
   wire        jump_xy;
   wire        call;
-  wire        rst_p;
+  wire        rst_p, push_pc, load_i;
+  wire        int_im2 = !intcycle_n_r && im_mode == 2'b10;
   wire        ldz;
   wire        ldw;
   wire        ldsphl;
@@ -108,6 +113,9 @@ module tv80_core #(
     .IR(ir),
     .MCycle(mcycle),
     .Prefix_In(prefix_reg),
+    .IntIM2(int_im2),
+    .PushPC(push_pc),
+    .LoadI(load_i),
     .MCycles(mc_max),
     .TStates(ts_max),
     .Prefix(prefix),
@@ -226,14 +234,14 @@ module tv80_core #(
 
   always @* begin
     if (mcycle == 3'b001) begin
-      addr_comb = pc;
+      addr_comb = (tstate >= 3) ? refresh_addr : pc;
     end else begin
       case (set_addr_to)
         3'b000: addr_comb = pc;
         3'b001: addr_comb = reg_bc;
         3'b010: addr_comb = reg_de;
         3'b011: addr_comb = reg_hl;
-        3'b100: addr_comb = sp;
+        3'b100: addr_comb = push_pc ? sp - 16'd1 : sp;
         3'b110: addr_comb = wz;
         default: addr_comb = pc;
       endcase
@@ -252,7 +260,7 @@ module tv80_core #(
   end
 
   assign A          = addr_comb;
-  assign DO         = data_comb;
+  assign DO         = push_pc ? (mcycle == 2 ? pc[15:8] : pc[7:0]) : data_comb;
   assign MC         = mcycle;
   assign TS         = tstate;
   assign iorq       = (mcycle != 3'b001) && mc_iorq;
@@ -262,18 +270,15 @@ module tv80_core #(
   // Passive memory-opcode validity for this reduced fixture. Its model has
   // no NMI implementation. Production provider/NMI proof uses the GHDL T80.
   assign opcode_valid = reset_n && (mcycle == 3'b001) && intcycle_n_r && !halted;
-  // Production T80 releases ordinary-fetch M1 at the end of T2, before
-  // refresh, and starts it again at the next M1/T1 (T80.vhd state machine).
-  // Keep the fixture's existing acknowledge pulse until its separate
-  // sequencing/stack limitations are resolved; B23 reports that divergence.
-  assign m1_n       = (mcycle != 3'b001) ||
-                      (intcycle_n_r && (tstate == 3'b000 || tstate >= 3'b011));
+  assign m1_n       = (mcycle != 1) || tstate == 0 || tstate >= 3;
   assign halt_n     = ~halted;
 
-  // The instruction ends on this CEN edge: the last M-cycle has reached its
-  // final T-state. M1 ends at T4, every other M-cycle at T3.
-  wire instr_end = ((tstate == 3'b011) && (mcycle != 3'b001) && (mcycle >= mc_max)) ||
-                   ((tstate == 3'b100) && (mcycle >= mc_max));
+  // Match T80.vhd Auto_Wait: hold the first state twice for acknowledge
+  // and once for ordinary I/O. External WAIT gates cen in the wrapper.
+  wire ack = mcycle == 1 && !intcycle_n_r;
+  wire hold_t1 = (ack && !auto_wait[1]) || (IOWait && iorq && !auto_wait[0]);
+  wire cycle_end = tstate == ts_max;
+  wire instr_end = cycle_end && mcycle == mc_max;
 
   // Instruction sequencer & T-state / M-cycle state machine.
   //
@@ -291,7 +296,11 @@ module tv80_core #(
   always @(posedge clk or negedge reset_n) begin
     if (!reset_n) begin
       tstate       <= 3'b000;
-      io_tw        <= 1'b0;
+      auto_wait    <= 2'b00;
+      int_sample_n <= 1'b1;
+      i_reg        <= 8'd0;
+      refresh_count <= 7'd0;
+      refresh_addr <= 16'd0;
       mcycle       <= 3'b001;
       ir           <= 8'h00;
       pc           <= 16'h0000;
@@ -314,76 +323,58 @@ module tv80_core #(
       acc <= DIR[7:0];
       flags <= DIR[15:8];
     end else if (cen) begin
-      case (tstate)
-        3'b001: tstate <= 3'b010;
-        // I/O cycles hold T2 for one automatic wait state (TW), as a real Z80
-        // and production T80 do (T80.vhd Auto_Wait/IOWait): IORQ then spans
-        // 2.5 T-states instead of 1.5.
-        3'b010: if (IOWait && iorq && !io_tw) begin
-          io_tw <= 1'b1;
-        end else begin
-          io_tw  <= 1'b0;
-          tstate <= 3'b011;
-          if (mcycle == 3'b001) begin
-            if (!intcycle_n_r) begin
-              // Interrupt acknowledge M1: no opcode is fetched and PC stays
-              // where it was. IFF1/IFF2 were already cleared on acceptance.
-              ir     <= 8'h00;
-              halted <= 1'b0;
-            end else begin
-              ir <= DInst;
-              // HALT parks PC on its own opcode and keeps refetching it until
-              // an interrupt breaks out, instead of running into whatever
-              // follows.
-              if (DInst == 8'h76) halted <= 1'b1;
-              else                pc     <= pc + 16'd1;
-            end
-          end
-        end
-        3'b011: begin
-          if (mcycle == 3'b001) begin
-            // IR now holds the byte this M1 fetched, so the microcode's
-            // Prefix output belongs to it.
-            if (prefix != 3'b000 && prefix_reg == 3'b000) begin
-              prefix_reg <= prefix;
-              prefix_new <= 1'b1;
-            end else begin
-              prefix_new <= 1'b0;
-            end
-            tstate <= 3'b100;
-          end else begin
-            if (inc_pc) pc <= pc + 16'd1;
-            if (dec_pc) pc <= pc - 16'd1;
-            if (mcycle < mc_max) begin
-              mcycle <= mcycle + 3'd1;
-              tstate <= 3'b001;
-            end else begin
-              mcycle <= 3'b001;
-              tstate <= 3'b001;
-            end
-          end
-        end
-        3'b100: begin
-          if (mcycle < mc_max) begin
-            mcycle <= mcycle + 3'd1;
-            tstate <= 3'b001;
-          end else begin
-            mcycle <= 3'b001;
-            tstate <= 3'b001;
-          end
-        end
-        default: tstate <= 3'b001;
-      endcase
+      int_sample_n <= int_n;
+      auto_wait <= cycle_end ? 2'b00 : {auto_wait[0], ack || iorq};
+      if (cycle_end) begin
+        tstate <= 3'd1;
+        mcycle <= instr_end ? 3'd1 : mcycle + 3'd1;
+      end else if (!hold_t1) begin
+        tstate <= tstate + 3'd1;
+      end
+
+      // The refresh bus carries the pre-increment R value through the
+      // remainder of M1, including T5 on a restart.
+      rfsh_n <= !(mcycle == 1 && (tstate == 2 || tstate == 3));
+      if (ack) halted <= 1'b0;
+      if (mcycle == 1 && tstate == 2) begin
+        refresh_addr <= {i_reg, 1'b0, refresh_count};
+        refresh_count <= refresh_count + 7'd1;
+        // IM 0 takes the bus opcode, IM 1 forces RST 38, IM 2 takes
+        // the low vector byte. None consumes a byte at the return PC.
+        if (int_im2) begin
+          ir <= 8'h00;
+          wz[7:0] <= DInst;
+        end else if (ack && im_mode == 1) ir <= 8'hff;
+        else if (halted) ir <= 8'h00;
+        else ir <= DInst;
+        if (!ack && !halted) pc <= pc + 16'd1;
+      end
+      if (mcycle == 1 && cycle_end) begin
+        if (ir == 8'h76 && prefix_reg == 0) halted <= 1'b1;
+        if (load_i) i_reg <= acc;
+      end
 
       // Instruction actions at T3
       if (tstate == 3'b011) begin
+        if (mcycle == 1) begin
+          if (prefix != 0 && prefix_reg == 0) begin
+            prefix_reg <= prefix;
+            prefix_new <= 1'b1;
+          end else prefix_new <= 1'b0;
+        end else begin
+          if (inc_pc) pc <= pc + 16'd1;
+          if (dec_pc) pc <= pc - 16'd1;
+          if (push_pc) sp <= sp - 16'd1;
+          if (rst_p) pc <= {10'b0, ir[5:3], 3'b000};
+          if (int_im2 && mcycle == 3) pc <= {i_reg, wz[7:0]};
+        end
         if (ldz) wz[7:0] <= DI;
         if (ldw) wz[15:8] <= DI;
         if (is_ld_dd_nn && (ir[5:4] == 2'b11)) begin
           if (mcycle == 3'b010) sp[7:0] <= DI;
           if (mcycle == 3'b011) sp[15:8] <= DI;
         end
-        if (jump) pc <= wz;
+        if (jump) pc <= {DI, wz[7:0]};
         if (call) pc <= wz;
         // ACC is the accumulator of record: BusA/BusB source it for bA and the
         // OUT/store paths read it. A register-file write aimed at A (LD A,n,
@@ -401,7 +392,7 @@ module tv80_core #(
           iff1 <= 1'b0;
           iff2 <= 1'b0;
         end
-        if (set_im != 2'b00) im_mode <= set_im;
+        if (set_im != 2'b11) im_mode <= set_im;
       end
 
       // End of instruction: prefix bookkeeping and interrupt acceptance.
@@ -415,18 +406,13 @@ module tv80_core #(
           if (prefix == 3'b000) prefix_reg <= 3'b000;
 
           if (!intcycle_n_r) begin
-            // IM 1 style restart. This harness core does not model the
-            // interrupt stack push: no image it runs returns from a handler,
-            // and the P10 boot vectors only observe the acknowledge cycle.
-            pc           <= 16'h0038;
             intcycle_n_r <= 1'b1;
           end
-          // T80 defers acceptance across EI and across a prefix byte.
-          else if (iff1 && !int_n && (prefix == 3'b000) && !set_iff1) begin
+          // T80 samples INT at the start of the final T-state.
+          else if (iff1 && !int_sample_n && (prefix == 3'b000) && !set_iff1) begin
             intcycle_n_r <= 1'b0;
             iff1         <= 1'b0;
             iff2         <= 1'b0;
-            halted       <= 1'b0;
           end
         end
       end

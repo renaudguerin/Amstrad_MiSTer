@@ -41,7 +41,7 @@ Program layers_program(unsigned scroll,bool sprites) {
     auto di=std::find(p.code.begin()+0x100,p.code.begin()+kLoopPc,uint8_t(0xf3));
     if(di==p.code.begin()+kLoopPc) throw AuditFailure("layers setup DI absent");
     // A separate cartridge setup area accommodates the explicit RAM writes.
-    // Prime WZ before both immediate jumps (the inherited TV80 contract).
+    // Preserve both pre-jump reads to keep the guest timing unchanged.
     const std::vector<uint8_t> jump{0xf3,0x3a,0,0x10,0xc3,0,0x10};
     std::copy(jump.begin(),jump.end(),di);
     emit({0x3a,0,8,0xc3,0,8});

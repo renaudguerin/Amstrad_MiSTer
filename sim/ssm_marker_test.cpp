@@ -581,7 +581,7 @@ void test_cpu_interrupt_between_the_pairs_drops_the_marker() {
     h.load(0x38, {0x76});
     h->int_n = 0;
     h.run_cpu();
-    expect_eq(h->cpu_addr, 0x38, "the run stopped at the mode 1 vector");
+    expect_eq(h->last_opcode_addr, 0x38, "HALT was fetched at the mode 1 vector");
     expect_eq(h->event_count, 0, "split marker event count");
 
     // The identical program with interrupts disabled must produce the

@@ -1,7 +1,7 @@
 //
 // TV80pa - Pseudo-asynchronous Z80 top level wrapper for TV80 core
-// Fixture interface for Sorgelig's T80pa.vhd. Interrupt timing is reduced;
-// see the B23 differential bench and hardware observations.
+// Fixture interface for Sorgelig's T80pa.vhd. See B23 for the
+// bus cycles checked against the production implementation.
 //
 
 `timescale 1ns / 1ps
@@ -40,6 +40,7 @@ module T80pa #(
 );
 
   wire       intcycle_n;
+  reg  [1:0] intcycle_d_n;
   wire       iorq;
   wire       noread;
   wire       write;
@@ -93,15 +94,14 @@ module T80pa #(
       rd_n        <= 1'b1;
       iorq_n      <= 1'b1;
       mreq_n      <= 1'b1;
+      intcycle_d_n <= 2'b11;
       di_reg      <= 8'h00;
       cen_pol     <= 1'b0;
     end else if (cen_p && !cen_pol) begin
       cen_pol <= 1'b1;
       if (mcycle == 3'b001) begin
         if (tstate == 3'b010) begin
-          // The opcode fetch ends here, but an interrupt acknowledge holds
-          // IORQ across the whole M1.
-          iorq_n <= intcycle_n;
+          iorq_n <= 1'b1;
           mreq_n <= 1'b1;
           rd_n   <= 1'b1;
         end
@@ -123,27 +123,21 @@ module T80pa #(
         di_reg <= di;
       end
 
-      // T80pa.vhd stages IORQ_n through a 2-bit IntCycle shift register that
-      // only advances on M1/T1. That relies on T80's interrupt M1 being
-      // stretched to 5 T-states plus auto-wait; this core runs a plain
-      // 4-T-state M1, so the shift never reaches the output and IORQ_n would
-      // stay high through the acknowledge. Drive it directly from IntCycle
-      // instead: IORQ low for the whole acknowledge M1, and no refresh MREQ
-      // overlapping it.
+      // T80pa.vhd shifts IntCycle_n on each M1/T1 negative enable.
+      // Only the acknowledge's two automatic waits reach the delayed tap.
       if (mcycle == 3'b001) begin
         if (tstate == 3'b001) begin
+          intcycle_d_n <= {intcycle_d_n[0], intcycle_n};
           rd_n   <= ~intcycle_n;
           mreq_n <= ~intcycle_n;
-          iorq_n <=  intcycle_n;
+          iorq_n <= intcycle_d_n[1];
         end
         if (tstate == 3'b011) begin
+          intcycle_d_n <= 2'b11;
           rd_n   <= 1'b1;
-          mreq_n <= ~intcycle_n;
+          mreq_n <= 1'b0;
         end
-        if (tstate == 3'b100) begin
-          mreq_n <= 1'b1;
-          iorq_n <= 1'b1;
-        end
+        if (tstate == 3'b100) mreq_n <= 1'b1;
       end else begin
         if (!noread && !iorq) begin
           if (tstate == 3'b001) begin

@@ -169,15 +169,14 @@ Program build_program() {
 	mem_write(0x6c02, 0x05);
 	mem_write(0x6c0f, 0x01);
 	emit(0xf3); // DI before entering the measured loop
-	// The TV80 substitute takes an immediate JP high byte from WZ on the
-	// same edge. Prime WZ with the target exactly as p10_boot_test.cpp does.
+	// Retain the same pre-jump read as P10 for stable guest timing.
 	mem_read(kLoopPc);
 	emit(0xc3); // JP measured loop
 	emit(static_cast<uint8_t>(kLoopPc & 0xff));
 	emit(static_cast<uint8_t>(kLoopPc >> 8));
 
 	// Leave the real CPU executing ASIC-page reads while the signature is
-	// sampled. The loop-back receives the same WZ priming read.
+	// sampled. The loop-back receives the same pre-jump read.
 	const uint16_t handoff = static_cast<uint16_t>(kLoopPc + kLoopLinks * 3U);
 	program.handoff_pc = handoff;
 	for (unsigned link = 0; link < kLoopLinks; ++link) {
@@ -186,7 +185,7 @@ Program build_program() {
 		program.code[at + 1] = 0x00;
 		program.code[at + 2] = 0x40;
 	}
-	program.code[handoff] = 0x3a; // LD A,(&0800), prime WZ
+	program.code[handoff] = 0x3a; // LD A,(&0800)
 	program.code[handoff + 1] = static_cast<uint8_t>(kLoopPc & 0xff);
 	program.code[handoff + 2] = static_cast<uint8_t>(kLoopPc >> 8);
 	program.code[handoff + 3] = 0xc3; // JP &0800

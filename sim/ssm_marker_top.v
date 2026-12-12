@@ -70,7 +70,7 @@ module ssm_marker_top
 	output reg [31:0] fetch_end_tick,
 
 	// CPU observation
-	output [15:0] cpu_addr,
+	output reg [15:0] last_opcode_addr,
 	output        cpu_m1_n,
 	output        cpu_iorq_n,
 	output        cpu_halt_n,
@@ -184,7 +184,6 @@ ga40010 ga (
 	.SNA_PALETTE(136'd0),
 	.SNA_CONFIG(8'd0)
 );
-assign cpu_addr   = A;
 assign cpu_m1_n   = M1_n;
 assign cpu_iorq_n = IORQ_n;
 assign cpu_halt_n = HALT_n;
@@ -195,6 +194,12 @@ assign cpu_halt_n = HALT_n;
 //----------------------------------------------------------------------------
 
 wire cpu_m1_fetch = ~M1_n & ~MREQ_n & ~RD_n;
+// HALT asserts after the opcode read. The live bus already points at
+// the following byte by then, so retain the address seen by the matcher.
+always @(posedge clk) begin
+	if (reset | cpu_reset) last_opcode_addr <= 16'd0;
+	else if (cpu_m1_fetch) last_opcode_addr <= A;
+end
 wire m1_fetch     = use_cpu ? cpu_m1_fetch : m1_fetch_in;
 wire [7:0] bus_data = use_cpu ? DI : bus_data_in;
 

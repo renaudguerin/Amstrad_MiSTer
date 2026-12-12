@@ -1108,9 +1108,8 @@ void test_p10a_deterministic_boot() {
     emit(0x3E); emit(0x01);
     emit(0xED); emit(0x79);
 
-    // The TV80's immediate-jump high byte is taken from its preceding WZ
-    // value on the same edge as the high-byte load. Prime WZ with a read from
-    // the cartridge chain before the handoff JP so the target is 0x0200.
+    // Keep the cartridge read before JP to preserve the guest timing.
+    // TV80 now takes the jump high byte from DI, independent of this read.
     emit(0x3A); emit(static_cast<uint8_t>(kCartridgeLoopPc & 0xff));
     emit(static_cast<uint8_t>(kCartridgeLoopPc >> 8)); // LD A, (&0200)
     emit(0xC3); emit(static_cast<uint8_t>(kCartridgeLoopPc & 0xff));

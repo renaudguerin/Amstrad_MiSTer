@@ -29,6 +29,9 @@ module tv80_mcode (
   input  [7:0]  IR,
   input  [2:0]  MCycle,
   input  [2:0]  Prefix_In,
+  input         IntIM2,
+  output reg    PushPC,
+  output reg    LoadI,
   output [2:0]  MCycles,
   output [2:0]  TStates,
   output [2:0]  Prefix,
@@ -191,11 +194,12 @@ module tv80_mcode (
   wire [1:0] FDCycle = 2'b00;
   wire [1:0] EDCycle = 2'b00;
   wire [1:0] CBCycle = 2'b00;
-  wire [2:0] IntCycle = 3'b000;
 
   always @* begin
     MCycles_r           = 3'b001;
-    TStates_r           = 3'b000;
+    TStates_r           = (MCycle == 1) ? 3'd4 : 3'd3;
+    PushPC              = 1'b0;
+    LoadI               = 1'b0;
     Prefix_r            = 3'b000;
     Inc_PC_r            = 1'b0;
     Dec_PC_r            = 1'b0;
@@ -226,7 +230,7 @@ module tv80_mcode (
     Set_IFF1_r          = 1'b0;
     Set_IFF2_r          = 1'b0;
     Auto_Reset_IFF_r    = 1'b0;
-    Set_IM_r            = 2'b00;
+    Set_IM_r            = 2'b11; // no IM instruction
     Rot_Int_r           = 1'b0;
     Rot_Int_N_r         = 1'b1;
     Write_r             = 1'b0;
@@ -238,43 +242,26 @@ module tv80_mcode (
     Special_G_Reset_N_r = 1'b1;
     RetI_N_r            = 1'b1;
 
-    if (IntCycle != 3'b000) begin
-      case (IntCycle)
-        3'b001: begin
-          MCycles_r = 3'b011;
-          IORQ_r = 1'b1;
-          Auto_Reset_IFF_r = 1'b1;
-        end
-        3'b010: begin
+    // T80_MCode.vhd: ordinary RST and interrupt restarts share the
+    // five-state M1 and two PC writes. IM 2 follows with two vector reads.
+    if (IntIM2 || (Prefix_In == 0 && IR[7:6] == 2'b11 && IR[2:0] == 3'b111)) begin
+      MCycles_r = IntIM2 ? 3'd5 : 3'd3;
+      case (MCycle)
+        1: TStates_r = 3'd5;
+        2, 3: begin
           Set_Addr_To_r = aSP;
           Write_r = 1'b1;
-          Set_BusB_To_r = bHigh;
-          Dec_PC_r = 1'b1;
+          PushPC = 1'b1;
+          RstP_r = (MCycle == 3) && !IntIM2;
         end
-        3'b011: begin
-          Set_Addr_To_r = aSP;
-          Write_r = 1'b1;
-          Set_BusB_To_r = bLow;
-          RstP_r = 1'b1;
-        end
-        3'b100: begin
-          IORQ_r = 1'b1;
-          Auto_Reset_IFF_r = 1'b1;
+        4: begin
           LDZ_r = 1'b1;
-          MCycles_r = 3'b111;
+          Inc_PC_r = 1'b1;
         end
-        3'b101: begin
-          Set_Addr_To_r = aWZ;
-          LDZ_r = 1'b1;
-          Inc_WZ_r = 1'b1;
-        end
-        3'b111: begin
-          Call_r = 1'b1;
-        end
+        5: Jump_r = 1'b1;
+        default: ;
       endcase
-    end
-
-    if (Prefix_In == 3'b011) begin // ED Prefix
+    end else if (Prefix_In == 3'b011) begin // ED Prefix
       case (IR[7:6])
         2'b01: begin
           case (IR[2:0])
@@ -340,6 +327,10 @@ module tv80_mcode (
             3'b110: begin // IM 0/1/2
               Inc_PC_r = 1'b1;
               Set_IM_r = (IR[4:3] == 2'b11) ? 2'b10 : (IR[4:3] == 2'b10) ? 2'b01 : 2'b00;
+            end
+            3'b111: if (IR == 8'h47) begin // LD I,A
+              TStates_r = 3'd5;
+              LoadI = 1'b1;
             end
             default: Inc_PC_r = 1'b1;
           endcase
@@ -913,24 +904,6 @@ module tv80_mcode (
                     ALU_Op_r = {1'b0, IR[5:3]};
                     Save_ALU_r = 1'b1;
                     Read_To_Acc_r = 1'b1;
-                  end
-                  default: ;
-                endcase
-              end
-              3'b111: begin // RST p
-                MCycles_r = 3'b011;
-                case (MCycle)
-                  3'b001: Inc_PC_r = 1'b1;
-                  3'b010: begin
-                    Set_Addr_To_r = aSP;
-                    Write_r = 1'b1;
-                    Set_BusB_To_r = bHigh;
-                  end
-                  3'b011: begin
-                    Set_Addr_To_r = aSP;
-                    Write_r = 1'b1;
-                    Set_BusB_To_r = bLow;
-                    RstP_r = 1'b1;
                   end
                   default: ;
                 endcase
