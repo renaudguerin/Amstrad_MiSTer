@@ -105,4 +105,40 @@ expect_fail malformed "$fixture_dir/malformed.summary"
 expect_fail empty "$fixture_dir/empty.summary"
 expect_fail missing "$fixture_dir/does-not-exist.summary"
 
+# TimeQuest 17 prefixes every analysis with a model when multicorner
+# analysis is enabled. A worse corner may appear last.
+multi="$fixture_dir/multi.summary"
+for speed in Slow Fast; do
+	for temp in 100C -40C; do
+		model="$speed 1100mV $temp Model"
+		sed "s/^Type  : /Type  : $model /" "$fixture_dir/core.summary" >> "$multi"
+		cat >> "$multi" <<EOF
+Type  : $model Minimum Pulse Width '$core_clock'
+Slack : 0.976
+TNS   : 0.000
+
+Type  : $model Setup 'spi_sck'
+Slack : 1.000
+TNS   : 0.000
+EOF
+	done
+done
+sed '/Fast 1100mV -40C Model Hold/{n;s/0[.]245/0.116/;}' "$multi" > "$fixture_dir/worst.summary"
+"$checker" --multicorner "$fixture_dir/worst.summary" > "$fixture_dir/worst.out"
+grep -q 'core slack .*hold 0[.]116,' "$fixture_dir/worst.out"
+if "$checker" --multicorner "$fixture_dir/clean.summary" >/dev/null 2>&1; then
+	echo 'single model passed the multicorner CI gate' >&2
+	exit 1
+fi
+sed '/Fast 1100mV -40C Model Hold/{n;s/0[.]245/-0.001/;}' "$multi" > "$fixture_dir/negative-fast.summary"
+expect_fail negative-fast "$fixture_dir/negative-fast.summary"
+sed '/Fast 1100mV -40C Model/,$d' "$multi" > "$fixture_dir/three.summary"
+expect_fail three "$fixture_dir/three.summary"
+sed '/Fast 1100mV -40C Model Setup .*spi_sck/,$d' "$multi" > "$fixture_dir/missing-spi.summary"
+expect_fail missing-spi "$fixture_dir/missing-spi.summary"
+sed 's/0[.]976/-0.003/' "$multi" > "$fixture_dir/pulse.summary"
+expect_fail pulse "$fixture_dir/pulse.summary"
+sed 's/-40C/100C/' "$multi" > "$fixture_dir/duplicates.summary"
+expect_fail duplicates "$fixture_dir/duplicates.summary"
+
 printf 'Quartus timing closure parser: passed\n'
