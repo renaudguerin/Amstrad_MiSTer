@@ -553,16 +553,15 @@ wire sna_ext_match = sna_ext_valid && (sna_ext[335:333] == snap_profile);
 // HARDWARE VERIFIED: the 2026-11-29 CPC 664 CRTC0 SHAKER 03FB
 // base and R4-only-later photos change counts one character before
 // the early-store model (shaker-c0-more-664-20261129).
-// MODEL LIMIT (B26): store the CRTC0 R4 CPU write at its strobe end.
-// The photos establish the count boundary. The physical write edge
-// remains unmeasured. The CRTC input retains its inclusive R4 window
-// (French ACCC v1.11 §11.2.2 pp.82–83).
-// Type 0 R4 CPU writes are stored at the end of their strobe. A restore
-// needs no veto here, which keeps host download and snapshot admission
-// logic off the CRTC write path. Owner reset holds through the drain and the
-// CPU stays stopped until sna_start, at most 63 clocks before the load edge.
-// The restored instruction's earliest I/O write (OUT (n),A) starts 7 T-states
-// (112 clocks) after its M1/T1, so no R4 write or store can meet that edge.
+// MODEL LIMIT (B26): keep a single store at strobe release. The Type 0
+// Last Line comparator can also sample the registered byte before release
+// (SHAKER 03AD, French ACCC v1.11 §12.2 pp.94–95). The adjustment
+// comparator retains its inclusive window (§11.2.2 pp.82–83).
+//
+// Keep snapshot admission off this path. Owner reset holds through the
+// drain. From sna_start the CPU has at most 63 clocks before sna_load,
+// but its earliest I/O write starts 112 clocks after M1/T1.
+reg crtc_wr_hold;
 wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset;
 wire classic_r4_bus_write = io_wr && !A[14] && !A[9] && A[8] &&
                            (classic_snap_crtc_addr == 5'd4);
@@ -588,7 +587,9 @@ CRTC crtc
 	.ENABLE(classic_r4_store || (classic_crtc_enable && !classic_crtc2 &&
 	                          !classic_crtc4 && !classic_r4_write)),
 	.WRITE_HELD(crtc_wr_deferred && !classic_crtc2 && !classic_crtc4),
-	.R4_PENDING(classic_r4_pending && !crtc_wr_deferred),
+	// A pending strobe already set crtc_wr_d, so only the held phase
+	// can defer it. At release ENABLE owns the write unconditionally.
+	.R4_PENDING(classic_r4_pending && !crtc_wr_hold),
 	.nCS(!classic_r4_store && A[14]),
 	.R_nW(!classic_r4_store && A[9]),
 	.RS(classic_r4_store || A[8]),
@@ -1479,7 +1480,7 @@ wire sna_load = sna_load_armed && cclk_en_n;
 // ACCC states the R2 rule for OUTI only; that a held write moving R2 away
 // from the incoming C0 cancels its pulse is an inferred consequence.
 // The Plus ASIC path retains its own B31 strobe-end store.
-reg  crtc_wr_late_phase, crtc_wr_d, crtc_wr_hold;
+reg  crtc_wr_late_phase, crtc_wr_d;
 wire crtc_wr = io_wr & ~A[14];
 wire crtc_type1_r0_write = classic_type1 && A[8] && !A[9] && (classic_snap_crtc_addr == 5'd0);
 always @(posedge clk) begin

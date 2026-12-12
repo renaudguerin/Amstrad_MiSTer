@@ -376,7 +376,7 @@ wire       type0_r9_compare_active = (type0_r9_live_compare | type0_r9_compare_w
 // also set the switch at C0=2. Its overlap with a terminal R9 write
 // and the physical write edge are unmeasured.
 wire       type0_r4_at_c0_write = addr == 5'd04 && hcc < 2 &&
-                                   (register_write || (CLKEN && R4_PENDING && !in_adj));
+                                   (register_write || (CLKEN && R4_PENDING && !CRTC_TYPE && !in_adj));
 wire       type0_c0_1_break_write = !CRTC_TYPE && hcc == 1 && frame_adj_r && !in_adj &&
                                    ((type0_r4_at_c0_write && DI[6:0] != row) ||
                                     (register_write && addr == 5'd09 && DI[4:0] != line));
