@@ -104,6 +104,7 @@ module p1_video_test_top (
 	wire video_mode_update_en;
 
 	asic_ga_timing ga (
+	    .irq_taps(),
 		.clk(clk),
 		.cen_16(cen_16),
 		.fast(fast),

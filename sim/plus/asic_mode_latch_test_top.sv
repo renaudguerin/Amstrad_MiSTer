@@ -15,6 +15,7 @@ module asic_mode_latch_test_top(input clk, RESET_N, sna_load,
  wire[13:0]ma;wire[4:0]ra,border,pen;wire[79:0]inkr;wire[1:0]gamode;
  wire[3:0]rgb_r,rgb_g,rgb_b;
 	asic_ga_timing ga (
+	    .irq_taps(),
 		.clk(clk),
 		.cen_16(cen_16),
 		.fast(fast),

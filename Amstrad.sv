@@ -1579,8 +1579,10 @@ plus_cartridge_memory cartridge_memory
 	.mem_rdata(cart_mem_rdata)
 );
 
+wire [15:0] irq_taps;
 Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 (
+	.irq_taps(irq_taps),
 	.reset(reset),
 	.clk(clk_sys),
 	.ce_16(ce_16),
@@ -1882,6 +1884,18 @@ amstrad_video_presentation video_presentation (
     .field_out(view_field), .frame_field_out(VGA_F1), .progress_out(view_progress_pix),
     .hs_out(view_hs), .vs_out(view_vs), .hblank_out(view_hbl), .vblank_out(view_vbl)
 );
+// TEST BUILD ONLY: cold startup diagnostic. Only the final RGB triplet is overlaid.
+wire [23:0] irq_rgb;
+wire irq_paint, irq_white;
+cold_irq_observer irq_probe (
+    .clk(clk_sys), .st0(status[0]), .reset(reset), .ready(sdram_ready),
+    .rom(rom_download), .downloading(ioctl_download), .idx(ioctl_index),
+    .model(plus_model), .ga(irq_taps), .m1(m1), .io_req(iorq), .board_io(asic_iorq),
+    .opcode(ssm_m1_fetch), .own(plus_cart_own), .pc(cpu_addr), .data(ssm_bus_data),
+    .ce(CE_PIXEL), .de(VGA_DE), .vs(VGA_VS), .paint(irq_paint), .white(irq_white)
+);
+assign {VGA_R,VGA_G,VGA_B} = irq_paint ? {24{irq_white}} : irq_rgb;
+
 amstrad_video_output video_output (
     .CLK_VIDEO(CLK_VIDEO), .ce_16(ce_16),
     .raw_crt(view_raw_crt), .native_cadence(view_native_cadence), .pixel_vblank(view_pixel_vblank), .plus_mode(view_plus_mode),
@@ -1892,7 +1906,7 @@ amstrad_video_output video_output (
     .field_in(view_field), .vcrop_en(status[27]), .border_crop(status[50:49]),
     .HDMI_WIDTH(HDMI_WIDTH), .HDMI_HEIGHT(HDMI_HEIGHT),
     .HDMI_FREEZE(HDMI_FREEZE), .progress_pix(view_progress_pix), .gamma_bus(gamma_bus),
-    .CE_PIXEL(CE_PIXEL), .VGA_R(VGA_R), .VGA_G(VGA_G), .VGA_B(VGA_B),
+    .CE_PIXEL(CE_PIXEL), .VGA_R(irq_rgb[23:16]), .VGA_G(irq_rgb[15:8]), .VGA_B(irq_rgb[7:0]),
     .VGA_HS(VGA_HS), .VGA_VS(VGA_VS), .VGA_DE(VGA_DE), .VGA_SL(VGA_SL),
     .VIDEO_ARX(VIDEO_ARX), .VIDEO_ARY(VIDEO_ARY), .en270p(en270p),
     .obs_ce_pix(obs_ce_pix), .obs_r(obs_r), .obs_g(obs_g), .obs_b(obs_b),
@@ -2264,4 +2278,134 @@ ltc2308_tape ltc2308_tape
 	.active(tape_adc_act)
 );
 
+endmodule
+
+// TEST BUILD ONLY: cold startup observer. No reset input to the recorder. Each clock
+// samples the same pre-edge state as the integrated GA, including edge 0.
+module cold_irq_observer (
+    input clk, st0, reset, ready, rom, downloading, input [7:0] idx,
+    input [1:0] model, input [15:0] ga,
+    input m1, io_req, board_io, opcode, own,
+    input [15:0] pc, input [7:0] data,
+    input ce, de, vs, output reg paint = 0, output reg white = 0
+);
+    // One unconditionally clocked sink per live tap. All decisions below
+    // use this stage only. No fanout from the observer back to the machine.
+    (* preserve *) reg [59:0] samples;
+    reg valid = 0;
+    always @(posedge clk) begin
+        samples <= {st0,reset,ready,rom,downloading,idx,model,ga,
+                    m1,io_req,board_io,opcode,own,pc,data};
+        valid <= 1;
+    end
+    wire s,r,sd,boot,dl,m,i,b,op,cart;
+    wire [7:0] index_q,byte_q;
+    wire [1:0] md;
+    wire [15:0] addr;
+    wire set_ack,held,ack,mrer,pending,fire,compat,cnt5,cn,pn;
+    wire [5:0] count;
+    assign {s,r,sd,boot,dl,index_q,md,set_ack,held,ack,mrer,pending,fire,
+            compat,cnt5,cn,pn,count,m,i,b,op,cart,addr,byte_q} = samples;
+
+    reg first = 0, second = 0, pre = 0, high_seen = 0, low_seen = 0;
+    reg repeated = 0, cro = 0, frozen = 0;
+    reg [15:0] initial_state = 0, assertion = 0, deassertion = 0, insertion = 0;
+    reg [7:0] successor = 0;
+    reg [23:0] run_ticks = 0;
+    wire [15:0] state_q = {md,r,sd,pending,cnt5,held,ack,count,cn,pn};
+    wire cpr = dl && index_q == 8'h08;
+    wire [2:0] phase = {high_seen && !s, s, !high_seen && !s};
+    wire fetch = op && !r;
+    wire [13:0] events_q = {!r,boot,fetch,mrer,set_ack,held,ack,fire,compat,
+                            pending,!cn,!pn,first && held,first && set_ack};
+    reg [2:0] in_fetch = 0;
+    wire [39:0] record [0:2];
+    genvar k;
+    generate for (k=0;k<3;k=k+1) begin : phase_history
+        reg [13:0] sticky = 0;
+        reg [24:0] bus_sample = 0;
+        reg done = 0;
+        always @(posedge clk) if (valid && !frozen) begin
+            // Last qualified byte before the read falls. A reset or phase
+            // change truncating a read cannot manufacture a completion.
+            in_fetch[k] <= !cpr && phase[k] && fetch;
+            if (!cpr && phase[k]) begin
+                sticky <= sticky | events_q;
+                if (!done && fetch) bus_sample <= {cart,addr,byte_q};
+                if (in_fetch[k] && !op && !r) done <= 1;
+            end
+        end
+        assign record[k] = {sticky,done,bus_sample};
+    end endgenerate
+    always @(posedge clk) if (valid && !frozen) begin
+        if (!first) begin
+            first <= 1;
+            initial_state <= {s,r,sd,!m,!i,!b,set_ack,held,ack,mrer,
+                              pending,fire,compat,cnt5,cn,pn};
+        end else if (!second) begin
+            second <= 1;
+            successor <= {set_ack,held,ack,mrer,pending,cnt5,cn,pn};
+        end
+        if (cpr) begin
+            insertion <= state_q;
+            frozen <= 1;
+        end else begin
+            if (dl && index_q == 8'h48) cro <= 1;
+            if (phase[0]) begin
+                pre <= 1;
+                if (!r && !(&run_ticks)) run_ticks <= run_ticks + 1'b1;
+            end
+            if (s && !high_seen) begin
+                high_seen <= 1;
+                assertion <= state_q;
+            end
+            if (phase[2] && !low_seen) begin
+                low_seen <= 1;
+                deassertion <= state_q;
+            end
+            if (s && low_seen) repeated <= 1;
+        end
+    end
+
+    // CRC-16/CCITT-FALSE, MSB first over 28 frozen bytes. Serialize once.
+    wire [223:0] payload = {first,second,pre,high_seen,low_seen,frozen,repeated,cro,
+                            initial_state,successor,assertion,deassertion,insertion,
+                            run_ticks,record[0],record[1],record[2]};
+    reg [223:0] stream;
+    reg [15:0] crc = 16'hffff;
+    reg [7:0] bits_left = 0;
+    reg started = 0;
+    wire complete = started && bits_left == 0;
+    always @(posedge clk) if (frozen) begin
+        if (!started) begin
+            started <= 1;
+            stream <= payload;
+            bits_left <= 224;
+        end else if (!complete) begin
+            crc <= {crc[14:0],1'b0} ^ ((crc[15]^stream[223]) ? 16'h1021 : 16'd0);
+            stream <= {stream[222:0],1'b0};
+            bits_left <= bits_left - 1'b1;
+        end
+    end
+    wire [255:0] packet = {16'hd3a5,payload,crc};
+
+    // Count final active pixels. Prepare a row well before x=32. The mixer
+    // launches the next pixel on CE, so register ink one pixel ahead too.
+    reg [9:0] x = 0, y = 0;
+    reg was_de = 0;
+    reg [15:0] row;
+    wire [3:0] row_num = y[5:2] - 4'd4;
+    always @(posedge clk) if (ce) begin
+        was_de <= de;
+        if (vs) y <= 0;
+        else if (!de && was_de && !(&y)) y <= y + 1'b1;
+        if (!de) x <= 0;
+        else if (!(&x)) x <= x + 1'b1;
+        if (x == 10'd8) row <= packet[255-16*row_num -: 16];
+        paint <= complete && de && x >= 31 && x < 159 && y >= 16 && y < 80;
+        if (x[2:0] == 7 && x >= 31) begin
+            white <= row[15];
+            row <= {row[14:0],1'b0};
+        end
+    end
 endmodule

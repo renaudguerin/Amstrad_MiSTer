@@ -20,6 +20,7 @@ module crtc_type4_blank_test;
 	wire [1:0] ga_mode;
 
 	asic_ga_timing ga (
+	    .irq_taps(),
 		.clk(clock), .cen_16(pixen), .fast(1'b0), .RESET_N(nreset),
 		.plus_unlocked(1'b0), .A(2'b01), .D({6'b100000, target_mode}), .MREQ_N(1'b1),
 		.M1_N(1'b1), .RD_N(1'b1), .IORQ_N(ga_iorq_n),

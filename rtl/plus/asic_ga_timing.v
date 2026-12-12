@@ -63,6 +63,7 @@
 
 module asic_ga_timing
 (
+	output [15:0] irq_taps,
 	input        clk,
 	input        cen_16,    // 16 MHz dot-clock enable (64 MHz / 4)
 	input        fast,      // CPU won't WAIT speed hack (OSD no_wait)
@@ -981,4 +982,7 @@ module asic_ga_timing
 		hdelay2d, hdelay_res0_d, hdelay_reg,
 		hcnt_next, hcnt_reg};
 
+// Diagnostic startup taps. One register stage in cold_irq_observer.
+assign irq_taps = {irqack_s,irqack_rst,intack,irq_reset,raster_fire_pending,
+                   raster_fire,classic_fire,cnt5,classic_int_n,programmed_int_n,intcnt_reg};
 endmodule

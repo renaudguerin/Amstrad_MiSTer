@@ -43,6 +43,7 @@ module b8_palette_bench_top (
 
 	Amstrad_motherboard mb
 	(
+	    .irq_taps(),
 	// SSM opcode-fetch tap: unused here, wired explicitly so the -Wall
 	// lint stays quiet about it.
 	.ssm_m1_fetch(),

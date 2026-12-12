@@ -132,6 +132,7 @@ module asic_ga_diff_top (
 	// asic_video in the Plus architecture; left unconnected here.
 
 	asic_ga_timing u_replica (
+	    .irq_taps(),
 		.clk(clk),
 		.cen_16(cen_16),
 		.fast(fast),

@@ -552,6 +552,7 @@ module plus_p8_test_top (
 
 	asic_ga_timing asic_ga
 	(
+	    .irq_taps(),
 		.clk(clk),
 		.cen_16(1'b1),
 		.fast(1'b0),
