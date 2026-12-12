@@ -106,6 +106,33 @@ missing colours. Before restoring the earlier serializer, capture raw
 HSYNC, `CCLK`, C-SYNC, video fetch and RGB on a common timebase on a
 board with a confirmed 40010 marking.
 
+### Can a motherboard phase change recover the earlier circuit?
+
+A constant offset fails two independent checks.
+
+* In the [CPU-driven Mode 2→0 cases](../sim/classic_mode_boundary_test.cpp),
+  the byte `5D` precedes `A6`. After five shifts the register holds `A0`,
+  which selects pen 5. The sixth shift leaves `40` and loses the required
+  bit. With the recorded LOADs and original shift gates, the ordinary
+  Type 0 case needs the mode event 2–5 master clocks later. The Type 1
+  R3 JIT case needs it 8–11 earlier. This constrains the event relative
+  to LOAD under these callers. It does not identify the physical latch.
+* Delaying raw HSYNC by half a character and video by one byte can
+  reproduce the four broad colours in isolation. A character lasts
+  1 µs, so this needs about 500 ns. The HSYNC limits from falling CCLK
+  are 200 ns for the [HD6845S, pp. 162–163](https://bitsavers.trailing-edge.com/components/hitachi/_dataBooks/1981_HLN062_8_16_bit_Multi-Chip_Microcomputer.pdf#page=163)
+  and 300 ns for the [UM6845R, p. 5-29](https://dosdays.co.uk/media/umc/UMC_Data_Book_1986.pdf#page=160).
+  Changing clock edge also fails to give half a character. In
+  [oscilloscope captures 5–9](https://bread80.com/2021/06/03/understanding-the-amstrad-cpc-video-ram-and-gate-array-subsystem/),
+  CCLK spends about five dots high and eleven low. Its edges are 20
+  and 44 master clocks apart. Only the serializer LOADs are evenly
+  spaced at 32 clocks.
+
+The original shift register can produce the required pens if the mode
+event is retimed separately and blanking is supplied independently.
+That experiment changes the connections inside the Gate Array. The
+evidence still leaves open how the 40010 handles the outgoing byte.
+
 ## Tracing a horizontal video error
 
 Start at the first point where a signal differs. A character is 64 system
