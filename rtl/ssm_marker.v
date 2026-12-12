@@ -95,7 +95,7 @@ module ssm_marker #(
 	output reg [63:0] ddram_din,
 	output      [7:0] ddram_be,
 	output      [7:0] ddram_burstcnt,
-	output reg        ddram_we,
+	output reg        ddram_we = 1'b0, // A stalled request survives reset. Start with none.
 	input             ddram_busy
 `ifdef SSM_S_PASSIVE_TRACE
 	// Temporary original-S observer: physical M1 mapping, never CPU register PC.
