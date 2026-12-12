@@ -20,3 +20,20 @@ foreach check {setup hold recovery removal} {
 # reviewer can check whether the intended CDC paths were recognized.
 report_metastability -nchains 1024 -panel_name {Synchronizer chains} \
     -file output_files/Amstrad.sta.metastability.rpt
+
+# Preserve pin-level setup, hold, clock-to-out and output-enable delays for
+# SDRAM review. The external memory and board delays are still unconstrained.
+# Quartus 17 ignores report_datasheet -multi_corner with -file, so select
+# each operating point explicitly and restore the original one afterwards.
+set original_op [get_operating_conditions]
+foreach_in_collection op [get_available_operating_conditions] {
+    set_operating_conditions $op
+    update_timing_netlist
+    set model [get_operating_conditions_info $op -model]
+    set mv [get_operating_conditions_info $op -voltage]
+    set temp [get_operating_conditions_info $op -temperature]
+    report_datasheet -expand_bus \
+        -file output_files/Amstrad.sta.pins.${model}.${mv}mV.${temp}C.rpt
+}
+set_operating_conditions $original_op
+update_timing_netlist
