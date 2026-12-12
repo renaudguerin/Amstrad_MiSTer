@@ -33,8 +33,8 @@
 // Compare the accepted byte, LOAD and shaped sync against that reference
 // before changing mode publication, shift ownership or colour selection.
 // French ACCC v1.11 §§9.1, 9.3.4 pp47,56–67 defines the pixel rules.
-// The outgoing byte can supply pixels across a mode change. Its saved cursor
-// and the validity of the last colour lookup govern that handoff.
+// The outgoing byte can supply pixels across a mode change. Its newest
+// shift and the validity of the last colour lookup govern that handoff.
 module video (
  input clk, cen_16, input [7:0] S, input DISPEN_BUF, PHI_N,
  input [1:0] MODE, input SHAPED_HSYNC, MODE_SYNC_EN,
@@ -93,8 +93,7 @@ always @(posedge clk) begin
     end
 end
 
-// Byte ownership. The same shift schedule drives ordinary dots and
-// replay from the last positive PHI to a negative PHI mode change.
+// Byte ownership. LOAD ends one eight-dot interval and starts the next.
 function automatic advance(input [1:0] m, input [3:0] a);
     case (m)
         0, 3: advance = a == 4;
@@ -103,53 +102,37 @@ function automatic advance(input [1:0] m, input [3:0] a);
     endcase
 endfunction
 
-function automatic [3:0] sat_add(input [3:0] c, input [3:0] n);
-    reg [4:0] sum;
-    begin
-        sum = {1'b0, c} + {1'b0, n};
-        sat_add = sum > 8 ? 4'd8 : sum[3:0];
-    end
-endfunction
-
-function automatic [3:0] replay_steps(input [1:0] m, input [3:0] lo, hi);
-    integer i;
-    begin
-        replay_steps = 0;
-        for (i = 1; i <= 7; i = i + 1)
-            if (i > lo && i <= hi && advance(m, i[3:0]))
-                replay_steps = replay_steps + 1'b1;
-    end
-endfunction
-
 reg [7:0] byte_reg = 0;
 reg byte_valid = 0;
-reg [3:0] cursor = 0, age = 0;
-reg anchor_valid = 0, anchor_owns_byte = 0;
-reg [3:0] anchor_cursor = 0, anchor_age = 0;
+reg [3:0] shift_count = 0, age = 0;
+reg shift_pending = 0;
 
 // LOAD is dot 8 of the outgoing byte, beyond the last shift.
 wire [3:0] event_age = load ? 4'd8 : age + 4'd1;
 wire shift = advance(colour_mode, event_age);
-wire [3:0] normal_cursor = sat_add(cursor, {3'd0, shift});
-wire [3:0] replay_cursor = sat_add(anchor_cursor, replay_steps(pending_mode, anchor_age, event_age));
-wire loaded_pending_mode = colour_mode != blank_mode && colour_mode == pending_mode;
-wire replay = accept_negative && anchor_owns_byte && !loaded_pending_mode;
+
+// MODEL LIMIT (B26): a mode accepted on PHI- determines both shifts since PHI+.
+// PHI- always follows PHI+ by two dots, with no LOAD between them, so only
+// the newest shift is provisional. The lookup has already used that shift
+// in the old mode. This is an FPGA model. The 40010 drawing has no such path.
+wire retime = accept_negative && byte_valid;
+wire commit_shift = retime ? advance(pending_mode, age) : shift_pending;
+wire [3:0] cursor = shift_count + shift_pending;
 
 assign SNAP_STATE[16:0] = {age, cursor, byte_valid, byte_reg};
-assign SNAP_STATE[33:24] = {anchor_age, anchor_cursor, anchor_owns_byte, anchor_valid};
+// Bits 33:24 held the previous PHI+ position. Saves and restores both land
+// on CCLK_EN_N, itself a PHI- edge, so the next PHI+ overwrote them before use.
+assign SNAP_STATE[33:24] = 10'd0;
 always @(posedge clk) begin
     if (MODEL_RESET) begin
         byte_reg <= 0;
         byte_valid <= 0;
-        cursor <= 0;
+        shift_count <= 0;
+        shift_pending <= 0;
         age <= 0;
-        anchor_valid <= 0;
-        anchor_owns_byte <= 0;
-        anchor_cursor <= 0;
-        anchor_age <= 0;
     end else if (SNA_SEED) begin
-        {age, cursor, byte_valid, byte_reg} <= SNA_STATE[16:0];
-        {anchor_age, anchor_cursor, anchor_owns_byte, anchor_valid} <= SNA_STATE[33:24];
+        {age, shift_count, byte_valid, byte_reg} <= SNA_STATE[16:0];
+        shift_pending <= 0;
     end else if (cen_16) begin
         if (load) begin
             byte_reg <= VIDEO;
@@ -157,20 +140,8 @@ always @(posedge clk) begin
             age <= 0;
         end else age <= event_age;
 
-        // Replay uses the old anchor and takes precedence even on LOAD.
-        if (replay) cursor <= replay_cursor;
-        else if (load) cursor <= 0;
-        else cursor <= normal_cursor;
-
-        // A simultaneous LOAD leaves a valid anchor for the outgoing
-        // byte, but that anchor cannot replay the incoming byte.
-        if (load) anchor_owns_byte <= 0;
-        else if (PHASE_P) anchor_owns_byte <= byte_valid;
-        if (PHASE_P) begin
-            anchor_cursor <= normal_cursor;
-            anchor_age <= event_age;
-            anchor_valid <= byte_valid;
-        end
+        shift_count <= load ? 4'd0 : shift_count + commit_shift;
+        shift_pending <= retime ? advance(pending_mode, event_age) : shift;
     end
 end
 
@@ -219,7 +190,7 @@ end
 reg colour_in_phase = 0, permit = 0;
 reg blank_stage1 = 1, blank_stage2 = 1;
 wire blank_refresh = blank_mode == 2 || !event_age[0];
-wire invalidate = accept_negative && anchor_valid && (blank_refresh ? byte_valid : colour_in_phase);
+wire invalidate = accept_negative && byte_valid && (blank_refresh || colour_in_phase);
 wire arrival = cen_16 && !permit && blank_refresh && byte_valid && !accept;
 
 assign SNAP_STATE[57:54] = {blank_stage2, blank_stage1, permit, colour_in_phase};

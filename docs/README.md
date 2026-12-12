@@ -37,7 +37,19 @@ blanking, samples Mode 2 inks and border one dot early, and retains the
 source byte with a bit cursor. A byte loaded during shaped HSYNC takes
 the requested colour mode immediately. The falling edge queues a mode update.
 The next eligible PHI phase applies it to blanking and to any outgoing
-byte still in the old mode. This separation models an observed result. The physical latch timing remains open.
+byte still in the old mode. The physical latch timing remains open.
+
+The sequencer places two dots between positive and negative PHI enables.
+One pending shift lets the lookup see the next bit immediately while the
+counter waits one dot to commit it. A mode change on the negative enable
+can therefore change both shifts in that interval. This is an FPGA model
+of the handoff. The schematic does not show a pending shift register.
+
+Classic v3 snapshots save and restore on the falling CCLK enable, which
+is also a negative PHI enable. The previous positive PHI position is
+obsolete by the next lookup that could use it. New images write zeros
+to the ten reserved bits at header byte `C4` and bits 1–0 of `C5`.
+Older images can still be loaded.
 
 A useful discriminator is a Mode 2 to Mode 0 write late in an R3=6
 pulse. On a CPC 664 with CRTC 0, setting one bit at a time in the
