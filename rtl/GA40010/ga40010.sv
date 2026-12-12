@@ -111,7 +111,8 @@ wire reset = ~RESET_N;
 
 ////// SEQUENCER ///////
 
-reg [7:0] S;
+// Start in phase with SDRAM. Machine reset must not restart the ring.
+reg [7:0] S = 8'h00;
 wire U204 = (reset & ~M1_N & ~IORQ_N & ~RD_N) | (S[6] & ~S[7]);
 
 `ifdef VERILATOR

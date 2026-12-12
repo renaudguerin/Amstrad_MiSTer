@@ -212,7 +212,8 @@ module asic_ga_timing
 // simultaneously part of the normal counting term (S[6] & ~S[7]).
 //----------------------------------------------------------------------
 
-	reg [7:0] S;
+	// Start in phase with SDRAM. Machine reset must not restart the ring.
+	reg [7:0] S = 8'h00;
 	wire U204 = (reset & ~M1_N & ~IORQ_N & ~RD_N) | (S[6] & ~S[7]);
 
 	always @(posedge clk) begin

@@ -167,7 +167,9 @@ always @(posedge clk_sys) begin
 end
 
 reg ce_ref, ce_u765;
-reg ce_16;
+// The first dot sets the phase of both GA rings relative to SDRAM.
+// A stray enable at configuration moves CPU reads by half a slot.
+reg ce_16 = 1'b0;
 always @(posedge clk_sys) begin
 	reg [2:0] div = 0;
 
