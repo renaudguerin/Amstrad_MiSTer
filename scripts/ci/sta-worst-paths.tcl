@@ -8,14 +8,6 @@ report_timing -setup -npaths 20 -detail full_path \
 report_timing -hold -npaths 10 -detail full_path -append \
     -panel_name {Worst hold paths} -file output_files/Amstrad.sta.paths.rpt
 
-# HDMI can occupy the entire global list. Keep the machine clock visible
-# even when the video scaler has less slack.
-set core_clock [get_clocks {emu|pll|*|divclk}]
-foreach check {setup hold recovery removal} {
-    report_timing -$check -to_clock $core_clock -npaths 10 -detail full_path \
-        -panel_name "Core $check paths" -append -file output_files/Amstrad.sta.paths.rpt
-}
-
 # The summary gives a chain count only. Keep the register names so a
 # reviewer can check whether the intended CDC paths were recognized.
 report_metastability -nchains 1024 -panel_name {Synchronizer chains} \
@@ -32,6 +24,14 @@ foreach_in_collection op [get_available_operating_conditions] {
     set model [get_operating_conditions_info $op -model]
     set mv [get_operating_conditions_info $op -voltage]
     set temp [get_operating_conditions_info $op -temperature]
+    # The limiting core path can change with temperature and be hidden
+    # by HDMI in the global list. Keep endpoints for every summary corner.
+    set core_clock [get_clocks {emu|pll|*|divclk}]
+    foreach check {setup hold recovery removal} {
+        report_timing -$check -to_clock $core_clock -npaths 10 -detail full_path \
+            -panel_name "Core $check paths $model ${mv}mV ${temp}C" \
+            -append -file output_files/Amstrad.sta.paths.rpt
+    }
     report_datasheet -expand_bus \
         -file output_files/Amstrad.sta.pins.${model}.${mv}mV.${temp}C.rpt
 }

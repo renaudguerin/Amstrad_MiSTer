@@ -84,8 +84,15 @@ wire [7:0] R_plus_raw = {r4[3:0], r4[3:0]};
 wire [7:0] G_plus_raw = {g4[3:0], g4[3:0]};
 wire [7:0] B_plus_raw = {b4[3:0], b4[3:0]};
 
-// Plus-native luma weighting (G:R:B = 9:3:1 / 13) matching CRT monitor options
-wire [15:0] px_plus = R_plus_raw * 16'd59 + G_plus_raw * 16'd177 + B_plus_raw * 16'd20;
+// Precompute the 16 contributions per channel to keep multipliers off the
+// pixel path. Include nibble expansion and round down only after summing.
+wire [15:0] luma_r [0:15], luma_g [0:15], luma_b [0:15];
+for (genvar i = 0; i < 16; i = i + 1) begin : plus_luma
+    assign luma_r[i] = i * 17 * 59;
+    assign luma_g[i] = i * 17 * 177;
+    assign luma_b[i] = i * 17 * 20;
+end
+wire [15:0] px_plus = luma_r[r4] + luma_g[g4] + luma_b[b4];
 wire [7:0]  y_plus  = px_plus[15:8];
 
 reg [7:0] R_plus, G_plus, B_plus;
