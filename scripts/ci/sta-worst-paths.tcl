@@ -28,6 +28,11 @@ foreach_in_collection op [get_available_operating_conditions] {
     # by HDMI in the global list. Keep endpoints for every summary corner.
     set core_clock [get_clocks {emu|pll|*|divclk}]
     foreach check {setup hold recovery removal} {
+        # The default report can show positive HDMI slack even when the
+        # same clock fails at another temperature. Keep that path too.
+        report_timing -$check -npaths 3 -detail full_path \
+            -panel_name "Global $check paths $model ${mv}mV ${temp}C" \
+            -append -file output_files/Amstrad.sta.paths.rpt
         report_timing -$check -to_clock $core_clock -npaths 10 -detail full_path \
             -panel_name "Core $check paths $model ${mv}mV ${temp}C" \
             -append -file output_files/Amstrad.sta.paths.rpt
