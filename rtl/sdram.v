@@ -89,6 +89,7 @@ assign SDRAM_CKE = 1;
 assign SDRAM_nCS = 0;
 assign {SDRAM_DQMH, SDRAM_DQML} = SDRAM_A[12:11];
 
+reg [7:0] ram_dout;
 assign dout = (oe | we) ? ram_dout : 8'hFF;
 // no burst configured
 localparam RASCAS_DELAY   = 3'd2;   // tRCD=20ns -> 2 cycles@64MHz
@@ -286,7 +287,6 @@ localparam CMD_PRECHARGE       = 3'b010;
 localparam CMD_AUTO_REFRESH    = 3'b001;
 localparam CMD_LOAD_MODE       = 3'b000;
 
-reg [7:0] ram_dout;
 reg [15:0] sdram_dq_out;
 reg        sdram_dq_oe;
 
