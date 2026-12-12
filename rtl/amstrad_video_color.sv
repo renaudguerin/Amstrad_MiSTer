@@ -87,11 +87,14 @@ wire [7:0] B_plus_raw = {b4[3:0], b4[3:0]};
 // Precompute the 16 contributions per channel to keep multipliers off the
 // pixel path. Include nibble expansion and round down only after summing.
 wire [15:0] luma_r [0:15], luma_g [0:15], luma_b [0:15];
-for (genvar i = 0; i < 16; i = i + 1) begin : plus_luma
-    assign luma_r[i] = i * 17 * 59;
-    assign luma_g[i] = i * 17 * 177;
-    assign luma_b[i] = i * 17 * 20;
-end
+genvar i;
+generate
+    for (i = 0; i < 16; i = i + 1) begin : plus_luma
+        assign luma_r[i] = i * 17 * 59;
+        assign luma_g[i] = i * 17 * 177;
+        assign luma_b[i] = i * 17 * 20;
+    end
+endgenerate
 wire [15:0] px_plus = luma_r[r4] + luma_g[g4] + luma_b[b4];
 wire [7:0]  y_plus  = px_plus[15:8];
 
