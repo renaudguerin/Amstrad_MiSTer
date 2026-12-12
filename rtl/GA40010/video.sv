@@ -45,7 +45,7 @@ module video (
 // the original SHAKER BI 01E1/01E5 replay.
 //
 // U1003/4 appear transparent while U818.QN is low (SHAPED_HSYNC high).
-// See the 36AA contact trace in docs/README.md.
+// See the 36AA contact trace in docs/ga40010.md.
 // Track on every master clock, including pulses shorter than a dot.
 //
 // MODEL LIMIT (B26): the die does not establish propagation time.

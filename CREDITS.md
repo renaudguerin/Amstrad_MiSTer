@@ -58,7 +58,7 @@ author's work, obtainable from the link above.
 
 | Component | Attribution |
 |---|---|
-| `rtl/GA40010/` Gate Array | Gyorgy Szombathelyi, based on `40010-simplified_V03.pdf` by Gerald. The decap-derived circuit in upstream `489f340` is the phase reference. The [36AA contact trace](docs/README.md#reading-the-mode-latch-on-the-36aa-die) uses Sean Riddle’s die photographs posted by Robcfg. The shift controls follow upstream. See also [AMSGateArray](https://github.com/codedchip/AMSGateArray). |
+| `rtl/GA40010/` Gate Array | Gyorgy Szombathelyi, based on `40010-simplified_V03.pdf` by Gerald. The decap-derived circuit in upstream `489f340` is the phase reference. The [36AA contact trace](docs/ga40010.md#reading-the-mode-latch-on-the-36aa-die) uses Sean Riddle’s die photographs posted by Robcfg. The shift controls follow upstream. See also [AMSGateArray](https://github.com/codedchip/AMSGateArray). |
 | `rtl/u765/` FDC | Gyorgy Szombathelyi |
 | `rtl/tzxplayer.vhd` | Gyorgy Szombathelyi, structure based on the c1530 tap player by darfpga |
 | `rtl/T80/` Z80 | The T80 core, with undocumented-feature work by TobiFlex and Sean Riddle among others, and later changes by Sorgelig |
