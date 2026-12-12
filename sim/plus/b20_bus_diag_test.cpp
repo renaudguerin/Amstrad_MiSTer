@@ -75,6 +75,11 @@ std::vector<uint8_t> build_cell_program(const CellConfig& cfg) {
     emit(0x3E); emit(0xB8);             // LD A, 0xB8
     emit(0xED); emit(0x79);             // OUT (C), A
 
+    // Clear startup IRQs before arming PRI. A request already pending at
+    // EI would interrupt the jump before the first target opcode fetch.
+    emit(0x3E); emit(0x92);             // MRER D4
+    emit(0xED); emit(0x79);             // OUT (C), A
+
     // IVR: write 0x00 to &6805 (vectored mode, base 0x00)
     emit(0x3E); emit(0x00);             // LD A, 0x00
     emit(0x32); emit(0x05); emit(0x68); // LD (0x6805), A
