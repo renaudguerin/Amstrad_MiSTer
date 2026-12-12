@@ -25,16 +25,9 @@
 //============================================================================
 
 
-// MODEL LIMIT: Behavioural serializer introduced in d2fceca.
-// The decap-derived phase and shifter reference is upstream 489f340,
-// including the single mode latch on the fall of shaped C-HSYNC.
-// The LOAD-time colour selection below departs from that reference.
-// The shaped fall still starts the blank validity transaction.
-// Compare the accepted byte, LOAD and shaped sync against that reference
-// before changing mode publication, shift ownership or colour selection.
-// French ACCC v1.11 §§9.1, 9.3.4 pp47,56–67 defines the pixel rules.
-// The outgoing byte can supply pixels across a mode change. Its newest
-// shift and the validity of the last colour lookup govern that handoff.
+// The 40010 shifter and lookup controls follow upstream 6c2c39b.
+// Colour acquisition follows the photographed 36AA latch pair. The
+// shaped fall remains a separate event for the blank validity model.
 module video (
  input clk, cen_16, input [7:0] S, input DISPEN_BUF, PHI_N,
  input [1:0] MODE, input SHAPED_HSYNC, MODE_SYNC_EN,
@@ -46,108 +39,73 @@ module video (
  output reg BLUE_OE_N, BLUE, GREEN_OE_N, GREEN, RED_OE_N, RED
 );
 
-// The sequencer runs through model reset and restore. Only the display
-// tag is saved. The lookup uses u1005 before LOAD replaces it with u1008.
-reg load = 0, u1005 = 0;
-wire u1008 = load ? DISPEN_BUF : u1005;
-
-assign SNAP_STATE[64] = u1005;
-always @(posedge clk) begin
-    if (cen_16) load <= S[5] ^ S[6];
-    if (SNA_SEED) u1005 <= SNA_STATE[64];
-    else if (cen_16) u1005 <= u1008;
-end
-
 // HARDWARE VERIFIED: the stock CPC 664 R3=6 one-hot probe shows
 // D6 red, D4 blue, D2 green and D0 yellow for both PRE and IN.
 // See private local/captures/shaker-40010-onehot-disk-20261129 and
 // the original SHAKER BI 01E1/01E5 replay.
-// MODEL LIMIT (B26): take the requested colour mode at a byte load
-// inside shaped HSYNC. The photos leave the physical latch open.
-// The falling-edge mode transaction still owns blank validity.
-reg [1:0] colour_mode = 0, blank_mode = 0, pending_mode = 0;
-reg mode_pending = 0;
-wire accept = cen_16 && mode_pending && (PHASE_P || PHASE_N);
-wire accept_negative = accept && !PHASE_P;
-
-assign SNAP_STATE[23:17] = {mode_pending, pending_mode, blank_mode, colour_mode};
+//
+// U1003/4 appear transparent while U818.QN is low (SHAPED_HSYNC high).
+// See the 36AA contact trace in docs/README.md.
+// Track on every master clock, including pulses shorter than a dot.
+// MODEL LIMIT (B26): the die does not establish propagation time. Publish
+// on cen_16 for use by the shifter controls and lookup on the next dot.
+// At a save edge both the hold and published mode sample the same bits.
+reg [1:0] mode_hold = 0, colour_mode = 0;
+wire [1:0] latch_mode = SHAPED_HSYNC ? MODE : mode_hold;
 always @(posedge clk) begin
     if (MODEL_RESET) begin
-        mode_pending <= 0;
-        pending_mode <= 0;
-        blank_mode <= 0;
+        mode_hold <= 0;
         colour_mode <= 0;
     end else if (SNA_SEED) begin
-        {mode_pending, pending_mode, blank_mode, colour_mode} <= SNA_STATE[23:17];
+        mode_hold <= SNA_STATE[18:17];
+        colour_mode <= SNA_STATE[18:17];
     end else begin
-        // Capture on any master clock. A coincident accept consumes the
-        // previous request and leaves this one queued for the next PHI.
-        if (MODE_SYNC_EN) begin
-            pending_mode <= MODE;
-            mode_pending <= 1;
-        end else if (accept) mode_pending <= 0;
+        if (SHAPED_HSYNC) mode_hold <= MODE;
+        if (cen_16) colour_mode <= latch_mode;
+    end
+end
+wire mode_is_0 = colour_mode == 0;
+wire mode_is_1 = colour_mode == 1;
+wire mode_is_2 = colour_mode == 2;
 
-        if (accept) blank_mode <= pending_mode;
-        if (cen_16 && load && SHAPED_HSYNC) colour_mode <= MODE;
-        else if (accept) colour_mode <= pending_mode;
+// The sequencer runs through reset and restore. At CCLK_EN_N (S=03)
+// u1007 and u1013 are both high before the edge, so the next shift and
+// refresh are unconditional. Only the saved display tag is needed to
+// reconstruct ink vs border. LOAD also takes the incoming tag at u1008.
+reg load = 0, u1005 = 0, u1007 = 0, u1013 = 0;
+reg colour_keep = 0, ink_sel = 0, border_sel = 0, shift = 0, keep = 0;
+wire u1008 = load ? DISPEN_BUF : u1005;
+wire display_tag = SNA_SEED ? SNA_STATE[64] : u1008;
+wire u1017 = mode_is_2 | (u1007 & u1013) | (mode_is_1 & u1013);
+wire next_load = S[5] ^ S[6];
+wire refresh = u1013 | mode_is_2;
+
+assign SNAP_STATE[64] = u1005;
+always @(posedge clk) begin
+    if (SNA_SEED || cen_16) u1005 <= display_tag;
+    if (cen_16) begin
+        load <= next_load;
+        u1007 <= ~PHI_N;
+        u1013 <= load | ~u1013;
+        colour_keep <= ~refresh;
+        ink_sel <= refresh & display_tag;
+        border_sel <= refresh & ~display_tag;
+        shift <= u1017 & ~next_load;
+        keep <= ~u1017;
     end
 end
 
-// Byte ownership. LOAD ends one eight-dot interval and starts the next.
-function automatic advance(input [1:0] m, input [3:0] a);
-    case (m)
-        0, 3: advance = a == 4;
-        1:    advance = a == 2 || a == 4 || a == 6;
-        2:    advance = a >= 1 && a <= 7;
-    endcase
-endfunction
-
-reg [7:0] committed = 0;
-reg byte_valid = 0;
-reg [3:0] age = 0;
-reg shift_pending = 0;
-
-// LOAD is dot 8 of the outgoing byte, beyond the last shift.
-wire [3:0] event_age = load ? 4'd8 : age + 4'd1;
-wire shift = advance(colour_mode, event_age);
-
-// MODEL LIMIT (B26): a mode accepted on PHI- determines both shifts since PHI+.
-// PHI- always follows PHI+ by two dots, with no LOAD between them, so only
-// the newest shift is provisional. The lookup has already used that shift
-// in the old mode. This is an FPGA model. The 40010 drawing has no such path.
-wire retime = accept_negative && byte_valid;
-wire commit_shift = retime ? advance(pending_mode, age) : shift_pending;
-wire [7:0] shift_reg = shift_pending ? {committed[6:0], 1'b0} : committed;
-
-// At CCLK_EN_N the next dot cannot retime this shift. Save the effective
-// byte at cursor zero, which older readers already understand.
-assign SNAP_STATE[16:0] = {age, 4'd0, byte_valid, shift_reg};
-// Bits 33:24 held the previous PHI+ position. Saves and restores both land
-// on CCLK_EN_N, itself a PHI- edge, so the next PHI+ overwrote them before use.
-assign SNAP_STATE[33:24] = 10'd0;
+// Destructive shifter. A mode change cannot rewind a consumed bit.
+reg [7:0] shift_reg = 0;
+wire [7:0] shift_out = {shift_reg[6:0], 1'b0};
+wire [7:0] shift_inp = ({8{shift}} & shift_out) |
+                       ({8{load}}  & VIDEO) |
+                       ({8{keep}}  & shift_reg);
 always @(posedge clk) begin
-    if (MODEL_RESET) begin
-        committed <= 0;
-        byte_valid <= 0;
-        shift_pending <= 0;
-        age <= 0;
-    end else if (SNA_SEED) begin
-        age <= SNA_STATE[16:13];
-        byte_valid <= SNA_STATE[8];
-        // Older images store the original byte and a four-bit cursor.
-        committed <= SNA_STATE[7:0] << SNA_STATE[12:9];
-        shift_pending <= 0;
-    end else if (cen_16) begin
-        if (load) begin
-            committed <= VIDEO;
-            byte_valid <= VIDEO_VALID;
-            age <= 0;
-        end else begin
-            if (commit_shift) committed <= {committed[6:0], 1'b0};
-            age <= event_age;
-        end
-        shift_pending <= retime ? advance(pending_mode, event_age) : shift;
-    end
+    if (MODEL_RESET) shift_reg <= 0;
+    // Older images store the original byte and a four-bit cursor.
+    else if (SNA_SEED) shift_reg <= SNA_STATE[7:0] << SNA_STATE[12:9];
+    else if (cen_16) shift_reg <= shift_inp;
 end
 
 // French ACCC v1.11 §9.2.2 pp49-50: the GA40010 ink-change position is
@@ -157,21 +115,28 @@ end
 // delaying the serializer instead would move ordinary static pixels.
 reg [4:0] mode2_ink0 = 0, mode2_ink1 = 0, mode2_border = 0;
 reg [4:0] colour = 0;
-wire mode_is_0 = colour_mode == 0;
-wire mode_is_1 = colour_mode == 1;
-wire mode_is_2 = colour_mode == 2;
+// MODEL LIMIT (B26): carry the pen width with the lookup enables.
+// The first exposed dot still uses the departing mode (French ACCC
+// v1.11 §9.3.4.3.1 pp58–59). The diagram does not locate the delay.
+// At S=03 the request cannot have changed since the previous dot and
+// a new shaped pulse opens only after the edge.
+reg full_pen = 1, mono_pen = 0;
+always @(posedge clk) begin
+    if (MODEL_RESET) begin
+        full_pen <= 1;
+        mono_pen <= 0;
+    end else if (SNA_SEED) begin
+        full_pen <= SNA_STATE[18:17] == 0;
+        mono_pen <= SNA_STATE[18:17] == 2;
+    end else if (cen_16) begin
+        full_pen <= mode_is_0;
+        mono_pen <= mode_is_2;
+    end
+end
 wire [3:0] cidx = {shift_reg[1], shift_reg[5], shift_reg[3], shift_reg[7]};
-wire [3:0] pen = mode_is_0 ? cidx : mode_is_2 ? {3'd0, cidx[0]} : {2'd0, cidx[1:0]};
-wire [4:0] display_ink = mode_is_2 ? (pen[0] ? mode2_ink1 : mode2_ink0) : INKR[pen];
-wire [4:0] display_border = mode_is_2 ? mode2_border : BORDER;
-wire refresh = mode_is_2 || !event_age[0];
-
-// Legacy waveform taps show the incoming display selection at LOAD.
-wire keep = !shift && !load;
-wire colour_keep = !refresh;
-wire ink_sel = refresh && u1008;
-wire border_sel = refresh && !u1008;
-
+wire [3:0] pen = full_pen ? cidx : mono_pen ? {3'd0, cidx[0]} : {2'd0, cidx[1:0]};
+wire [4:0] display_ink = mono_pen ? (pen[0] ? mode2_ink1 : mode2_ink0) : INKR[pen];
+wire [4:0] display_border = mono_pen ? mode2_border : BORDER;
 assign SNAP_STATE[53:34] = {mode2_border, mode2_ink1, mode2_ink0, colour};
 always @(posedge clk) begin
     if (MODEL_RESET) begin
@@ -185,12 +150,60 @@ always @(posedge clk) begin
         mode2_ink0 <= INKR[0];
         mode2_ink1 <= INKR[1];
         mode2_border <= BORDER;
-        if (refresh) colour <= u1005 ? display_ink : display_border;
+        colour <= ({5{colour_keep}} & colour) |
+                  ({5{ink_sel}} & display_ink) |
+                  ({5{border_sel}} & display_border);
     end
 end
 
-// Blank validity follows blank_mode even when LOAD selected colour_mode
-// early. A positive PHI starts a new interval after this dot's lookup.
+// Only the blank validity path consumes the falling-edge transaction.
+// Age and validity describe the current byte for this path and snapshots.
+reg [1:0] blank_mode = 0, pending_mode = 0;
+reg mode_pending = 0;
+wire accept = cen_16 && mode_pending && (PHASE_P || PHASE_N);
+wire accept_negative = accept && !PHASE_P;
+
+assign SNAP_STATE[23:17] = {mode_pending, pending_mode, blank_mode, colour_mode};
+always @(posedge clk) begin
+    if (MODEL_RESET) begin
+        mode_pending <= 0;
+        pending_mode <= 0;
+        blank_mode <= 0;
+    end else if (SNA_SEED) begin
+        {mode_pending, pending_mode, blank_mode} <= SNA_STATE[23:19];
+    end else begin
+        // Capture on any master clock. A coincident accept consumes the
+        // previous request and leaves this one queued for the next PHI.
+        if (MODE_SYNC_EN) begin
+            pending_mode <= MODE;
+            mode_pending <= 1;
+        end else if (accept) mode_pending <= 0;
+
+        if (accept) blank_mode <= pending_mode;
+    end
+end
+
+reg byte_valid = 0;
+reg [3:0] age = 0;
+wire [3:0] event_age = load ? 4'd8 : age + 4'd1;
+
+// Save the effective byte at cursor zero. Bits 33:24 stay reserved.
+assign SNAP_STATE[16:0] = {age, 4'd0, byte_valid, shift_reg};
+assign SNAP_STATE[33:24] = 10'd0;
+always @(posedge clk) begin
+    if (MODEL_RESET) begin
+        byte_valid <= 0;
+        age <= 0;
+    end else if (SNA_SEED) begin
+        age <= SNA_STATE[16:13];
+        byte_valid <= SNA_STATE[8];
+    end else if (cen_16) begin
+        if (load) byte_valid <= VIDEO_VALID;
+        age <= load ? 4'd0 : event_age;
+    end
+end
+
+// A positive PHI starts a new interval after this dot's lookup.
 reg colour_in_phase = 0, permit = 0;
 reg blank_stage1 = 1, blank_stage2 = 1;
 wire blank_refresh = blank_mode == 2 || !event_age[0];
