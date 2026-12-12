@@ -130,6 +130,7 @@ video-color-test: $(VIDEO_COLOR_BIN)
 	$(VIDEO_COLOR_BIN)
 
 $(VIDEO_COLOR_BIN): $(VIDEO_COLOR_SRC) Makefile
+	mkdir -p $(@D)
 	$(VERILATOR) --binary --timing --top-module video_color_test \
 		--Mdir $(OBJ_DIR)/video_color -Wno-fatal $(VIDEO_COLOR_SRC)
 
@@ -442,6 +443,7 @@ ascal-field-test: $(VIDEO_FIELD_BIN)
 		--recovery-trace $(VIDEO_FIELD_TRACES)/border-recovery.txt
 
 $(VIDEO_FIELD_BIN): $(VIDEO_FIELD_SRC) video_field_test.cpp Makefile
+	mkdir -p $(@D)
 	$(VERILATOR) --cc --exe --build -j 4 --top-module video_field_test_top \
 		--Mdir $(OBJ_DIR)/video_field -Wno-fatal -Wno-PROCASSWIRE \
 		-CFLAGS "$(CXXFLAGS)" -o video_field_tests \
@@ -455,6 +457,7 @@ MIXER_RGB_BIN := $(OBJ_DIR)/video_mixer_rgb/Vvideo_mixer_rgb_test
 video-mixer-rgb-test: $(MIXER_RGB_BIN)
 	$<
 $(MIXER_RGB_BIN): $(MIXER_RGB_SRC) Makefile
+	mkdir -p $(@D)
 	$(VERILATOR) --binary --timing --top-module video_mixer_rgb_test \
 		--Mdir $(OBJ_DIR)/video_mixer_rgb -Wno-fatal -Wno-PROCASSWIRE $(MIXER_RGB_SRC)
 
