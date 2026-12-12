@@ -122,9 +122,7 @@ bool check_exhaustive_equivalence(Vrom_loader_route& dut) {
             for (uint16_t page : pages) {
                 RouteResult expected = legacy_route(index, chunk, page);
                 const unsigned addr = expected.dest_a_hi << 14;
-                if (expected.rom_active &&
-                    ((expected.bank == 0 && addr >= 0x180000 && addr < 0x380000) ||
-                     ((expected.bank == 1 || expected.promote) && addr >= 0x200000 && addr < 0x380000)))
+                if (expected.rom_active && addr >= 0x180000 && addr < 0x380000)
                     expected.addr_valid = false;
                 dut.ioctl_index = index;
                 dut.ioctl_addr = chunk;
@@ -211,6 +209,7 @@ const RouteExpectation kNumberedSlotCases[] = {
     {9, 0x04000, 0x1ff, true, false, 0, 0x107, false, "oversize cannot write the next slot", 0, 8},
     {0x49, 0x00000, 0x105, true, true, 1, 0x105, false, ".e05 into the selected 664 bank", 1, 0},
     {0x49, 0x04000, 0x000, true, true, 2, 0x001, false, ".eZ0 second chunk continues past the lower ROM", 2, 0},
+    {0x49, 0x1fc000, 0x000, true, false, 1, 0x07f, false, "664 lower file cannot reach Plus slot 31", 1, 0},
     {0x49, 0x00000, 0x105, true, false, 3, 0x105, false, ".E?? rejected with no classic model selected", 3, 0},
     {0x49, 0x04000, 0x105, true, true, 0, 0x106, false, ".E?? ignores selected_full left by a .ROM load", 0, 1, true},
     {9, 0x00000, 0x1ff, true, false, 0, 0x107, false, "address wrap cannot overwrite the completed slot", 0, 8, true},
