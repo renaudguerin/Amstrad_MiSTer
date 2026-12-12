@@ -15,3 +15,8 @@ foreach check {setup hold recovery removal} {
     report_timing -$check -to_clock $core_clock -npaths 10 -detail full_path \
         -panel_name "Core $check paths" -append -file output_files/Amstrad.sta.paths.rpt
 }
+
+# The summary gives a chain count only. Keep the register names so a
+# reviewer can check whether the intended CDC paths were recognized.
+report_metastability -nchains 1024 -panel_name {Synchronizer chains} \
+    -file output_files/Amstrad.sta.metastability.rpt
