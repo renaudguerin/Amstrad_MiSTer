@@ -289,6 +289,8 @@ reg [7:0] wr_d_q;
 wire      wr_now = ENABLE & ~nCS & ~R_nW;
 // A select change inside one continuous strobe ends the previous write.
 wire      wr_commit = wr_q & (~wr_now | (RS != wr_rs_q));
+wire      wr_data_now = wr_now && RS;
+wire      wr_data_pending = wr_q && wr_rs_q;
 always @(posedge CLOCK) begin
 	if (!nRESET || SNA_LOAD) wr_q <= 1'b0;
 	else begin
@@ -388,23 +390,20 @@ end
 
 reg [7:0] hcc;
 
-// The live R0 sees a data write from its first strobe clock. It feeds
-// status readback, split capture, VSYNC phase and zero-line entry.
-reg  [7:0]  r0_live;
+// Status, split capture, VSYNC phase and zero entry see the sampled
+// write byte from the first strobe clock. On release the same byte
+// commits to R0, so the pending write is the only live override.
+wire        r0_write_pending = wr_data_pending && (addr == 5'd0);
+wire [7:0]  r0_live = r0_write_pending ? wr_d_q : R0_h_total;
+
 // An index committing on this clock is the select in force for the data.
 wire [4:0]  r0_addr_now = (wr_commit & ~wr_rs_q) ? wr_d_q[4:0] : addr;
-wire r0_write_now = wr_now && RS && (r0_addr_now == 5'd0);
-wire r0_write_pending = wr_q && wr_rs_q && (addr == 5'd0);
+wire r0_write_now = wr_data_now && (r0_addr_now == 5'd0);
 // Supply the filter with real Plus raster geometry. A short physical R0
 // can alias to a nominal learned period after masking multiple raw rises.
 assign HSYNC_WRAP_REARM = EXTERNAL_VIDEO_HSYNC && !ASIC_40226 &&
     nRESET && !SNA_LOAD && !r0_write_now && !r0_write_pending &&
-    (r0_live == R0_h_total) && (r0_live >= 8'd62);
-always @(posedge CLOCK) begin
-    if (!nRESET) r0_live <= 8'd0;
-    else if (SNA_LOAD) r0_live <= SNA_REGS[0 +: 8];
-    else if (r0_write_now) r0_live <= DI;
-end
+    (R0_h_total >= 8'd62);
 
 // Extension layout (SNAP_EXT at the end of this module); bits 167:116 zero.
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
@@ -426,14 +425,19 @@ wire [167:0] sx = SNA_EXT_VALID ? SNA_EXT : sna_ext_derived;
 // Reserved fields and byte metadata in instances with metadata disabled.
 wire unused_sna_ext = |{sx[167:116], sx[95:92], sx[69:68]};
 
-wire        hcc_equal = (hcc == r0_live);
+// Compare the write byte and the stored total in parallel. Status and
+// terminal split capture share the live match, even on the commit edge.
+wire        hcc_stored_match = (hcc == R0_h_total);
+wire        hcc_equal = r0_write_pending ? (hcc == wr_d_q) : hcc_stored_match;
 // Original Plus SHAKER AI/008D needs the zero stretch when an R0=0
 // write starts at C0=0 and straddles the next character edge. Count
 // that seam so C4/C9 keep running (§13.5 p.123) and the deferred VSYNC
 // can be armed. This models the photographed PPI samples; the ASIC's
 // zero-entry phase is unmeasured.
-wire        hcc_zero_entry = (hcc == 8'd0) && (r0_live == 8'd0);
-wire        hcc_last = (hcc == R0_h_total) || hcc_zero_entry;
+// A stored zero already matches at C0=0. Only a pending zero can
+// add a seam, so HWRAP does not need the full live-byte mux.
+wire        hcc_zero_entry = (hcc == 8'd0) && r0_write_pending && (wr_d_q == 8'd0);
+wire        hcc_last = hcc_stored_match || hcc_zero_entry;
 wire [7:0]  hcc_next = hcc_last ? 8'h00 : hcc + 8'd1;
 
 always @(posedge CLOCK) begin
@@ -698,7 +702,7 @@ wire split_at_r0 = (last_charline && (raster == R9_v_max_line) &&
 // Original 6128 Plus V4 screen27 captures at adjustment indexes 0, 1
 // and 8 (the low-three-bit alias); adjustment must not mask the comparator.
 wire split_latch_event = CLKEN && split_match &&
-                         (hcc == (split_at_r0 ? r0_live : R1_h_displayed));
+                         (split_at_r0 ? hcc_equal : (hcc == R1_h_displayed));
 
 // A split captured on the terminal line of a frame survives the frame
 // origin in VMA' while VMA still reloads from R12/R13 (original Plus probe
@@ -871,7 +875,7 @@ reg       vsync_r0_zero_pending;
 // when storage commits later. The original Plus SHAKER AR B1/B2 and A3
 // A1/A2 callers lose that edge if they use only stored R2. The same start
 // comparison participates in the live collision of French §15.3.5 p.152.
-wire       hsync_position_pending    = wr_q & wr_rs_q & (addr == 5'd2);
+wire       hsync_position_pending    = wr_data_pending && (addr == 5'd2);
 wire [7:0] hsync_position            = hsync_position_pending ? wr_d_q : R2_h_sync_pos;
 wire       hsync_start               = (hcc_next == hsync_position);
 wire [3:0] hsc_next                  = hsc + 4'd1;
@@ -881,7 +885,7 @@ wire [3:0] hsc_next                  = hsc + 4'd1;
 // wr_commit misses that equality on the production bus and adds 16 clocks
 // of C3 (one full nibble wrap). The physical comparator aperture remains
 // unmeasured. Keep the register's strobe-end store for other consumers.
-wire       hsync_width_pending       = wr_q & wr_rs_q & (addr == 5'd3);
+wire       hsync_width_pending       = wr_data_pending && (addr == 5'd3);
 wire [3:0] hsync_width               = hsync_width_pending ? wr_d_q[3:0] : R3_h_sync_width;
 wire       hsync_end_hit             = (hsc_next == hsync_width);
 // See the unverified R3l=0 boundary assumption above: collision extension
@@ -895,12 +899,12 @@ wire [7:0] following_charline = {1'b0, charline} + 8'd1;
 // an ordinary pulse that reaches the next enabled display raster,
 // including an HS fall coincident with the C0=0 display start.
 // Select the RGB aperture at launch, using stable programmed widths.
-wire hsync_launch_data_write = (wr_now && RS) || (wr_commit && wr_rs_q);
-wire ordinary_hs_crosses_display_wrap = !hsync_launch_data_write &&
-    !hsync_position_pending && !hsync_width_pending &&
-    (r0_live == R0_h_total) && (R2_h_sync_pos != 0) && (R2_h_sync_pos <= r0_live) &&
-    (R3_h_sync_width != 0) && ({4'd0, R3_h_sync_width} <= r0_live) &&
-    (hsync_end_char > {1'b0, r0_live}) && (R1_h_displayed != 0) &&
+// Exclude every data write through its commit edge. This also excludes
+// all three pending overrides of the programmed R0, R2 and R3 values.
+wire ordinary_hs_crosses_display_wrap = !wr_data_now && !wr_data_pending &&
+    (R2_h_sync_pos != 0) && (R2_h_sync_pos <= R0_h_total) &&
+    (R3_h_sync_width != 0) && ({4'd0, R3_h_sync_width} <= R0_h_total) &&
+    (hsync_end_char > {1'b0, R0_h_total}) && (R1_h_displayed != 0) &&
     (R8_skew == 0) && !R8_interlace[0] && !in_adj && !interlace_line &&
     vde && !vde_reseed && !last_charline && (following_charline < {1'b0, R6_v_displayed});
 
@@ -1223,8 +1227,8 @@ wire s1_bit5 = (R3_v_sync_width == 0) ?
                  ~(in_vsync && vsync_last_line);
 // C0=0..R0-1 with VMA LSB 0xFF, or C0=R0 with VMA' LSB 0x00: the next
 // character resets the video-pointer low byte (§21.3.4.1 prose).
-wire s1_bit7 = ~(((hcc != R0_h_total) && (vma[7:0] == 8'hFF)) ||
-                 ((hcc == R0_h_total) && (vma_latch[7:0] == 8'h00)));
+wire s1_bit7 = ~((!hcc_stored_match && (vma[7:0] == 8'hFF)) ||
+                 (hcc_stored_match && (vma_latch[7:0] == 8'h00)));
 
 // STATUS 2 (ACCC FR §21.3.4.2 p.249): vertical-event group.
 // MODEL LIMIT (B26): canonical physical CRTC3 DU03C0 OK, bound to unchanged
@@ -1256,7 +1260,7 @@ wire s2_bit4 = (R5_v_total_adj == 5'd0) ||
 wire s2_bit5 = !interlace_line && (raster != R9_v_max_line);
 wire s2_bit7 = !interlace_line &&
                ((!in_adj && (raster == R9_v_max_line) && hcc_equal) ||
-                ((raster == 5'd0) && (hcc != R0_h_total)));
+                ((raster == 5'd0) && !hcc_stored_match));
 
 // Frame-origin strobe: the same edge the video pointers reload from
 // R12/R13 (C4=C9=C0, §20.3.4 p.244, FR p.243).
