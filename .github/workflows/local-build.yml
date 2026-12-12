@@ -63,10 +63,27 @@ jobs:
         shell: bash
         run: |
           mkdir -p artifacts/reports
+          mkdir probe
+          cp sim/plus/sprite_row_map.v probe/probe.v
           cd probe
           export QUARTUS_ROOTDIR=/home/admin/intelFPGA_lite/17.0/quartus
           export QUARTUS_CPUID_BYPASS=1
           export PATH="$QUARTUS_ROOTDIR/bin:$PATH"
+          cat >probe.qpf <<'EOF'
+          PROJECT_REVISION = "probe"
+          EOF
+          cat >probe.qsf <<'EOF'
+          set_global_assignment -name FAMILY "Cyclone V"
+          set_global_assignment -name DEVICE 5CSEBA6U23I7
+          set_global_assignment -name TOP_LEVEL_ENTITY probe
+          set_global_assignment -name VERILOG_FILE probe.v
+          set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+          set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"
+          set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED
+          set_global_assignment -name PRE_MAPPING_RESYNTHESIS ON
+          set_instance_assignment -name ALLOW_ANY_RAM_SIZE_FOR_RECOGNITION ON -to u_any
+          set_global_assignment -name NUM_PARALLEL_PROCESSORS 1
+          EOF
           set -o pipefail
           quartus_map probe 2>&1 | tee ../artifacts/reports/map.log
           cp output_files/probe.map.rpt ../artifacts/reports/
