@@ -221,10 +221,17 @@ $(eval $(call classic_boundary_bench,$(CLASSIC_B25_BIN),classic_b25_test.cpp))
 SNA_ROUND_TRIP_CLASSIC_BIN := $(OBJ_DIR)/sna_round_trip/sna_round_trip_classic
 SNA_ROUND_TRIP_PLUS_BIN := $(OBJ_DIR)/sna_round_trip/sna_round_trip_plus
 SNA_ROUND_TRIP_TYPES ?= 0 1 2 4
-.PHONY: sna-round-trip-test
-sna-round-trip-test: $(SNA_ROUND_TRIP_CLASSIC_BIN) $(SNA_ROUND_TRIP_PLUS_BIN)
-	for t in $(SNA_ROUND_TRIP_TYPES); do $(SNA_ROUND_TRIP_CLASSIC_BIN) $$t || exit 1; done
-	$(SNA_ROUND_TRIP_PLUS_BIN) plus
+# Each replay keeps its images in memory. Expose the independent runs to
+# Make's jobserver while sharing one build of the classic test binary.
+SNA_CLASSIC_RUNS := $(addprefix sna-round-trip-crtc-,$(SNA_ROUND_TRIP_TYPES))
+.PHONY: sna-round-trip-test sna-round-trip-plus $(SNA_CLASSIC_RUNS)
+sna-round-trip-test: $(SNA_CLASSIC_RUNS) sna-round-trip-plus
+
+$(SNA_CLASSIC_RUNS): sna-round-trip-crtc-%: $(SNA_ROUND_TRIP_CLASSIC_BIN)
+	$< $*
+
+sna-round-trip-plus: $(SNA_ROUND_TRIP_PLUS_BIN)
+	$< plus
 
 $(eval $(call b18_video_ram_bench,$(SNA_ROUND_TRIP_CLASSIC_BIN),sna_round_trip_test.cpp))
 $(eval $(call b18_plus_bench,$(SNA_ROUND_TRIP_PLUS_BIN),sna_round_trip_test.cpp))
