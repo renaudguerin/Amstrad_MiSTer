@@ -1497,10 +1497,10 @@ wire [2:0] s     = pix_cnt[2:0];
 // of shifts since the byte load and the enabled taps change. Modes 0 and
 // 3 advance once per four dots, Mode 1 every two, and Mode 2 every dot.
 function [2:0] shifts;
-	input [1:0] mode;
+	input [1:0] pixel_mode_arg;
 	input [2:0] dots;
 	begin
-		case (mode)
+		case (pixel_mode_arg)
 			2'd2: shifts = dots;
 			2'd1: shifts = {1'b0, dots[2:1]};
 			default: shifts = {2'b00, dots[2]};
