@@ -80,6 +80,7 @@ plus_menu_capability_mask menu_decode
 	.apply_pending(1'b0),
 	.dandanator_attached(1'b0),
 	.classic_requested(plus_model == 2'd0),
+	.plus_computer(plus_model[1]),
 	.gx4000_requested(plus_model == 2'd1),
 	.status_menumask(status_menumask)
 );

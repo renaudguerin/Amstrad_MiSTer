@@ -3,13 +3,13 @@
 //
 // Behaviour implemented from published ASIC references:
 //
-//   High window (&C000-&FFFF), selected by the ROM-select port (any I/O
+//   High window cartridge fallback (&C000-&FFFF), selected by the ROM-select port (any I/O
 //   write with A13=0, mirroring the classic MMU's alias decode):
 //     128-255 -> physical cartridge page value[4:0]
 //     GX4000, any value < 128 -> page 1 (no disc-select hardware)
 //     otherwise value == 7 -> page 3 (AMSDOS)
 //     value == 0 (reset ROM select) -> /EXP low: page 1, high: page 3
-//     remaining 1..126 -> page 1 (BASIC)                        (§11, §12)
+//     remaining 1..127 -> page 1 (BASIC)                        (§11, §12)
 //
 //   Low window position/page from RMR2 (Gate Array port pattern 101xxxxx).
 //   While the ASIC is locked the write is left to the Gate Array's MRER
@@ -89,6 +89,10 @@ module plus_mmu
 
 	// expansion-port /EXP level: low = BASIC, high = disc at ROM 0
 	input             exp_n,
+
+	// expansion ROM board: presence at romsel[4:0] and the qualified read
+	input             board_present,
+	output            board_read,
 
 	// cartridge memory service CPU port (held request/acknowledge)
 	output            cart_valid,
@@ -197,8 +201,11 @@ reg        hromen;
 // Window decode
 wire low_hit    = plus_mode & ~lromen & (A[15:14] == rmr2_pos);
 wire high_hit   = plus_mode & ~hromen & (A[15:14] == 2'b11);
-// A cartridge-owned bus cycle: a read inside one of the two windows.
-wire window_hit = mem_rd & (low_hit | high_hit);
+// Arnold V issue 1.5 §2.8: ROMDIS takes priority even over the disc ROM.
+// This board fully decodes slots 0..31. Suppress the request itself so
+// an external read cannot advance a CRO cartridge command sequence.
+assign board_read = mem_rd & high_hit & ~gx4000 & (romsel[7:5] == 3'd0) & board_present;
+wire window_hit = mem_rd & (low_hit | high_hit) & ~board_read;
 // End the logical request on the same edge the bus cycle is abandoned.
 assign cart_valid = (cart_state == CART_WAIT) && window_hit && !reset &&
                     (cart_busy || stall_count != STALL_TIMEOUT || cart_ready);

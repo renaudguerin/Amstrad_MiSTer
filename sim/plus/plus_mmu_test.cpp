@@ -29,6 +29,7 @@ public:
         dut_.reset = 0;
         dut_.plus_mode = 1;
         dut_.gx4000 = 0;
+        dut_.board_present = 0;
         dut_.io_rd = 0;
         dut_.io_wr = 0;
         dut_.mem_rd = 0;
@@ -144,6 +145,7 @@ void expect_claim(TestBench& tb, std::uint16_t addr, unsigned page,
     tb.valid_cycles = 0;
     tb.valid_drops = 0;
     tb.begin_read(addr);
+    require(!tb.dut().board_read, "board and cartridge both answer " + context);
     require(tb.dut().cart_valid == 1, "no cart request for " + context);
     require(tb.dut().cart_page == page,
             "page mismatch for " + context + ": got " + std::to_string(tb.dut().cart_page) +
@@ -210,6 +212,43 @@ void test_rom_select_rules() {
     tb.io_write(0xf000, 0x85);
     expect_claim(tb, 0xc000, 1, "port with A13=1 must not change selection");
     tb.respond(0x00);
+    tb.end_read();
+}
+
+// Present is the result of a five-bit lookup. Exercise selectors that
+// alias the same slot, including direct cartridge pages, on both /EXP levels.
+void test_board_priority() {
+    TestBench tb;
+    tb.hard_reset();
+    auto& d = tb.dut();
+    d.board_present = 1;
+    for (unsigned id = 0; id < 256; ++id) {
+        tb.io_write(0xdf00, id);
+        for (int exp : {0, 1}) {
+            d.exp_n = exp;
+            if (id < 32) {
+                d.A = 0xffff;
+                d.eval();
+                require(!d.board_read, "board selected outside a read");
+                d.mem_rd = 1;
+                d.eval();
+                require(d.board_read, "late board select at SDRAM admission");
+                tb.stall_cycles(4);
+                require(!d.cart_stall && !d.cart_own && !d.cart_valid, "cartridge claimed a board read");
+            } else {
+                expect_claim(tb, 0xc123, id < 128 ? 1 : id & 31, "populated low-five-bit alias");
+                tb.respond(0);
+            }
+            tb.end_read();
+        }
+    }
+    tb.io_write(0xdf00, 7);
+    expect_claim(tb, 0x133c, 0, "lower cartridge with external disc ROM");
+    tb.respond(0);
+    tb.end_read();
+    d.gx4000 = 1;
+    expect_claim(tb, 0xc000, 1, "GX ignores fitted slot 7");
+    tb.respond(0);
     tb.end_read();
 }
 
@@ -483,6 +522,7 @@ int main(int argc, char** argv) {
         std::cout << "PASS: reset defaults and live /EXP sampling\n";
         test_rom_select_rules();
         std::cout << "PASS: ROM-select high-window rules and alias decode\n";
+        test_board_priority();
         test_gx4000_overrides();
         std::cout << "PASS: GX4000 fixed page-1 semantics\n";
         test_rom_enable_gating();

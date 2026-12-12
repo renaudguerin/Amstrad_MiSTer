@@ -89,6 +89,8 @@ glue = """
 	wire reset_apply = reset_btn;
 	wire [63:0] status = 64'd0;
 	wire rom_download = 1'b0, dan_write_accepted = 1'b0;
+	wire board_write = 1'b0, board_hold = 1'b0;
+	wire [8:0] board_write_page = 9'd0;
 	wire rom_route_valid = 1'b0, rom_route_promote = 1'b0;
 	wire [1:0] rom_route_initial_bank = 2'd0;
 	wire [8:0] rom_route_dest_a_hi = 9'd0;

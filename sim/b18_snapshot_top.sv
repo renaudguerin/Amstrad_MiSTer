@@ -326,6 +326,7 @@ sna_cpu_header sna_cpu_header
             .io_rd(cpu_rd && asic_iorq), .io_wr(cpu_wr && asic_iorq),
             .mem_rd(mem_rd), .A(cpu_addr),
             .D((cpu_rd && asic_iorq) ? plus_io_bus_byte : mem_dout), .rom_en(romen), .exp_n(1'b0),
+            .board_present(1'b0), .board_read(),
             .cart_valid(valid), .cart_page(page), .cart_offset(offset),
             .cart_ready(ready), .cart_granted(granted), .cart_data(data), .cart_busy(cart_service_busy),
             .cart_own(cart_owned), .cart_stall(plus_cart_stall), .cart_dout(plus_cart_dout),

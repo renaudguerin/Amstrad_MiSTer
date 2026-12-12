@@ -44,6 +44,7 @@ set_global_assignment -name VERILOG_MACRO "PLUS_SPRITE_RAM_ALTSYNCRAM=1"
 set_global_assignment -name VERILOG_FILE rtl/plus/plus_sprite_ram.v
 set_global_assignment -name VERILOG_FILE rtl/plus/asic_regs.v
 set_global_assignment -name VERILOG_FILE rtl/plus/asic_dma.v
+set_global_assignment -name VERILOG_FILE rtl/plus/plus_rom_board.v
 set_global_assignment -name VERILOG_FILE rtl/plus/plus_mmu.v
 set_global_assignment -name VERILOG_FILE rtl/plus/plus_model_select.v
 set_global_assignment -name VERILOG_FILE rtl/plus/plus_menu_capability_mask.v

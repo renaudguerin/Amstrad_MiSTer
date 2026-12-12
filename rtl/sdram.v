@@ -139,6 +139,7 @@ reg        refresh_due=0;
 // CRO staging slots at 0x180000-0x1C7FFF and 0x200000-0x247FFF
 // (rtl/classic_rom_loader.v), followed by the alternate
 // Plus cartridge slot at 0x280000-0x2FFFFF (plus_cartridge_memory).
+// Bank 1 reserves 0x180000-0x1FFFFF for 32 Plus upper ROMs (plus_rom_board).
 // Bank 3 holds the Dandanator at 0x000000-0x07FFFF and the primary Plus
 // cartridge slot at 0x080000-0x0FFFFF. The tape image uses 0x100000-0x47FFFF
 // (3.5 MiB, bounded at upload by tape_write_queue). The primary CRO extension

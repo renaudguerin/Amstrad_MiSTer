@@ -384,6 +384,7 @@ module p10_boot_test_top #(
 		.D((cpu_rd & asic_iorq) ? plus_io_bus_byte : cpu_dout),
 		.rom_en(romen),
 		.exp_n(plus_exp_n),
+		.board_present(1'b0), .board_read(),
 		.cart_valid(plus_cart_valid),
 		.cart_page(plus_cart_page),
 		.cart_offset(plus_cart_offset),
