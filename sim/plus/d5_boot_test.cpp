@@ -95,7 +95,14 @@ void cart_timing() {
     h.dut.d5_key = 0; h.dut.d5_tape_in = 0;
     h.dut.production_clocking = 1;
     h.dut.plus_model_i = 2;
-    h.initialize(); h.download(build_cpr_image({{"cb00", program}})); wait_for_cpr_apply(h);
+    // An acknowledge while SDRAM initializes can clear a pending raster
+    // request before the cartridge gets its first instruction.
+    h.observer = [&] {
+        require(!h.dut.d5_a_intack, "ASIC saw an interrupt acknowledge during SDRAM initialization");
+    };
+    h.initialize();
+    h.observer = {};
+    h.download(build_cpr_image({{"cb00", program}})); wait_for_cpr_apply(h);
 
     std::vector<std::pair<unsigned, uint64_t>> fetches;
     bool fetching = false, writing = false;

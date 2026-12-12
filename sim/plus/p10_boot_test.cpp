@@ -346,7 +346,7 @@ public:
         dut.clk = 0;
         dut.clkref = 0;
         dut.init = 1;
-        dut.reset_btn = 0;
+        dut.reset_btn = 1;
         dut.plus_model_i = 2; // 6128+
         dut.cpr_download = 0;
         dut.ioctl_wr = 0;
@@ -487,6 +487,9 @@ public:
         for (int i = 0; i < 16; ++i) tick();
         dut.init = 0;
         for (int i = 0; i < 500; ++i) tick();
+        // Hold machine reset while SDRAM initializes. The next tick can
+        // hand reset straight to CPR download or start an explicit boot gap.
+        dut.reset_btn = 0;
     }
 
     void download(const std::vector<uint8_t> &image) {

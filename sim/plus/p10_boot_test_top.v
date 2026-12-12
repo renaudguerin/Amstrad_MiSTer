@@ -250,7 +250,7 @@ module p10_boot_test_top #(
 	wire cart_image_valid;
 
 	wire reset_base = reset_btn;
-	reg  sys_reset;
+	reg  sys_reset = 1'b1;
 
 	always @(posedge clk) begin
 		old_cpr_download <= cpr_download;

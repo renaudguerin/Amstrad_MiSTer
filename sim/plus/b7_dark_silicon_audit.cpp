@@ -131,7 +131,9 @@ Program build_program() {
 
 	// Legacy GA shadow and native ASIC palette/video state.
 	io_write(0x7f00, 0x83);
-	io_write(0x7f00, 0x82);
+	// MRER D4 clears any startup raster request. Otherwise the shared
+	// active-low CPU IRQ can hide the DMA interrupt for the entire run.
+	io_write(0x7f00, 0x92);
 	io_write(0x7f00, 0x05);
 	io_write(0x7f00, 0x55);
 	io_write(0x7f00, 0x10);
@@ -218,7 +220,7 @@ public:
 		dut.clk = 0;
 		dut.clkref = 0;
 		dut.init = 1;
-		dut.reset_btn = plus_mode ? 0 : 1;
+		dut.reset_btn = 1;
 		dut.plus_model_i = plus_mode ? 2 : 0;
 		dut.cpr_download = 0;
 		dut.ioctl_wr = 0;
@@ -324,10 +326,8 @@ public:
 		dut.init = 0;
 		for (unsigned i = 0; i < 500; ++i)
 			tick();
-		if (!plus) {
-			dut.reset_btn = 0;
-			run(64);
-		}
+		dut.reset_btn = 0;
+		if (!plus) run(64);
 	}
 
 	void download(const std::vector<uint8_t>& image) {
