@@ -1,4 +1,5 @@
 // Stock CRTC0 SHAKER 03AD opening comparison and CPC 664 03FB rollover.
+// SHAKER 2.7 0408 also distinguishes cancellation from forced adjustment.
 // The CPU-visible PPI bit distinguishes the two next-raster paths.
 // French ACCC v1.11 §11.2.2 pp.82–83 describes the CRTC R4 window.
 #include "Vclassic_mode_boundary_top.h"
@@ -12,11 +13,13 @@
 #include <vector>
 
 namespace {
+enum class Probe { rollover, opening, adjustment };
+
 struct Program {
     std::vector<uint8_t> rom = std::vector<uint8_t>(16'384, 0xff);
     unsigned write_pc = 0;
 
-    Program(unsigned delay, bool last_line) {
+    Program(unsigned delay, Probe probe) {
         unsigned pos = 0x100;
         auto byte = [&](unsigned value) { rom.at(pos++) = value; };
         auto out = [&](unsigned port, unsigned value) {
@@ -38,7 +41,7 @@ struct Program {
         const std::array<uint8_t, 14> module_c = {
             63, 40, 46, 0x0e, 38, 0, 25, 30, 0, 7, 0, 0, 0x30, 0,
         };
-        const auto& setup = last_line ? module_c : regs;
+        const auto& setup = probe == Probe::rollover ? regs : module_c;
         for (unsigned reg = 0; reg < setup.size(); ++reg) crtc(reg, setup[reg]);
         out(0xf700, 0x82);
         byte(0x01); byte(0x00); byte(0xf5); // PPI port B
@@ -46,7 +49,31 @@ struct Program {
         byte(0x38); byte(0xfb); // wait for VS low
         byte(0xed); byte(0x78); byte(0x1f);
         byte(0x30); byte(0xfb); // wait for VS rise
-        if (last_line) {
+        if (probe == Probe::adjustment) {
+            // Module E 0408 cases 17/18. R9=0 at C0=12, R4=8 at C0=26,
+            // then set R4=10 at C4=8. The original PPI loop counts to VS.
+            auto out_c = [&](unsigned bc) {
+                byte(0x01); byte(bc); byte(bc >> 8); // LD BC,nn
+                byte(0xed); byte(0x49);              // OUT (C),C
+            };
+            for (unsigned i = 0; i < 4602; ++i) byte(0);
+            out_c(0xbc09); out_c(0xbd00);
+            out_c(0xbc04); out_c(0xbd08);
+            for (unsigned i = 0; i < delay; ++i) byte(0);
+            out_c(0xbc04);
+            byte(0x01); byte(10); byte(0xbd);
+            write_pc = pos;
+            byte(0xed); byte(0x49);
+            out_c(0xbc07); out_c(0xbd03);
+            byte(0x21); byte(0xff); byte(0xff); // LD HL,-1
+            byte(6); byte(0xf5);
+            byte(0x35); byte(0x34); // DEC (HL) / INC (HL)
+            byte(0xed); byte(0x78); byte(0x23); byte(0x1f); byte(0x30); byte(0xf8);
+            byte(0x22); byte(0xff); byte(0x7f); // save HL to 7FFF–8000
+            byte(0x76);
+            return;
+        }
+        if (probe == Probe::opening) {
             out(0xbc00, 4);
             for (unsigned i = 0; i < delay; ++i) byte(0);
             byte(0x01); byte(1); byte(0xbd);
@@ -74,12 +101,12 @@ struct Program {
 };
 
 struct Case {
-    unsigned delay, c0, c4, c9, expected_bit;
-    bool last_line = false;
+    unsigned delay, c0, c4, c9, expected;
+    Probe probe = Probe::rollover;
 };
 
 bool run(const Case& test) {
-    const Program program(test.delay, test.last_line);
+    const Program program(test.delay, test.probe);
     Vclassic_mode_boundary_top top;
     std::vector<uint8_t> ram(8'388'608, 0xff);
     std::copy(program.rom.begin(), program.rom.end(), ram.begin());
@@ -88,7 +115,9 @@ bool run(const Case& test) {
     top.crtc_type = top.sna_download = top.load_wr = 0;
     top.load_addr = top.load_data = top.video_word = 0;
     top.cart_dout = 255;
-    unsigned pc = 0;
+    const bool adjustment = test.probe == Probe::adjustment;
+    const unsigned port = adjustment ? 0xbd0a : test.probe == Probe::opening ? 0xbd01 : 0xbd00;
+    unsigned pc = 0, low = 0;
     bool old_insn = false, saw_write = false, saw_result = false, match = false;
     for (unsigned now = 0; now < 3'000'000; ++now) {
         if (now == 1024) top.reset_btn = 0;
@@ -99,7 +128,7 @@ bool run(const Case& test) {
         if (top.cpu_insn_start && !old_insn) pc = top.cpu_addr;
         old_insn = top.cpu_insn_start;
         if (!saw_write && pc == program.write_pc && top.cpu_iorq && top.cpu_wr &&
-            top.cpu_addr == (test.last_line ? 0xbd01 : 0xbd00)) {
+            top.cpu_addr == port) {
             saw_write = true;
             if (top.c0 != test.c0 || top.c4 != test.c4 || top.c9 != test.c9)
                 throw std::runtime_error("R4 OUT missed its target raster and character");
@@ -108,11 +137,13 @@ bool run(const Case& test) {
         }
         if (top.mem_wr && !top.owner_reset && !top.reset_btn) {
             ram.at(top.mem_addr) = top.mem_dout;
+            if (top.cpu_addr == 0x7fff) low = top.mem_dout;
             if (top.cpu_addr == 0x8000) {
                 saw_result = true;
-                std::cout << " PPI=" << unsigned(top.mem_dout)
-                          << " expected " << test.expected_bit << '\n';
-                match = top.mem_dout == test.expected_bit;
+                unsigned result = adjustment ? (top.mem_dout << 8) | low : top.mem_dout;
+                std::cout << (adjustment ? " polls=" : " PPI=") << result
+                          << " expected " << test.expected << '\n';
+                match = result == test.expected;
             }
         }
         top.clk = 1;
@@ -137,15 +168,21 @@ int main(int argc, char** argv) {
         // The row-1 match gives 110. Breaking the row-38 match gives
         // 001. A break at C0=1 forces adjustment even though R5=0.
         // The caption is fixed, the boolean comes from a PPI read.
-        const std::array<Case, 6> last_line = {{{5548, 0,  1, 7, 1, true},
-                                               {5549, 1,  1, 7, 1, true},
-                                               {5550, 2,  1, 7, 0, true},
-                                               {4524, 0, 38, 7, 0, true},
-                                               {4525, 1, 38, 7, 0, true},
-                                               {4526, 2, 38, 7, 1, true}}};
+        const std::array<Case, 6> last_line = {{{5548, 0,  1, 7, 1, Probe::opening},
+                                               {5549, 1,  1, 7, 1, Probe::opening},
+                                               {5550, 2,  1, 7, 0, Probe::opening},
+                                               {4524, 0, 38, 7, 0, Probe::opening},
+                                               {4525, 1, 38, 7, 0, Probe::opening},
+                                               {4526, 2, 38, 7, 1, Probe::opening}}};
+        // French ACCC v1.11 §12.2 pp.94–95. In 03AD the C0=0 break
+        // returns zero on both paths. SHAKER's 0408 counts distinguish
+        // cancellation from forced adjustment. These are guest expectations.
+        const std::array<Case, 2> adjustment = {{{473, 1, 8, 0, 0x008b, Probe::adjustment},
+                                                {472, 0, 8, 0, 0x0017, Probe::adjustment}}};
         bool pass = true;
         for (const auto& test : last_line) pass &= run(test);
         for (const auto& test : cases) pass &= run(test);
+        for (const auto& test : adjustment) pass &= run(test);
         if (!pass) throw std::runtime_error("CPU read the wrong VSYNC after the R4 OUT");
         return 0;
     } catch (const std::exception& error) {
