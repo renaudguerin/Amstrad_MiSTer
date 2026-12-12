@@ -307,8 +307,9 @@ module crtc_type4_blank_test;
 		verify_mode_change(2, 0, 2, 0, 8'ha6, '{1,4,4,4,4,4,4,6,6,6}, TEST_RGB[2]);
 		verify_mode_change(2, 0, 2, 0, 8'h51, '{0,3,3,0,0,0,0,6,6,6}, TEST_RGB[13]);
 		verify_mode_change(2, 0, 2, 0, 8'h2b, '{1,2,2,5,5,5,5,6,6,6}, TEST_RGB[8]);
-		// MODEL LIMIT (B26): Mode 2 -> 3 extends the verified Type 3 shift-register
-		// rule (`vbyte << 1` at `s == 1`); untested directly on Plus hardware.
+		// HARDWARE VERIFIED on the CPC 6128 Plus (40489), Open-items P4/6,
+		// IMG_4438.HEIC, 8 Dec 2026. Mode 2 -> 3 shows C...YYYY for 08.
+		// The 40226 expectations below come from the Compendium.
 		verify_mode_change(2, 3, 2, 0, 8'ha6, '{1,0,0,0,0,0,0,2,2,2}, TEST_RGB[2]);
 		verify_mode_change(2, 3, 2, 0, 8'h51, '{0,3,3,0,0,0,0,2,2,2}, TEST_RGB[1]);
 		verify_mode_change(2, 3, 2, 0, 8'h2b, '{1,2,2,1,1,1,1,2,2,2}, TEST_RGB[0]);
@@ -322,7 +323,10 @@ module crtc_type4_blank_test;
 		// FR §9.3.4.5.3 p.71: Mode 1 reuses the second pair, then
 		// takes later pens from the portion of the byte still shifting.
 		verify_mode_change(1, 0, 2, 0, 8'hb7, '{1,14,14,3,3,3,3,6,6,6}, 12'hf6f);
-		// MODEL LIMIT (B26): Mode 1 -> 2 extends `pre_shift = 0` (`sr[7] = b7`) at `s == 1`.
+		// HARDWARE VERIFIED on the CPC 6128 Plus (40489), Open-items P2/6,
+		// IMG_4436.HEIC, 8 Dec 2026. Mode 1 -> 2 shows YY...... for 80.
+		// Both photos are in local/captures/plus-openitems-20261208-hardware/
+		// and replayed by make -C sim/plus plus-openitems-hardware.
 		verify_mode_change(1, 2, 2, 0, 8'hb7, '{1,0,1,1,0,1,0,1,1,0}, TEST_RGB[1]);
 		verify_mode_change(1, 3, 2, 0, 8'hb7, '{1,2,2,3,3,3,3,2,2,2}, 12'h00f);
 		// FR §9.3.4.5.4 p.73: Mode 3 starts with its two-bit first

@@ -1493,21 +1493,29 @@ end
 
 wire [7:0] vbyte = pix_cnt[3] ? vid_odd : vid_even;
 wire [2:0] s     = pix_cnt[2:0];
-// FR §9.1 p.48: only the 40226's Mode 2 stream leads by one dot.
-// At the end of each half use the same incoming byte this edge loads
-// into the serializer. This carries the lead through both byte seams.
-wire [7:0] mode2_byte = ASIC_40226 && s == 3'd7 ?
-                        (pix_cnt[3] ? VIDEOD[7:0] : VIDEOD[15:8]) : vbyte;
-wire [2:0] mode2_position = ASIC_40226 ? s + 3'd1 : s;
+// The pen decoder sees the same four taps in every mode. Only the number
+// of shifts since the byte load and the enabled taps change. Modes 0 and
+// 3 advance once per four dots, Mode 1 every two, and Mode 2 every dot.
+function [2:0] shifts;
+	input [1:0] mode;
+	input [2:0] dots;
+	begin
+		case (mode)
+			2'd2: shifts = dots;
+			2'd1: shifts = {1'b0, dots[2:1]};
+			default: shifts = {2'b00, dots[2]};
+		endcase
+	end
+endfunction
+
 wire [1:0] serializer_mode = type4_mode_start ? type4_requested_mode : mode_q;
-wire [2:0] mixed_mode2_position = s - (type4_previous_mode == 2'd1 ? 3'd1 : 3'd2);
 
 // HARDWARE VERIFIED (CPC 6128 Plus / Type 3 ASIC): on short mode handoffs
 // (!ASIC_40226 && short_mode_handoff && mode_q != GAMODE), any single visible
 // dot at the end of horizontal blank uses the outgoing decoder; within the next
 // byte (s=0..7) the incoming pen decoder reads the shift-register taps for all
 // 8 dots while only the shift rate follows the outgoing mode for dots 0..3
-// (s[2]=0) before stepping past type3_base_shift at the incoming rate for
+// (s[2]=0) before advancing at the incoming rate for
 // dots 4..7 (s[2]=1), matching French ACCC v1.11 s9.3.4.5, 32/32 single-bit
 // bands (0->2, 2->0 in IMG_4431.HEIC; 2->1, 1->0 in IMG_4432.HEIC; AR
 // 0x55/0xAA; BI 0xF6/0x28), and sim/plus plus-followup-hardware.
@@ -1517,79 +1525,63 @@ wire [2:0] mixed_mode2_position = s - (type4_previous_mode == 2'd1 ? 3'd1 : 3'd2
 // Mode 3 shifting at the Mode 0 rate (e.g. 0->1 band 0x80 shows YYYY....,
 // 2->3 band 0x08 shows C...YYYY). Regression: sim/plus plus-openitems-hardware.
 // 0->3 and 3->0 are untested: this rule and a clean decode agree there.
-wire [2:0] type3_base_shift =
-	(type3_previous_mode == 2'd2) ? 3'd4 :
-	(type3_previous_mode == 2'd1) ? 3'd2 : 3'd1;
-wire [2:0] type3_pre_shift =
-	(type3_previous_mode == 2'd2) ? {1'b0, s[1:0]} :
-	(type3_previous_mode == 2'd1) ? {2'b00, s[1]} : 3'd0;
-wire [2:0] type3_post_shift =
-	(serializer_mode == 2'd2) ? {1'b0, s[1:0]} :
-	(serializer_mode == 2'd1) ? {2'b00, s[1]} : 3'd0;
-wire [2:0] type3_shift = s[2] ? (type3_base_shift + type3_post_shift) : type3_pre_shift;
-// Only the odd shift-register taps (7, 5, 3, 1) feed the pen decoders.
-/* verilator lint_off UNUSEDSIGNAL */
-wire [7:0] type3_sr = vbyte << type3_shift;
-/* verilator lint_on UNUSEDSIGNAL */
+wire [2:0] type3_shift = s[2] ?
+	shifts(type3_previous_mode, 3'd4) + shifts(serializer_mode, {1'b0, s[1:0]}) :
+	shifts(type3_previous_mode, s);
 
-reg [3:0] pen_nib;
+// French ACCC v1.11 §9.3.4.5 pp.69–73. The 40226 changes decoder
+// at dot 2. The old stream has advanced three positions in Mode 2
+// (including its one-dot lead), one in Mode 1, none in Modes 0 and 3.
+// Mode 1 then advances at dots 4 and 6. The default pair also covers
+// dots 0/1, before a live 40226 handoff can occur.
+wire [2:0] type4_prefix = type4_previous_mode == 2'd2 ? 3'd3 :
+                          type4_previous_mode == 2'd1 ? 3'd1 : 3'd0;
+wire [2:0] type4_pairs = s[2:1] == 2'd1 ? 3'd0 :
+                         s[2:1] == 2'd2 ? 3'd1 : 3'd2;
+
+reg [1:0] tap_mode;
+reg [2:0] tap_shift;
+reg [7:0] tap_byte;
 always @(*) begin
-	case (serializer_mode)
-		// Mode 0: leftmost pixel takes the odd bits, second the even bits
-		// (Grimware bit row A0 B0 A2 B2 A1 B1 A3 B3 => A={A3,A2,A1,A0}).
-		2'b00: pen_nib = s[2] ? {vbyte[0], vbyte[4], vbyte[2], vbyte[6]}
-		                      : {vbyte[1], vbyte[5], vbyte[3], vbyte[7]};
-		// Mode 1: pairs {b3,b7} {b2,b6} {b1,b5} {b0,b4}, two dots per pen;
-		// pixel p takes high bit b(3-p) and low bit b(7-p).
-		2'b01: pen_nib = {vbyte[{1'b0, ~s[2], ~s[1]}],
-		                  vbyte[{1'b1, ~s[2], ~s[1]}]};
-		// Mode 2: sequential bits, MSB first, one dot per pen.
-		2'b10: pen_nib = {3'b000, mode2_byte[~mode2_position]};
-		// Mode 3 (Grimware): {b3,b7} then {b2,b6}, four dots per pen.
-		2'b11: pen_nib = s[2] ? {2'b00, vbyte[2], vbyte[6]}
-		                      : {2'b00, vbyte[3], vbyte[7]};
-	endcase
+	tap_mode = serializer_mode;
+	tap_byte = vbyte;
+	tap_shift = shifts(serializer_mode, s);
+	// French ACCC v1.11 §9.1 p.48. At dot 7 the 40226 Mode 2
+	// lead already selects the byte being latched, even during a handoff.
+	if (ASIC_40226 && serializer_mode == 2'd2) begin
+		tap_shift = s + 3'd1;
+		if (s == 3'd7) tap_byte = pix_cnt[3] ? VIDEOD[7:0] : VIDEOD[15:8];
+	end
 	if (type3_mixed_byte && !pix_cnt[3]) begin
-		case (serializer_mode)
-			2'b00: pen_nib = {type3_sr[1], type3_sr[5], type3_sr[3], type3_sr[7]};
-			2'b01: pen_nib = {2'b00, type3_sr[3], type3_sr[7]};
-			2'b10: pen_nib = {3'b000, type3_sr[7]};
-			2'b11: pen_nib = {2'b00, type3_sr[3], type3_sr[7]};
-		endcase
+		tap_byte = vbyte;
+		tap_shift = type3_shift;
 	end
 	if (type4_mode_start || type4_mixed_byte) begin
-		if (type4_previous_mode == 2'd2) begin
-			case (type4_requested_mode)
-				2'd0: pen_nib = s[2] ? {1'b0, vbyte[1], 1'b0, vbyte[3]} :
-				                      {1'b0, vbyte[2], vbyte[0], vbyte[4]};
-				2'd1: case (s[2:1])
-					2'd1: pen_nib = {2'b00, vbyte[0], vbyte[4]};
-					2'd2: pen_nib = {3'b000, vbyte[3]};
-					default: pen_nib = {3'b000, vbyte[2]};
-				endcase
-				2'd3: pen_nib = s[2] ? {3'b000, vbyte[3]} :
-				                      {2'b00, vbyte[0], vbyte[4]};
-				default: ;
-			endcase
-		end else begin
-			case (type4_requested_mode)
-				2'd0: if (type4_previous_mode == 2'd1)
-					pen_nib = s[2] ? {1'b0, vbyte[3], vbyte[1], vbyte[5]} :
-					                 {vbyte[0], vbyte[4], vbyte[2], vbyte[6]};
-				2'd1: case (s[2:1])
-					2'd1: pen_nib = {2'b00, vbyte[3], vbyte[7]};
-					2'd2: pen_nib = {2'b00, vbyte[2], vbyte[6]};
-					default: pen_nib = {2'b00, vbyte[1], vbyte[5]};
-				endcase
-				// The Mode 2 lead takes the next byte normally at s=7.
-				2'd2: if (s != 3'd7) pen_nib = {3'b000, vbyte[~mixed_mode2_position]};
-				2'd3: if (type4_previous_mode == 2'd1)
-					pen_nib = s[2] ? {2'b00, vbyte[1], vbyte[5]} :
-					                 {2'b00, vbyte[2], vbyte[6]};
-			endcase
-		end
+		case (type4_requested_mode)
+			2'd2: if (type4_previous_mode != 2'd2 && s != 3'd7) begin
+				tap_mode = 2'd2;
+				tap_byte = vbyte;
+				tap_shift = type4_prefix + (s - 3'd2);
+			end
+			2'd1: begin
+				tap_mode = 2'd1;
+				tap_byte = vbyte;
+				tap_shift = (type4_previous_mode == 2'd2 ? 3'd3 : 3'd0) + type4_pairs;
+			end
+			default: if (type4_prefix != 3'd0) begin
+				tap_mode = type4_requested_mode;
+				tap_byte = vbyte;
+				tap_shift = type4_prefix + {2'b00, s[2]};
+			end
+		endcase
 	end
 end
+
+/* verilator lint_off UNUSEDSIGNAL */
+wire [7:0] taps = tap_byte << tap_shift;
+/* verilator lint_on UNUSEDSIGNAL */
+wire [3:0] pen_nib = {tap_mode == 2'd0 && taps[1], tap_mode == 2'd0 && taps[5],
+                      tap_mode != 2'd2 && taps[3], taps[7]};
 
 // [KT] measured legacy-colour table (Palette section): hardware colour
 // number -> {R,G,B} nibbles, mid level = 6. Verified entry-by-entry
