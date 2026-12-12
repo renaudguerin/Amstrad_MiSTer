@@ -1171,7 +1171,7 @@ b6-plus-layers: $(B6_LAYERS_BIN)
 	./$(B6_LAYERS_BIN)
 $(B6_DYNAMIC_BIN): B6_EXTRA_SRC = b6_dynamic_test.cpp
 $(B6_LAYERS_BIN): B6_EXTRA_SRC = b6_plus_layers_test.cpp
-$(B6_DYNAMIC_BIN) $(B6_LAYERS_BIN): $(P10BOOT_TEST_TOP) $(B7_RTL) $(B6_VIDEO_RTL) b6_video_boundary_test.cpp $(B7_TEST_SRC) Makefile
+$(B6_DYNAMIC_BIN) $(B6_LAYERS_BIN): $(P10BOOT_TEST_TOP) $(B7_RTL) $(B6_VIDEO_RTL) b6_video_boundary_test.cpp $(B7_TEST_SRC) Makefile | $(OBJ_DIR)
 	$(VERILATOR) --cc --exe --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv \
 		-UVERILATOR -DB7_DARK_SILICON_MUTATION -DB6_VIDEO_BOUNDARY -DP10_DMA_MOBO_REAL_IO \
 		--public-flat-rw --top-module $(P10BOOT_TOP) --Mdir $(@D) \
