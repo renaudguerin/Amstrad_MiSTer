@@ -14,7 +14,7 @@ module plus_cpr_parser
 
 	input             cpr_download,
 	input             ioctl_wr,
-	input      [24:0] ioctl_addr,
+	input      [26:0] ioctl_addr,
 	input      [7:0]  ioctl_dout,
 	output            ioctl_wait,
 
@@ -208,7 +208,7 @@ always @(posedge clk) begin
 				if (state == STATE_ERROR) begin
 					// Ignore stream bytes until cpr_download falls
 				end
-				else if (ioctl_addr != expected_addr) begin
+				else if (ioctl_addr != {2'b0, expected_addr}) begin
 					load_abort <= 1'b1;
 					state      <= STATE_ERROR;
 				end

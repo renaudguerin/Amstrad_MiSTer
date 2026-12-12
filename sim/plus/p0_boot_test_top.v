@@ -15,7 +15,7 @@ module p0_boot_test_top
 	input             ioctl_download,
 	input      [7:0]  ioctl_index,
 	input             ioctl_wr,
-	input      [24:0] ioctl_addr,
+	input      [26:0] ioctl_addr,
 	input      [7:0]  ioctl_dout,
 	output            ioctl_wait,
 

@@ -40,7 +40,7 @@ module classic_rom_loader
 	input             ioctl_download,
 	input       [7:0] ioctl_index,
 	input      [15:0] ioctl_file_ext,  // last two extension characters
-	input      [24:0] ioctl_addr,
+	input      [26:0] ioctl_addr,
 	input             ioctl_wr,
 	input       [7:0] ioctl_dout,
 	input             cold_boot_hold,  // status[0]
@@ -175,7 +175,9 @@ classic_cro_parser classic_cro_parser
 );
 
 assign rom_download = (ioctl_download && route_active) || rom_set_download;
-assign addr_valid   = rom_set_download ? rom_set_data : route_valid;
+// The legacy page decoder takes a 25-bit file offset. Reject an
+// out-of-range transfer before it can wrap into the bundle or slot 0.
+assign addr_valid   = (ioctl_addr[26:25] == 0) && (rom_set_download ? rom_set_data : route_valid);
 assign initial_bank = rom_set_download ? 2'd0 : route_bank;
 assign dest_a_hi    = rom_set_download ? {staging_set_region, rom_set_slot} : route_a_hi;
 assign dest_a_lo    = rom_set_download ? rom_set_offset : ioctl_addr[13:0];

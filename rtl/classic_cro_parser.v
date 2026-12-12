@@ -54,7 +54,7 @@ module classic_cro_parser #(
 	input             start,          // download start: reset the walk
 	input             download,
 	input             ioctl_wr,
-	input      [24:0] ioctl_addr,
+	input      [26:0] ioctl_addr,
 	input       [7:0] ioctl_dout,
 
 	output            data_valid,
@@ -297,7 +297,7 @@ always @(posedge clk) begin
 	end
 	else if (download && ioctl_wr && mode != M_ERROR && mode != M_DONE) begin
 		pos <= np;
-		if (ioctl_addr != pos) mode <= M_ERROR;
+		if (ioctl_addr != {2'b0, pos}) mode <= M_ERROR;
 		else case (mode)
 		M_HEADER: begin
 			hdr_idx <= hdr_idx + 4'd1;

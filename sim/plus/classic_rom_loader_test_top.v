@@ -6,7 +6,7 @@ module classic_rom_loader_test_top (
     input         ioctl_download,
     input   [7:0] ioctl_index,
     input  [15:0] ioctl_file_ext,
-    input  [24:0] ioctl_addr,
+    input  [26:0] ioctl_addr,
     input         ioctl_wr,
     input   [7:0] ioctl_dout,
     input         cold_boot_hold,

@@ -15,7 +15,7 @@ module plus_cartridge_loader
 	input             ioctl_download,
 	input      [7:0]  ioctl_index,
 	input             ioctl_wr,
-	input      [24:0] ioctl_addr,
+	input      [26:0] ioctl_addr,
 	input      [7:0]  ioctl_dout,
 	input             cro_use_cart,
 	input             cro_use_rom_set,
