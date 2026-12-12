@@ -52,10 +52,8 @@ if {[get_collection_size $dq] != 16 || [get_collection_size $pll_out] != 1 ||
 create_generated_clock -name dq_fwd -source $pll_out -edges {2 3 4} $fwd
 set_input_delay -clock dq_fwd -max 6.0 $dq
 set_input_delay -clock dq_fwd -min 0.0 $dq
-# State 3 issues READ on a rising core edge. Launch from the next
-# forwarded clock after READ. q6 is 1.5 core periods from that launch,
-# and 0.5 periods after the release reference. Preserve that hold check.
-set_multicycle_path -setup -end -from $dq -to $core_clock 2
+# DQ now enters a falling-edge input register. The default relationships
+# are one period for setup and zero for hold. No extra cycle is available.
 derive_clock_uncertainty
 foreach_in_collection op [get_available_operating_conditions] {
     set_operating_conditions $op

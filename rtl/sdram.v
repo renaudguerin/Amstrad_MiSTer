@@ -292,7 +292,13 @@ reg        sdram_dq_oe;
 
 assign SDRAM_DQ = sdram_dq_oe ? sdram_dq_out : 16'hzzzz;
 
-// Share the fast DQ input registers across all read clients.
+// The forwarded clock rises on the falling core edge. With CL2 and
+// burst length one, sample DQ on its second rise after READ, before the
+// memory releases the last word. Retime on the next rising core edge
+// so the READY phase and all client interfaces keep their timing.
+reg [15:0] dq_capture;
+always @(negedge clk) dq_capture <= SDRAM_DQ;
+
 // The latched address stays valid through READY. Cartridge clients
 // sample the selected byte only on a read acknowledgement.
 reg [15:0] data;
@@ -337,7 +343,7 @@ always @(posedge clk) begin
 		if(ram_req & wr) ram_dout <= din;
 	end
 
-	data <= SDRAM_DQ;
+	data <= dq_capture;
 	sdram_dq_oe <= 0;
 	if(q == STATE_CONT && wr) begin
 		sdram_dq_out <= tape_req ? {tape_write_data, tape_write_data} :
@@ -347,7 +353,7 @@ always @(posedge clk) begin
 
 	tape_wr_ack	<= 0;
 	cart_ack <= 0;
-	// Raise acknowledge for the complete READY phase. Read data is sampled
+	// Raise acknowledge for the complete READY phase. Read data is retimed
 	// on the edge entering READY, so a synchronous requester consumes the
 	// acknowledge and may update a still-held request before the next IDLE
 	// arbitration edge. This avoids re-granting the old request.
