@@ -45,6 +45,10 @@ bool check(int y, const std::string& line) {
 }
 
 int main(int argc, char** argv) {
+    // Related L36 colour probes use the same entry point and raster program.
+    // Export the unmodified RGB pins for their separate optical comparison.
+    const bool dump = argc == 2 && std::string(argv[1]) == "--rgb";
+    if (argc > 1 && !dump) return 2;
     Verilated::commandArgs(argc, argv);
     Vclassic_mode_boundary_top d;
     std::vector<unsigned char> ram(0x800000, 255), sna(0x10100);
@@ -106,6 +110,13 @@ int main(int argc, char** argv) {
         }
         if (frame != 2 || y < 16) continue;
         if (y == 200) {
+            if (dump) {
+                for (const auto& line : lines) {
+                    if (line.size() != 1024) return 2;
+                    std::cout.write(line.data(), line.size());
+                }
+                return std::cout ? 0 : 2;
+            }
             int failures = 0;
             for (int r = 16; r < 200; ++r)
                 if (!check(r, lines[r - 16])) ++failures;
@@ -113,7 +124,8 @@ int main(int argc, char** argv) {
             return failures != 0;
         }
         if (y < 200)
-            lines[y - 16] += d.classic_rgb == 42 ? '*' : d.classic_rgb == 0 ? '.' : '?';
+            lines[y - 16] += dump ? char(d.classic_rgb) :
+                             d.classic_rgb == 42 ? '*' : d.classic_rgb == 0 ? '.' : '?';
     }
     std::cerr << "L36X raster timeout\n";
     return 2;
