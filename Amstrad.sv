@@ -63,13 +63,9 @@ localparam CONF_STR = {
 	"F8,CPRCRO,Load cart/ROM set;",
 	"F6,SNA,Load snapshot;",
 	"-;",
-	"P1,Hardware;",
-	"P2,Expansions;",
-	"P3,Audio & Video;",
-	"P4,Input;",
-	"hAP5,ROMs;",
-	"P6,Developer;",
 
+	// Main renders flat mode in declaration order. Keep each heading with its rows.
+	"P1,Hardware;",
 	"P1-;",
 	"P1O[34:33],Plus model,Off,GX4000,6128+,464+;",
 	"hCP1O[5:4],Model,CPC 6128,CPC 664,CPC 464;",
@@ -81,6 +77,7 @@ localparam CONF_STR = {
 	"h4P1OGH,FDC,Original,Fast,Disabled;",
 	"P1O6,CPU timings,Original,Fast;",
 
+	"P2,Expansions;",
 	"P2-;",
 	"P2OO,Playcity,Disabled,Enabled;",
 	"P2OEF,Multiface 2,Disabled,Enabled,Hidden;",
@@ -90,6 +87,7 @@ localparam CONF_STR = {
 	"h3P2F5,ROM,Load Dandanator ROM;",
 	"h9P2R[32],Reset & detach Dandanator;",
 
+	"P3,Audio & Video;",
 	"P3-;",
 	"P3OPQ,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"P3OST,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
@@ -104,12 +102,14 @@ localparam CONF_STR = {
 	"P3O78,Stereo mix,none,25%,50%,100%;",
 	"h5P3OK,Tape sound,Disabled,Enabled;",
 
+	"P4,Input;",
 	"P4-;",
 	"P4OI,Joysticks swap,No,Yes;",
 	"P4O[62:61],SNAC,Off,Player 1,Player 2;",
 	"P4OM,Right Shift,Backslash,Shift;",
 	"P4ON,Keypad,Numbers,Symbols;",
 
+	"hAP5,ROMs;",
 	"h3P5-;",
 	"h3P5O[55:51],ROM slot,Lower OS,Upper 0,Upper 1,Upper 2,Upper 3,Upper 4,Upper 5,Upper 6,Upper 7,Upper 8,Upper 9,Upper 10,Upper 11,Upper 12,Upper 13,Upper 14,Upper 15;",
 	"h3P5F9,ROME??,Load into slot;",
@@ -118,6 +118,7 @@ localparam CONF_STR = {
 	"hBP5F7,ROME??,Load upper ROM;",
 	"hBP5R[41],Clear Plus ROMs and reset;",
 
+	"P6,Developer;",
 	"P6-;",
 `ifdef V1_CRT_RESPONSE_PRIVATE
 	"P6O[36:35],Video output,Full,Raw pixels,Raw CRT,CRT response;",
