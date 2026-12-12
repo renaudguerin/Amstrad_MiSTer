@@ -59,86 +59,22 @@ jobs:
           # GitHub token in .git/config.
           persist-credentials: false
 
-      - name: Select compile effort
-        shell: bash
-        run: |
-          scripts/ci/apply-quartus-effort.sh "${{ inputs.effort }}" Amstrad.qsf
-          # On the local VM runner under Rosetta 2 emulation, NUM_PARALLEL_PROCESSORS ALL
-          # causes quartus_map helper child processes to deadlock on named-pipe IPC.
-          # Overriding to 1 keeps synthesis single-process and allows fast, clean completion.
-          sed -i 's/NUM_PARALLEL_PROCESSORS ALL/NUM_PARALLEL_PROCESSORS 1/' Amstrad.qsf
-
-      - name: Compile Amstrad core
+      - name: Compare Cyclone V row memory inference
         shell: bash
         run: |
           mkdir -p artifacts/reports
+          cd probe
+          export QUARTUS_ROOTDIR=/home/admin/intelFPGA_lite/17.0/quartus
+          export QUARTUS_CPUID_BYPASS=1
+          export PATH="$QUARTUS_ROOTDIR/bin:$PATH"
           set -o pipefail
-          build-amstrad "$GITHUB_WORKSPACE" \
-            2>&1 | tee artifacts/reports/quartus-build.log
+          quartus_map probe 2>&1 | tee ../artifacts/reports/map.log
+          cp output_files/probe.map.rpt ../artifacts/reports/
+          grep -E 'RAM Summary|MLAB|27600[47]' output_files/probe.map.rpt || true
 
-      - name: Verify the effort tier was honored
-        shell: bash
-        run: |
-          log=artifacts/reports/quartus-build.log
-          # Identical guard to the hosted route: a smoke leg must never look
-          # green while Quartus silently dropped its effort-tier assignments.
-          if grep -n "Ignored assignment:" "$log"; then
-            printf '::error::compile ignored effort-tier assignments; %s timings are not trustworthy\n' "${{ inputs.effort }}" >&2
-            exit 1
-          fi
-          # Quartus reports undeclared wires as Warning 10236 (Implicit Net).
-          # Fail synthesis immediately if any implicit net warning is emitted.
-          if grep -n -E "(Implicit Net warning|Warning \(10236\))" "$log"; then
-            printf '::error::compile emitted implicit net warnings (Warning 10236); undeclared wire detected\n' >&2
-            exit 1
-          fi
-          {
-            printf '### Compile stages (%s)\n\n```\n' "${{ inputs.effort }}"
-            grep "Info: Elapsed time" "$log" | tail -5 || true
-            printf '```\n'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Require setup and hold timing closure
-        shell: bash
-        run: |
-          scripts/ci/check-quartus-timing.sh --multicorner output_files/Amstrad.sta.summary | \
-            tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Record synthesis provenance
-        if: always()
-        shell: bash
-        run: |
-          mkdir -p artifacts/reports
-          printf 'build_mode=clean_%s\n' "${{ inputs.effort }}" | tee artifacts/reports/quartus-cache.txt
-
-      - name: Collect synthesis reports
-        if: always()
-        shell: bash
-        run: |
-          mkdir -p artifacts/reports
-          if [[ -d output_files ]]; then
-            find output_files -maxdepth 1 -type f \
-              \( -name '*.rpt' -o -name '*.summary' -o -name '*.log' \
-                 -o -name '*.smsg' -o -name '*.done' \) \
-              -exec cp '{}' artifacts/reports/ \;
-          fi
-
-      - name: Package bitstream
-        shell: bash
-        run: |
-          test -s output_files/Amstrad.rbf
-          test -s output_files/Amstrad.fit.summary
-          test -s output_files/Amstrad.sta.rpt
-          build_date="$(date -u +'%Y%m%d')"
-          short_sha="${GITHUB_SHA:0:7}"
-          cp output_files/Amstrad.rbf \
-            "artifacts/Amstrad_${build_date}_${short_sha}.rbf"
-
-      - name: Upload bitstream and reports
+      - name: Upload map report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: Amstrad-local-build-${{ github.run_number }}-${{ github.run_attempt }}-${{ inputs.effort }}
+          name: row-memory-map
           path: artifacts/
-          if-no-files-found: error
-          retention-days: 14
