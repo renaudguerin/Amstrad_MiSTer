@@ -446,22 +446,21 @@ assign     r0_frozen = !CRTC_TYPE && r0_frozen_w;
 // comparison below replaces it (section 19.8.1).
 wire [4:0] crtc0_line_max = (in_adj ? (R5_v_total_adj - 1'd1) : R9_v_max_line);
 
-// The live IVM-aware line-limit comparison, evaluated at hcc_last by the
-// rollover's live path.
-//
-// F15 (ACCC v1.11 section 19.5.2 pp.206-207, the rendered R9=7 worked
-// example; the p.220 row-end gate adjudicated as `If R9.0=1` in author
-// question Q19): the target is a 6-bit sum.  Switch line: raw C9 against
-// R9 + ParityFrame -- the p.220 prose and its overflow sentence ("If C9=R9
-// and the parity is odd, then the test C9=R9+1 is false") pin the addition
-// form.  Steady IVM lines: the row ends at the first C9.VMA at or past R9,
-// i.e. target R9 + (ParityC9 xor R9.0) -- odd-parity rows end exactly at
-// R9, even-parity rows at R9+1, producing the documented 5/4 line
-// alternation.  For even R9 the addend reduces to ParityC9 and R9+P equals
-// the previous R9-or-P form bit-for-bit, so the t22 vectors are unchanged.
-// IVM-off lines use plain R9. The 6-bit compare keeps
-// an overflowed target (R9=31 with an even addend) unmatchable, preserving
-// the old degenerate no-row-end behavior.
+// French ACCC v1.11 §19.8.1 pp.220–225 and §19.5.2 pp.206–207 (F15).
+// Entry adds ParityFrame immediately. Steady IVM targets the first
+// C9.VMA at or above R9, giving the 5/4 alternation for R9=7.
+// Keep the carry so R9=31 plus one cannot match a five-bit raster.
+function automatic [5:0] ivm_limit_target;
+    input [4:0] r9;
+    input toggle, toggle_addend, line_addend;
+    begin
+        ivm_limit_target = {1'b0, r9} + {5'd0, toggle ? toggle_addend : line_addend};
+    end
+endfunction
+
+wire type0_stored_r9_addend = parity_c9 ^ R9_v_max_line[0];
+
+// Live rollover (French ACCC v1.11 §19.8.1 pp.220–225).
 // MODEL LIMIT (B26): the original SHAKER 013A odd-R9 exit needs the
 // adjusted odd target on the outgoing IVM raster. A phase-matched
 // late-R9 holdout in AmSpirit also reaches that target after C0.
@@ -471,11 +470,9 @@ wire [4:0] crtc0_line_max = (in_adj ? (R5_v_total_adj - 1'd1) : R9_v_max_line);
 wire type0_ivm_exit_odd_limit = nRESET && !SNA_LOAD && ivm_disp_r &&
                                (R8_interlace == 2'b00) && !in_adj && !row_last_r &&
                                R9_v_max_line[0] && !parity_c9;
-wire [5:0] type0_limit_addend = tog_line ? (tog_enter_line ? {5'b00000, parity_frame}
-                                                           : {5'b00000, type0_ivm_exit_odd_limit}) :
-                             type0_ivm_extra_raw ? {5'b00000, parity_frame} :
-                             ivm_disp_r ? {4'b0000, parity_c9 ^ R9_v_max_line[0]} : 6'd0;
-wire [5:0] type0_limit_target6 = {1'b0, R9_v_max_line} + type0_limit_addend;
+wire [5:0] type0_limit_target6 = ivm_limit_target(R9_v_max_line, tog_line,
+    tog_enter_line ? parity_frame : type0_ivm_exit_odd_limit,
+    type0_ivm_extra_raw ? parity_frame : ivm_disp_r ? type0_stored_r9_addend : 1'b0);
 // French19.8.1 p221/pp224-225: ivm_disp_r retains the exit line's
 // VMA test until its seam; following ordinary lines compare live raw C9.
 wire [4:0] type0_limit_value = ivm_disp_r ? line_vma : line;
@@ -711,20 +708,13 @@ wire [4:0] type0_c0_r9 = type0_r9_at_c0_write ? DI[4:0] : R9_v_max_line;
 wire [4:0] type0_c0_r5 = type0_r5_at_c0_write ? DI[4:0] : R5_v_total_adj;
 wire [4:0] type0_c0_adjust_line_max = (type0_c0_r5 - 1'd1);
 wire       type0_c0_zero_adj_entry = type0_zero_adj_entry & ~(type0_r5_at_c0_write & (|DI[4:0]));
-// The C0=0 seam evaluates `Last Line` against the effective (possibly
-// same-edge written) R4/R9 per section 12.2 p.93. Both are plain equalities:
-// ordinary value that only matches a counter already at zero.  F10: the
-// seam forms the new line's IVM comparison from the live R8 register (the
-// mode that line will run) and the still-pending toggle status; with IVM
-// off it reduces to the plain C9==R9 equality.  F15: the same 6-bit
-// R9-plus-addend target form as the live comparison above, with the seam's
-// own toggle/IVM bits.
+// French ACCC v1.11 §12.2 pp.94–95 and §19.8.1 pp.220–221.
+// C0=0 uses the incoming line's R8 mode and the pending toggle.
+// Forward R9 into the sum but keep stored R9.0 for the parity adjustment.
 wire       type0_seam_ivm = (R8_interlace == 2'b11);
 wire [4:0] type0_seam_value = type0_seam_ivm ? line_vma : line;
-wire [5:0] type0_seam_addend = tog_line ? (tog_enter_line ? {5'b00000, parity_frame}
-                                                          : 6'd0) :
-                             type0_seam_ivm ? {4'b0000, parity_c9 ^ R9_v_max_line[0]} : 6'd0;
-wire [5:0] type0_seam_target6 = {1'b0, type0_c0_r9} + type0_seam_addend;
+wire [5:0] type0_seam_target6 = ivm_limit_target(type0_c0_r9, tog_line,
+    tog_enter_line ? parity_frame : 1'b0, type0_seam_ivm ? type0_stored_r9_addend : 1'b0);
 wire       type0_c0_row_last = (row == type0_c0_r4);
 // F14: on the additional line (C9=R5) the seam must latch the row-end so
 // the line ends at the frame origin; the plain adjustment limit (R5-1)
@@ -745,10 +735,8 @@ assign     c0_row_last = type0_c0_row_last;
 // steady-IVM target parity follows the effective new R9 (19.5.2 p207).
 wire       type0_c1_toggle = tog_line || r8_toggle_write_t0;
 wire       type0_c1_enter = r8_toggle_write_t0 ? (DI[1:0] == 2'b11) : tog_enter_line;
-wire [5:0] type0_c1_limit_addend = type0_c1_toggle ?
-                                 (type0_c1_enter ? {5'b00000, parity_frame} : 6'd0) :
-                                 ivm_disp_r ? {4'b0000, parity_c9 ^ type0_c0_r9[0]} : 6'd0;
-wire [5:0] type0_c1_limit_target = {1'b0, type0_c0_r9} + type0_c1_limit_addend;
+wire [5:0] type0_c1_limit_target = ivm_limit_target(type0_c0_r9, type0_c1_toggle,
+    type0_c1_enter ? parity_frame : 1'b0, ivm_disp_r ? (parity_c9 ^ type0_c0_r9[0]) : 1'b0);
 wire       type0_c1_line_last = ({1'b0, type0_limit_value} == type0_c1_limit_target);
 assign     c1_last_line_validate = !CRTC_TYPE && (hcc == 1) && !in_adj &&
                                   !type0_c0_1_adjust_active &&
