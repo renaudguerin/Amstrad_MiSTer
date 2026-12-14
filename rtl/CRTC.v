@@ -458,7 +458,11 @@ wire       type0_widen_row_step = e0_r0_widen_step &&
 wire       row_commit = row_new || e0_frozen_row_advance || type0_widen_row_step;
 wire [6:0] row_increment = row + 7'd1;
 wire [6:0] row_commit_value = row_new ? row_next : row_increment;
-assign     row_r6_landing = row_commit && (row_commit_value == R6_v_displayed);
+// MODEL LIMIT (B26): a row-only C4 wrap from 127 to 0 at C9=0 is
+// unmeasured. Preserve both vertical gates and ParityR6 on that step.
+// Ordinary origins and the Type 0 first-half DE mask have separate rules.
+assign     row_r6_landing = row_commit && (row_commit_value == R6_v_displayed) &&
+                            (row_new || !(row_commit_value == 0 && line == 0));
 
 wire       crtc0_reload     = e0_reload;
 wire       crtc1_reload     = e1_reload;
@@ -1172,15 +1176,7 @@ always @(posedge CLOCK) begin
 		// French §§18.1/18.2.2 p189: reaching stored R6 closes display,
 		// including the row-only C4 writers. Keep ordinary Type0 origin
 		// opening separate from the §18.3.2 p.191 first-half mask below.
-		// MODEL LIMIT (B26): an off-seam numeric C4=C9=0 landing (e.g. a
-		// frozen or widened row step wrapping C4=127->0 at line 0 with R6=0)
-		// has no qualified origin/conflict model and is unmeasured on hardware.
-		// It keeps whatever vertical gate vde/vde_r already hold: solid border
-		// if an earlier R6 landing cleared them, otherwise the first-half mask.
-		// R6 border and parity consume C4 commits, while off-seam R4/R7
-		// management/VS landings and adjustment parity remain separate limits.
-		if(row_r6_landing && (row_new ? !(frame_new && !CRTC_TYPE) :
-				!(row_commit_value == 0 && line == 0))) begin
+		if(row_r6_landing && !(frame_new && !CRTC_TYPE)) begin
 			vde <= 0;
 			// FR §18.2.3 p.190: C4=R6=0 was already evaluated
 			// on the outgoing last character. Keep the new frame's
