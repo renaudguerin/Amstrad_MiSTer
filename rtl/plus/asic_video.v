@@ -720,12 +720,13 @@ reg split_held;
 wire frame_origin = CLKEN && hcc_last && pointer_frame_origin;
 wire [13:0] frame_address = {R12_start_addr_h[5:0], R13_start_addr_l};
 
+// VMA' capture priority is split > origin seed > row.
 reg [13:0] vma_latch_next;
 always @* begin
-	if (frame_origin && !split_held && !split_latch_event)
-		vma_latch_next = frame_address;
-	else if (split_latch_event)
+	if (split_latch_event)
 		vma_latch_next = SSA;
+	else if (frame_origin && !split_held)
+		vma_latch_next = frame_address;
 	else if (row_latch_event)
 		vma_latch_next = vma;
 	else
@@ -1255,8 +1256,8 @@ wire s2_bit7 = !interlace_line &&
                ((!in_adj && (raster == R9_v_max_line) && hcc_equal) ||
                 ((raster == 5'd0) && !hcc_stored_match));
 
-// Frame-origin strobe: the same edge the video pointers reload from
-// R12/R13 (C4=C9=C0, §20.3.4 p.244, FR p.243).
+// The 16-frame timer uses frame_origin, defined with the VMA' capture
+// logic at the R12/R13 reload edge (§20.3.4 p.244, FR p.243).
 reg  [3:0] frame16_cnt;
 reg        frame16_toggle;
 
@@ -1266,7 +1267,8 @@ always @(posedge CLOCK) begin
 		frame16_toggle <= 1'b0;
 	end
 	else if (SNA_LOAD) begin
-		// STATUS2 bit 3's 16-frame timer is not serialized: deterministic seed.
+		// The core extension restores the STATUS2 bit 3 counter and toggle.
+		// Foreign snapshots seed both to zero.
 		frame16_cnt    <= sx[46:43];
 		frame16_toggle <= sx[47];
 	end

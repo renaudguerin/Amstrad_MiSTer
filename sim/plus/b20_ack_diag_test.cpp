@@ -219,7 +219,7 @@ void b8_stream_chunk_apply(Vplus_p8_test_top& dut,
 
 // One acknowledge pulse sampled every clock: returns the vector bytes seen.
 // Asserts vec_valid throughout and within-ack stability (the source field is
-// sampled on the first acknowledge edge and held, asic_regs.v:618-638).
+// sampled on the first acknowledge edge and held, asic_regs.v:716-741).
 std::vector<uint8_t> b20_ack_pulse(Vplus_p8_test_top& dut,
                                    const std::function<void()>& tick,
                                    int clocks, const std::string& where) {
