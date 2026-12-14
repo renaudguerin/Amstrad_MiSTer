@@ -291,6 +291,13 @@ wire      wr_now = ENABLE & ~nCS & ~R_nW;
 wire      wr_commit = wr_q & (~wr_now | (RS != wr_rs_q));
 wire      wr_data_now = wr_now && RS;
 wire      wr_data_pending = wr_q && wr_rs_q;
+
+// These comparators see the sampled data through the commit edge.
+// The register file still stores on release or RS handover.
+wire r0_write_pending = wr_data_pending && (addr == 5'd0);
+wire r2_write_pending = wr_data_pending && (addr == 5'd2);
+wire r3_write_pending = wr_data_pending && (addr == 5'd3);
+
 always @(posedge CLOCK) begin
 	if (!nRESET || SNA_LOAD) wr_q <= 1'b0;
 	else begin
@@ -393,7 +400,6 @@ reg [7:0] hcc;
 // Status, split capture, VSYNC phase and zero entry see the sampled
 // write byte from the first strobe clock. On release the same byte
 // commits to R0, so the pending write is the only live override.
-wire        r0_write_pending = wr_data_pending && (addr == 5'd0);
 wire [7:0]  r0_live = r0_write_pending ? wr_d_q : R0_h_total;
 
 // An index committing on this clock is the select in force for the data.
@@ -425,10 +431,10 @@ wire [167:0] sx = SNA_EXT_VALID ? SNA_EXT : sna_ext_derived;
 // Reserved fields and byte metadata in instances with metadata disabled.
 wire unused_sna_ext = |{sx[167:114], sx[95:89], sx[85:78], sx[69:68]};
 
-// Compare the write byte and the stored total in parallel. Status and
-// terminal split capture share the live match, even on the commit edge.
+// Status and terminal split capture use the live total. Line end and
+// STATUS1 bit 7 retain the stored comparison.
 wire        hcc_stored_match = (hcc == R0_h_total);
-wire        hcc_equal = r0_write_pending ? (hcc == wr_d_q) : hcc_stored_match;
+wire        hcc_equal = (hcc == r0_live);
 // Original Plus SHAKER AI/008D needs the zero stretch when an R0=0
 // write starts at C0=0 and straddles the next character edge. Count
 // that seam so C4/C9 keep running (§13.5 p.123) and the deferred VSYNC
@@ -872,8 +878,7 @@ reg       vsync_r0_zero_pending;
 // when storage commits later. The original Plus SHAKER AR B1/B2 and A3
 // A1/A2 callers lose that edge if they use only stored R2. The same start
 // comparison participates in the live collision of French §15.3.5 p.152.
-wire       hsync_position_pending    = wr_data_pending && (addr == 5'd2);
-wire [7:0] hsync_position            = hsync_position_pending ? wr_d_q : R2_h_sync_pos;
+wire [7:0] hsync_position            = r2_write_pending ? wr_d_q : R2_h_sync_pos;
 wire       hsync_start               = (hcc_next == hsync_position);
 wire [3:0] hsc_next                  = hsc + 4'd1;
 // MODEL LIMIT (B26): The HSYNC comparator sees the captured low nibble
@@ -882,8 +887,7 @@ wire [3:0] hsc_next                  = hsc + 4'd1;
 // wr_commit misses that equality on the production bus and adds 16 clocks
 // of C3 (one full nibble wrap). The physical comparator aperture remains
 // unmeasured. Keep the register's strobe-end store for other consumers.
-wire       hsync_width_pending       = wr_data_pending && (addr == 5'd3);
-wire [3:0] hsync_width               = hsync_width_pending ? wr_d_q[3:0] : R3_h_sync_width;
+wire [3:0] hsync_width               = r3_write_pending ? wr_d_q[3:0] : R3_h_sync_width;
 wire       hsync_end_hit             = (hsc_next == hsync_width);
 // See the unverified R3l=0 boundary assumption above: collision extension
 // is enabled only for explicit nonzero widths.
