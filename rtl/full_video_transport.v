@@ -222,8 +222,8 @@ assign full_phase_rgb = phase_line_delay == 0 ? selected_source_rgb : full_rgb_h
 // The native Gate Array blacks out on raw CRTC HS (French ACCC v1.11
 // §14.3 p.134). Full byte transport can put the raster eight dots behind it.
 // Align the DAC aperture when the pulse begins inside type 0, 1 or Plus display.
-// aperture_de is the display tag of the byte the unshifted GA presents at the
-// rise, which the shifted stream presents next (the motherboard owns it).
+// aperture_de describes the incoming raster at the rise. The CRTC owns
+// display eligibility and the separate prediction of display across wrap.
 // Keep the classification through the fall, including R2 restarts while
 // HS stays high. The original pins continue to drive CRTC and timing consumers.
 reg full_aperture_shift;

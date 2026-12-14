@@ -97,6 +97,7 @@ module CRTC
 	output reg       HSYNC_RESTART,
 	output reg       HSYNC_WRAP_DISPLAY,
 	output           DE,
+	output           DE_PRE_R6_MASK,
 	output           FIELD,
 	output           FRAME_FIELD,
 	output           CURSOR,
@@ -137,8 +138,6 @@ assign MA = row_addr_r;
 // forms the split C9.VMA of section 19.8.1 on lines that started with IVM
 // active; the old field-OR approximation is gone.
 assign RA = CRTC_TYPE ? line : e0_address_ra;
-
-assign DE = de[CRTC_TYPE ? e1_de_index : e0_de_index];
 
 reg [7:0] R0_h_total;
 reg [7:0] R1_h_displayed;
@@ -1320,11 +1319,18 @@ end
 // while keeping vde/vde_r high until C0=R1 (permitting R6>0 cancellation on
 // either half). Raw HD6845S DE/CCLK pin phase inside the character and the
 // combination of R6=0 with nonzero R8_skew remain unmeasured on a 664.
-wire de_unskewed = hde & vde & vde_r & !type0_r6_force_border &
-					~(e0_spurious_border_off & de_second_half) &
-					~(type0_r6_zero_toggle & !de_second_half & !type0_r6_border_pending);
-wire [3:0] de = {1'b0, dde[1:0], de_unskewed};
+wire de_eligible = hde & vde & vde_r & !type0_r6_force_border &
+                   ~(e0_spurious_border_off & de_second_half);
+wire de_unskewed = de_eligible &
+                   ~(type0_r6_zero_toggle & !de_second_half & !type0_r6_border_pending);
 reg  [1:0] dde;
+wire [1:0] de_index = CRTC_TYPE ? e1_de_index : e0_de_index;
+wire [3:0] de = {1'b0, dde[1:0], de_unskewed};
+assign DE = de[de_index];
+// Only the live tap has a half-character mask. Keep the same skew history
+// and display-off selection for the raster seen by the Full DAC aperture.
+wire [3:0] de_pre_mask = {1'b0, dde[1:0], de_eligible};
+assign DE_PRE_R6_MASK = de_pre_mask[de_index];
 always @(posedge CLOCK)
 	if (sna_seed) dde <= sx_dde;
 	else if (CLKEN) dde <= {dde[0],de[0]};
