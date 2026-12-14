@@ -512,7 +512,6 @@ assign snap_printer_data = printer_data;
 );
 
 wire legacy_crtc_hs, legacy_crtc_vs, legacy_crtc_de, legacy_crtc_field;
-wire legacy_de_pre_r6_mask;
 wire legacy_crtc_restart, legacy_crtc_frame_field, legacy_cursor;
 wire type2_crtc_hs, type2_crtc_vs, type2_crtc_de;
 wire type4_crtc_hs, type4_crtc_vs, type4_crtc_de, type4_field;
@@ -529,7 +528,6 @@ wire crtc_de = classic_crtc2 ? type2_crtc_de : legacy_crtc_de;
 wire crtc_field = !classic_crtc2 && legacy_crtc_field;
 wire crtc_frame_field = !classic_crtc2 && legacy_crtc_frame_field;
 wire crtc_hsync_restart = !classic_crtc2 && legacy_crtc_restart;
-wire legacy_hs_wrap_display;
 wire [13:0] MA = classic_crtc2 ? type2_ma : legacy_ma;
 wire  [4:0] RA = classic_crtc2 ? type2_ra : legacy_ra;
 wire  [7:0] crtc_dout = classic_crtc2 ? type2_crtc_dout : legacy_crtc_dout;
@@ -617,9 +615,9 @@ CRTC crtc
 	.VSYNC(legacy_crtc_vs),
 	.HSYNC(legacy_crtc_hs),
 	.HSYNC_RESTART(legacy_crtc_restart),
-	.HSYNC_WRAP_DISPLAY(legacy_hs_wrap_display),
+	.HSYNC_WRAP_DISPLAY(),
 	.DE(legacy_crtc_de),
-	.DE_PRE_R6_MASK(legacy_de_pre_r6_mask),
+	.DE_PRE_R6_MASK(),
 	.FIELD(legacy_crtc_field),
 	.FRAME_FIELD(legacy_crtc_frame_field),
 	.CURSOR(legacy_cursor),
@@ -1371,19 +1369,19 @@ reg vram_bs;
 reg [7:0] vram_d;
 reg [7:0] vram_din_shift;
 reg vram_shift_de;
-reg vram_first_half_de;
 reg vram_d_de, vram_d_shifted_low;
-reg vram_d_shifted_even;
 initial begin
 	vram_shift_de = 1'b0;
-	vram_first_half_de = 1'b0;
 	vram_d_de = 1'b0;
 	vram_d_shifted_low = 1'b0;
-	vram_d_shifted_even = 1'b0;
 end
-wire full_vram_shift = (sync_filter_applied == 2'd0) & crtc_shift;
-// The Plus byte carries the 40489's staged display decision.
-wire retained_byte_de = plus_mode ? plus_display_sample : de_sel;
+// Classic owners (40010, Type 2 and the 40226) receive native bytes; Full
+// SHIFT delays their RGB after the renderer (full_video_transport). Plus
+// still applies it to the byte stream ahead of the ASIC, whose byte carries
+// the 40489's staged display decision. The transport's delay already takes
+// the selected source (ASIC RGB on Plus); moving Plus onto it means driving
+// post_source_shift for Plus and deleting this shift and the Plus aperture.
+wire full_vram_shift = plus_mode & (sync_filter_applied == 2'd0) & crtc_shift;
 reg [15:0] vram_first_half_word;
 initial vram_first_half_word = 16'd0;
 // The DMA word is valid once the video port holds the DMA address and SDRAM
@@ -1421,18 +1419,15 @@ always @(posedge clk) begin
 			// phases. Keep the word seen by the first phase for the second
 			// phase. The next pair observes subsequent completed refills.
 			// French ACCC v1.11 sections 8 and 8.3, pp. 44-45.
-			if (!vram_bs) begin
-				vram_first_half_word <= vram_din;
-				vram_first_half_de <= retained_byte_de;
-			end
-			// B6 byte policy: only Full compensates with the live filter
-			// SHIFT, sampled on each accepted fetch.  Both raw modes return
-			// the native low/high byte order, including when SHIFT changes
-			// between the two halves of one pair.
+			if (!vram_bs) vram_first_half_word <= vram_din;
+			// B6 byte policy: only Plus Full compensates with the live
+			// filter SHIFT, sampled on each accepted fetch. Both raw modes
+			// return the native low/high byte order, including when SHIFT
+			// changes between the two halves of one pair.
 			if (full_vram_shift) begin
 				if (vram_bs) begin
-					vram_din_shift <= retained_byte_de ? vram_pair_word[15:8] : 8'd0;
-					vram_shift_de <= retained_byte_de;
+					vram_din_shift <= plus_display_sample ? vram_pair_word[15:8] : 8'd0;
+					vram_shift_de <= plus_display_sample;
 				end
 				vram_d <= vram_bs ? vram_pair_word[7:0] : vram_din_shift;
 			end else
@@ -1440,7 +1435,6 @@ always @(posedge clk) begin
 			// Retimed halves and their display owners leave together.
 			vram_d_shifted_low <= full_vram_shift && !vram_bs;
 			vram_d_de <= vram_shift_de;
-			vram_d_shifted_even <= full_vram_shift && vram_bs;
 		end
 	end
 	// Retained shifted history must not reappear from an earlier mode visit
@@ -1450,26 +1444,10 @@ always @(posedge clk) begin
 	if (reset | sync_filter_commit) vram_din_shift <= 8'd0;
 	if (filter_h_clear) begin
 		vram_shift_de <= 1'b0;
-		vram_first_half_de <= 1'b0;
 		vram_d_de <= 1'b0;
 		vram_d_shifted_low <= 1'b0;
-		vram_d_shifted_even <= 1'b0;
 	end
 end
-
-// French ACCC v1.11 §17.1–17.2.1 pp.177–179: R1 counts complete
-// two-byte characters. On the classic Full path, SHIFT=1 delays the
-// entire (byte, DE) stream by one byte so each shifted byte (odd or even)
-// keeps the display tag it was accepted with (the even byte's tag,
-// vram_first_half_de, holds from the last !vram_bs clock until the next
-// pair's first !vram_bs clock, which also ends vram_d_shifted_even).
-// This single board-side rule preserves one-byte SHIFT parity across all
-// mid-character DE changes (R6=0 conflict, R6=C4 close, Type 1 R6 open,
-// R1>R0 spurious border) and live SHIFT changes between fetch and GA load.
-wire ga_video_de = !plus_mode && !crtc_type[1] && !filter_h_clear ?
-                   (vram_d_shifted_low  ? vram_d_de :
-                    vram_d_shifted_even ? vram_first_half_de : crtc_de) :
-                   crtc_de;
 
 wire cclk_en_p;
 wire ga_cclk_en_n, ga_cclk_en_p;
@@ -1787,13 +1765,9 @@ wire rgb_context_clear = reset | sna_load | sync_filter_commit |
                          ~rgb_owner_match | (sync_filter_applied != 2'd0);
 wire full_timing_clear = filter_h_clear || (!plus_mode && crtc_type[1]) ||
                          sync_filter_applied != 2'd0;
-wire classic_wrap_display = !plus_mode && !crtc_type[1] && legacy_hs_wrap_display;
-// At HS rise the incoming raster owns the aperture, including at C0=0
-// and C0=R1 where the previous byte's display tag has the opposite value.
-// MODEL LIMIT (B26): an in-paper HS during the Type 0 R6=0 conflict is
-// unmeasured. Keep the ordinary eight-dot phase across its masked even byte.
-wire full_aperture_de = !plus_mode && !crtc_type[1] ? legacy_de_pre_r6_mask : de_sel;
-wire [11:0] byte_rgb;
+// Only the Plus byte shift needs a delayed DAC aperture. Classic owners
+// blank on raw HS inside the renderer and are delayed as a whole.
+wire [11:0] full_source_rgb, byte_rgb;
 wire rgb_correction;
 
 full_video_transport full_transport (
@@ -1802,9 +1776,10 @@ full_video_transport full_transport (
     .crt_source_missing(crt_source_missing),
     .hs_sel(hs_sel), .profile_hblank(profile_hblank), .profile_vsync(profile_vsync),
     .crtc_start_gen(crtc_start_gen), .crtc_end_gen(crtc_end_gen),
-    .crtc_extra_byte(crtc_extra_byte), .crtc_shift(crtc_shift), .aperture_de(full_aperture_de),
-    .wrap_display_at_rise(plus_mode ? plus_hs_wrap_display : classic_wrap_display),
-    .selected_source_rgb(selected_source_rgb), .full_video_hs(full_video_hs),
+    .crtc_extra_byte(crtc_extra_byte), .crtc_shift(crtc_shift), .post_source_shift(!plus_mode),
+    .aperture_de(plus_mode && de_sel), .wrap_display_at_rise(plus_mode && plus_hs_wrap_display),
+    .selected_source_rgb(selected_source_rgb), .full_source_rgb(full_source_rgb),
+    .full_video_hs(full_video_hs),
     .rgb_correction_active(rgb_correction), .byte_rgb(byte_rgb),
     .full_phase_valid(full_phase_valid), .full_phase_rgb(full_phase_rgb)
 );
@@ -1812,7 +1787,7 @@ full_video_transport full_transport (
 // An owner change must bypass the old history immediately, before the
 // clocked context clear can run. The new owner then needs a complete pulse.
 wire [11:0] rendered_rgb = crt_response_active ? crt_rgb :
-    (rgb_correction & rgb_owner_match) ? byte_rgb : selected_source_rgb;
+    (rgb_correction & rgb_owner_match) ? byte_rgb : full_source_rgb;
 assign red   = rendered_rgb[11:8];
 assign green = rendered_rgb[7:4];
 assign blue  = rendered_rgb[3:0];
@@ -1827,8 +1802,6 @@ assign phi_n    = integrated_timing ? plus_phi_n    : ga_phi_n;
 assign phi_en_n = integrated_timing ? plus_phi_en_n : ga_phi_en_n;
 assign phi_en_p = integrated_timing ? plus_phi_en_p : ga_phi_en_p;
 
-wire ga_video_hs = (plus_mode || crtc_type[1]) ? crtc_hs : full_video_hs;
-
 ga40010 GateArray (
 	.clk(clk),
 	.cen_16(ce_16),
@@ -1841,11 +1814,11 @@ ga40010 GateArray (
 	.RD_N(RD_n),
 	.IORQ_N(IORQ_n),
 	.HSYNC_I(crtc_hs),
-	.VIDEO_HSYNC_I(ga_video_hs),
+	.VIDEO_HSYNC_I(crtc_hs),
 	.HSYNC_RESTART_I(crtc_hsync_restart & ~plus_mode),
 	.VSYNC_I(crtc_vs),
 	.DISPEN(crtc_de),
-	.VIDEO_DISPEN(ga_video_de),
+	.VIDEO_DISPEN(crtc_de),
 	.CCLK(),
 	.CCLK_EN_P(ga_cclk_en_p),
 	.CCLK_EN_N(ga_cclk_en_n),

@@ -1,6 +1,7 @@
-// Full filter presentation only. HS to the DAC can lag raw HS by a byte.
-// Neither the corrected aperture nor the pixel history clocks the CRTC,
-// memory arbiter, sync shaper or interrupt counter.
+// Full filter presentation only. Classic SHIFT delays the Gate Array's RGB
+// by a byte; Plus HS to the DAC can lag raw HS by a byte. Neither the
+// corrected aperture nor the pixel history clocks the CRTC, memory arbiter,
+// sync shaper or interrupt counter.
 //
 // Timing reference: Amstrad CPC CRTC Compendium v1.11, Serge Querne
 // (Longshot / Logon System), https://shaker.logonsystem.eu (CC BY-NC-ND 4.0).
@@ -9,8 +10,9 @@ module full_video_transport (
     input         rgb_context_clear, timing_clear, crt_source_missing,
     input         hs_sel, profile_hblank, profile_vsync,
     input         crtc_start_gen, crtc_end_gen, crtc_extra_byte,
-    input         crtc_shift, aperture_de, wrap_display_at_rise,
+    input         crtc_shift, post_source_shift, aperture_de, wrap_display_at_rise,
     input  [11:0] selected_source_rgb,
+    output [11:0] full_source_rgb,
     output        full_video_hs,
     output        rgb_correction_active,
     output [11:0] byte_rgb,
@@ -21,7 +23,10 @@ module full_video_transport (
 // French ACCC v1.11 §14.4 pp.134–135. Pair the filter's start and end
 // toggles with one complete raw pulse before using the eight-dot tap.
 // A restored pulse already in progress has no observed start.
-localparam FULL_RGB_TAPS = 14;
+// The history holds native source pixels: eight taps for classic SHIFT,
+// then fourteen for the extra byte and the D6 phase taps.
+localparam [4:0] SHIFT_TAPS = 5'd8;
+localparam FULL_RGB_TAPS = SHIFT_TAPS + 14;
 reg [11:0] full_rgb_history [0:FULL_RGB_TAPS-1];
 reg rgb_sampled, rgb_old_hs;
 reg rgb_raw_open, rgb_raw_fell, rgb_start_owned;
@@ -93,7 +98,53 @@ always @(posedge clk) begin
     end
 end
 assign rgb_correction_active = rgb_correction;
-assign byte_rgb = full_rgb_history[7];
+
+// French ACCC v1.11 §14.4 pp.134–135: a one-character wider shaped sync
+// moves the whole rendered line on the monitor by eight Pixel-M2. Full SHIFT
+// models that monitor displacement, so for the classic owners it delays the
+// complete source RGB after the Gate Array. Bitmap, palette writes, mode
+// changes and DAC blank keep their native relation, and the GA receives the
+// native (byte, DE) stream. One byte is eight 16 MHz dots in every mode.
+// SHIFT is classified when the filter sees the HS fall, about four dots
+// after the raw fall, and the filter clears it transiently inside the
+// pulse. Hold the select from the raw rise to that classification and take
+// the classified value there. A change elsewhere waits for eight black
+// source dots, so it can only repeat or drop black. All consumers read
+// one history, so a switch moves them together.
+// MODEL LIMIT (B26): the ACCC calls the 5/6 displacement less precise than
+// 4/5; eight dots is the existing Full choice, not a measured magnitude.
+// A width change switches at the classification, after the GA has released
+// the HS blank, so up to two native dots at the band edge repeat or drop.
+// Without HS and black RGB the select keeps the last classified SHIFT
+// (B6 dynamic "missing" trace); no hardware observation covers that case.
+// Plus keeps its pre-ASIC byte shift until its ASIC RGB moves here as well.
+reg [SHIFT_TAPS-2:0] source_black_history;
+reg source_shift;
+initial begin
+    source_black_history = 0;
+    source_shift = 0;
+end
+wire source_black = selected_source_rgb == 12'd0;
+wire source_quiet = source_black && &source_black_history;
+wire source_shift_hold = rgb_raw_rise | rgb_raw_open | rgb_raw_fell;
+always @(posedge clk) begin
+    if (rgb_context_clear) begin
+        source_black_history <= 0;
+        source_shift <= 0;
+    end else begin
+        if (ce_16)
+            source_black_history <= {source_black_history[SHIFT_TAPS-3:0], source_black};
+        if (rgb_new_end || (ce_16 && source_quiet && !source_shift_hold))
+            source_shift <= post_source_shift && crtc_shift;
+    end
+end
+// Like rgb_correction, the taps follow the registered select. The direct
+// source bypasses the old history on a context or owner change before its
+// clear, as it did without SHIFT.
+wire [4:0] source_shift_taps = source_shift ? SHIFT_TAPS : 5'd0;
+assign full_source_rgb = source_shift && !rgb_context_clear ?
+    full_rgb_history[SHIFT_TAPS-1] : selected_source_rgb;
+assign byte_rgb = full_rgb_history[5'd7 + source_shift_taps];
 
 // MODEL LIMIT (B26): The Full presentation origin on original D6 alternates
 // with completed ordinary four- and five-character HS pulses. A stable pair
@@ -163,7 +214,7 @@ wire phase_matching_pair = phase_ordinary_pair && phase_repeating &&
                            (phase_steady_rise || (phase_mixed_width && (phase_early_rise || phase_late_rise)));
 // The 640-clock reference centers two five-character pulses. Add 32 clocks
 // for the common transport, then convert the budget to signed native dots.
-// The qualified range consumes at most fourteen history taps.
+// The qualified range consumes at most fourteen history taps after SHIFT.
 wire [9:0] phase_width_budget = 10'd672 - {1'b0, phase_width} - {1'b0, phase_previous_width};
 wire [3:0] phase_tap = phase_width_budget[7:4] + (phase_early_rise && phase_repeating ? 4'd8 : 4'd0);
 
@@ -217,11 +268,12 @@ always @(posedge clk) begin
 end
 
 assign full_phase_valid = phase_line_valid && !timing_clear;
-assign full_phase_rgb = phase_line_delay == 0 ? selected_source_rgb : full_rgb_history[phase_line_delay - 1'b1];
+assign full_phase_rgb = phase_line_delay == 0 ? full_source_rgb :
+    full_rgb_history[{1'b0, phase_line_delay} - 5'd1 + source_shift_taps];
 
 // The native Gate Array blacks out on raw CRTC HS (French ACCC v1.11
-// §14.3 p.134). Full byte transport can put the raster eight dots behind it.
-// Align the DAC aperture when the pulse begins inside type 0, 1 or Plus display.
+// §14.3 p.134). Plus byte transport can put the raster eight dots behind it.
+// Align the DAC aperture when the pulse begins inside Plus display.
 // aperture_de describes the incoming raster at the rise. The CRTC owns
 // display eligibility and the separate prediction of display across wrap.
 // Keep the classification through the fall, including R2 restarts while
