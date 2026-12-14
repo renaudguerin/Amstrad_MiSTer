@@ -239,6 +239,30 @@ public:
         eval_comb();
     }
 
+    // Foreign v3 image (no SNAP_EXT): SNA_LOAD with SNA_V3 lands on the saved
+    // CLKEN edge and seeds C0/C4/C9 from the header; the CRTC derives the rest.
+    void load_foreign_v3_snapshot_at_clken(
+        const std::array<std::uint8_t, 10>& registers, std::uint8_t hcc,
+        std::uint8_t row, std::uint8_t line) {
+        while (tick_in_character_ != kClkEnPhase) clock_tick();
+        dut_->SNA_V3 = 1;
+        dut_->SNA_EXT_VALID = 0;
+        dut_->SNA_HCC = hcc;
+        dut_->SNA_ROW = row;
+        dut_->SNA_LINE = line;
+        dut_->SNA_VTA = 0;
+        dut_->SNA_HSC = 0;
+        dut_->SNA_VSW = 0;
+        dut_->SNA_VS = 0;
+        dut_->SNA_HS = 0;
+        dut_->SNA_ADJ = 0;
+        load_snapshot_registers(registers);
+        dut_->SNA_V3 = 0;
+        eval_comb();
+    }
+
+    bool de() const { return dut_->DE; }
+
     std::uint8_t read_register(std::uint8_t address) {
         select_register(address);
         dut_->ENABLE = 1;
@@ -8079,6 +8103,55 @@ void t34_type0_r6_zero_first_line_cancellation(TestBench& test) {
         "(French ACCC v1.11 section 18.3.2 p.191)");
 }
 
+// A foreign v3 image (SNA_EXT_VALID=0) saved inside the CRTC0 C4=R6=C9=0
+// first-line conflict, before C0=R1, restores the conflict and its R6>0
+// cancellation: the derived vertical gate must stay open as it does on the
+// live path, whose frame_new opens it before C0=R1 decides (French ACCC v1.11
+// §18.3.2 p.191). DE halves follow the same inferred pin phase as t34.
+void test_type0_r6_zero_conflict_foreign_v3_restore(TestBench& test) {
+    const std::array<std::uint8_t, 10> registers = {{
+        63, 40, 46, 0x8e, 38, 0, 0, 30, 0, 7}};
+    test.set_crtc_type(0);
+    test.reset();
+    test.load_foreign_v3_snapshot_at_clken(registers, 10, 0, 0);
+    test.expect_byte("foreign v3 restore lands on C0=10", 10, test.c0());
+    test.expect_c4("foreign v3 restore lands on C4=0", 0);
+    test.expect_line("foreign v3 restore lands on C9=0", 0);
+    test.expect_de_low("restored conflict masks the first half of C0=10");
+    test.run_clock_ticks(8);
+    test.expect_de_high("restored conflict displays the second half of C0=10");
+    test.run_clock_ticks(8);
+    test.expect_byte("conflict continues on C0=11", 11, test.c0());
+    test.expect_de_low("restored conflict masks the first half of C0=11");
+    test.select_register(6);
+    test.write_selected_register_at_nclken(8);
+    test.expect_de_high("R6=8 at C0=11 nCLKEN cancels the restored conflict");
+    test.run_clock_ticks(8);
+    test.expect_byte("cancellation reaches C0=12", 12, test.c0());
+    test.expect_de_high("cancelled first half of C0=12 is displayed");
+    test.run_clock_ticks(8);
+    test.expect_de_high("cancelled second half of C0=12 is displayed");
+    test.run_clock_ticks(8);
+    test.run_characters(64 - 13 + 1);
+    test.expect_line("restore run reaches C9=1", 1);
+    test.expect_byte("restore run reaches C0=1", 1, test.c0());
+    test.expect_de_high(
+        "C4=0 C9=1 stays displayed after the restored conflict is cancelled");
+
+    // Control: a foreign image saved at C0>=R1 on the same line already
+    // passed the definitive R6=0 border point and must keep border.
+    test.reset();
+    test.load_foreign_v3_snapshot_at_clken(registers, 40, 0, 0);
+    test.expect_de_low("C0=R1 restore keeps the definitive border");
+    test.run_clock_ticks(8);
+    test.expect_de_low("C0=R1 restore keeps the definitive border second half");
+    test.select_register(6);
+    test.write_selected_register_at_clken(8);
+    test.run_characters(64 - 41 + 2);
+    test.expect_line("definitive-border control reaches C9=1", 1);
+    test.expect_de_low("definitive R6=0 border holds after a late R6=8 write");
+}
+
 // BU 021B keeps the border when display returns before C0 advances. With
 // the opposite restore order, the normal R6=0 half-character alternation
 // resumes before C0=R1 (French ACCC v1.11 §18.3.2 p.191). The resumed
@@ -12141,6 +12214,9 @@ int main(int argc, char** argv) {
         {"t34a_type0_r6_zero_first_line_cancellation",
          "ACCC v1.11 French section 18.3.2 p.191; BL-036/IA-3",
          t34_type0_r6_zero_first_line_cancellation},
+        {"type0_r6_zero_conflict_foreign_v3_restore",
+         "French ACCC v1.11 §18.3.2 p.191; SNA v3 derived seed",
+         test_type0_r6_zero_conflict_foreign_v3_restore},
         {"type0_frozen_origin_r6_restore_order",
          "SHAKER BU 021B; French ACCC v1.11 §18.3.2 p.191",
          test_type0_frozen_origin_r6_restore_order},
