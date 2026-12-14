@@ -446,10 +446,13 @@ assign     r0_frozen = !CRTC_TYPE && r0_frozen_w;
 // comparison below replaces it (section 19.8.1).
 wire [4:0] crtc0_line_max = (in_adj ? (R5_v_total_adj - 1'd1) : R9_v_max_line);
 
-// French ACCC v1.11 §19.8.1 pp.220–225 and §19.5.2 pp.206–207 (F15).
+// French ACCC v1.11 §19.8.1 pp.220–225 and §19.5.2 pp.206–207.
 // Entry adds ParityFrame immediately. Steady IVM targets the first
 // C9.VMA at or above R9, giving the 5/4 alternation for R9=7.
+// The sum, not the PDF's "R9 or Parité" wording (pp.220–221), follows the
+// p.207 R9=7 table: the even frame ends at C9.VMA=8.
 // Keep the carry so R9=31 plus one cannot match a five-bit raster.
+// Operands: target = r9 + (toggle ? toggle_addend : line_addend), one bit.
 function automatic [5:0] ivm_limit_target;
     input [4:0] r9;
     input toggle, toggle_addend, line_addend;
@@ -711,6 +714,10 @@ wire       type0_c0_zero_adj_entry = type0_zero_adj_entry & ~(type0_r5_at_c0_wri
 // French ACCC v1.11 §12.2 pp.94–95 and §19.8.1 pp.220–221.
 // C0=0 uses the incoming line's R8 mode and the pending toggle.
 // Forward R9 into the sum but keep stored R9.0 for the parity adjustment.
+// MODEL LIMIT (B26): stored R9.0 at C0=0 is inherited (c4f50fd predates
+// forwarding); no observation yet separates it from the forwarded R9.0
+// used at C0=1 (28bc247). Distinguishing case: a C0=0 R9 odd<->even
+// write in steady IVM.
 wire       type0_seam_ivm = (R8_interlace == 2'b11);
 wire [4:0] type0_seam_value = type0_seam_ivm ? line_vma : line;
 wire [5:0] type0_seam_target6 = ivm_limit_target(type0_c0_r9, tog_line,
