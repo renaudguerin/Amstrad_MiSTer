@@ -384,7 +384,8 @@ wire       type0_c0_1_break_write = !CRTC_TYPE && hcc == 1 && frame_adj_r && !in
                                     (type0_r9_data_write && DI[4:0] != line));
 wire       type0_c0_1_adjust_active = type0_c0_1_adjust | type0_c0_1_break_write;
 // A C0=1 R9 break at C4=R4 owns this rollover and arms the pending C9/R9
-// phase below (French §11.2.2 p83 example 3, §13.2.4 p108).
+// phase below (French §10.3.1.2 p76 for the C0=1 R9/R4 update; §11.2.2 p83
+// example 3 shows the related C0=2 case; §13.2.4 p108 for comparator owner).
 wire       type0_c0_1_r9_break = type0_c0_1_break_write && addr == 5'd09 &&
                                  row == R4_v_total;
 // Include the accepting write: with R0=1 this is also the rollover edge,
