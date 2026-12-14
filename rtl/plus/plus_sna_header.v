@@ -33,33 +33,12 @@
 //  clears on each new download, so a CPC+ snapshot cannot leak state into a
 //  following plain one (or vice versa).
 //
-//  Core extension at offsets E8-FF and B8-CF. B8-CF sits between WinAPE's
-//  Plus fields at B5-B7 (also written by CPCEC) and CPCSE's block at D0-E4.
-//  E8-FF lies inside the emulator ID string at E0-FF (CPCEC writes its
-//  caption from E0), so only the magic and version check below keeps
-//  another emulator's bytes from being read as ours. Layout: "MiST",
-//  version 2, then the lead in
-//  master clocks from the restored instruction's M1/T1 to the character edge
-//  the counters describe, then owner state the v3 counters cannot express
-//  (bytes EE-FF, continued at B8-CF). The motherboard checks the video
-//  profile tag in CF[7:5] before applying the private timing state.
-//  Images without the extension, or with another version, restart M1/T1 at
-//  DEFAULT_LEAD, the position of an instruction that follows a whole-NOP
-//  instruction, and take the foreign-image path (rtl/sna_apply.v). Any
-//  layout change bumps the version here and in sna_save_capture.
-//
 //  AE/AF are documented as 0-16 while the counters they seed are free-running
 //  nibbles compared against R3l/R3h. 16 and 0 are the same nibble, so the low
 //  four bits are the faithful mapping.
 //============================================================================
 
-module plus_sna_header #(
-	parameter       EXT_BASE     = 8'hE8,
-	parameter       EXT_BYTES    = 18,
-	parameter       EXT2_BASE    = 8'hB8,
-	parameter       EXT2_BYTES   = 24,
-	parameter [5:0] DEFAULT_LEAD = 6'd8
-)
+module plus_sna_header
 (
 	input          clk,
 	input          sna_download,
@@ -93,12 +72,7 @@ module plus_sna_header #(
 	output         crtc_adj,
 	output   [1:0] ga_vsdelay,
 	output   [5:0] ga_intcnt,
-	output         int_pending,
-
-	// Core extension (zero / DEFAULT_LEAD unless present)
-	output         ext_valid,
-	output   [5:0] lead,
-	output [8*(EXT_BYTES+EXT2_BYTES)-1:0] ext_state  // E8+6.. then B8..
+	output         int_pending
 );
 
 	reg   [7:0] version_r;
@@ -125,13 +99,6 @@ module plus_sna_header #(
 	reg         int_req_r;     // B4
 
 	reg         sna_download_d;
-	reg  [39:0] ext_tag_r;      // magic and version
-	reg   [5:0] ext_lead_r;
-	reg [8*(EXT_BYTES+EXT2_BYTES)-1:0] ext_state_r;
-
-	assign ext_valid = v3 && (ext_tag_r == {8'h02, 8'h54, 8'h53, 8'h69, 8'h4D});
-	assign lead      = ext_valid ? ext_lead_r : DEFAULT_LEAD;
-	assign ext_state = ext_valid ? ext_state_r : {8*(EXT_BYTES+EXT2_BYTES){1'b0}};
 
 	assign version    = version_r;
 	assign v3         = (version_r == 8'd3);
@@ -181,9 +148,6 @@ module plus_sna_header #(
 			ga_vsdelay_r  <= 2'd0;
 			ga_intcnt_r   <= 6'd0;
 			int_req_r     <= 1'b0;
-			ext_tag_r     <= 40'd0;
-			ext_lead_r    <= 6'd0;
-			ext_state_r   <= {8*(EXT_BYTES+EXT2_BYTES){1'b0}};
 		end
 		else if (wr) begin
 			case (addr)
@@ -209,14 +173,6 @@ module plus_sna_header #(
 				ga_palette_r[((addr - 8'h2f) * 8) +: 8] <= data;
 			if (addr >= 8'h43 && addr <= 8'h54)
 				crtc_regs_r[((addr - 8'h43) * 8) +: 8] <= data;
-			if (addr >= EXT_BASE && addr < EXT_BASE + 8'd5)
-				ext_tag_r[(addr - EXT_BASE) * 8 +: 8] <= data;
-			if (addr == EXT_BASE + 8'd5)
-				ext_lead_r <= data[5:0];
-			if (addr >= EXT_BASE + 8'd6 && addr < EXT_BASE + 8'd6 + EXT_BYTES)
-				ext_state_r[(addr - EXT_BASE - 8'd6) * 8 +: 8] <= data;
-			if (addr >= EXT2_BASE && addr < EXT2_BASE + EXT2_BYTES)
-				ext_state_r[(EXT_BYTES + addr - EXT2_BASE) * 8 +: 8] <= data;
 		end
 	end
 
@@ -241,9 +197,6 @@ module plus_sna_header #(
 		ga_intcnt_r    = 6'd0;
 		int_req_r      = 1'b0;
 		sna_download_d = 1'b0;
-		ext_tag_r      = 40'd0;
-		ext_lead_r     = 6'd0;
-		ext_state_r    = {8*(EXT_BYTES+EXT2_BYTES){1'b0}};
 	end
 
 endmodule

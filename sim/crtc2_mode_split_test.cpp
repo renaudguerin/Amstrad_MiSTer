@@ -212,7 +212,7 @@ bool run(unsigned type, Write write, Result& r) {
 
 // Regression for board and save consistency, not a silicon timing claim.
 // Fast OUT overlaps the CRTC1 R3=2 fall. The GA request changes on the
-// closing clock, too late for the open latch. Check the saved modes after
+// closing clock, too late for the open latch. Check the live modes after
 // the next PHI, independent of the pending flag on the closing clock.
 bool fast_close_save() {
     Vb18_snapshot_top d;
@@ -237,7 +237,7 @@ bool fast_close_save() {
     auto mode = [&] { return (d.hw_header[(0x40-0x2e)/4] >> 16) & 3; };
     auto shaped = [&] { return (d.obs_ga >> 12) & 1; };
     int out_at=-1, close=-1, opened=-1, saved=-1, changed=-1;
-    int saved_modes=-1, request=-1;
+    int request=-1;
     for (int t=-1024; t<22000; ++t) {
         d.reset_btn = t<0;
         d.save_req = close>=0 && t==close+1;
@@ -257,14 +257,12 @@ bool fast_close_save() {
         if (out_at>=0 && high && !d.video_hs && !shaped() && close<0) close=t;
         if (d.captured) {
             saved=t;
-            // 168 CRTC + 48 sync + 17 video bits, extension split at byte 18.
-            saved_modes=(d.saved_header[0xc3/4]>>25)&127;
             request=d.saved_header[0x40/4]&3;
             break;
         }
     }
     std::printf("CRTC1 Fast OUT=%d E=%d close=%d saved=%d requested=%d colour=%d blank=%d pending=%d changed=%d\n",
-           out_at,opened,close,saved,request,saved_modes&3,(saved_modes>>2)&3,saved_modes>>6,changed);
+           out_at,opened,close,saved,request,d.ga_colour_mode,d.ga_blank_mode,d.ga_mode_pending,changed);
     if (out_at<0 || opened-out_at!=7 || close-opened!=5 || saved<=close+8 ||
         saved>=opened+4096 || request!=2 || changed!=close) {
         std::cerr << "CRTC1 Fast: missed closing OUT or save window\n";
@@ -272,8 +270,8 @@ bool fast_close_save() {
     }
     // This pulse missed Mode 2. Both consumers must still report Mode 0
     // at a real save between pulses. Ignore the inactive queue payload.
-    if ((saved_modes & 0x4f) != 0) {
-        std::cerr << "CRTC1 Fast: saved colour and blank should both remain Mode 0\n";
+    if (d.ga_colour_mode || d.ga_blank_mode || d.ga_mode_pending) {
+        std::cerr << "CRTC1 Fast: live colour and blank should both remain Mode 0\n";
         return false;
     }
     return true;

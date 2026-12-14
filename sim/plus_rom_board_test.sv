@@ -18,7 +18,7 @@ module plus_rom_board_test(
              .SDRAM_DQ(mem), .SDRAM_A(sa), .SDRAM_BA(ba),
              .SDRAM_nRAS(cmd[2]), .SDRAM_nCAS(cmd[1]), .SDRAM_nWE(cmd[0]),
              .SDRAM_DQML(dqm[0]), .SDRAM_DQMH(dqm[1]));
-    assign restored = dut.sna_start;
+    assign restored = dut.sna_load;
     assign rd = dut.mem_rd;
     assign m1 = dut.m1;
     assign addr = dut.cpu_addr;

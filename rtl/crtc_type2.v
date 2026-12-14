@@ -47,7 +47,7 @@ module crtc_type2 (
 	input            RS,
 	input      [7:0] DI,
 	// SNA v3 replaces the character tick with its post-edge state (sna_apply).
-	input            SNA_LOAD, SNA_V3, SNA_EXT_VALID,
+	input            SNA_LOAD, SNA_V3,
 	input      [4:0] SNA_ADDR,
 	input    [143:0] SNA_REGS,
 	input      [7:0] SNA_HCC,
@@ -55,7 +55,6 @@ module crtc_type2 (
 	input      [4:0] SNA_LINE, SNA_VTA,
 	input      [3:0] SNA_HSC, SNA_VSW,
 	input            SNA_VS, SNA_HS, SNA_ADJ,
-	input     [95:0] SNA_EXT,
 	output     [4:0] SNAP_ADDR,
 	output   [127:0] SNAP_REGS,
 	output     [7:0] SNAP_HCC,
@@ -63,7 +62,6 @@ module crtc_type2 (
 	output     [4:0] SNAP_LINE, SNAP_C5,
 	output     [3:0] SNAP_HSC, SNAP_VSW_ELAPSED,
 	output           SNAP_VSYNC_R, SNAP_HSYNC, SNAP_IN_ADJ,
-	output    [95:0] SNAP_EXT,
 	output     [7:0] DO,
 	output reg       HSYNC,
 	output reg       VSYNC,
@@ -311,18 +309,8 @@ assign SNAP_HSYNC = hsync_state; // post-tick comparator, ahead of the pin
 assign SNAP_VSYNC_R = VSYNC;
 assign SNAP_VSW_ELAPSED = vsc;
 
-// Type 2 only. FR §17.1 p.178, §17.4.3 pp.185–186: current, line and
-// pending pointers can diverge. §16.4.3 p.171: VSYNC can count invisibly.
-// §19.5.4 p.213, §§19.6.3–19.7.2 pp.217–219, §19.8.3 pp.227–228:
-// the two parities and C9.IVM also run outside interlace.
-assign SNAP_EXT = {33'd0, HSYNC, hsync_released, vertical_display, horizontal_display,
-                   vsync_mid_pending, vsync_matched, vsync_counting,
-                   opening_raster_match, at_line_opening, last_line_enabled,
-                   previous_last_line, last_line, odd_origin_ivm, first_frame_line,
-                   interlace_extra, next_frame_odd, frame_odd, ivm_raster,
-                   next_line_addr, line_addr, video_addr};
-
-// Foreign v3 has no pointer history, field parity or invisible events.
+// SNA v3 has no pointer history, field parity or invisible events.
+// FR §17.1 p.178, §17.4.3 pp.185–186, §16.4.3 p.171, §19.5.4 p.213.
 // Approximate an even field, normal display and the start-address row;
 // the IVM raster restarts at zero (wrong RA for at most one row).
 wire sna_raster_end = SNA_LINE == SNA_REGS[72 +: 5];
@@ -331,14 +319,6 @@ wire sna_origin = SNA_ROW == 0 && SNA_LINE == 0 && !SNA_ADJ;
 // last line. C3 reaches C0 exactly when the pulse began by then.
 wire sna_opening_hs = SNA_HS && {4'd0, SNA_HSC} >= SNA_HCC;
 wire sna_vde = !SNA_ADJ && SNA_ROW < SNA_REGS[48 +: 7];
-wire [62:0] derived = {SNA_HS, 1'b0, sna_vde, SNA_HCC < SNA_REGS[8 +: 8],
-                       1'b0, SNA_ROW == SNA_REGS[56 +: 7], SNA_VS,
-                       sna_raster_end, SNA_HCC == 0, !sna_origin && !sna_opening_hs, 1'b0,
-                       !SNA_ADJ && !sna_opening_hs && sna_raster_end && SNA_ROW == SNA_REGS[32 +: 7],
-                       1'b0, sna_origin, 1'b0, !sna_vde, 1'b0, 4'd0,
-                       sna_start_addr, sna_start_addr, sna_start_addr + {6'd0, SNA_HCC}};
-wire [62:0] restore_state = SNA_EXT_VALID ? SNA_EXT[62:0] : derived;
-
 assign MA = video_addr;
 assign RA = ivm_mode ? {ivm_raster, frame_odd} : raster;
 assign DE = horizontal_display && vertical_display;
@@ -386,12 +366,26 @@ always @(posedge CLOCK) begin
 		hsync_state <= SNA_HS;
 		vsc <= SNA_VSW;
 		VSYNC <= SNA_VS;
-		{hsync_released, vertical_display, horizontal_display,
-		 vsync_mid_pending, vsync_matched, vsync_counting,
-		 opening_raster_match, at_line_opening, last_line_enabled,
-		 previous_last_line, last_line, odd_origin_ivm, first_frame_line,
-		 interlace_extra, next_frame_odd, frame_odd, ivm_raster,
-		 next_line_addr, line_addr, video_addr} <= restore_state[61:0];
+		hsync_released <= 1'b0;
+		vertical_display <= sna_vde;
+		horizontal_display <= SNA_HCC < SNA_REGS[8 +: 8];
+		vsync_mid_pending <= 1'b0;
+		vsync_matched <= SNA_ROW == SNA_REGS[56 +: 7];
+		vsync_counting <= SNA_VS;
+		opening_raster_match <= sna_raster_end;
+		at_line_opening <= SNA_HCC == 0;
+		last_line_enabled <= !sna_origin && !sna_opening_hs;
+		previous_last_line <= 1'b0;
+		last_line <= !SNA_ADJ && !sna_opening_hs && sna_raster_end && SNA_ROW == SNA_REGS[32 +: 7];
+		odd_origin_ivm <= 1'b0;
+		first_frame_line <= sna_origin;
+		interlace_extra <= 1'b0;
+		next_frame_odd <= !sna_vde;
+		frame_odd <= 1'b0;
+		ivm_raster <= 4'd0;
+		next_line_addr <= sna_start_addr;
+		line_addr <= sna_start_addr;
+		video_addr <= sna_start_addr + {6'd0, SNA_HCC};
 		// CLKEN cancels R2.JIT and M1 is not a data strobe.
 		r2_jit_pending <= 0;
 		r2_jit_count <= 0;
@@ -507,6 +501,6 @@ end
 // MODEL LIMIT (B26): the release must stay high past the GA's CCLK sample.
 // One 64 MHz clock is the minimum; the MC6845 output delay is unmeasured.
 always @(posedge CLOCK)
-	HSYNC <= nRESET && (sna_seed ? restore_state[62] : hsync_state);
+	HSYNC <= nRESET && (sna_seed ? SNA_HS : hsync_state);
 
 endmodule

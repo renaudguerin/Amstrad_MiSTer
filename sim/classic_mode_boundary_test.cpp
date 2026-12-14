@@ -278,12 +278,12 @@ CaseResult run_case(const TestCase& c) {
         d.load_wr = 0; tick();
     }
     d.sna_download = 0;
-    // The apply waits for the saved character edge (up to two characters).
+    // Apply waits for the next character edge.
     for (int i = 0; i < 256 && !d.sna_load; ++i) tick();
     if (!d.sna_load) throw std::runtime_error("SNA apply absent " + std::string(c.name));
     tick();
 
-    // 4. Settling beam until release condition: C4=6, C9=0, C0=9, S=7, unblanked, effective_mode == oldmode
+    // 4. Settle the beam at the measurement origin: C4=6, C9=0, C0=9, S=7, unblanked, effective_mode == oldmode
     bool origin_seen = false, left_origin = false;
     for (unsigned i = 0; i < 2000000; ++i) {
         tick();
@@ -291,10 +291,10 @@ CaseResult run_case(const TestCase& c) {
         if (left_origin && d.c4 == 0 && d.c9 == 0) origin_seen = true;
         if (origin_seen && d.c4 == 6 && d.c9 == 0 && d.c0 == 9 && d.seq == 7 && !d.classic_raw_blank && d.effective_mode == c.oldmode)
             break;
-        if (i == 1999999) throw std::runtime_error("release condition timeout " + std::string(c.name));
+        if (i == 1999999) throw std::runtime_error("measurement origin timeout " + std::string(c.name));
     }
 
-    // 5. Post-release setup guards
+    // 5. Check setup before releasing the CPU.
     if (!sync_after_apply || d.requested_mode != c.oldmode || d.effective_decode != std::array<unsigned, 4>{1, 2, 4, 0}[c.oldmode])
         throw std::runtime_error("ACTUAL_SETUP_GUARD mode/reset/SNA reacquisition " + std::string(c.name));
 
@@ -308,12 +308,16 @@ CaseResult run_case(const TestCase& c) {
     // Temporary trampoline JP 0x8000 at 0xFFF0
     mem[0x2fff0] = 0xc3; mem[0x2fff1] = 0x00; mem[0x2fff2] = 0x80;
     origin = tickno;
-    d.pause = 0;
     active = true;
     oldhs = d.raw_hs;
 
-    // 6. Active execution: 3000 ticks
-    for (unsigned i = 0; i < 3000; ++i) tick();
+    // 6. Apply asserts the first opcode read even while the CPU is paused.
+    // Release one character into the window to place the OUT at the
+    // original beam position. Observe all 3000 clocks, including the pause.
+    for (unsigned i = 0; i < 3000; ++i) {
+        if (i == 64) d.pause = 0;
+        tick();
+    }
 
     // 7. Fatal setup guard verification
     if (!restored || !store_tick) throw std::runtime_error("CPU OUT not reached " + std::string(c.name));

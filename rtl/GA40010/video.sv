@@ -34,8 +34,7 @@ module video (
  input [7:0] VIDEO, input [4:0] BORDER, input [4:0] INKR[16],
  input FORCE_BLANK, input MODEL_RESET, PHASE_P, PHASE_N,
  input VIDEO_VALID,
- // Snapshot restore (ga40010 SNA_LOAD): load the post-edge state below.
- input SNA_SEED, input [64:0] SNA_STATE, output [64:0] SNAP_STATE,
+ input SNA_SEED, input [1:0] SNA_MODE,
  output reg BLUE_OE_N, BLUE, GREEN_OE_N, GREEN, RED_OE_N, RED
 );
 
@@ -58,9 +57,6 @@ module video (
 // lookup but also pass with colour_mode. pen_mode aligns the FPGA
 // pipeline. No additional storage cell is established on the die.
 // See docs/ga40010.md for the unresolved L36C/M/B/D ink transients.
-//
-// At a save edge (S=03) all three stages hold the same mode. A pulse
-// opens only after that edge and no mode write lands in the dot before.
 reg [1:0] mode_hold = 0, colour_mode = 0, pen_mode = 0;
 wire [1:0] latch_mode = SHAPED_HSYNC ? MODE : mode_hold;
 always @(posedge clk) begin
@@ -69,9 +65,9 @@ always @(posedge clk) begin
         colour_mode <= 0;
         pen_mode <= 0;
     end else if (SNA_SEED) begin
-        mode_hold <= SNA_STATE[18:17];
-        colour_mode <= SNA_STATE[18:17];
-        pen_mode <= SNA_STATE[18:17];
+        mode_hold <= SNA_MODE;
+        colour_mode <= SNA_MODE;
+        pen_mode <= SNA_MODE;
     end else begin
         if (SHAPED_HSYNC) mode_hold <= MODE;
         if (cen_16) begin
@@ -84,21 +80,18 @@ wire mode_is_0 = colour_mode == 0;
 wire mode_is_1 = colour_mode == 1;
 wire mode_is_2 = colour_mode == 2;
 
-// The sequencer runs through reset and restore. At CCLK_EN_N (S=03)
-// u1007 and u1013 are both high before the edge, so the next shift and
-// refresh are unconditional. Only the saved display tag is needed to
-// reconstruct ink vs border. LOAD also takes the incoming tag at u1008.
+// The sequencer runs through restore. Hold the display tag while the
+// shifter and blank pipeline discard the pre-restore byte.
 reg load = 0, u1005 = 0, u1007 = 0, u1013 = 0;
 reg colour_keep = 0, ink_sel = 0, border_sel = 0, shift = 0, keep = 0;
 wire u1008 = load ? DISPEN_BUF : u1005;
-wire display_tag = SNA_SEED ? SNA_STATE[64] : u1008;
+wire display_tag = SNA_SEED ? u1005 : u1008;
 wire u1017 = mode_is_2 | (u1007 & u1013) | (mode_is_1 & u1013);
 wire next_load = S[5] ^ S[6];
 wire refresh = u1013 | mode_is_2;
 
-assign SNAP_STATE[64] = u1005;
 always @(posedge clk) begin
-    if (SNA_SEED || cen_16) u1005 <= display_tag;
+    if (cen_16 && !SNA_SEED) u1005 <= u1008;
     if (cen_16) begin
         load <= next_load;
         u1007 <= ~PHI_N;
@@ -118,8 +111,7 @@ wire [7:0] shift_inp = ({8{shift}} & shift_out) |
                        ({8{load}}  & VIDEO) |
                        ({8{keep}}  & shift_reg);
 always @(posedge clk) begin
-    if (MODEL_RESET) shift_reg <= 0;
-    else if (SNA_SEED) shift_reg <= SNA_STATE[7:0];
+    if (MODEL_RESET || SNA_SEED) shift_reg <= 0;
     else if (cen_16) shift_reg <= shift_inp;
 end
 
@@ -136,15 +128,12 @@ wire [3:0] cidx = {shift_reg[1], shift_reg[5], shift_reg[3], shift_reg[7]};
 wire [3:0] pen = full_pen ? cidx : mono_pen ? {3'd0, cidx[0]} : {2'd0, cidx[1:0]};
 wire [4:0] display_ink = mono_pen ? (pen[0] ? mode2_ink1 : mode2_ink0) : INKR[pen];
 wire [4:0] display_border = mono_pen ? mode2_border : BORDER;
-assign SNAP_STATE[53:34] = {mode2_border, mode2_ink1, mode2_ink0, colour};
 always @(posedge clk) begin
-    if (MODEL_RESET) begin
+    if (MODEL_RESET || SNA_SEED) begin
         mode2_ink0 <= 0;
         mode2_ink1 <= 0;
         mode2_border <= 0;
         colour <= 0;
-    end else if (SNA_SEED) begin
-        {mode2_border, mode2_ink1, mode2_ink0, colour} <= SNA_STATE[53:34];
     end else if (cen_16) begin
         mode2_ink0 <= INKR[0];
         mode2_ink1 <= INKR[1];
@@ -161,14 +150,13 @@ reg mode_pending = 0;
 // Both PHI enables already include cen_16 in ga40010.
 wire accept = mode_pending && (PHASE_P || PHASE_N);
 
-assign SNAP_STATE[23:17] = {mode_pending, pending_mode, blank_mode, colour_mode};
 always @(posedge clk) begin
     if (MODEL_RESET) begin
         mode_pending <= 0;
         pending_mode <= 0;
         blank_mode <= 0;
     end else if (SNA_SEED) begin
-        {mode_pending, pending_mode, blank_mode} <= SNA_STATE[23:19];
+        {mode_pending, pending_mode, blank_mode} <= {1'b0, SNA_MODE, SNA_MODE};
     end else begin
         // The latch owns the mode for both paths. MODE can already hold a
         // newer write on this clock, which the closed latch rejected.
@@ -185,12 +173,8 @@ end
 
 reg byte_valid = 0;
 
-// Save the effective byte. Bits 16:9 and 33:24 are reserved.
-assign SNAP_STATE[16:0] = {8'd0, byte_valid, shift_reg};
-assign SNAP_STATE[33:24] = 10'd0;
 always @(posedge clk) begin
-    if (MODEL_RESET) byte_valid <= 0;
-    else if (SNA_SEED) byte_valid <= SNA_STATE[8];
+    if (MODEL_RESET || SNA_SEED) byte_valid <= 0;
     else if (cen_16 && load) byte_valid <= VIDEO_VALID;
 end
 
@@ -202,20 +186,14 @@ wire sample_valid = byte_valid && blank_refresh;
 reg permit = 0;
 reg blank_stage1 = 1, blank_stage2 = 1;
 
-// At PHI- (03/3f/fc/c0) a valid byte has a refresh on this dot or
-// the preceding one (01/1f/fe/e0). Neither is PHI+. A reset clears
-// validity and a snapshot resumes after 03. A negative accept flushes
-// both blank stages. Bit 54 is reserved.
+// A negative accept flushes both blank stages.
 wire invalidate = PHASE_N && mode_pending && byte_valid;
 wire next_permit = !invalidate && (permit || (sample_valid && !accept));
-assign SNAP_STATE[57:54] = {blank_stage2, blank_stage1, permit, 1'b0};
 always @(posedge clk) begin
-    if (MODEL_RESET) begin
+    if (MODEL_RESET || SNA_SEED) begin
         permit <= 0;
         blank_stage1 <= 1;
         blank_stage2 <= 1;
-    end else if (SNA_SEED) begin
-        {blank_stage2, blank_stage1, permit} <= SNA_STATE[57:55];
     end else if (cen_16) begin
         permit <= next_permit;
         blank_stage1 <= FORCE_BLANK || !next_permit;
@@ -224,12 +202,9 @@ always @(posedge clk) begin
 end
 
 // The DAC publishes the previous colour and second blank stage together.
-assign SNAP_STATE[63:58] = {BLUE_OE_N, BLUE, GREEN_OE_N, GREEN, RED_OE_N, RED};
 always @(posedge clk) begin
-    if (MODEL_RESET) begin
+    if (MODEL_RESET || SNA_SEED) begin
         {BLUE_OE_N, BLUE, GREEN_OE_N, GREEN, RED_OE_N, RED} <= 0;
-    end else if (SNA_SEED) begin
-        {BLUE_OE_N, BLUE, GREEN_OE_N, GREEN, RED_OE_N, RED} <= SNA_STATE[63:58];
     end else if (cen_16) begin
         if (blank_stage2) begin
             {BLUE_OE_N, BLUE, GREEN_OE_N, GREEN, RED_OE_N, RED} <= 0;

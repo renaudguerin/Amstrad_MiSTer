@@ -375,10 +375,8 @@ wire  [1:0] sna_model = sna_chunk_force_128k ? 2'd0 : sna_hdr_model;
 wire  [1:0] sna_ram_bank = plus_mode ? 2'd0 : sna_model;
 wire  [2:0] sna_apply_cnt;
 wire        sna_finish_pending;
-wire        sna_start;
-wire        sna_load, sna_load_armed;
+wire        sna_load;
 wire        sna_hold;
-wire        sna_busy;
 wire        sna_v3;
 wire        sna_owner_reset_hold;
 reg         old_sna_download_reset = 1'b0;
@@ -403,14 +401,6 @@ wire        sna_int_pending;
 // Selected video / Gate-Array header decode, shared with sim/plus's P8
 // fixture. `wr` is exactly the old inline condition: a header byte of the
 // snapshot currently downloading.
-// Core snapshot extension (header E8-FF and B8-CF): restart lead and
-// profile-specific timing state. Foreign images give DEFAULT_LEAD and
-// no private state. The motherboard checks the profile tag in CF.
-wire         sna_ext_valid;
-wire   [5:0] sna_lead;
-wire [335:0] sna_ext;
-wire [335:0] snap_ext;
-
 plus_sna_header sna_header
 (
 	.clk(clk_sys),
@@ -440,10 +430,7 @@ plus_sna_header sna_header
 	.crtc_adj(sna_crtc_adj),
 	.ga_vsdelay(sna_ga_vsdelay),
 	.ga_intcnt(sna_ga_intcnt),
-	.int_pending(sna_int_pending),
-	.ext_valid(sna_ext_valid),
-	.lead(sna_lead),
-	.ext_state(sna_ext)
+	.int_pending(sna_int_pending)
 );
 
 // Declared before sna_cpu_header below: a port connection to a
@@ -720,19 +707,15 @@ sna_apply sna_apply
 	.sna_abort(sna_parser_reset || !sna_fixed_done || sna_mem_abort),
 	.plus_sna_busy(plus_sna_busy),
 	.phase_ready(cclk_en_n),
-	.lead(sna_lead),
 	.finish_pending(sna_finish_pending),
 	.apply_cnt(sna_apply_cnt),
-	.sna_start(sna_start),
 	.sna_load(sna_load),
-	.sna_load_armed(sna_load_armed),
 	.sna_hold(sna_hold),
-	.sna_busy(sna_busy),
 	.owner_reset_hold(sna_owner_reset_hold)
 );
 
 
-// Model selection precedes owner reset release and sna_start. Do not wait for
+// Model selection precedes owner reset release and sna_load. Do not wait for
 // Main's asynchronous status echo: the local model feeds every Plus consumer.
 wire plus_no_cartridge;
 plus_load_model load_model
@@ -841,9 +824,9 @@ wire       plus_has_tape;
 // (6128+, GX4000, 464+) use bank 0 where Plus RAM and SNA snapshot data
 // reside; .ram64k on the motherboard instance configures whether the 128K
 // banking expansion is active. In classic mode the bank follows `model` with
-// the `sna_start` bridge on the snapshot restore edge, ahead of the restored
+// the `sna_load` bridge on the snapshot restore edge, ahead of the restored
 // opcode fetch.
-wire [1:0] classic_bank = sna_start ? sna_model : model;
+wire [1:0] classic_bank = sna_load ? sna_model : model;
 wire [1:0] mem_bank = plus_mode ? 2'b00 : classic_bank;
 
 // Mark each upper ROM bank actually written, including both writes when
@@ -960,7 +943,7 @@ classic_crtc_select classic_crtc_selector
 	.clk(clk_sys),
 	.reset_apply(reset_apply),
 	.requested(status[3:2]),
-	.sna_busy(sna_busy),
+	.sna_busy(sna_hold),
 	.crtc_type(classic_crtc_type),
 	.applied_request(classic_crtc_applied)
 );
@@ -974,7 +957,7 @@ wire sna_parser_reset = reset_apply | rom_download | board_hold | dan_download |
 wire plus_asic_reset = sna_parser_reset | (sna_download & ~old_sna_download_reset);
 
 always @(posedge clk_sys) begin
-	if(sna_start) model <= sna_model;
+	if(sna_load) model <= sna_model;
 	else if(reset) model <= menu_model;
 	old_sna_download_reset <= sna_download;
 	old_cart_download_reset <= cart_download;
@@ -1444,7 +1427,7 @@ plus_mmu plus_mmu
 	.asic_page_on(plus_aspage_on),
 	.asic_unlocked(plus_asic_unlocked),
 
-	.sna_load(sna_start),
+	.sna_load(sna_load),
 	.sna_rmr2(plus_sna_rmr2),
 	.sna_unlock(plus_sna_unlock),
 	.sna_ga_config(sna_ga_config),
@@ -1642,8 +1625,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.native_cadence(native_cadence),
 	.pixel_vblank(pixel_vblank),
 
-	.sna_start(sna_start),
-	.sna_load_armed(sna_load_armed),
+	.sna_load(sna_load),
 	.sna_v3(sna_v3),
 	.sna_cpu_dir(sna_cpu_dir),
 	.sna_crtc_addr(sna_crtc_addr),
@@ -1692,9 +1674,6 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.sna_ga_vsdelay(sna_ga_vsdelay),
 	.sna_ga_intcnt(sna_ga_intcnt),
 	.sna_int_pending(sna_int_pending),
-	.sna_ext_valid(sna_ext_valid),
-	.sna_ext(sna_ext),
-	.snap_ext(snap_ext),
 	.sna_plus_chunk(plus_sna_active),
 
 	.plus_sna_wr(plus_sna_wr),
@@ -1954,8 +1933,7 @@ ssm_marker ssm
     // Same bank and byte address the SDRAM CPU port actually serves.
     .s_trace_qualified(!plus_mode && (classic_crtc_type == 2'd1) && !romen &&
         mem_bank==0 && ram_a=={7'd2,cpu_addr} &&
-        !mf2_rom_en && !mf2_ram_en && !dan_ena && !sna_start &&
-        !sna_busy && !save_hold && !ioctl_download),
+        !mf2_rom_en && !mf2_ram_en && !dan_ena && !sna_hold && !save_hold && !ioctl_download),
     .s_trace_snapshot({
 `ifdef SSM_DT_PASSIVE_TRACE
         dt_video_observation,
@@ -2004,7 +1982,7 @@ wire save_req = status[38] & ~old_save_osd;
 // The Plus cartridge may finish a CPU fetch
 // while held, but a cartridge download or an active legacy overlay excludes
 // saving. Dandanator attachment is inert in Plus mode.
-wire save_admit = !reset && !ioctl_download && !sna_busy && !sna_load &&
+wire save_admit = !reset && !ioctl_download && !sna_hold &&
                   (!dan_eeprom_loaded || plus_mode) && !mf2_en && !cart_service_busy;
 
 // Abort before a load or reset can change memory being dumped. Plus ASIC
@@ -2088,7 +2066,6 @@ sna_save_capture save_capture
 	.hw_hdr(save_hw_hdr),
 	.m1(m1),
 	.char_edge(cclk_en_n),
-	.ext(snap_ext),
 	.hold(save_hold),
 	.captured(save_captured),
 	.refused(save_refused),

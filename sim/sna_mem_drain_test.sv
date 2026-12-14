@@ -21,7 +21,7 @@ module sna_mem_drain_test;
     end
 
     bit [1:0] start_bank;
-    int failures, starts, loads, prepares;
+    int failures, loads, prepares;
     int plus_bytes;
     typedef struct packed {
         logic [1:0] bank;
@@ -49,12 +49,11 @@ module sna_mem_drain_test;
             plus_bytes++;
         end
         if (dut.sna_apply_cnt == 3'd5) prepares++;
-        if (dut.sna_start) begin
-            starts++;
+        if (dut.sna_load) begin
+            loads++;
             start_bank = dut.mem_bank;
         end
-        if (dut.sna_load) loads++;
-        if (dut.sna_start || dut.sna_load || dut.sna_apply_cnt == 3'd5)
+        if (dut.sna_load || dut.sna_apply_cnt == 3'd5)
             check(!dut.romdl_wait && !dut.boot_wr && (writes == expected),
                   "restore started before expected RAM writes retired");
     end
@@ -63,7 +62,6 @@ module sna_mem_drain_test;
                                 input bit [15:0] size_kb = 0, input int header_bytes = 256);
         writes.delete();
         expected.delete();
-        starts = 0;
         loads = 0;
         prepares = 0;
         plus_bytes = 0;
@@ -107,13 +105,13 @@ module sna_mem_drain_test;
         @(negedge clk_sys);
         ioctl_addr = 0; // The host may reuse the bus while the boot port drains.
         repeat (511) @(negedge clk_sys);
-        check(!dut.ioctl_wait && !dut.sna_owner_reset_hold && !dut.sna_busy,
+        check(!dut.ioctl_wait && !dut.sna_owner_reset_hold && !dut.sna_hold,
               {label, " releases host wait and owner reset"});
         check(writes == expected, {label, " commits expected bytes to the expected bank"});
-        check((prepares == int'(apply)) && (starts == int'(apply)) && (loads == int'(apply)),
+        check((prepares == int'(apply)) && (loads == int'(apply)),
               {label, " applies only a complete snapshot"});
-        $display("%s writes=%0d prepare/start/load=%0d/%0d/%0d reset=%b wait=%b",
-                 label, writes.size(), prepares, starts, loads, dut.sna_owner_reset_hold, dut.ioctl_wait);
+        $display("%s writes=%0d prepare/load=%0d/%0d reset=%b wait=%b",
+                 label, writes.size(), prepares, loads, dut.sna_owner_reset_hold, dut.ioctl_wait);
     endtask
 
     task automatic fixed_payload(input bit [15:0] size_kb, input int bytes, input bit apply);
@@ -354,12 +352,12 @@ module sna_mem_drain_test;
             @(negedge clk_sys);
             if (dut.sna_apply_cnt == 2) break;
         end
-        check(prepares == 1 && !starts, "reached the apply window");
+        check(prepares == 1 && !loads, "reached the apply window");
         status[0] = 1;
         repeat (16) @(negedge clk_sys);
         status[0] = 0;
         repeat (256) @(negedge clk_sys);
-        check(!starts && !loads && !dut.sna_busy, "late restore after reset");
+        check(!loads && !dut.sna_hold, "late restore after reset");
         valid_final_run();
     endtask
 

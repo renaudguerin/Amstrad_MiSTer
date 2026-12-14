@@ -30,7 +30,7 @@ module b18_snapshot_top #(
     output [1:0] cart_bank,
     output [28:0] ddram_addr,
     output [63:0] ddram_din,
-    output ddram_we, captured, save_hold, save_done, sna_start, sna_load, sna_hold,
+    output ddram_we, captured, save_hold, save_done, sna_load, sna_hold,
     output reg owner_reset = 1'b0,
     output [211:0] cpu_reg,
     output [15:0] cpu_addr,
@@ -55,7 +55,8 @@ module b18_snapshot_top #(
     // Passive classic CRTC/GA observations for the CRTC2 mode-split test.
     output [7:0] classic_hcc,
     output ga_mode_sync,
-    output [1:0] ga_colour_mode,
+    output [1:0] ga_colour_mode, ga_blank_mode,
+    output ga_mode_pending,
     // GA40010 FORCE_BLANK as sampled on cen_16, the first RGB blank stage.
     output ga_blank_sample,
     // The external held-request SDRAM backend serves both save and cartridge.
@@ -77,7 +78,7 @@ module b18_snapshot_top #(
     end
 
     wire owner_reset_hold;
-    wire sna_v3, sna_busy, sna_load_armed;
+    wire sna_v3;
     wire [1:0] sna_hdr_model;
     wire [1:0] active_crtc;
 
@@ -86,15 +87,15 @@ module b18_snapshot_top #(
     classic_crtc_select crtc_selector (
         .clk(clk), .reset_apply(reset_btn),
         .requested({crtc_type[1], crtc_type[0] ^ !crtc_type[1]}),
-        .sna_busy(sna_busy),
+        .sna_busy(sna_hold),
         .crtc_type(active_crtc), .applied_request()
     );
     always @(posedge clk) begin
         owner_reset <= reset_btn | owner_reset_hold;
-        if (sna_start) active_model <= sna_hdr_model;
+        if (sna_load) active_model <= sna_hdr_model;
         else if (owner_reset) active_model <= model;
     end
-    assign mem_bank = PLUS_SAVE ? 2'd0 : (sna_start ? sna_hdr_model : active_model);
+    assign mem_bank = PLUS_SAVE ? 2'd0 : (sna_load ? sna_hdr_model : active_model);
     wire plus_ram128, plus_has_fdc, plus_has_tape;
     plus_model_select capabilities (
         .plus_model(PLUS_SAVE ? model : 2'd0),
@@ -199,11 +200,6 @@ module b18_snapshot_top #(
     wire [127:0] snap_psg_regs;
     wire [7:0] snap_printer_data;
 
-wire         sna_ext_valid;
-wire   [5:0] sna_lead;
-wire [335:0] sna_ext;
-wire [335:0] snap_ext;
-
 plus_sna_header sna_header
 (
 	.clk(clk),
@@ -233,10 +229,7 @@ plus_sna_header sna_header
 	.crtc_adj(sna_crtc_adj),
 	.ga_vsdelay(sna_ga_vsdelay),
 	.ga_intcnt(sna_ga_intcnt),
-	.int_pending(sna_int_pending),
-	.ext_valid(sna_ext_valid),
-	.lead(sna_lead),
-	.ext_state(sna_ext)
+	.int_pending(sna_int_pending)
 );
 
 sna_cpu_header sna_cpu_header
@@ -326,7 +319,7 @@ sna_cpu_header sna_cpu_header
             .cart_ready(ready), .cart_granted(granted), .cart_data(data), .cart_busy(cart_service_busy),
             .cart_own(cart_owned), .cart_stall(plus_cart_stall), .cart_dout(plus_cart_dout),
             .asic_page_on(plus_aspage_on), .asic_unlocked(plus_unlocked),
-            .sna_load(sna_start), .sna_rmr2(plus_sna_rmr2), .sna_unlock(plus_sna_unlock),
+            .sna_load(sna_load), .sna_rmr2(plus_sna_rmr2), .sna_unlock(plus_sna_unlock),
             .sna_ga_config(sna_ga_config), .sna_romsel(sna_rom_select),
             .sna_seq_state(plus_sna_seq_state), .snap_romsel(snap_plus_romsel),
             .snap_mapping(snap_plus_mapping)
@@ -379,10 +372,9 @@ sna_cpu_header sna_cpu_header
     sna_apply apply_controller (
         .clk(clk), .sna_download(sna_download), .romdl_wait(1'b0),
         .boot_wr(load_mem_wr), .sna_rle_pending(1'b0), .sna_abort(1'b0), .plus_sna_busy(plus_sna_busy),
-        .phase_ready(plus_cclk), .lead(sna_lead),
-        .finish_pending(), .apply_cnt(), .sna_start(sna_start), .sna_load(sna_load),
-        .sna_load_armed(sna_load_armed), .sna_hold(sna_hold), .sna_busy(sna_busy),
-        .owner_reset_hold(owner_reset_hold)
+        .phase_ready(plus_cclk),
+        .finish_pending(), .apply_cnt(), .sna_load(sna_load),
+        .sna_hold(sna_hold), .owner_reset_hold(owner_reset_hold)
     );
 
     Amstrad_motherboard motherboard (
@@ -414,8 +406,7 @@ sna_cpu_header sna_cpu_header
         .crtc_type(active_crtc),
         .sync_filter(filter_request),
         .no_wait(fast),
-        .sna_start(sna_start),
-        .sna_load_armed(sna_load_armed),
+        .sna_load(sna_load),
         .sna_v3(sna_v3),
         .sna_cpu_dir(sna_cpu_dir),
         .sna_crtc_addr(sna_crtc_addr),
@@ -459,7 +450,6 @@ sna_cpu_header sna_cpu_header
         .sna_ga_vsdelay(sna_ga_vsdelay),
         .sna_ga_intcnt(sna_ga_intcnt),
         .sna_int_pending(sna_int_pending),
-        .sna_ext_valid(sna_ext_valid), .sna_ext(sna_ext), .snap_ext(snap_ext),
         .sna_plus_chunk(plus_sna_active),
         .plus_sna_wr(plus_sna_wr),
         .plus_sna_addr(plus_sna_addr),
@@ -654,6 +644,8 @@ sna_hw_header save_hw_header
     assign obs_video = {49'd0, video_de, video_vs, video_hs, video_rgb};
     assign ga_mode_sync = motherboard.GateArray.mode_sync_en;
     assign ga_colour_mode = motherboard.GateArray.video_sync.colour_mode;
+    assign ga_blank_mode = motherboard.GateArray.video_sync.blank_mode;
+    assign ga_mode_pending = motherboard.GateArray.video_sync.mode_pending;
     assign ga_blank_sample = motherboard.GateArray.video_sync.blank_stage1;
 
     wire [2047:0] save_header;
@@ -661,7 +653,7 @@ sna_hw_header save_hw_header
     wire save_abort = owner_reset | sna_download | plus_asic_reset;
     sna_save_capture capture (
         .clk(clk), .reset(save_abort), .save_req(save_req),
-        .admit(!owner_reset && !sna_download && !sna_busy && !sna_load &&
+        .admit(!owner_reset && !sna_download && !sna_hold &&
                !cart_service_busy),
         .snapshot_ready(!PLUS_SAVE || snap_dma_idle),
         .plus_mode(PLUS_SAVE), .plus_live({snap_asic, snap_plus_mapping}),
@@ -671,7 +663,7 @@ sna_hw_header save_hw_header
         .release_req(save_done),
         .insn_start(cpu_insn_start), .halt_n(cpu_halt_n),
         .cpu_reg(cpu_reg), .hw_hdr(hw_header), .hold(save_hold),
-        .m1(!motherboard.M1_n), .char_edge(plus_cclk), .ext(snap_ext),
+        .m1(!motherboard.M1_n), .char_edge(plus_cclk),
         .captured(captured), .refused(), .cancelled(), .busy(), .header(save_header)
     );
     // This fixture is the sole DDR master. The physical SDRAM and DDR mux

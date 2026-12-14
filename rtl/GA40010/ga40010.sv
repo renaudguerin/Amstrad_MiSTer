@@ -79,21 +79,14 @@ module ga40010 (
 	input  [4:0] SNA_INKSEL,
 	input [135:0] SNA_PALETTE,
 	input  [7:0] SNA_CONFIG,
-	// Restore contract (rtl/sna_apply.v): SNA_MAP applies the ROM
-	// enables ahead of the restored opcode fetch. SNA_LOAD, on the saved
-	// character edge, applies the registers above, restarts the video
-	// pipeline and, with SNA_V3, seeds the sync/IRQ counters with their
-	// post-edge values. Without SNA_V3 (v1/v2 images) the counters run on.
-	input        SNA_MAP,
+	// SNA_LOAD restores registers and clears prefetched video. V3 also
+	// seeds the sync/IRQ counters with their post-character-edge values.
 	input        SNA_V3,
-	input        SNA_EXT_VALID,
-	input [167:0] SNA_GA_EXT,
 	input        SNA_HS,
 	input        SNA_VS,
 	input  [1:0] SNA_VSDELAY,
 	input  [5:0] SNA_INTCNT,
 	input        SNA_INT_PENDING,
-	output [167:0] SNAP_GA_EXT,
 
 	output  [4:0] SNAP_INKSEL,
 	output  [4:0] SNAP_BORDER,
@@ -195,8 +188,6 @@ wire HSYNC_O_a, VSYNC_O_a, INT_N_a, HCNTLT28_a;
 syncgen syncgen(.*, .VSYNC_O(VSYNC_O_a), .HSYNC_O(HSYNC_O_a), .INT_N(INT_N_a), .HCNTLT28(HCNTLT28_a));
 `endif
 wire HCNTLT28, mode_sync_en;
-wire [47:0] SNA_SYNC_EXT = SNA_GA_EXT[47:0];
-wire [47:0] SNAP_SYNC_EXT;
 syncgen_sync syncgen_sync(.*);
 assign VBLANK = HCNTLT28;
 
@@ -228,7 +219,6 @@ always @(posedge clk) begin
 		border <= SNA_PALETTE[128 +: 5];
 		{hromen, lromen, mode1, mode0} <= SNA_CONFIG[3:0];
 	end
-	else if (SNA_MAP) {hromen, lromen} <= SNA_CONFIG[3:2];
 	else begin
 		if (ink_en) inksel <= D[4:0];
 		if (reset) border <= 5'b10000; else if (border_en) border <= D[4:0];
@@ -277,37 +267,23 @@ reg [7:0] VIDEO_BUF;
 // SNA does not serialize pending prefetches. A byte becomes eligible only
 // after a real post-apply fetch; loading an old VIDEO_BUF cannot publish it.
 reg VIDEO_BUF_VALID = 1'b0;
-// Snapshot extension, GA owner (SNAP_GA_EXT): sync/IRQ state at 47:0
-// (syncgen_sync), the video model at 112:48, the video buffer at 123:113;
-// 167:124 zero. A foreign image restarts the video path empty in the
-// restored mode: no pre-restore byte may escape.
-wire [64:0] video_state, video_seed;
-wire [64:0] video_derived = {video_state[64], 6'd0, 2'b11, 2'b00, 15'd0, 5'd0,
-                             8'd0, 2'b00, 1'b0, {3{SNA_CONFIG[1:0]}}, 8'd0, 1'b0, 8'd0};
-assign video_seed = SNA_EXT_VALID ? SNA_GA_EXT[112:48] : video_derived;
-wire [10:0] vbuf_seed = SNA_EXT_VALID ? SNA_GA_EXT[123:113] : 11'd0;
 always @(posedge clk) begin
-	if (reset) VIDEO_BUF_VALID <= 1'b0;
-	else if (SNA_LOAD) VIDEO_BUF_VALID <= vbuf_seed[10];
+	if (reset || SNA_LOAD) VIDEO_BUF_VALID <= 1'b0;
 	else if (vidbuf_clk_en) VIDEO_BUF_VALID <= 1'b1;
 end
 always @(posedge clk) begin
-	if (SNA_LOAD) {DISPEN_BUF, VIDEO_BUF} <= vbuf_seed[8:0];
+	if (SNA_LOAD) {DISPEN_BUF, VIDEO_BUF} <= 9'd0;
 	else if (vidbuf_clk_en) begin
 		DISPEN_BUF <= VIDEO_DISPEN;
 		VIDEO_BUF <= D;
 	end
 end
-assign SNAP_GA_EXT = {44'd0, VIDEO_BUF_VALID, 1'b0 /* 122 reserved */, DISPEN_BUF,
-                      VIDEO_BUF, video_state, SNAP_SYNC_EXT};
 
 //////// VIDEO CONTROL ////////
 
-
-
 video video_sync(
 	.MODEL_RESET(reset), .PHASE_P(PHI_EN_P), .PHASE_N(PHI_EN_N),
-	.SNA_SEED(SNA_LOAD), .SNA_STATE(video_seed), .SNAP_STATE(video_state),
+	.SNA_SEED(SNA_LOAD), .SNA_MODE(SNA_CONFIG[1:0]),
 	.clk(clk),
 	.cen_16(cen_16),
 	.S(S),

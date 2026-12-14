@@ -160,11 +160,12 @@ begin
                 DI_Reg  <= "00000000";
                 CEN_pol <= '0';
             elsif DIRSet = '1' and DIRSetM1 = '1' and TState = "000" then
-                -- T80 enters the restored PC's M1/T1 on this edge, which the
-                -- apply controller places on a positive CPU enable. Take the
-                -- same half-cycle state as an ordinary T1 entry, so the
-                -- following negative enable asserts the opcode-read strobes.
-                CEN_pol <= '1';
+                -- SNA applies at CCLK_EN_N, the falling half of M1/T1.
+                -- Publish the opcode read with the restored PC and map.
+                -- Waiting for another falling enable misses this bus slot.
+                RD_n    <= '0';
+                MREQ_n  <= '0';
+                CEN_pol <= '0';
             elsif CEN_p = '1' and CEN_pol = '0' then
                 CEN_pol <= '1';
                 if MCycle = "001" then
