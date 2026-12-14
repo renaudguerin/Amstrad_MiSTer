@@ -438,10 +438,15 @@ module asic_regs
 			if (dcsr_w1c_hit) dcsr_ena_d_q <= D_in[2:0];
 		end
 	end
-	wire       auto_clr_dma = intack && !intack_d && !ivr_r[0] && !int_pending;
-	wire [2:0] auto_clr_mask = (dcsr_flags[2]) ? 3'b100 :
-	                           (dcsr_flags[1]) ? 3'b010 :
-	                           (dcsr_flags[0]) ? 3'b001 : 3'b000;
+
+	// Arbitrate the flags present before the pulse. A same-edge INT can
+	// set a flag below, but cannot win this acknowledge. Keep the one-hot
+	// result: empty pulses can share vector codes with DMA2 and DMA0.
+	wire       ack_start = intack && !intack_d;
+	wire [2:0] dma_winner = dcsr_flags[2] ? 3'b100 :
+	                        dcsr_flags[1] ? 3'b010 :
+	                        dcsr_flags[0] ? 3'b001 : 3'b000;
+	wire       auto_clr_dma = ack_start && !int_pending && !ivr_r[0];
 
 	// Palette entry index: 64 bytes / 2 bytes per entry over &6400-&643F.
 	wire [4:0] pal_idx     = A[5:1];
@@ -505,11 +510,11 @@ module asic_regs
 				// First acknowledge retires the snapshot-only dcsr_stat level,
 				// handing ownership of DCSR bit 7 to runtime GA provenance
 				// (intack_raster).
-				if (intack && !intack_d)
+				if (ack_start)
 					dcsr_stat <= 1'b0;
 				dcsr_flags <= ((dcsr_flags | dma_int_set) &
 				              (dcsr_w1c_hit ? ~dcsr_w1c_mask : 3'b111)) &
-				              (auto_clr_dma ? ~auto_clr_mask : 3'b111);
+				              (auto_clr_dma ? ~dma_winner : 3'b111);
 				if (dcsr_ena_store)
 					dcsr_ena <= (dcsr_ena_d_q & ~dcsr_ena_clr);
 				else
@@ -731,16 +736,12 @@ module asic_regs
 		else begin
 			intack_d <= intack;
 			if (!intack_m1) ack_seen <= 1'b0;
-			if (intack && !intack_d) begin
+			if (ack_start) begin
 				ack_seen <= 1'b1;
 				if (int_pending)
 					ack_src <= 3'b110;
-				else if (dcsr_flags[2])
-					ack_src <= 3'b000;
-				else if (dcsr_flags[1])
-					ack_src <= 3'b010;
-				else if (dcsr_flags[0])
-					ack_src <= 3'b100;
+				else if (|dma_winner)
+					ack_src <= {dma_winner[0], dma_winner[1], 1'b0};
 				else
 					ack_src <= ack_seen && intack_m1 ? 3'b100 : 3'b000;
 			end
