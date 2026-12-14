@@ -1788,6 +1788,13 @@ wire rgb_context_clear = reset | sna_load | sync_filter_commit |
 wire full_timing_clear = filter_h_clear || (!plus_mode && crtc_type[1]) ||
                          sync_filter_applied != 2'd0;
 wire classic_wrap_display = !plus_mode && !crtc_type[1] && legacy_hs_wrap_display;
+// Classic Full classifies the DAC aperture on the same (byte, DE) pairing the
+// GA consumes: at the raw HS rise vram_shift_de tags the odd byte crossing the
+// character seam, which SHIFT=0 presents at the rise and SHIFT=1 loads next.
+// Raw DE at the rise instead sees the first half of the new character, which
+// the Type 0 C4=R6=C9=0 mask makes border on a displayed BO character.
+// MODEL LIMIT (B26): that R6-conflict plus in-paper HS case is unmeasured.
+wire full_aperture_de = plus_mode ? de_sel : vram_shift_de;
 wire [11:0] byte_rgb;
 wire rgb_correction;
 
@@ -1797,7 +1804,7 @@ full_video_transport full_transport (
     .crt_source_missing(crt_source_missing),
     .hs_sel(hs_sel), .profile_hblank(profile_hblank), .profile_vsync(profile_vsync),
     .crtc_start_gen(crtc_start_gen), .crtc_end_gen(crtc_end_gen),
-    .crtc_extra_byte(crtc_extra_byte), .crtc_shift(crtc_shift), .de_sel(de_sel),
+    .crtc_extra_byte(crtc_extra_byte), .crtc_shift(crtc_shift), .aperture_de(full_aperture_de),
     .wrap_display_at_rise(plus_mode ? plus_hs_wrap_display : classic_wrap_display),
     .selected_source_rgb(selected_source_rgb), .full_video_hs(full_video_hs),
     .rgb_correction_active(rgb_correction), .byte_rgb(byte_rgb),

@@ -9,7 +9,7 @@ module full_video_transport (
     input         rgb_context_clear, timing_clear, crt_source_missing,
     input         hs_sel, profile_hblank, profile_vsync,
     input         crtc_start_gen, crtc_end_gen, crtc_extra_byte,
-    input         crtc_shift, de_sel, wrap_display_at_rise,
+    input         crtc_shift, aperture_de, wrap_display_at_rise,
     input  [11:0] selected_source_rgb,
     output        full_video_hs,
     output        rgb_correction_active,
@@ -222,6 +222,8 @@ assign full_phase_rgb = phase_line_delay == 0 ? selected_source_rgb : full_rgb_h
 // The native Gate Array blacks out on raw CRTC HS (French ACCC v1.11
 // §14.3 p.134). Full byte transport can put the raster eight dots behind it.
 // Align the DAC aperture when the pulse begins inside type 0, 1 or Plus display.
+// aperture_de is the display tag of the byte the unshifted GA presents at the
+// rise, which the shifted stream presents next (the motherboard owns it).
 // Keep the classification through the fall, including R2 restarts while
 // HS stays high. The original pins continue to drive CRTC and timing consumers.
 reg full_aperture_shift;
@@ -230,7 +232,7 @@ initial begin
     full_aperture_shift = 0;
     full_aperture_history = 0;
 end
-wire full_aperture_at_rise = crtc_shift && (de_sel || wrap_display_at_rise);
+wire full_aperture_at_rise = crtc_shift && (aperture_de || wrap_display_at_rise);
 wire full_aperture_delayed = hs_sel &&
     (rgb_raw_rise ? full_aperture_at_rise : full_aperture_shift);
 assign full_video_hs = timing_clear ? hs_sel :
