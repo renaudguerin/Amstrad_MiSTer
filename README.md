@@ -80,11 +80,11 @@ hides both. Those media rows and the ROM page follow the running model.
 - **Expansions**: Playcity, Multiface 2 (off by default), mice, and the
   Dandanator loader (classic machines only).
 - **Audio & Video**: picture, display, stereo and tape sound settings.
-- **Input**: joystick swap, SNAC and keyboard mapping.
+- **Input**: Joysticks swap, SNAC and keyboard mapping.
 - **ROMs** loads individual ROMs into classic slots or the shared
   [32-slot Plus board](roms/README.md#plus-upper-roms) on the 6128+ and
   464+. The GX4000 hides this page.
-- **Developer**: sync filter, SSM markers and snapshot saving, which are
+- **Developer**: Sync filter, SSM markers and snapshot saving, which are
   development aids.
 
 Changes to Plus model, Model, Firmware language, CRTC and Distributor
