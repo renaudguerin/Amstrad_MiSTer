@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -190,12 +191,16 @@ void classic_paper(const vector<Pixel>& pixels, unsigned width){
  }
 }
 
-// HARDWARE VERIFIED (Logon CPC CRTC0 images/cpc/CPC/AP_CRTC0_A2.webp,
-// images/cpc/CPC/B7_CRTC0_I.webp) and French ACCC v1.11 §18.3.2 p.191:
-// on Type 0 R6=0 under Full SHIFT (R3=5), each shifted byte carries its
-// accepted DE tag through the GA buffer so all 40 characters C0=0..39 yield
-// alternating border even + displayed odd bytes (40 high and 40 low shifted
-// tags across C0=0..40, followed by border).
+// HARDWARE VERIFIED: original CPC CRTC0 Logon System SHAKER photos
+// images/cpc/CPC/AP_CRTC0_A2.webp (AP 009C: 40 dashes at R1=40) and
+// images/cpc/CPC/B7_CRTC0_I.webp (B7 01BC: border even byte, displayed odd
+// byte) establish the visible result on Type 0 R6=0 (French ACCC v1.11
+// §18.3.2 p.191): every character C0=0..39 is border even + displayed odd,
+// then border from C0=R1.
+// Core transport, not hardware: Full SHIFT (R3=5) is a MiSTer pre-GA byte
+// delay. Each shifted byte must reach the GA buffer with its own DE tag, so
+// the S=e0 loads carry the prior odd bytes (40 high for C0=1..40) and the
+// S=03 loads the even bytes (40 low for C0=0..39).
 void r6_shifted_display_dashes(){
  Bench b(0,{5},false,false,0);b.boot();
  b.until([&]{return b.armed&&b.frames>=3&&b.d.c4==0&&b.d.c9==0&&b.d.c0==0;},
@@ -238,6 +243,9 @@ struct GaLoad {
  unsigned c0, c4, c9, seq, raw_de, shift;
  bool de;
  uint8_t byte;
+ // CPU bus view, independent of CRTC DE: the last R6 value written on the
+ // CRTC data port and the clocks since that write began.
+ unsigned r6_bus, r6_age;
 };
 
 vector<GaLoad> capture_ga_loads(
@@ -255,12 +263,23 @@ vector<GaLoad> capture_ga_loads(
  b.setup();
  vector<GaLoad> out;
  out.reserve(window_clocks / 32);
+ unsigned r6_bus = rows, r6_age = 1u << 20;
+ bool write_level = false;
  for (unsigned n = 0; n < window_clocks; n++) {
   const auto p = b.tick();
+  // A held write repeats one value; its first qualified clock changes R6.
+  const bool write = b.d.crtc_data_write && b.d.crtc_reg == 6;
+  if (write && !write_level) {
+   r6_bus = b.d.crtc_data;
+   r6_age = 0;
+  } else if (r6_age < (1u << 20)) {
+   r6_age++;
+  }
+  write_level = write;
   if (p.ce && (p.seq == 0xe0 || p.seq == 0x03)) {
    const bool de = bool(b.d.ga_buffer_de);
    out.push_back(GaLoad{p.c0, p.c4, p.c9, p.seq, p.de, p.shift, de,
-                        de ? uint8_t(p.buf) : uint8_t(0)});
+                        de ? uint8_t(p.buf) : uint8_t(0), r6_bus, r6_age});
   }
  }
  return out;
@@ -376,85 +395,100 @@ void shift_byte_de_differential() {
   need(r.mid_open == 40, "type0_r6_zero_origin: expected 40 BO characters on C4=C9=0");
  }
 
- // 6. HARDWARE VERIFIED: original CPC CRTC0 Logon System SHAKER photos
- // images/cpc/CPC/AP_CRTC0_B.webp (AP 009D) and images/cpc/CPC/AP_CRTC0_D.webp (AP 009F).
- // Mid-line R6 8 -> 0 -> 8 on C4=C9=0 produces border notches on the EVEN bytes
- // aligned to character start (BO) for every character in the R6=0 burst, then
- // resumes solid active display (EO) after R6=8 and keeps C4=0 C9=1 displayed.
- // Check both SHIFT=0 and SHIFT=1 against the photographed notch pattern and
- // against each other via the one-byte differential invariant.
+ // 6/7. HARDWARE VERIFIED: original CPC CRTC0 Logon System SHAKER photos
+ // images/cpc/CPC/AP_CRTC0_B.webp (AP 009D: three bursts of four even-byte
+ // notches) and images/cpc/CPC/AP_CRTC0_D.webp (AP 009F: even-byte notches,
+ // R1 beyond the visible line). Reduced replay of their mid-line R6 8->0->8
+ // writes on C4=C9=0, once at R1=40 and once at R1=70>R0 for 009F. Each R6=0
+ // interval lasts four characters, giving three bursts of four notches like
+ // 009D. Expectations come from the CPU's R6 writes on the bus, not from DE:
+ // a character is a BO notch when R6=0 at its even-byte sample (GA S=e0)
+ // and solid EO otherwise. A write beginning within one dot of the sample is
+ // not judged. The character holding the R6=0 write is the first notch of its
+ // burst; the rejected one-byte delayed-DE candidate drops it
+ // (shaker-ap-009c-fix-2026-12-14.md, L9).
+ // LD BC,F700 / LD A,82 / OUT (C),A
+ // frame_loop: LD BC,F500 / wait VSYNC high then low
+ // LD DE,510 / dly loop -> C4=0 C9=0 shortly before the first write
+ // LD BC,BC00 / LD A,6 / OUT (C),A / INC B / LD D,0 / LD E,8
+ // 3 x (OUT (C),D / OUT (C),E) -> R6=0 and R6=8 every 4 us / JR frame_loop
  const vector<uint8_t> r6_009d_notches = {
-  // LD BC,F700 / LD A,82 / OUT (C),A
   0x01,0x00,0xf7, 0x3e,0x82, 0xed,0x79,
-  // frame_loop: LD BC,F500
   0x01,0x00,0xf5,
-  // w_hi: IN A,(C) / RRA / JR NC,w_hi
   0xed,0x78, 0x1f, 0x30,0xfb,
-  // w_lo: IN A,(C) / RRA / JR C,w_lo
   0xed,0x78, 0x1f, 0x38,0xfb,
-  // Wait ~56 lines + ~10 chars from C4=32 C9=0 -> C4=0 C9=0 C0~10.
-  // LD DE, 510 (0x01fe) -> 510 * 7 = 3570 us (+ ~24 us loop/setup -> ~3594 us = 56 lines + 10 us).
   0x11,0xfe,0x01,
-  // dly: DEC DE / LD A,D / OR E / JR NZ,dly
   0x1b, 0x7a, 0xb3, 0x20,0xfb,
-  // LD BC,BC00 / LD A,6 / OUT (C),A / INC B / LD A,0 / OUT (C),A
-  0x01,0x00,0xbc, 0x3e,6, 0xed,0x79, 0x04, 0x3e,0, 0xed,0x79,
-  // Hold R6=0 for 6 characters (6 NOPs = 6 us), then LD A,8 / OUT (C),A
-  0x00,0x00,0x00,0x00,0x00,0x00, 0x3e,8, 0xed,0x79,
-  // JR frame_loop (target=7, next=52 -> -45 = 0xd3)
-  0x18,0xd3
+  0x01,0x00,0xbc, 0x3e,6, 0xed,0x79, 0x04, 0x16,0, 0x1e,8,
+  0xed,0x51, 0xed,0x59, 0xed,0x51, 0xed,0x59, 0xed,0x51, 0xed,0x59,
+  // JR frame_loop (target 7, next 54 -> -47)
+  0x18,0xd1
  };
- {
-  auto r = check_shift_diff_case("type0_009d_009f_midline_notches",
-                                 0, 8, 40, r6_009d_notches, 0, 0, 0, 8192);
-  // Inspect C4=0 C9=0 character pairs (even at S=e0, odd at S=03) in s0
-  // (and by the verified differential invariant, shifted by 1 byte in s1).
-  unsigned pre_solid = 0, notches = 0, post_solid = 0, c9_1_solid = 0;
-  int phase = 0; // 0=pre solid EO, 1=R6=0 BO burst, 2=post solid EO
+ for (unsigned r1 : {40u, 70u}) {
+  const string name = "type0_009d_009f_notches_r1_" + to_string(r1);
+  auto r = check_shift_diff_case(name, 0, 8, r1, r6_009d_notches, 0, 0, 0, 8192);
+  // Last displayable character: C0=R1-1, or C0=R0-1=62 when R1>R0 (C0=R0
+  // carries the R1>R0 second-half border, French ACCC v1.11 §17.6.2 p.188).
+  const unsigned last = r1 > 63 ? 62 : r1 - 1;
+  struct Expect { bool even, odd; };
+  map<unsigned, Expect> expected;  // key: c9 * 256 + c0 on C4=0
+  unsigned notches = 0, solid = 0, skipped = 0;
+  vector<unsigned> bursts;  // notch count of each R6=0 burst
+  bool in_burst = false;
+  string pattern;
   for (size_t i = 0; i + 1 < r.s0.size(); i++) {
    const auto& e = r.s0[i];
    const auto& o = r.s0[i + 1];
-   if (e.seq != 0xe0 || o.seq != 0x03 || e.c0 != o.c0 || e.c4 != o.c4 || e.c9 != o.c9)
+   if (e.seq != 0xe0 || o.seq != 0x03 || e.c0 != o.c0 || e.c4 != 0 || o.c4 != 0 || e.c9 != o.c9)
     continue;
-   if (e.c4 == 0 && e.c9 == 0 && e.c0 < 40) {
-    if (phase == 0) {
-     if (e.de && o.de) pre_solid++;
-     else if (!e.de && o.de) { phase = 1; notches++; }
-     else throw runtime_error("009D/009F replay: unexpected pre-burst polarity at C0=" + to_string(e.c0));
-    } else if (phase == 1) {
-     if (!e.de && o.de) notches++;
-     else if (e.de && o.de) { phase = 2; post_solid++; }
-     else throw runtime_error("009D/009F replay: unexpected burst polarity (odd-byte notch?) at C0=" + to_string(e.c0));
-    } else {
-     need(e.de && o.de, "009D/009F replay: post-cancellation must stay solid EO at C0=" + to_string(e.c0));
-     post_solid++;
+   if (e.c9 == 0 && e.c0 <= last) {
+    if (e.r6_age < 4) {
+     skipped++;
+     pattern += '?';
+     continue;
     }
-   } else if (e.c4 == 0 && e.c9 == 0 && e.c0 >= 40) {
-    need(!e.de && !o.de, "009D/009F replay: C0>=R1 must stay border at C0=" + to_string(e.c0));
-   } else if (e.c4 == 0 && e.c9 == 1 && e.c0 < 40) {
-    need(e.de && o.de, "009D/009F replay: C4=0 C9=1 must stay displayed after R6=8 cancel");
-    c9_1_solid++;
+    const bool zero = e.r6_bus == 0;
+    if (zero && !in_burst) bursts.push_back(0);
+    if (zero) bursts.back()++;
+    in_burst = zero;
+    const Expect x{!zero, true};
+    expected[e.c0] = x;
+    if (e.de != x.even || o.de != x.odd)
+     throw runtime_error(name + ": SHIFT=0 C0=" + to_string(e.c0) + " R6(bus)=" +
+                         to_string(e.r6_bus) + " expected " + (x.even ? "EO" : "BO") +
+                         " got even=" + to_string(e.de) + " odd=" + to_string(o.de) +
+                         " pattern " + pattern);
+    zero ? notches++ : solid++;
+    pattern += zero ? 'N' : 'S';
+   } else if (e.c9 == 0 && r1 <= 63 && e.c0 >= r1) {
+    need(!e.de && !o.de, name + ": C0>=R1 must stay border at C0=" + to_string(e.c0));
+   } else if (e.c9 == 1 && e.c0 <= last) {
+    need(e.de && o.de, name + ": C4=0 C9=1 must stay displayed after R6=8 cancels");
+    expected[256 + e.c0] = Expect{true, true};
    }
   }
-  need(pre_solid >= 4 && notches >= 5 && post_solid >= 4 && c9_1_solid == 40,
-       "009D/009F replay counts unexpected: pre=" + to_string(pre_solid) +
-       " notches=" + to_string(notches) + " post=" + to_string(post_solid) +
-       " c9_1=" + to_string(c9_1_solid));
-  // Explicit shifted (SHIFT=1) notch verification: every notched character's even byte
-  // (at S=03) is border and odd byte (at next S=e0) is displayed.
-  unsigned s1_notches = 0;
-  for (size_t i = 1; i + 1 < r.s1.size(); i++) {
+  need(bursts == vector<unsigned>{4, 4, 4} && skipped == 0 && solid >= 20,
+       name + ": burst shape unexpected (bursts=" + to_string(bursts.size()) + " notches=" +
+       to_string(notches) + " solid=" + to_string(solid) + " skipped=" + to_string(skipped) +
+       " pattern " + pattern + ")");
+  // SHIFT=1: the even byte of C0 arrives at that character's S=03 load and its
+  // odd byte at the next S=e0 load.
+  unsigned s1_checked = 0;
+  for (size_t i = 0; i + 1 < r.s1.size(); i++) {
    const auto& ev = r.s1[i];
    const auto& od = r.s1[i + 1];
-   if (ev.c4 == 0 && ev.c9 == 0 && ev.c0 < 40 && ev.seq == 0x03 && od.seq == 0xe0) {
-    if (!ev.de && od.de) s1_notches++;
-   }
+   if (ev.seq != 0x03 || od.seq != 0xe0 || ev.c4 != 0) continue;
+   const auto it = expected.find(ev.c9 * 256 + ev.c0);
+   if (it == expected.end()) continue;
+   need(ev.de == it->second.even && od.de == it->second.odd,
+        name + ": SHIFT=1 C9/C0=" + to_string(ev.c9) + "/" + to_string(ev.c0) +
+        " must keep the photographed even-byte notch polarity");
+   s1_checked++;
   }
-  need(s1_notches == notches,
-       "009D/009F replay: SHIFT=1 even-byte notch count mismatch (" +
-       to_string(s1_notches) + " vs " + to_string(notches) + ")");
+  need(s1_checked + 2 >= expected.size(), name + ": SHIFT=1 notch check incomplete");
+  cout << "classic-r3-position: " << name << " pattern " << pattern << "\n";
  }
- cout << "classic-r3-position: PASS shift differential (6 cases incl. 009D/009F notches)\n";
+ cout << "classic-r3-position: PASS shift differential (7 cases incl. 009D/009F notches)\n";
 }
 
 // Original D3 0323/0324: an in-paper CRTC0 HS shares the delayed
@@ -480,6 +514,38 @@ void classic0_in_paper_aperture(){
  constexpr unsigned ga_rgb_pipeline=2, delayed_byte_dots=8;
  need(black.front()==hsync.front()+ga_rgb_pipeline+delayed_byte_dots,
       "Type0 in-paper DAC blackout must include eight-dot byte phase");
+}
+
+// MODEL LIMIT (B26): the Type 0 C4=R6=C9=0 first-line conflict combined
+// with an in-paper HS is unmeasured on hardware. The Full aperture follows the
+// one-byte (byte, DE) delay that SHIFT applies before the GA: an HS rising on
+// a BO character (border even, displayed odd byte; French ACCC v1.11 §18.3.2
+// p.191) is inside display, like the R6=25 control, and must keep the same
+// eight-dot DAC phase so the shifted odd-byte dash is not cut.
+void classic0_r6_conflict_aperture(){
+ for(unsigned rows:{0u,25u}){
+  Bench b(0,{5},false,false,rows,11);b.boot();
+  b.until([&]{return b.armed&&b.frames>=3&&b.d.c4==0&&b.d.c9==0&&b.d.c0==0;},24000000,"R6 aperture window absent");
+  b.setup();
+  vector<unsigned> hsync,black;
+  unsigned dot=0;
+  for(unsigned n=0;n<4096;n++){
+   const auto p=b.tick();
+   if(p.c4!=0||p.c9!=0||!p.ce)continue;
+   if(p.hs){
+    if(hsync.empty())need(p.shift,"R6 aperture HS rise must overlap real Full SHIFT");
+    hsync.push_back(dot);
+   }
+   if(p.ga==0)black.push_back(dot);
+   dot++;
+  }
+  const string tag="R6="+to_string(rows)+" C4=C9=0 aperture";
+  need(hsync.size()==80&&black.size()>=80,tag+": one five-character HS and DAC blackout");
+  constexpr unsigned ga_rgb_pipeline=2,delayed_byte_dots=8;
+  need(black.front()==hsync.front()+ga_rgb_pipeline+delayed_byte_dots,
+       tag+": DAC blackout must keep the eight-dot byte phase (HS "+to_string(hsync.front())+
+       ", black "+to_string(black.front())+")");
+ }
 }
 
 // Original SHAKER D3 left aperture: a raw pulse can begin in
@@ -780,11 +846,17 @@ struct RelockBench {
 int main(int argc,char**argv){
  Verilated::commandArgs(argc,argv);cout<<unitbuf;
  try {
+  if(argc==2 && string(argv[1])=="--r6-aperture-only"){
+   classic0_r6_conflict_aperture();
+   cout<<"classic-r3-position: PASS R6 conflict aperture\n";
+   return 0;
+  }
   if(argc==2 && string(argv[1])=="--shift-diff-only"){
    shift_byte_de_differential();
    return 0;
   }
   classic0_in_paper_aperture();
+  classic0_r6_conflict_aperture();
   classic_wrap_aperture(0);
   classic_wrap_aperture(1);
   Bench border4(1,{4},false,true),border5(1,{5},false,true);border4.boot();auto a=border4.capture();border5.boot();auto b=border5.capture();
