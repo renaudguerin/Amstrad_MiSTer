@@ -781,9 +781,13 @@ assign r7_mid_fire = CRTC_TYPE && R8_interlace[0] && vsync_mid &&
 assign hsync_off = (hsc == R3_h_sync_width) || (R3_h_sync_width == 0);
 assign de_index = 2'b00;
 
-// French ACCC v1.11 §18.2.3 p.190: either equality or zero closes
-// live DE. Only equality closes the sticky gate. Leaving old equality
-// reopens live DE, including a zero match already seen before origin.
+// French ACCC v1.11 §18.2.3 p.190: an R6 write that equals C4, or is
+// zero, closes live DE; only equality also closes the sticky vde_r gate.
+// Any other value lets live DE follow (C4 == R6) || vde_r, so a later
+// nonzero write reopens DE after a mid-frame R6=0 unless vde_r still
+// blocks it. The last-character exception of §18.2.3 (R6=0 evaluated on
+// the outgoing frame's last character) lives in the frame-origin
+// handling in CRTC.v.
 assign r6_write_match = row == DI[6:0];
 assign r6_vde_value = (r6_write_match || DI[6:0] == 0) ? 1'b0 :
                       (row == R6_v_displayed) || vde_r;

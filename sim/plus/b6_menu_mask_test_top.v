@@ -5,7 +5,7 @@ module b6_menu_mask_test_top
 	input         clk, reset_apply,
 	input  [1:0]  crtc_request,
 	input         sna_download,
-	output        sna_busy, sna_load,
+	output        sna_hold, sna_load,
 	output  [1:0] crtc_type,
 	output        ram_128k,
 	output [15:0] status_menumask
@@ -33,7 +33,7 @@ classic_crtc_select crtc_selector
     .clk(clk),
     .reset_apply(reset_apply),
     .requested(crtc_request),
-    .sna_busy(sna_busy),
+    .sna_busy(sna_hold),
     .crtc_type(crtc_type),
     .applied_request(crtc_applied)
 );
@@ -58,7 +58,7 @@ sna_apply snapshot_apply
     .finish_pending(unused_finish_pending),
     .apply_cnt(unused_apply_cnt),
     .sna_load(sna_load),
-    .sna_hold(sna_busy),
+    .sna_hold(sna_hold),
     .owner_reset_hold(unused_owner_reset_hold)
 );
 

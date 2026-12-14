@@ -703,6 +703,9 @@ assign pf_value  = parity_r6;
 // ParityR6 (§19.5.2 p206). A rematch intercepted by the added line holds C4.
 wire       type0_adj_r9_row_step = row_new && type0_adj_r9_rollover &&
                                   !type0_add_intercept;
+// Meaningful only while Type 0 is selected: row_r6_landing follows the
+// wrapper's muxed row, while frame_new_w and the adjustment terms are this
+// engine's own, so the two views disagree at a Type 1 origin.
 assign pr6_write = row_r6_landing && !frame_new_w &&
                    (!in_adj || type0_adj_r9_row_step);
 assign pr6_value = parity_frame ^ 1'd1;

@@ -422,7 +422,9 @@ wire       row_commit = row_new || e0_frozen_row_advance || type0_widen_row_step
 wire [6:0] row_increment = row + 7'd1;
 wire [6:0] row_commit_value = row_new ? row_next : row_increment;
 // MODEL LIMIT (B26): a row-only C4 wrap from 127 to 0 at C9=0 is
-// unmeasured. Preserve both vertical gates and ParityR6 on that step.
+// unmeasured. Preserve both vertical gates and ParityR6 on that step, so the
+// display keeps solid border if an earlier R6 landing closed them, otherwise
+// the Type 0 first-half mask.
 // Ordinary origins and the Type 0 first-half DE mask have separate rules.
 assign     row_r6_landing = row_commit && (row_commit_value == R6_v_displayed) &&
                             (row_new || !(row_commit_value == 0 && line == 0));

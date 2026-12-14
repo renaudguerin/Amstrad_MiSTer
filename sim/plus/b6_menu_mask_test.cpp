@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
     passed &= check("pending Type 2 keeps snapshot menu", b6_bits(dut.status_menumask), 0x38);
     dut.sna_download = 1;
     tick();
-    passed &= check("pending Type 2 admits classic F6", dut.sna_busy, 1);
+    passed &= check("pending Type 2 admits classic F6", dut.sna_hold, 1);
     apply();
     passed &= check("in-flight snapshot defers Type 2", dut.crtc_type, 0);
     retire_snapshot(0);
@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
     passed &= check("Type 2 permits snapshots", b6_bits(dut.status_menumask), 0x38);
     dut.sna_download = 1;
     tick();
-    passed &= check("Type 2 admits F6", dut.sna_busy, 1);
+    passed &= check("Type 2 admits F6", dut.sna_hold, 1);
     retire_snapshot(2);
     dut.crtc_request = 3;
     tick();
@@ -154,7 +154,7 @@ int main(int argc, char** argv) {
     passed &= check("Type 4 exposes snapshots", b6_bits(dut.status_menumask), 0x38);
     dut.sna_download = 1;
     tick();
-    passed &= check("active Type 4 admits external F6", dut.sna_busy, 1);
+    passed &= check("active Type 4 admits external F6", dut.sna_hold, 1);
     retire_snapshot(3);
 
     dut.crtc_request = 1;
