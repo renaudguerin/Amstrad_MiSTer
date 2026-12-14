@@ -963,9 +963,9 @@ void publication_width_and_context() {
 // B7_01BC_I.webp (SHAKER B7 01BC: even byte border above 'C', odd byte displayed
 // above 'R', preceding C0=63 border to the left of 'C'), and AP_009D_B.webp /
 // AP_009F_D.webp (mid-line R6=0/8 notches on even bytes).
-// French ACCC v1.11 §18.3.2 p.191: on C4=R6=C9=0 before C0=R1, BORDER R6 asserts
-// on the first half of each character and clears 0.5 us later; reaching C0=R1
-// with R6=0 makes border definitive. Every character C0=0..R1-1 therefore renders
+// French ACCC v1.11 §18.3.2 p.191: C0=R1 with R6=0 makes border definitive.
+// MODEL LIMIT (B26): the pin checks follow the BORDER bullets, opposite
+// the DE sentence. The photos constrain RGB. Every C0=0..R1-1 renders
 // as border even byte + displayed odd byte (BO), giving R1 dashes (16 for R1=16,
 // 40 for R1=40), bounded by border on C0=63 and definitive border from C0=R1.
 void check_type0_r6_origin_display() {

@@ -97,6 +97,7 @@ module CRTC
 	output reg       HSYNC_RESTART,
 	output reg       HSYNC_WRAP_DISPLAY,
 	output           DE,
+	output           DE_R6_CONFLICT,
 	output           FIELD,
 	output           FRAME_FIELD,
 	output           CURSOR,
@@ -1098,7 +1099,7 @@ always @(posedge CLOCK) begin
 	end
 end
 
-wire type0_r6_zero_toggle = e0_vde_toggle && !type0_r6_zero_origin_border;
+assign DE_R6_CONFLICT = e0_vde_toggle && !type0_r6_zero_origin_border;
 
 // French ACCC v1.11 §16.2.1 pp161-162: ordinary Type1 GA-black starts
 // one Pixel-M2 after Type0. At production64MHz, delay Type1 publication by
@@ -1185,7 +1186,7 @@ always @(posedge CLOCK) begin
 		end
 		// French §§18.1/18.2.2 p189: reaching stored R6 closes display,
 		// including the row-only C4 writers. Keep ordinary Type0 origin
-		// opening and its §18.3.2 p191 nCLKEN conflict handling unchanged.
+		// opening separate from the §18.3.2 p.191 half-character mask.
 		// MODEL LIMIT (B26): an off-seam numeric C4=C9=0 landing has no
 		// qualified origin/conflict model; preserve its old behavior. R6
 		// border and parity now consume C4 commits, but off-seam R4/R7
@@ -1304,16 +1305,14 @@ end
 // (SHAKER B7 01BC: border even byte above 'C', displayed odd byte above 'R',
 // border on C0=63 left of 'C'), and AP_009D_B.webp / AP_009F_D.webp (mid-line
 // R6=0/8 notches on even bytes).
-// French ACCC v1.11 §18.3.2 p.191: on C4=R6=C9=0 before the definitive C0=R1
-// border, BORDER R6 asserts at character start (!de_second_half) and clears
-// 0.5 us later (de_second_half). Keeping vde/vde_r high underneath lets an
-// R6>0 write cancel the conflict immediately on either half and preserves the
-// displayed second half of C0=R1-1 before C0=R1 closes display.
-// MODEL LIMIT (B26): raw HD6845S DE/CCLK pin phase inside the character and
-// the combination of R6=0 with nonzero R8_skew remain unmeasured on a 664.
+// French ACCC v1.11 §18.3.2 p.191 gives opposite orders in the DE prose
+// and BORDER bullets. The visible byte order agrees with the bullets.
+// MODEL LIMIT (B26): model this as a first-half DE mask. The photos do
+// not settle HD6845S DE/CCLK pin phase or nonzero R8 skew. Keeping the
+// vertical gates open permits cancellation on either half until C0=R1.
 wire de_unskewed = hde & vde & vde_r & !type0_r6_force_border &
 					~(e0_spurious_border_off & de_second_half) &
-					~(type0_r6_zero_toggle & !de_second_half & !type0_r6_border_pending);
+					~(DE_R6_CONFLICT & !de_second_half & !type0_r6_border_pending);
 wire [3:0] de = {1'b0, dde[1:0], de_unskewed};
 reg  [1:0] dde;
 always @(posedge CLOCK)

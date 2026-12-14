@@ -7992,8 +7992,8 @@ void t31_type0_half_character_border_no_skew(TestBench& test) {
 }
 
 // t34: IA-3 / BL-036 -- a type-0 R6=0 first-line conflict is cancellable.
-// ACCC v1.11 French section 18.3.2 p.191 says that C4=R6=C9=0 alternates
-// DISPLAY ENABLE high at each character start and low 0.5 us later.  Updating
+// French ACCC v1.11 §18.3.2 p.191 describes opposite orders in the DE
+// sentence and the BORDER bullets. Use the latter for the model. Updating
 // R6 to a nonzero value on that first line cancels the conflict; if C0=R1 is
 // then reached with R6 nonzero, the R1 border is only a line-local event.  The
 // control leaves R6 at zero and therefore keeps the following line blank, so
@@ -8017,10 +8017,9 @@ void t34_type0_r6_zero_first_line_cancellation(TestBench& test) {
     // Control: with R6 still zero, the first-line conflict is observable and
     // the following line remains blank.  This also proves that the fixture is
     // on C4=C9=0 rather than accidentally checking an ordinary displayed line.
-    // French ACCC v1.11 §18.3.2 p.191 (and HARDWARE VERIFIED Logon CPC CRTC0
-    // photos AP_CRTC0_A2.webp, B7_01BC_I.webp, AP_009D_B.webp, AP_009F_D.webp):
-    // BORDER R6 asserts for the first half of each character and clears 0.5 us
-    // later so the odd byte carries pixels across all R1 characters.
+    // HARDWARE VERIFIED: Logon CPC CRTC0 AP_CRTC0_A2.webp has 40 dashes
+    // at R1=40. B7_01BC_I.webp puts border before the displayed byte.
+    // MODEL LIMIT (B26): the raw DE phase below is inferred from RGB.
     test.expect_c4("t34 control starts on C4=0", 0);
     test.expect_line("t34 control starts on C9=0", 0);
     test.expect_de_low(
@@ -8079,7 +8078,8 @@ void t34_type0_r6_zero_first_line_cancellation(TestBench& test) {
 
 // BU 021B keeps the border when display returns before C0 advances. With
 // the opposite restore order, the normal R6=0 half-character alternation
-// resumes before C0=R1 (French ACCC v1.11 §18.3.2 p.191).
+// resumes before C0=R1 (French ACCC v1.11 §18.3.2 p.191). The resumed
+// half order follows the same inferred pin phase as t34 above.
 void test_type0_frozen_origin_r6_restore_order(TestBench& test) {
     constexpr RegisterProgram registers = {{
         {0, 63}, {1, 40}, {2, 46}, {3, 0x8e}, {4, 2},

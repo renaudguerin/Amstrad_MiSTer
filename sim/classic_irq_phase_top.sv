@@ -218,7 +218,7 @@ module classic_irq_phase_top(
     .SNA_REGS(sna_regs),
     .VSYNC(crtc_vs),
     .HSYNC(crtc_hs), .HSYNC_RESTART(crtc_hsync_restart),
-    .DE(crtc_de),
+    .DE(crtc_de), .DE_R6_CONFLICT(),
     .FIELD(),
     .CURSOR(),
     .MA(),

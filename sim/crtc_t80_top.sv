@@ -229,7 +229,7 @@ module crtc_t80_top(
     .SNA_REGS(sna_regs),
     .VSYNC(vs),
     .HSYNC(hs), .HSYNC_RESTART(hs_restart),
-    .DE(de),
+    .DE(de), .DE_R6_CONFLICT(),
     .FIELD(),
     .CURSOR(),
     .MA(ma),

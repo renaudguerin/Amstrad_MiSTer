@@ -512,7 +512,7 @@ assign snap_printer_data = printer_data;
 );
 
 wire legacy_crtc_hs, legacy_crtc_vs, legacy_crtc_de, legacy_crtc_field;
-wire legacy_crtc_restart, legacy_crtc_frame_field, legacy_cursor;
+wire legacy_crtc_restart, legacy_crtc_frame_field, legacy_cursor, legacy_r6_conflict;
 wire type2_crtc_hs, type2_crtc_vs, type2_crtc_de;
 wire type4_crtc_hs, type4_crtc_vs, type4_crtc_de, type4_field;
 wire [13:0] legacy_ma, type2_ma;
@@ -618,6 +618,7 @@ CRTC crtc
 	.HSYNC_RESTART(legacy_crtc_restart),
 	.HSYNC_WRAP_DISPLAY(legacy_hs_wrap_display),
 	.DE(legacy_crtc_de),
+	.DE_R6_CONFLICT(legacy_r6_conflict),
 	.FIELD(legacy_crtc_field),
 	.FRAME_FIELD(legacy_crtc_frame_field),
 	.CURSOR(legacy_cursor),
@@ -1369,12 +1370,13 @@ reg vram_bs;
 reg [7:0] vram_d;
 reg [7:0] vram_din_shift;
 reg vram_shift_de;
-reg vram_first_half_de;
+reg vram_first_half_de, vram_first_half_conflict;
 reg vram_d_de, vram_d_shifted_low;
 reg vram_d_high_de, vram_d_shifted_high;
 initial begin
 	vram_shift_de = 1'b0;
 	vram_first_half_de = 1'b0;
+	vram_first_half_conflict = 1'b0;
 	vram_d_de = 1'b0;
 	vram_d_shifted_low = 1'b0;
 	vram_d_high_de = 1'b0;
@@ -1423,6 +1425,7 @@ always @(posedge clk) begin
 			if (!vram_bs) begin
 				vram_first_half_word <= vram_din;
 				vram_first_half_de <= retained_byte_de;
+				vram_first_half_conflict <= legacy_r6_conflict;
 			end
 			// B6 byte policy: only Full compensates with the live filter
 			// SHIFT, sampled on each accepted fetch.  Both raw modes return
@@ -1439,7 +1442,7 @@ always @(posedge clk) begin
 			// Retimed halves and their display owners leave together.
 			vram_d_shifted_low <= full_vram_shift && !vram_bs;
 			vram_d_de <= vram_shift_de;
-			vram_d_shifted_high <= full_vram_shift && vram_bs;
+			vram_d_shifted_high <= full_vram_shift && vram_bs && vram_first_half_conflict;
 			vram_d_high_de <= vram_first_half_de;
 		end
 	end
@@ -1451,6 +1454,7 @@ always @(posedge clk) begin
 	if (filter_h_clear) begin
 		vram_shift_de <= 1'b0;
 		vram_first_half_de <= 1'b0;
+		vram_first_half_conflict <= 1'b0;
 		vram_d_de <= 1'b0;
 		vram_d_shifted_low <= 1'b0;
 		vram_d_high_de <= 1'b0;
@@ -1459,10 +1463,11 @@ always @(posedge clk) begin
 end
 
 // French ACCC v1.11 §17.1–17.2.1 pp.177–179: R1 counts complete
-// two-byte characters. On the classic Full path each shifted byte (even or
-// odd) crosses the half-character seam; keep its saved display tag paired
-// with the accepted byte, including when raw DE alternates mid-character
-// (CRTC 0 R6=0 / R1>R0) or live SHIFT changes between fetch and GA load.
+// two-byte characters. Full SHIFT carries the preceding odd byte across
+// the character boundary. Within a character keep the live S=03 sample
+// for immediate R6 writes (§§18.2.2–18.2.3 pp.189–190). Only the Type 0
+// origin conflict (§18.3.2 p.191) needs the even byte's first-half tag.
+// Capture that qualification with the byte so later writes cannot change it.
 wire ga_video_de = !plus_mode && !crtc_type[1] && !filter_h_clear ?
                    (vram_d_shifted_low  ? vram_d_de :
                     vram_d_shifted_high ? vram_d_high_de : crtc_de) :

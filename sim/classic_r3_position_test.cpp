@@ -190,9 +190,35 @@ void classic_paper(const vector<Pixel>& pixels, unsigned width){
  }
 }
 
-// HARDWARE VERIFIED (Logon CPC CRTC0 AP_CRTC0_A2.webp, B7_01BC_I.webp) and
-// French ACCC v1.11 §18.3.2 p.191: on Type 0 R6=0 under Full SHIFT (R3=5),
-// each shifted byte carries its accepted DE tag through the GA buffer so all
+// French ACCC v1.11 §§18.2.2–18.2.3 pp.189–190: writing R6=C4 on a
+// nonzero row closes display immediately on both chips. A Full shift
+// must not replay an earlier high DE over the live S=03 border sample.
+void r6_shifted_nonzero_write(unsigned type){
+ Bench b(type,{5});
+ // Replace the idle loop with LD BC,BC00 / LD A,6 / OUT (C),A / INC B,
+ // then alternate R6=6 and R6=25 via OUT (C),A across the row boundary.
+ const uint8_t code[]={1,0,0xbc,0x3e,6,0xed,0x79,4,
+                       0x3e,6,0xed,0x79,0x3e,25,0xed,0x79,0x18,0xf6};
+ copy(begin(code),end(code),b.ram.begin()+b.program.idle);
+ b.boot();
+ b.until([&]{return b.armed&&b.frames>=3&&b.d.c4==6&&b.d.c9==0&&b.d.c0==0;},
+         8000000,"R6 write row absent");
+ b.setup();
+ bool first_de=false,closed=false;
+ for(unsigned n=0;n<4096;n++){
+  const auto p=b.tick();
+  if(p.fetch&&!p.bs)first_de=p.de;
+  if(p.ce&&p.seq==0x03&&p.shift&&first_de&&!p.de){
+   need(!b.d.ga_buffer_de,"Full SHIFT replayed stale DE after R6=C4 on Type "+to_string(type));
+   closed=true;
+  }
+ }
+ need(closed,"R6 write did not close display between shifted byte samples");
+}
+
+// HARDWARE VERIFIED: Logon CPC CRTC0 AP_CRTC0_A2.webp has 40 dashes,
+// B7_01BC_I.webp shows border then ink. Full SHIFT (R3=5) is a board
+// model of this output. French ACCC v1.11 §18.3.2 p.191: all
 // 40 characters C0=0..39 yield alternating border even + displayed odd bytes
 // (40 high and 40 low shifted tags across C0=0..40, followed by border).
 void r6_shifted_display_dashes(){
@@ -201,7 +227,6 @@ void r6_shifted_display_dashes(){
          24000000,"Type 0 R6=0 frame origin");
  b.setup();
  unsigned shifted_high=0,shifted_low=0;
- bool prev_de=false;
  for(unsigned n=0;n<4096;n++){
   const auto p=b.tick();
   if(p.shift&&p.ce&&(p.seq==0xe0||p.seq==0x03)){
@@ -217,10 +242,8 @@ void r6_shifted_display_dashes(){
    } else if(p.c4==0&&p.c9==0&&p.c0>=41){
     need(!buf,"R6 shifted definitive R1 border must stay low from C0=41");
    }
-   prev_de=buf;
   }
  }
- (void)prev_de;
  need(shifted_high==40&&shifted_low==40,"R6 shifted fetches must preserve all 40 dashes");
 }
 
@@ -594,6 +617,7 @@ int main(int argc,char**argv){
    }
   }
   r6_shifted_display_dashes();
+  for(unsigned type:{0u,1u})r6_shifted_nonzero_write(type);
   // Two actual normal callers produce unedited save headers and coherent RAM.
   Bench producer6(1,{6});producer6.boot();producer6.until([&]{return producer6.armed&&producer6.frames>=1&&producer6.d.c4==6&&producer6.d.c9==0&&producer6.d.c0==20;},5000000,"normal6 capture source");producer6.setup();auto six=producer6.save();
   Bench h(1,{4});h.boot();h.until([&]{return h.armed&&h.frames>=1&&h.d.c4==6&&h.d.c9==0&&h.d.c0==20;},5000000,"normal4 lifecycle source");h.setup();h.nonzero();h.probe=Bench::Delayed;
