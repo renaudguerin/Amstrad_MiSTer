@@ -965,6 +965,8 @@ void publication_width_and_context() {
 // the left of 'C'), and images/cpc/CPC/AP_CRTC0_B.webp /
 // images/cpc/CPC/AP_CRTC0_D.webp (SHAKER AP 009D/009F: mid-line R6=0/8 notches
 // on even bytes).
+// Reduced replay of the 009C/01BC register setup (R6=0 at frame origin,
+// R1=16 and 40), not the SHAKER program itself.
 // French ACCC v1.11 §18.3.2 p.191: reaching C0=R1 with R6=0 makes border
 // definitive.
 // MODEL LIMIT (B26): raw DE pin checks follow the BORDER bullets (opposite the

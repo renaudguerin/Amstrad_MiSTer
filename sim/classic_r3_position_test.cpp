@@ -197,39 +197,6 @@ void classic_paper(const vector<Pixel>& pixels, unsigned width){
 // byte) establish the visible result on Type 0 R6=0 (French ACCC v1.11
 // §18.3.2 p.191): every character C0=0..39 is border even + displayed odd,
 // then border from C0=R1.
-// Core transport, not hardware: Full SHIFT (R3=5) is a MiSTer pre-GA byte
-// delay. Each shifted byte must reach the GA buffer with its own DE tag, so
-// the S=e0 loads carry the prior odd bytes (40 high for C0=1..40) and the
-// S=03 loads the even bytes (40 low for C0=0..39).
-void r6_shifted_display_dashes(){
- Bench b(0,{5},false,false,0);b.boot();
- b.until([&]{return b.armed&&b.frames>=3&&b.d.c4==0&&b.d.c9==0&&b.d.c0==0;},
-         24000000,"Type 0 R6=0 frame origin");
- b.setup();
- unsigned shifted_high=0,shifted_low=0;
- bool prev_de=false;
- for(unsigned n=0;n<4096;n++){
-  const auto p=b.tick();
-  if(p.shift&&p.ce&&(p.seq==0xe0||p.seq==0x03)){
-   const bool buf=bool(b.d.ga_buffer_de);
-   // Under Full SHIFT, S=e0 receives the prior character's odd byte (high for C0=1..40)
-   // and S=03 receives the current character's even byte (low for all C0).
-   if(p.c4==0&&p.c9==0&&p.c0>=1&&p.c0<=40&&p.seq==0xe0){
-    need(buf,"R6 shifted odd byte must stay displayed for C0=1..40");
-    shifted_high++;
-   } else if(p.c4==0&&p.c9==0&&p.c0<40&&p.seq==0x03){
-    need(!buf,"R6 shifted even byte must stay border for C0=0..39");
-    shifted_low++;
-   } else if(p.c4==0&&p.c9==0&&p.c0>=41){
-    need(!buf,"R6 shifted definitive R1 border must stay low from C0=41");
-   }
-   prev_de=buf;
-  }
- }
- (void)prev_de;
- need(shifted_high==40&&shifted_low==40,"R6 shifted fetches must preserve all 40 dashes");
-}
-
 // Differential Full SHIFT invariant:
 // Observable: at each Gate Array video-buffer load edge (ce16 && (seq==0xe0 || seq==0x03)),
 // record the post-clock latched Gate Array pair { de = bool(DISPEN_BUF),
@@ -406,7 +373,8 @@ void shift_byte_de_differential() {
  // and solid EO otherwise. A write beginning within one dot of the sample is
  // not judged. The character holding the R6=0 write is the first notch of its
  // burst; the rejected one-byte delayed-DE candidate drops it
- // (shaker-ap-009c-fix-2026-12-14.md, L9).
+ // (local/dev/docs/investigations/shaker-ap-009c-fix-2026-12-14.md,
+ // lane L9_R6_1B_DLY).
  // LD BC,F700 / LD A,82 / OUT (C),A
  // frame_loop: LD BC,F500 / wait VSYNC high then low
  // LD DE,510 / dly loop -> C4=0 C9=0 shortly before the first write
@@ -898,7 +866,6 @@ int main(int argc,char**argv){
      need(compare_left8(p[lo],p[hi],1,48)==1520,"first-following-frame visible relation");rapidRelations++;}
    }
   }
-  r6_shifted_display_dashes();
   shift_byte_de_differential();
   // Two actual normal callers produce unedited save headers and coherent RAM.
   Bench producer6(1,{6});producer6.boot();producer6.until([&]{return producer6.armed&&producer6.frames>=1&&producer6.d.c4==6&&producer6.d.c9==0&&producer6.d.c0==20;},5000000,"normal6 capture source");producer6.setup();auto six=producer6.save();

@@ -347,10 +347,6 @@ public:
         // behavior-bearing state with reset/snapshot/live-type lifecycles.
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_vsync_c0_2_seen);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_vsync_preceding_c0_2);
-        // IA-3 / BL-036: sample the type-0 first-line R6=0 definitive-border
-        // latch so reset, snapshot and live-type lifecycle leaks cannot hide
-        // behind an unchanged pin sample.
-        mix(r.CRTC__DOT__type0_r6_zero_origin_border);
         mix(r.CRTC__DOT__type0_r6_border);
         mix(r.CRTC__DOT__crtc_type1_engine__DOT__r6_border_condition);
         mix(r.CRTC__DOT__crtc_type1_engine__DOT__status_bit5_r);

@@ -299,7 +299,7 @@ always @(posedge clk) begin
 		VIDEO_BUF <= D;
 	end
 end
-assign SNAP_GA_EXT = {44'd0, VIDEO_BUF_VALID, 1'b0, DISPEN_BUF,
+assign SNAP_GA_EXT = {44'd0, VIDEO_BUF_VALID, 1'b0 /* 122 reserved */, DISPEN_BUF,
                       VIDEO_BUF, video_state, SNAP_SYNC_EXT};
 
 //////// VIDEO CONTROL ////////

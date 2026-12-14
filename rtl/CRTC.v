@@ -211,7 +211,6 @@ wire  [1:0] sx_dde                     = sx[58:57];
 wire        sx_cursor_line             = sx[59];
 wire        sx_hsync_phaseful          = sx[60];
 wire  [6:0] sx_hsync_start_phase       = sx[67:61];
-wire        sx_type0_r6_zero_origin_border = sx[68];
 wire  [1:0] sx_type0_r6_border         = sx[70:69];
 
 always @(*) begin
@@ -950,11 +949,6 @@ end
 
 // vertical output
 reg vde, vde_r;
-// ACCC v1.11 French section 18.3.2 p.191: the C4=R6=C9=0 first-line
-// alternation ends permanently when the live C0=R1 border condition is
-// reached with R6 still zero. Keep that condition separate from vde so the
-// half-character toggle cannot reassert DISPLAY ENABLE after the R1 edge.
-reg type0_r6_zero_origin_border;
 reg VSYNC_r;
 reg vsync_allow;
 // French ACCC v1.11 section 19.7.2 p.219: parity management precedes
@@ -1084,20 +1078,10 @@ wire type0_r6_zero_origin_r1_hit = !CRTC_TYPE && !row_new &&
 									(R6_v_displayed == 0) &&
 									(hcc_next == R1_h_displayed);
 
-always @(posedge CLOCK) begin
-	if(~nRESET | CRTC_TYPE)
-		type0_r6_zero_origin_border <= 0;
-	else if(SNA_LOAD)
-		type0_r6_zero_origin_border <= SNA_V3 && sx_type0_r6_zero_origin_border;
-	else if(CLKEN) begin
-		if(row_new)
-			type0_r6_zero_origin_border <= 0;
-		else if(type0_r6_zero_origin_r1_hit)
-			type0_r6_zero_origin_border <= 1;
-	end
-end
-
-wire type0_r6_zero_toggle = e0_vde_toggle && !type0_r6_zero_origin_border;
+// French ACCC v1.11 §18.3.2 p.191: C4=R6=C9=0 is the first-line conflict.
+// Reaching C0=R1 with R6 still zero clears vde/vde_r (below) and only the
+// next frame origin reopens them, so the mask needs no separate R1 latch.
+wire type0_r6_zero_toggle = e0_vde_toggle;
 
 // French ACCC v1.11 §16.2.1 pp161-162: ordinary Type1 GA-black starts
 // one Pixel-M2 after Type0. At production64MHz, delay Type1 publication by
@@ -1313,6 +1297,8 @@ end
 // while keeping vde/vde_r high until C0=R1 (permitting R6>0 cancellation on
 // either half). Raw HD6845S DE/CCLK pin phase inside the character and the
 // combination of R6=0 with nonzero R8_skew remain unmeasured on a 664.
+// The skewed taps sample DE at CLKEN (second half), so with skew 1 or 2 this
+// model displays the whole conflict line up to C0=R1.
 wire de_eligible = hde & vde & vde_r & !type0_r6_force_border &
                    ~(e0_spurious_border_off & de_second_half);
 wire de_unskewed = de_eligible &
@@ -1356,7 +1342,7 @@ always @(posedge CLOCK) begin
 // register-write events restart idle on a v3 load; a snapshot taken while
 // such an event is pending loses it.
 assign SNAP_EXT = {25'd0,
-	type0_r6_border, type0_r6_zero_origin_border,           // 70:68
+	type0_r6_border, 1'b0,                                  // 70:68 (68 reserved)
 	hsync_start_phase, hsync_phaseful,                      // 67:60
 	cursor_line, dde, VSYNC, type1_vsync_publication, vsc,  // 59:48
 	vsync_active_mid, vsync_mid_arm, vsync_allow,           // 47:45
