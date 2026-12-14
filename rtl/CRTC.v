@@ -652,6 +652,7 @@ reg        type0_short_r3_jit;
 // moves R2 away from the incoming C0 cancels that pulse, an inferred
 // consequence the ACCC does not state. The silicon aperture is unmeasured.
 reg write_held_d;
+wire hsync_context_changed = SNA_LOAD || CRTC_TYPE != hsync_type_d;
 wire hsync_on = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
 
 // MODEL LIMIT (B26): original SHAKER D3 left apertures qualify an
@@ -790,15 +791,11 @@ always @(posedge CLOCK) begin
 		if (CLKEN) hsync_char_phase <= 0;
 		else       hsync_char_phase <= hsync_char_phase + 1'd1;
 
-		if (SNA_LOAD || CRTC_TYPE || CRTC_TYPE != hsync_type_d || CLKEN)
+		if (hsync_context_changed || CRTC_TYPE || CLKEN)
 			type0_short_r3_jit <= 0;
 		else if (type0_short_r3_jit_write) type0_short_r3_jit <= 1;
 
 		if (r2_jit_write) r2_jit_pending <= 1;
-		// French ACCC v1.11 §14.5.4 p.140, §14.5.4.3 p.142: OUTI R3=0
-		// at C0=R2 prevents the pulse. Cancel the delayed Type 1 start
-		// so a later width restore cannot launch it past R2 (BI 01E2).
-		if (!CRTC_TYPE || R3_h_sync_width == 0) type1_hsync_start_pending <= 0;
 		// The old comparison survives only the rest of its C0 character.
 		if (SNA_LOAD || CRTC_TYPE || CLKEN) type0_hsync_terminal_age <= 0;
 		else if (type0_hsync_terminal_live)
@@ -847,7 +844,7 @@ always @(posedge CLOCK) begin
 			if (jit_on_pending) begin
 				// A delayed comparator hit belongs to this character/type.
 				// Never publish it after its comparison context has expired.
-				if (!hsync_on || SNA_LOAD || CRTC_TYPE != hsync_type_d) begin
+				if (!hsync_on || hsync_context_changed) begin
 					jit_on_pending <= 0;
 					jit_on_count <= 0;
 				end else if (jit_on_count == 0) begin
@@ -902,14 +899,18 @@ always @(posedge CLOCK) begin
 		// A comparator opportunity that has passed cannot leak into a later
 		// line or a live CRTC type switch.
 		if (CLKEN && hcc != R2_h_sync_pos) r2_jit_pending <= 0;
-		// Highest priority: no event from an old SNA/type context may arm
-		// or finish after replacement, even on the scheduling edge itself.
-		if (SNA_LOAD || CRTC_TYPE != hsync_type_d) begin
+		if (hsync_context_changed) begin
 			r2_jit_pending <= 0;
 			jit_on_pending <= 0;
 			jit_on_count <= 0;
-			type1_hsync_start_pending <= 0;
 		end
+
+		// French ACCC v1.11 §14.5.4.3 p.142, §§14.6–14.7.1 p.143:
+		// OUTI R3=0 at C0=R2 must not leave a start for a later width
+		// restore (BI 01E2). Cancel even a newly armed start. An expiry
+		// above still uses the old pending bit, then sna_seed owns the pin.
+		if (hsync_context_changed || !CRTC_TYPE || R3_h_sync_width == 0)
+			type1_hsync_start_pending <= 0;
 
 		if (r1_write_border) hde <= 0;
 
@@ -937,7 +938,6 @@ always @(posedge CLOCK) begin
 			hsync_start_phase           <= sx_hsync_start_phase;
 			hsync_off_pending           <= 0;
 			hsync_off_count             <= 0;
-			type1_hsync_start_pending   <= 0;
 			type1_hsync_start_count     <= 0;
 			type0_hsync_restart_pending <= 0;
 			type0_hsync_restart_late    <= 0;
