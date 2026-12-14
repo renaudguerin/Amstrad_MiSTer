@@ -18,12 +18,12 @@ void need(bool ok,const string& why){if(!ok)throw runtime_error(why);}
 uint8_t tag(unsigned a){return uint8_t((a*73u+(a>>7)*29u)^0xa6u);}
 struct Program {
  vector<uint8_t> rom=vector<uint8_t>(16384,0xff);vector<unsigned> waits;unsigned idle=0;
- unsigned hs_position;
- Program(const vector<unsigned>& widths,bool rapid,bool border,unsigned rows,unsigned hs):hs_position(hs){
+ unsigned hs_position,r1_disp;
+ Program(const vector<unsigned>& widths,bool rapid,bool border,unsigned rows,unsigned hs,unsigned r1=40):hs_position(hs),r1_disp(r1){
   unsigned a=0x100;auto e=[&](unsigned v){rom.at(a++)=v;};
   auto io=[&](unsigned port,unsigned v){e(1);e(port);e(port>>8);e(0x3e);e(v);e(0xed);e(0x79);};
   rom[0]=0xc3;rom[1]=0;rom[2]=1;e(0xf3);e(0x31);e(0xf0);e(0xbf);
-  const unsigned regs[]={63,40,hs_position,widths[0],38,0,rows,30,0,7,0,0,0x30,0};
+  const unsigned regs[]={63,r1_disp,hs_position,widths[0],38,0,rows,30,0,7,0,0,0x30,0};
   for(unsigned r=0;r<14;r++){io(0xbc00,r);io(0xbd00,regs[r]);}
   io(0x7f00,0);io(0x7f00,0x4b);io(0x7f00,1);io(0x7f00,0x4c);
   io(0x7f00,16);io(0x7f00,0x52);io(0x7f00,0x82);
@@ -74,7 +74,7 @@ struct Bench {
  bool armed=false,ins=false,wr=false,pal=false,cart=false,clean=false,lastEnd=false,lastHS=false,postRise=false,postFall=false;
  unsigned classifications=0,visible=0,ink11=0,ink12=0;bool watch=false,pendingDirect=false;
  enum Probe {None,Delayed,Direct} probe=None;
- Bench(unsigned type,vector<unsigned> w,bool r=false,bool b=false,unsigned rows=25,unsigned hs=50):program(w,r,b,rows,hs),widths(w),rapid(r),border(b){
+ Bench(unsigned type,vector<unsigned> w,bool r=false,bool b=false,unsigned rows=25,unsigned hs=50,unsigned r1=40):program(w,r,b,rows,hs,r1),widths(w),rapid(r),border(b){
   copy(program.rom.begin(),program.rom.end(),ram.begin());
   if(!border)for(unsigned a=0xc000;a<0x10000;a++)ram[0x20000+a]=tag(a);
   d.crtc_type=type;d.pause=0;d.filter_request=0;d.save_req=0;d.cart_dout=255;d.cart_ack=0;
@@ -133,7 +133,7 @@ struct Bench {
  template<class F>void until(F f,unsigned cap,const string&why){while(!f()&&cap--)tick();need(f(),why);}
  void boot(){run(1024);d.reset_btn=0;}
  void source_class(){unsigned before=classifications;until([&]{return classifications>before;},3000000,"fresh complete source classification absent");}
- void setup(){need(d.r0_value==63&&d.r1_value==40&&d.r2_value==program.hs_position&&d.r3_value==widths.at(stage)&&
+ void setup(){need(d.r0_value==63&&d.r1_value==program.r1_disp&&d.r2_value==program.hs_position&&d.r3_value==widths.at(stage)&&
   d.applied_mode==0&&d.requested_mode==2&&d.effective_decode==4&&!d.filter_nohs&&d.filter_size==256&&modeEvents>10,"real CPU/mode/Full acquisition guard");}
  vector<Pixel> capture(unsigned expectedStage=0){
   unsigned target=border?26:6;
@@ -190,11 +190,12 @@ void classic_paper(const vector<Pixel>& pixels, unsigned width){
  }
 }
 
-// HARDWARE VERIFIED (Logon CPC CRTC0 AP_CRTC0_A2.webp, B7_01BC_I.webp) and
-// French ACCC v1.11 §18.3.2 p.191: on Type 0 R6=0 under Full SHIFT (R3=5),
-// each shifted byte carries its accepted DE tag through the GA buffer so all
-// 40 characters C0=0..39 yield alternating border even + displayed odd bytes
-// (40 high and 40 low shifted tags across C0=0..40, followed by border).
+// HARDWARE VERIFIED (Logon CPC CRTC0 images/cpc/CPC/AP_CRTC0_A2.webp,
+// images/cpc/CPC/B7_CRTC0_I.webp) and French ACCC v1.11 §18.3.2 p.191:
+// on Type 0 R6=0 under Full SHIFT (R3=5), each shifted byte carries its
+// accepted DE tag through the GA buffer so all 40 characters C0=0..39 yield
+// alternating border even + displayed odd bytes (40 high and 40 low shifted
+// tags across C0=0..40, followed by border).
 void r6_shifted_display_dashes(){
  Bench b(0,{5},false,false,0);b.boot();
  b.until([&]{return b.armed&&b.frames>=3&&b.d.c4==0&&b.d.c9==0&&b.d.c0==0;},
@@ -222,6 +223,238 @@ void r6_shifted_display_dashes(){
  }
  (void)prev_de;
  need(shifted_high==40&&shifted_low==40,"R6 shifted fetches must preserve all 40 dashes");
+}
+
+// Differential Full SHIFT invariant:
+// Observable: at each Gate Array video-buffer load edge (ce16 && (seq==0xe0 || seq==0x03)),
+// record the post-clock latched Gate Array pair { de = bool(DISPEN_BUF),
+// byte = DISPEN_BUF ? VIDEO_BUF : 0 }. (When DISPEN_BUF==0, video.sv forces border_sel=1
+// and ignores VIDEO_BUF, while vram_din_shift zeroes shifted border bytes.)
+// For the exact same Z80 program, RAM contents, and CRTC type running in Full mode
+// (applied_mode==0) with identical lockstep (c0, c4, c9, seq, raw_de), the SHIFT=1 (R3=5)
+// stream must equal the SHIFT=0 (R3=6) stream delayed by exactly one byte load:
+//   shifted[i] == unshifted[i - 1]  for all load indices i >= 1 in the captured window.
+struct GaLoad {
+ unsigned c0, c4, c9, seq, raw_de, shift;
+ bool de;
+ uint8_t byte;
+};
+
+vector<GaLoad> capture_ga_loads(
+  unsigned type, unsigned width, unsigned rows, unsigned r1,
+  const vector<uint8_t>& idle_code,
+  unsigned start_c4, unsigned start_c9, unsigned start_c0,
+  unsigned window_clocks) {
+ Bench b(type, {width}, false, false, rows, 50, r1);
+ if (!idle_code.empty())
+  copy(idle_code.begin(), idle_code.end(), b.ram.begin() + b.program.idle);
+ b.boot();
+ b.until([&]{return b.armed && b.frames >= 3 &&
+                    b.d.c4 == start_c4 && b.d.c9 == start_c9 && b.d.c0 == start_c0;},
+         24000000, "differential window start absent");
+ b.setup();
+ vector<GaLoad> out;
+ out.reserve(window_clocks / 32);
+ for (unsigned n = 0; n < window_clocks; n++) {
+  const auto p = b.tick();
+  if (p.ce && (p.seq == 0xe0 || p.seq == 0x03)) {
+   const bool de = bool(b.d.ga_buffer_de);
+   out.push_back(GaLoad{p.c0, p.c4, p.c9, p.seq, p.de, p.shift, de,
+                        de ? uint8_t(p.buf) : uint8_t(0)});
+  }
+ }
+ return out;
+}
+
+struct DiffSummary {
+ vector<GaLoad> s0, s1;
+ unsigned mid_close = 0, mid_open = 0;
+};
+
+DiffSummary check_shift_diff_case(
+  const string& name, unsigned type, unsigned rows, unsigned r1,
+  const vector<uint8_t>& idle_code,
+  unsigned start_c4, unsigned start_c9, unsigned start_c0,
+  unsigned window_clocks) {
+ auto s0 = capture_ga_loads(type, 6, rows, r1, idle_code, start_c4, start_c9, start_c0, window_clocks);
+ auto s1 = capture_ga_loads(type, 5, rows, r1, idle_code, start_c4, start_c9, start_c0, window_clocks);
+ need(s0.size() == s1.size() && s0.size() >= 64, name + ": load count mismatch");
+ DiffSummary res{std::move(s0), std::move(s1), 0, 0};
+ unsigned checked_shifted = 0;
+ for (size_t i = 0; i < res.s0.size(); i++) {
+  const auto& a = res.s0[i];
+  const auto& b = res.s1[i];
+  need(a.c0 == b.c0 && a.c4 == b.c4 && a.c9 == b.c9 && a.seq == b.seq && a.raw_de == b.raw_de,
+       name + ": SHIFT=0 and SHIFT=1 runs diverged in CRTC/raw_de at load " + to_string(i));
+  need(a.shift == 0, name + ": R3=6 run must stay SHIFT=0 at load " + to_string(i));
+  if (b.c0 < 52 || b.c0 >= 56)
+   need(b.shift == 1, name + ": R3=5 run must stay SHIFT=1 outside HSYNC at load " + to_string(i) + " c0=" + to_string(b.c0));
+  if (i > 0 && res.s0[i - 1].seq == 0xe0 && a.seq == 0x03 && res.s0[i - 1].c0 == a.c0) {
+   if (res.s0[i - 1].de && !a.de) res.mid_close++;
+   if (!res.s0[i - 1].de && a.de) res.mid_open++;
+  }
+  if (i > 0 && res.s1[i - 1].shift == 1 && b.shift == 1) {
+   checked_shifted++;
+   const auto& exp = res.s0[i - 1];
+   if (b.de != exp.de || b.byte != exp.byte) {
+    throw runtime_error(
+     name + ": SHIFT=1 mismatch at load " + to_string(i) +
+     " c4/c9/c0=" + to_string(b.c4) + "/" + to_string(b.c9) + "/" + to_string(b.c0) +
+     " seq=" + (b.seq == 0xe0 ? "e0" : "03") +
+     " exp(de=" + to_string(exp.de) + ",byte=" + to_string(exp.byte) + ")" +
+     " got(de=" + to_string(b.de) + ",byte=" + to_string(b.byte) + ")");
+   }
+  }
+ }
+ need(checked_shifted >= 100, name + ": too few shifted loads checked (" + to_string(checked_shifted) + ")");
+ return res;
+}
+
+void shift_byte_de_differential() {
+ // 1 & 2. Type 0 and Type 1: alternating R6=6 and R6=25 across row 6
+ // (French ACCC v1.11 §§18.2.2–18.2.3 pp.189–190; e68fd48 regression case).
+ // LD BC,BC00 / LD A,6 / OUT (C),A / INC B /
+ // loop: LD A,6 / OUT (C),A / LD A,25 / OUT (C),A / JR loop
+ const vector<uint8_t> r6_alt_6_25 = {
+  0x01,0x00,0xbc, 0x3e,6, 0xed,0x79, 0x04,
+  0x3e,6, 0xed,0x79, 0x3e,25, 0xed,0x79, 0x18,0xf6
+ };
+ for (unsigned type : {0u, 1u}) {
+  auto r = check_shift_diff_case("r6_alt_6_25_type" + to_string(type),
+                                 type, 25, 40, r6_alt_6_25, 6, 0, 0, 4096);
+  need(r.mid_close > 0, "r6_alt_6_25_type" + to_string(type) + ": no mid-character R6 close observed");
+ }
+
+ // 3. Type 1: R6 write that opens (and closes) display at nCLKEN (French ACCC v1.11 §18.2.3 p.190).
+ // VSYNC-synced loop leaves R6=25 across C4=0 so vde_r stays 1, then on C4=2..4 alternates
+ // R6=0 (closes vde at nCLKEN) and R6=25 (re-opens vde=vde_r=1 at nCLKEN).
+ const vector<uint8_t> r6_type1_open = {
+  // LD BC,F700 / LD A,82 / OUT (C),A
+  0x01,0x00,0xf7, 0x3e,0x82, 0xed,0x79,
+  // frame_loop: LD BC,F500
+  0x01,0x00,0xf5,
+  // w_hi: IN A,(C) / RRA / JR NC,w_hi (-5 = 0xfb)
+  0xed,0x78, 0x1f, 0x30,0xfb,
+  // w_lo: IN A,(C) / RRA / JR C,w_lo (-5 = 0xfb)
+  0xed,0x78, 0x1f, 0x38,0xfb,
+  // LD DE, 720 (0x02d0) -> ~5040 us (~79 lines from C4=32 C9=0 -> C4=2 C9=6)
+  0x11,0xd0,0x02,
+  // dly: DEC DE / LD A,D / OR E / JR NZ,dly (-5 = 0xfb)
+  0x1b, 0x7a, 0xb3, 0x20,0xfb,
+  // LD BC,BC00 / LD A,6 / OUT (C),A / INC B / LD D,32
+  0x01,0x00,0xbc, 0x3e,6, 0xed,0x79, 0x04, 0x16,32,
+  // tog: LD A,0 / OUT (C),A / LD A,25 / OUT (C),A / DEC D / JR NZ,tog (-11 = 0xf5)
+  0x3e,0, 0xed,0x79, 0x3e,25, 0xed,0x79, 0x15, 0x20,0xf5,
+  // JR frame_loop (target=7, next=51 -> -44 = 0xd4)
+  0x18,0xd4
+ };
+ {
+  auto r = check_shift_diff_case("r6_type1_nclken_open",
+                                 1, 25, 40, r6_type1_open, 3, 0, 0, 4096);
+  need(r.mid_close > 0 && r.mid_open > 0,
+       "r6_type1_nclken_open: expected both mid-character close and open at nCLKEN (close=" +
+       to_string(r.mid_close) + ", open=" + to_string(r.mid_open) + ")");
+ }
+
+ // 4. Type 0: R1 > R0 at C0 = R0 (e0_spurious_border_off, French ACCC v1.11 §17.6.2 p.188).
+ {
+  auto r = check_shift_diff_case("type0_r1_gt_r0_spurious_border",
+                                 0, 25, 70, {}, 6, 0, 0, 4224);
+  unsigned c0_63_close = 0;
+  for (size_t i = 1; i < r.s0.size(); i++) {
+   if (r.s0[i - 1].c0 == 63 && r.s0[i - 1].seq == 0xe0 && r.s0[i - 1].de &&
+       r.s0[i].c0 == 63 && r.s0[i].seq == 0x03 && !r.s0[i].de)
+    c0_63_close++;
+  }
+  need(c0_63_close >= 1, "type0_r1_gt_r0: missing C0=R0 second-half border event");
+ }
+
+ // 5. Type 0: R6=0 frame origin (AP 009C / B7 01BC).
+ {
+  auto r = check_shift_diff_case("type0_r6_zero_origin",
+                                 0, 0, 40, {}, 0, 0, 0, 4096);
+  need(r.mid_open == 40, "type0_r6_zero_origin: expected 40 BO characters on C4=C9=0");
+ }
+
+ // 6. HARDWARE VERIFIED: original CPC CRTC0 Logon System SHAKER photos
+ // images/cpc/CPC/AP_CRTC0_B.webp (AP 009D) and images/cpc/CPC/AP_CRTC0_D.webp (AP 009F).
+ // Mid-line R6 8 -> 0 -> 8 on C4=C9=0 produces border notches on the EVEN bytes
+ // aligned to character start (BO) for every character in the R6=0 burst, then
+ // resumes solid active display (EO) after R6=8 and keeps C4=0 C9=1 displayed.
+ // Check both SHIFT=0 and SHIFT=1 against the photographed notch pattern and
+ // against each other via the one-byte differential invariant.
+ const vector<uint8_t> r6_009d_notches = {
+  // LD BC,F700 / LD A,82 / OUT (C),A
+  0x01,0x00,0xf7, 0x3e,0x82, 0xed,0x79,
+  // frame_loop: LD BC,F500
+  0x01,0x00,0xf5,
+  // w_hi: IN A,(C) / RRA / JR NC,w_hi
+  0xed,0x78, 0x1f, 0x30,0xfb,
+  // w_lo: IN A,(C) / RRA / JR C,w_lo
+  0xed,0x78, 0x1f, 0x38,0xfb,
+  // Wait ~56 lines + ~10 chars from C4=32 C9=0 -> C4=0 C9=0 C0~10.
+  // LD DE, 510 (0x01fe) -> 510 * 7 = 3570 us (+ ~24 us loop/setup -> ~3594 us = 56 lines + 10 us).
+  0x11,0xfe,0x01,
+  // dly: DEC DE / LD A,D / OR E / JR NZ,dly
+  0x1b, 0x7a, 0xb3, 0x20,0xfb,
+  // LD BC,BC00 / LD A,6 / OUT (C),A / INC B / LD A,0 / OUT (C),A
+  0x01,0x00,0xbc, 0x3e,6, 0xed,0x79, 0x04, 0x3e,0, 0xed,0x79,
+  // Hold R6=0 for 6 characters (6 NOPs = 6 us), then LD A,8 / OUT (C),A
+  0x00,0x00,0x00,0x00,0x00,0x00, 0x3e,8, 0xed,0x79,
+  // JR frame_loop (target=7, next=52 -> -45 = 0xd3)
+  0x18,0xd3
+ };
+ {
+  auto r = check_shift_diff_case("type0_009d_009f_midline_notches",
+                                 0, 8, 40, r6_009d_notches, 0, 0, 0, 8192);
+  // Inspect C4=0 C9=0 character pairs (even at S=e0, odd at S=03) in s0
+  // (and by the verified differential invariant, shifted by 1 byte in s1).
+  unsigned pre_solid = 0, notches = 0, post_solid = 0, c9_1_solid = 0;
+  int phase = 0; // 0=pre solid EO, 1=R6=0 BO burst, 2=post solid EO
+  for (size_t i = 0; i + 1 < r.s0.size(); i++) {
+   const auto& e = r.s0[i];
+   const auto& o = r.s0[i + 1];
+   if (e.seq != 0xe0 || o.seq != 0x03 || e.c0 != o.c0 || e.c4 != o.c4 || e.c9 != o.c9)
+    continue;
+   if (e.c4 == 0 && e.c9 == 0 && e.c0 < 40) {
+    if (phase == 0) {
+     if (e.de && o.de) pre_solid++;
+     else if (!e.de && o.de) { phase = 1; notches++; }
+     else throw runtime_error("009D/009F replay: unexpected pre-burst polarity at C0=" + to_string(e.c0));
+    } else if (phase == 1) {
+     if (!e.de && o.de) notches++;
+     else if (e.de && o.de) { phase = 2; post_solid++; }
+     else throw runtime_error("009D/009F replay: unexpected burst polarity (odd-byte notch?) at C0=" + to_string(e.c0));
+    } else {
+     need(e.de && o.de, "009D/009F replay: post-cancellation must stay solid EO at C0=" + to_string(e.c0));
+     post_solid++;
+    }
+   } else if (e.c4 == 0 && e.c9 == 0 && e.c0 >= 40) {
+    need(!e.de && !o.de, "009D/009F replay: C0>=R1 must stay border at C0=" + to_string(e.c0));
+   } else if (e.c4 == 0 && e.c9 == 1 && e.c0 < 40) {
+    need(e.de && o.de, "009D/009F replay: C4=0 C9=1 must stay displayed after R6=8 cancel");
+    c9_1_solid++;
+   }
+  }
+  need(pre_solid >= 4 && notches >= 5 && post_solid >= 4 && c9_1_solid == 40,
+       "009D/009F replay counts unexpected: pre=" + to_string(pre_solid) +
+       " notches=" + to_string(notches) + " post=" + to_string(post_solid) +
+       " c9_1=" + to_string(c9_1_solid));
+  // Explicit shifted (SHIFT=1) notch verification: every notched character's even byte
+  // (at S=03) is border and odd byte (at next S=e0) is displayed.
+  unsigned s1_notches = 0;
+  for (size_t i = 1; i + 1 < r.s1.size(); i++) {
+   const auto& ev = r.s1[i];
+   const auto& od = r.s1[i + 1];
+   if (ev.c4 == 0 && ev.c9 == 0 && ev.c0 < 40 && ev.seq == 0x03 && od.seq == 0xe0) {
+    if (!ev.de && od.de) s1_notches++;
+   }
+  }
+  need(s1_notches == notches,
+       "009D/009F replay: SHIFT=1 even-byte notch count mismatch (" +
+       to_string(s1_notches) + " vs " + to_string(notches) + ")");
+ }
+ cout << "classic-r3-position: PASS shift differential (6 cases incl. 009D/009F notches)\n";
 }
 
 // Original D3 0323/0324: an in-paper CRTC0 HS shares the delayed
@@ -547,6 +780,10 @@ struct RelockBench {
 int main(int argc,char**argv){
  Verilated::commandArgs(argc,argv);cout<<unitbuf;
  try {
+  if(argc==2 && string(argv[1])=="--shift-diff-only"){
+   shift_byte_de_differential();
+   return 0;
+  }
   classic0_in_paper_aperture();
   classic_wrap_aperture(0);
   classic_wrap_aperture(1);
@@ -594,6 +831,7 @@ int main(int argc,char**argv){
    }
   }
   r6_shifted_display_dashes();
+  shift_byte_de_differential();
   // Two actual normal callers produce unedited save headers and coherent RAM.
   Bench producer6(1,{6});producer6.boot();producer6.until([&]{return producer6.armed&&producer6.frames>=1&&producer6.d.c4==6&&producer6.d.c9==0&&producer6.d.c0==20;},5000000,"normal6 capture source");producer6.setup();auto six=producer6.save();
   Bench h(1,{4});h.boot();h.until([&]{return h.armed&&h.frames>=1&&h.d.c4==6&&h.d.c9==0&&h.d.c0==20;},5000000,"normal4 lifecycle source");h.setup();h.nonzero();h.probe=Bench::Delayed;

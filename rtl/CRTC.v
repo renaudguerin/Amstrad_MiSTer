@@ -1185,10 +1185,13 @@ always @(posedge CLOCK) begin
 		end
 		// French §§18.1/18.2.2 p189: reaching stored R6 closes display,
 		// including the row-only C4 writers. Keep ordinary Type0 origin
-		// opening and its §18.3.2 p191 nCLKEN conflict handling unchanged.
-		// MODEL LIMIT (B26): an off-seam numeric C4=C9=0 landing has no
-		// qualified origin/conflict model; preserve its old behavior. R6
-		// border and parity now consume C4 commits, but off-seam R4/R7
+		// opening separate from the §18.3.2 p.191 first-half mask below.
+		// MODEL LIMIT (B26): an off-seam numeric C4=C9=0 landing (e.g. a
+		// frozen or widened row step wrapping C4=127->0 at line 0 with R6=0)
+		// has no qualified origin/conflict model and is unmeasured on hardware.
+		// It keeps whatever vertical gate vde/vde_r already hold: solid border
+		// if an earlier R6 landing cleared them, otherwise the first-half mask.
+		// R6 border and parity consume C4 commits, while off-seam R4/R7
 		// management/VS landings and adjustment parity remain separate limits.
 		if(row_r6_landing && (row_new ? !(frame_new && !CRTC_TYPE) :
 				!(row_commit_value == 0 && line == 0))) begin
@@ -1299,18 +1302,18 @@ always @(posedge CLOCK) begin
 	else if(nCLKEN)   de_second_half <= 1;
 end
 
-// HARDWARE VERIFIED: original CPC CRTC0 Logon System photos AP_CRTC0_A2.webp
-// (SHAKER AP 009C: 40 eight-dot dashes across R1=40, pitch 16), B7_01BC_I.webp
-// (SHAKER B7 01BC: border even byte above 'C', displayed odd byte above 'R',
-// border on C0=63 left of 'C'), and AP_009D_B.webp / AP_009F_D.webp (mid-line
-// R6=0/8 notches on even bytes).
-// French ACCC v1.11 §18.3.2 p.191: on C4=R6=C9=0 before the definitive C0=R1
-// border, BORDER R6 asserts at character start (!de_second_half) and clears
-// 0.5 us later (de_second_half). Keeping vde/vde_r high underneath lets an
-// R6>0 write cancel the conflict immediately on either half and preserves the
-// displayed second half of C0=R1-1 before C0=R1 closes display.
-// MODEL LIMIT (B26): raw HD6845S DE/CCLK pin phase inside the character and
-// the combination of R6=0 with nonzero R8_skew remain unmeasured on a 664.
+// HARDWARE VERIFIED: original CPC CRTC0 Logon System SHAKER photos
+// images/cpc/CPC/AP_CRTC0_A2.webp (SHAKER AP 009C: 40 eight-dot dashes across
+// R1=40, pitch 16), images/cpc/CPC/B7_CRTC0_I.webp (SHAKER B7 01BC: border
+// even byte above 'C', displayed odd byte above 'R', border on C0=63 left of
+// 'C'), and images/cpc/CPC/AP_CRTC0_B.webp / images/cpc/CPC/AP_CRTC0_D.webp
+// (SHAKER AP 009D/009F: mid-line R6=0/8 notches on even bytes).
+// French ACCC v1.11 §18.3.2 p.191 gives opposite orders in its DE sentence and
+// BORDER bullets; the photographed visible byte order agrees with the bullets.
+// MODEL LIMIT (B26): modelled here as a first-half DE mask (!de_second_half)
+// while keeping vde/vde_r high until C0=R1 (permitting R6>0 cancellation on
+// either half). Raw HD6845S DE/CCLK pin phase inside the character and the
+// combination of R6=0 with nonzero R8_skew remain unmeasured on a 664.
 wire de_unskewed = hde & vde & vde_r & !type0_r6_force_border &
 					~(e0_spurious_border_off & de_second_half) &
 					~(type0_r6_zero_toggle & !de_second_half & !type0_r6_border_pending);
