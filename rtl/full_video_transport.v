@@ -109,14 +109,19 @@ assign rgb_correction_active = rgb_correction;
 // after the raw fall, and the filter clears it transiently inside the
 // pulse. Hold the select from the raw rise to that classification and take
 // the classified value there. A change elsewhere waits for eight black
-// source dots, so it can only repeat or drop black. All consumers read
-// one history, so a switch moves them together.
+// source dots. That keeps the direct tap to repeating or dropping black;
+// the extra-byte and D6 taps reach further back and can drop up to eight
+// coloured dots on such a switch. All consumers read one history, so a
+// switch moves them together.
 // MODEL LIMIT (B26): the ACCC calls the 5/6 displacement less precise than
 // 4/5; eight dots is the existing Full choice, not a measured magnitude.
 // A width change switches at the classification, after the GA has released
 // the HS blank, so up to two native dots at the band edge repeat or drop.
-// Without HS and black RGB the select keeps the last classified SHIFT
-// (B6 dynamic "missing" trace); no hardware observation covers that case.
+// Without HS the select normally keeps the last classified SHIFT (B6
+// dynamic "missing" trace). After a long loss the filter's fallback sync
+// can still classify and switch outside black, and a masked raw fall can
+// hold the old select until the next admitted pulse. No hardware
+// observation covers these cases; left unhandled as rare (AGENTS.md).
 // Plus keeps its pre-ASIC byte shift until its ASIC RGB moves here as well.
 reg [SHIFT_TAPS-2:0] source_black_history;
 reg source_shift;
