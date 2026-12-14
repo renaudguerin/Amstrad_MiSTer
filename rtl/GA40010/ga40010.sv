@@ -37,11 +37,9 @@ module ga40010 (
 	input  RD_N,
 	input  IORQ_N,
 	input  HSYNC_I,
-	input  VIDEO_HSYNC_I,
 	input  HSYNC_RESTART_I,
 	input  VSYNC_I,
 	input  DISPEN,
-	input  VIDEO_DISPEN,
 
 	output CCLK,
 	output CCLK_EN_P,
@@ -295,7 +293,7 @@ end
 always @(posedge clk) begin
 	if (SNA_LOAD) {DISPEN_BUF, VIDEO_BUF} <= vbuf_seed[8:0];
 	else if (vidbuf_clk_en) begin
-		DISPEN_BUF <= VIDEO_DISPEN;
+		DISPEN_BUF <= DISPEN;
 		VIDEO_BUF <= D;
 	end
 end
@@ -320,7 +318,7 @@ video video_sync(
 	.VIDEO(VIDEO_BUF), .VIDEO_VALID(VIDEO_BUF_VALID),
 	.BORDER(border),
 	.INKR(inkr),
-	.FORCE_BLANK(HCNTLT28 | VIDEO_HSYNC_I),
+	.FORCE_BLANK(HCNTLT28 | HSYNC_I),
 	.BLUE_OE_N(BLUE_OE_N),
 	.BLUE(BLUE),
 	.GREEN_OE_N(GREEN_OE_N),
