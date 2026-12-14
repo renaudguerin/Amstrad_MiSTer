@@ -662,7 +662,7 @@ wire hsync_on = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
 // least a full line wide. The DAC owns this choice through the fall.
 wire [8:0] hsync_end_char = {1'b0, R2_h_sync_pos} + {5'd0, R3_h_sync_width};
 wire [7:0] following_row = {1'b0, row} + 8'd1;
-wire ordinary_hs_crosses_display_wrap = !SNA_LOAD && (CRTC_TYPE == hsync_type_d) &&
+wire ordinary_hs_crosses_display_wrap = !hsync_context_changed &&
                           (hcc == R2_h_sync_pos) && (hsc == 0) &&
                           ({4'd0, R3_h_sync_width} <= R0_h_total) &&
                           (R2_h_sync_pos <= R0_h_total) &&
@@ -899,16 +899,19 @@ always @(posedge CLOCK) begin
 		// A comparator opportunity that has passed cannot leak into a later
 		// line or a live CRTC type switch.
 		if (CLKEN && hcc != R2_h_sync_pos) r2_jit_pending <= 0;
+		// Placed after the launch logic so these clears win on the edge:
+		// no event from an old SNA/type context may arm after replacement.
 		if (hsync_context_changed) begin
 			r2_jit_pending <= 0;
 			jit_on_pending <= 0;
 			jit_on_count <= 0;
 		end
 
-		// French ACCC v1.11 §14.5.4.3 p.142, §§14.6–14.7.1 p.143:
-		// OUTI R3=0 at C0=R2 must not leave a start for a later width
-		// restore (BI 01E2). Cancel even a newly armed start. An expiry
-		// above still uses the old pending bit, then sna_seed owns the pin.
+		// French ACCC v1.11 §14.5.4 p.140 and §14.6 p.143: R3=0 (an OUTI
+		// at C0=R2) prevents the pulse, so it must not leave a start for a
+		// later width restore (BI 01E2). On a context change this also
+		// cancels a start armed on the same edge. An expiry on this edge
+		// still launches from the old bit; only a v3 seed overrides the pin.
 		if (hsync_context_changed || !CRTC_TYPE || R3_h_sync_width == 0)
 			type1_hsync_start_pending <= 0;
 
