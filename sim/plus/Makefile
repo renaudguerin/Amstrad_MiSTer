@@ -1062,6 +1062,7 @@ D5_MODEL := $(D5_MODEL_DIR)/Vp10_boot_test_top__ALL.a
 $(D5_MODEL): $(D5_BUILD_DEPS) ../verilator_link.mk
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv -UVERILATOR -DP10_DMA_MOBO_REAL_IO --top-module p10_boot_test_top --Mdir $(@D) -Wno-fatal -CFLAGS "$(CXXFLAGS)" $(D5_SRC_DIR)/p10_boot_test_top.v $(D5_RTL)
+	"$(MAKE)" -C $(@D) -f $(abspath ../verilator_link.mk) MODEL=Vp10_boot_test_top globals
 
 .PHONY: d5-boot-build d5-boot
 

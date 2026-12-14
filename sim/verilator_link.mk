@@ -20,6 +20,12 @@ TEST_OBJ := $(basename $(notdir $(TEST_SRC))).o
 
 include $(MODEL).mk
 
+# The model rule builds Verilator's shared runtime objects once with
+# `globals`, so concurrent bench links in one model directory only compile
+# their own test unit and never race on verilated.o.
+.PHONY: globals
+globals: $(VK_GLOBAL_OBJS)
+
 $(TEST_OBJ): $(TEST_SRC)
 	$(OBJCACHE) $(CXX) $(OPT_FAST) $(CXXFLAGS) $(CPPFLAGS) $(TEST_CPPFLAGS) -c -o $@ $<
 

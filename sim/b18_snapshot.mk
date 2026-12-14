@@ -45,6 +45,7 @@ $(B18_PLUS_MODEL): $(B18_PLUS_RTL) b18_snapshot.mk Makefile verilator_link.mk
 		-GPLUS_MODE=1 -GPLUS_SAVE=1 -GVIDEO_RAM=1 +1364-2001ext+.v +1800-2017ext+.sv \
 		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING \
 		-CFLAGS "$(CXXFLAGS)" $(B18_PLUS_RTL)
+	"$(MAKE)" -C $(@D) -f $(abspath verilator_link.mk) MODEL=Vb18_snapshot_top globals
 
 # $(1) binary, $(2) test source.
 define b18_plus_bench
@@ -67,6 +68,7 @@ $(CLASSIC_BOUNDARY_MODEL): $(CLASSIC_BOUNDARY_RTL) b18_snapshot.mk Makefile veri
 		+1364-2001ext+.v +1800-2017ext+.sv \
 		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING \
 		-CFLAGS "$(CXXFLAGS)" $(CLASSIC_BOUNDARY_RTL)
+	"$(MAKE)" -C $(@D) -f $(abspath verilator_link.mk) MODEL=Vclassic_mode_boundary_top globals
 
 # $(1) binary, $(2) test source.
 define classic_boundary_bench
@@ -93,6 +95,7 @@ $(B18_VIDEO_RAM_MODEL): $(B18_SNAPSHOT_RTL) b18_snapshot.mk Makefile verilator_l
 		-GVIDEO_RAM=1 +1364-2001ext+.v +1800-2017ext+.sv \
 		--Mdir $(@D) -Wno-fatal -Werror-PINMISSING \
 		-CFLAGS "$(CXXFLAGS)" $(B18_SNAPSHOT_RTL)
+	"$(MAKE)" -C $(@D) -f $(abspath verilator_link.mk) MODEL=Vb18_snapshot_top globals
 
 # $(1) binary, $(2) test source.
 define b18_video_ram_bench
