@@ -30,7 +30,7 @@ module crtc_type1_engine
 (
 	input            CLOCK,
 	input            CLKEN,
-	input            nCLKEN,
+	input            r6_write,
 	input            nRESET,
 	input            CRTC_TYPE,
 	input            SNA_LOAD,
@@ -105,10 +105,8 @@ module crtc_type1_engine
 	output           r7_write_fire,
 	output           r7_write_defer,
 	output           r7_mid_fire,
-	output           r6_vde_write,
 	output           r6_vde_value,
-	output           r6_vder_write,
-	output           r6_vder_value,
+	output           r6_write_match,
 
 	// Same-edge R0-widening line-extension request for the section
 	// 13.7.1.2 trigger route.  The wrapper owns the shared C0 counter, so
@@ -783,17 +781,12 @@ assign r7_mid_fire = CRTC_TYPE && R8_interlace[0] && vsync_mid &&
 assign hsync_off = (hsc == R3_h_sync_width) || (R3_h_sync_width == 0);
 assign de_index = 2'b00;
 
-// nCLKEN R6-write handling.  Program order in the original shared block:
-// vde_r clears first, then three prioritised vde writes (copy delayed
-// state, set on leaving the displayed row, clear) resolve last-wins to a
-// single final value here.
-wire r6w_a = (row != DI[6:0]) && (DI[6:0] != 0);
-wire r6w_b = (row == R6_v_displayed) && (DI[6:0] != row);
-wire r6w_c = (row == DI[6:0]) || (DI[6:0] == 0);
-assign r6_vder_write = (row == DI[6:0]);
-assign r6_vder_value = 1'b0;
-assign r6_vde_write = r6w_a | r6w_b | r6w_c;
-assign r6_vde_value = r6w_c ? 1'b0 : (r6w_b ? 1'b1 : vde_r);
+// French ACCC v1.11 §18.2.3 p.190: either equality or zero closes
+// live DE. Only equality closes the sticky gate. Leaving old equality
+// reopens live DE, including a zero match already seen before origin.
+assign r6_write_match = row == DI[6:0];
+assign r6_vde_value = (r6_write_match || DI[6:0] == 0) ? 1'b0 :
+                      (row == R6_v_displayed) || vde_r;
 
 // Type 1 status bit 5 is a line-sampled view of the sticky C4=R6 border
 // condition.  Keep that condition separate from vde: writing R6=0 while
@@ -813,10 +806,7 @@ always @(posedge CLOCK) begin
 			else if(row_next == R6_v_displayed) r6_border_condition <= 1;
 		end
 
-		if(nCLKEN & ENABLE & RS & ~nCS & ~R_nW & addr == 5'd06 &
-		   row == DI[6:0]) begin
-			r6_border_condition <= 1;
-		end
+		if(r6_write && r6_write_match) r6_border_condition <= 1;
 
 		if(CLKEN && hcc_end) begin
 			// A row transition can assert or clear the condition on this

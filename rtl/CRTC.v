@@ -238,6 +238,9 @@ always @(*) begin
 	end
 end
 
+wire       reg_data_write = ENABLE & ~nCS & ~R_nW & RS;
+wire       r6_write = nCLKEN && reg_data_write && (addr == 5'd6);
+
 // Register storage is intentionally system-clocked, including sub-character
 // R2/R3/R6/R8 behavior. The type engines capture qualified old-value R5/R0
 // events before this same edge updates storage, then consume them at CLKEN.
@@ -391,9 +394,9 @@ crtc_type0_engine crtc_type0_engine
 wire       e1_line_last, e1_line_new, e1_row_last, e1_row_frame_last, e1_row_new, e1_frame_adj;
 wire       e1_adj_from_row0;
 wire       e1_reload, e1_row0_reload, e1_row_addr_save, e1_field_count_tick, e1_hsync_off;
-wire       e1_vsync_line_fire, e1_r7_write_fire, e1_r6_vde_write, e1_r6_vde_value;
+wire       e1_vsync_line_fire, e1_r7_write_fire;
 wire       e1_r7_write_defer, e1_r7_mid_fire;
-wire       e1_r6_vder_write, e1_r6_vder_value, e1_status_bit5, e1_r6_origin;
+wire       e1_r6_vde_value, e1_r6_write_match, e1_status_bit5, e1_r6_origin;
 wire       e1_rfd_r0_extend;
 wire       e1_pf_write, e1_pf_value, e1_pc9_write, e1_pc9_value;
 wire       e1_line_poke, e1_line_poke_bit;
@@ -408,7 +411,7 @@ assign S_TRACE_STATE = {vsync_allow, parity_frame, parity_c9, s_trace_type1};
 `endif
 crtc_type1_engine crtc_type1_engine
 (
-	CLOCK, CLKEN, nCLKEN, nRESET, CRTC_TYPE, SNA_LOAD,
+	CLOCK, CLKEN, r6_write, nRESET, CRTC_TYPE, SNA_LOAD,
 	ENABLE, nCS, R_nW, RS, DI, addr,
 	R0_h_total, R1_h_displayed, R3_h_sync_width, R4_v_total,
 	R5_v_total_adj, R6_v_displayed, R7_v_sync_pos, R8_interlace, R9_v_max_line,
@@ -421,7 +424,7 @@ crtc_type1_engine crtc_type1_engine
 	e1_reload, e1_row0_reload, e1_row_addr_save,
 	e1_field_count_tick, e1_hsync_off, e1_de_index, e1_vsync_line_fire,
 	e1_vsc_load, e1_r7_write_fire, e1_r7_write_defer, e1_r7_mid_fire,
-	e1_r6_vde_write, e1_r6_vde_value, e1_r6_vder_write, e1_r6_vder_value,
+	e1_r6_vde_value, e1_r6_write_match,
 	e1_rfd_r0_extend,
 	e1_pf_write, e1_pf_value, e1_pc9_write, e1_pc9_value,
 	e1_line_poke, e1_line_poke_bit,
@@ -590,7 +593,6 @@ reg  [13:0] row_addr_r; // current pointer
 // caught (OFFSET=#30xx from C0=0) where the paired CRTC-0 chronogram
 // (section 20.3.1) leaves the old offset.  Mirror the register block's
 // snapshot/write priority so a same-edge write or SNA load participates.
-wire       reg_data_write = ENABLE & ~nCS & ~R_nW & RS;
 wire [5:0] r12_effective  = SNA_LOAD ? SNA_REGS[96 +: 6] :
                              (reg_data_write & (addr == 5'd12)) ? DI[5:0]
                                                                 : R12_start_addr_h;
@@ -1249,10 +1251,10 @@ always @(posedge CLOCK) begin
 		end
 	end
 
-	if (nCLKEN & ENABLE & RS & ~nCS & ~R_nW & addr == 5'd06) begin
+	if (r6_write) begin
 		if (CRTC_TYPE) begin
-			if (e1_r6_vder_write) vde_r <= e1_r6_vder_value;
-			if (e1_r6_vde_write)  vde   <= e1_r6_vde_value;
+			if (e1_r6_write_match) vde_r <= 0;
+			vde <= e1_r6_vde_value;
 		end else begin
 			if (e0_r6_vder_write) vde_r <= e0_r6_vder_value;
 		end
