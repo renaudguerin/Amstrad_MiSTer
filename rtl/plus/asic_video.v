@@ -292,8 +292,9 @@ wire      wr_commit = wr_q & (~wr_now | (RS != wr_rs_q));
 wire      wr_data_now = wr_now && RS;
 wire      wr_data_pending = wr_q && wr_rs_q;
 
-// These comparators see the sampled data through the commit edge.
-// The register file still stores on release or RS handover.
+// Pending data writes to R0/R2/R3: set from the clock after sampling
+// through the commit clock. Consumers that must act before storage take
+// wr_d_q while set; the register file still stores on release or RS handover.
 wire r0_write_pending = wr_data_pending && (addr == 5'd0);
 wire r2_write_pending = wr_data_pending && (addr == 5'd2);
 wire r3_write_pending = wr_data_pending && (addr == 5'd3);
@@ -409,6 +410,9 @@ wire r0_write_now = wr_data_now && (r0_addr_now == 5'd0);
 // can alias to a nominal learned period after masking multiple raw rises.
 assign HSYNC_WRAP_REARM = EXTERNAL_VIDEO_HSYNC && !ASIC_40226 &&
     nRESET && !SNA_LOAD && !r0_write_now && !r0_write_pending &&
+    // crt_filter WRAPPED_MIN_PERIOD is 190 + 60 + 2 = 252 CE4 ticks, i.e.
+    // 63 four-tick characters; C0 runs 0..R0, so R0 >= 62. Change both
+    // together. The two checks stay distinct.
     (R0_h_total >= 8'd62);
 
 // Extension layout (SNAP_EXT at the end of this module); bits 167:116 zero.
