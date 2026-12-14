@@ -498,11 +498,16 @@ wire       type0_zero_adj_entry_active = type0_zero_adj_entry &
 // target is R5-1, while live R5 compares against C9+1 modulo 32.
 // An early write supplies live R5 even when replacing a saved target.
 wire       type0_r5_use_saved = type0_r5_adjust_override && !type0_r5_early_write;
-wire       type0_r5_live_match = (line + 5'd1) == type0_effective_r5;
+// Five bits wide on purpose: R5=0 must match C9=31 through the wrap.
+wire [4:0] type0_line_next_raw = line + 5'd1;
+wire       type0_r5_live_match = type0_line_next_raw == type0_effective_r5;
 wire       type0_r5_adjust_match = type0_r5_use_saved ?
                                    (line == type0_r5_adjust_target) : type0_r5_live_match;
-// The forced R5 owner takes the first rollover branch below. Elsewhere
-// (including an R9 reset) only in_adj can select the saved target.
+// Outside in_adj only type0_c0_1_r5_owner reaches the saved target, and
+// the c0_1_adjust_active branch below consumes it first; adj_r9_rollover
+// requires in_adj and type0_c0_1_r9_match excludes the R5 owner.
+// Precondition for the next three wires: valid only when in_adj is set or
+// c0_1_adjust_active is clear. Do not read them in a new C0=1 context.
 wire       type0_r5_limit_match = in_adj ? type0_r5_adjust_match : type0_r5_live_match;
 wire       type0_r5_zero = (in_adj && type0_r5_use_saved) ?
                            (&type0_r5_adjust_target) : !(|type0_effective_r5);
@@ -757,12 +762,14 @@ assign     c1_last_line_validate = !CRTC_TYPE && (hcc == 1) && !in_adj &&
 // selects this route. Keep that strobe out of the rollover selection.
 // R4 and R9 writes cannot also write R5. Classify them from stored R5
 // so their comparator selection need not wait for the write bypass.
+// type0_adjustment_r4r9 is valid only for R4/R9 decodes; an R5-address
+// consumer must use type0_adjustment_selected (same-edge bypass).
 wire       type0_adjustment_armed = type0_c0_1_adjust || (frame_adj_r && hcc != 2);
 wire       type0_adjustment_selected = type0_adjustment_armed || (frame_adj_r && |type0_effective_r5);
-wire       type0_adjustment_stored = type0_adjustment_armed || (frame_adj_r && |R5_v_total_adj);
+wire       type0_adjustment_r4r9 = type0_adjustment_armed || (frame_adj_r && |R5_v_total_adj);
 assign type0_r4_window_write = !CRTC_TYPE && register_write && addr == 5'd04 &&
 								  hcc >= 2 && hcc <= R0_h_total &&
-								  type0_adjustment_stored && !in_adj;
+								  type0_adjustment_r4r9 && !in_adj;
 assign type0_r4_switch_write = type0_r4_window_write && DI[6:0] != row;
 // One R9 write from C0=2 on a line outside adjustment, classified once by
 // its position relative to R0 and by the adjustment selection. French ACCC
@@ -773,10 +780,10 @@ wire       type0_r9_line_write = !CRTC_TYPE && type0_r9_data_write &&
                                  hcc >= 2 && !in_adj;
 wire       type0_r9_pre_terminal_write = type0_r9_line_write && hcc < R0_h_total;
 wire       type0_r9_terminal_write = type0_r9_line_write && hcc_last;
-assign type0_r9_compare_write = type0_r9_pre_terminal_write && type0_adjustment_stored;
+assign type0_r9_compare_write = type0_r9_pre_terminal_write && type0_adjustment_r4r9;
 // A strobe held from a qualifying pre-terminal comparison stays pre-terminal.
 // One that began outside that window is still classified at R0.
-assign type0_r9_at_r0_write = type0_r9_terminal_write && type0_adjustment_stored &&
+assign type0_r9_at_r0_write = type0_r9_terminal_write && type0_adjustment_r4r9 &&
                               !type0_r9_early_write_held;
 // French ACCC v1.11 §10.3.1.2 pp76–77: on an ordinary line with an
 // existing C9/R9 match, a terminal-character write retains the C4 step
@@ -784,7 +791,7 @@ assign type0_r9_at_r0_write = type0_r9_terminal_write && type0_adjustment_stored
 // frame reset (§12.2 pp94–95). Limit this trial to the demonstrated
 // progressive, R5=0 aperture and to the first clock of a decoded write.
 assign type0_r9_row_step_write = nRESET && !SNA_LOAD && type0_r9_terminal_write &&
-                                 !type0_adjustment_stored && !type0_r9_write_seen &&
+                                 !type0_adjustment_r4r9 && !type0_r9_write_seen &&
                                  !type0_last_line_armed && !ivm_disp_r && !tog_line &&
                                  (R8_interlace == 2'd0) && (R5_v_total_adj == 5'd0) &&
                                  line_last_r && (line == R9_v_max_line) &&
