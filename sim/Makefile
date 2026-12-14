@@ -389,11 +389,13 @@ $(CRTC_OLD_ENGINES_DIR)/crtc_type0_engine.v: Makefile
 
 # Match the current interface in this historical negative control: the MID
 # input is unused and the live-R7 defer/fire and R6-origin outputs stay inert.
-# The frozen engine body and its pre-B8 behaviour remain unchanged.
+# Drop the two constant R6 outputs. The old nCLKEN input only qualifies
+# R6 writes, so feeding it the decoded strobe preserves that condition.
 $(CRTC_OLD_ENGINES_DIR)/crtc_type1_engine.v: Makefile
 	mkdir -p $(CRTC_OLD_ENGINES_DIR)
 	git show d46609d066aafb6b182fd6fa504a91719500cd91:rtl/crtc_type1_engine.v | \
-		sed -e 's/input            parity_c9,/input            parity_c9, input vsync_mid,/' \
+		sed -e '/r6_vde_write/d' -e '/r6_vder_value/d' \
+		    -e 's/input            parity_c9,/input            parity_c9, input vsync_mid,/' \
 		    -e 's/output           r7_write_fire,/output           r7_write_fire, output r7_write_defer, output r7_mid_fire,/' \
 		    -e 's/output           status_bit5/output           status_bit5, output r6_origin/' \
 		    -e "s/^endmodule/assign r6_origin = 1'b0; assign r7_write_defer = 1'b0; assign r7_mid_fire = 1'b0; endmodule/" > $@.tmp && mv $@.tmp $@
