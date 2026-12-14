@@ -705,6 +705,7 @@ struct RelockBench {
  RelockProgram prog;
  string name;
  unsigned warm, target, r2;
+ bool expectShift;
  vector<uint8_t> ram = vector<uint8_t>(0x800000, 0xff);
  array<unsigned, 16> history{};
  uint64_t tick = 0, r2Tick = 0, transition = 0, firstComplete = 0, rawStart = 0, window = 0;
@@ -718,8 +719,8 @@ struct RelockBench {
  vector<RelockTimelineSample> timeline;
  vector<RelockAcceptedEvent> acceptedLedger;
 
- RelockBench(string n, unsigned w, unsigned t, unsigned r)
-  : prog(w, t, r), name(n), warm(w), target(t), r2(r) {
+ RelockBench(string n, unsigned w, unsigned t, unsigned r, bool shift)
+  : prog(w, t, r), name(n), warm(w), target(t), r2(r), expectShift(shift) {
   copy(prog.rom.begin(), prog.rom.end(), ram.begin());
   d.crtc_type = 1; d.pause = 0; d.filter_request = 0; d.save_req = 0;
   d.cart_ack = 0; d.cart_dout = 255; d.sna_download = 0; d.load_wr = 0;
@@ -827,8 +828,8 @@ struct RelockBench {
         "programmed BORDER colors in raw/public outputs");
    visible++;
    mismatch += (d.public_rgb != d.classic_rgb);
-   // The extra byte plus one byte while the post-GA Full SHIFT is selected.
-   historyBad += (d.public_rgb != history[d.full_shift ? 15 : 7]);
+   // The extra byte, plus one byte where this caller expects Full SHIFT.
+   historyBad += (d.public_rgb != history[expectShift ? 15 : 7]);
    shiftedSamples += d.full_shift;
    if (prevScore) {
     rawEdges += (prevGA != d.classic_rgb);
@@ -1017,21 +1018,34 @@ int main(int argc,char**argv){
 
   // Combined R2 relocation and R3 width transition regression:
   // Full width6 publicRGB must follow rawGA after complete new width6 raw pulses.
-  struct RelockCase { string name; unsigned warm, target, r2; };
+  // Expected Full SHIFT per caller. The filter classifies SHIFT only from a
+  // pulse whose rise lands on its flywheel wrap (crt_filter hSyncReg, from
+  // upstream). The flywheel was trained at R2=48 and nothing re-anchors it
+  // before the capture (no VSYNC), so the R2=49 width-4 pulse, rising three
+  // CE4 ticks after the wrap, is never classified: SHIFT stays clear while
+  // the phase-independent extra-byte class (1d5a97f) still applies. Width 6
+  // never selects SHIFT. MODEL LIMIT (B26): French ACCC v1.11 §14.4
+  // pp.134-135 ties the displacement to the pulse width, not to its phase,
+  // so the relocated width-4 line gets eight dots where the in-phase one
+  // gets sixteen. This pins the current classifier; unifying the two
+  // classes is a maintainer decision.
+  struct RelockCase { string name; unsigned warm, target, r2; bool shift; };
   const RelockCase relockCases[] = {
-   {"positive4_fixed", 4, 4, 48},
-   {"bypass6_fixed", 4, 6, 48},
-   {"relocate6", 6, 6, 49},
-   {"relocate4", 4, 4, 49},
-   {"MAIN_4to6_relocate", 4, 6, 49}
+   {"positive4_fixed", 4, 4, 48, true},
+   {"bypass6_fixed", 4, 6, 48, false},
+   {"relocate6", 6, 6, 49, false},
+   {"relocate4", 4, 4, 49, false},
+   {"MAIN_4to6_relocate", 4, 6, 49, false}
   };
   vector<RelockResult> relockResults;
   relockResults.reserve(5);
   vector<unsigned> relockShifted;
   for (const auto& c : relockCases) {
-   RelockBench b(c.name, c.warm, c.target, c.r2);
+   RelockBench b(c.name, c.warm, c.target, c.r2, c.shift);
    relockResults.push_back(b.run());
    relockShifted.push_back(b.shiftedSamples);
+   need(b.shiftedSamples == (c.shift ? 768u : 0u),
+        "relock caller " + c.name + " Full SHIFT selection: " + to_string(b.shiftedSamples) + "/768");
   }
 
   const auto& pos4 = relockResults[0];
@@ -1067,7 +1081,9 @@ int main(int argc,char**argv){
   need(relocate4.rawEdges > 0 && relocate4.pubEdges > 0,
        "relocate4 control must exercise actual edge transitions, not uniform color");
 
-  cout << "classic-r3-position: relock SHIFT samples positive4=" << relockShifted[0] << " relocate4=" << relockShifted[3] << "/768\n";
+  cout << "classic-r3-position: relock SHIFT samples positive4=" << relockShifted[0]
+       << " bypass6=" << relockShifted[1] << " relocate6=" << relockShifted[2]
+       << " relocate4=" << relockShifted[3] << " MAIN=" << relockShifted[4] << "/768\n";
   cout << "classic-r3-position: relock controls PASS ("
        << "positive4 mismatch=" << pos4.mismatch << "/768 historyBad=" << pos4.historyBad
        << ", bypass6 mismatch=" << bypass6.mismatch << "/768 historyBad=" << bypass6.historyBad
