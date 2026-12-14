@@ -171,7 +171,13 @@ wire sna_seed = SNA_LOAD & SNA_V3;
 // Seed values (SNAP_EXT layout at the end of this module).
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
 wire        sna_hde    = SNA_HCC < SNA_REGS[8 +: 8];
-wire        sna_vde    = !SNA_ADJ && (SNA_ROW < SNA_REGS[48 +: 7]);
+// French ACCC v1.11 §18.3.2 p.191: on Type 0, C4=R6=C9=0 before C0=R1 is the
+// first-line conflict, not a closed frame. The live frame_new seam opened
+// vde/vde_r and only C0=R1 with R6=0 closes them, so seed them open there;
+// at or after C0=R1 the derived gate stays closed (definitive border).
+wire        sna_r6_zero_conflict = !CRTC_TYPE && SNA_ROW == 0 && SNA_LINE == 0 &&
+                                   SNA_REGS[48 +: 7] == 0 && sna_hde;
+wire        sna_vde    = !SNA_ADJ && (SNA_ROW < SNA_REGS[48 +: 7] || sna_r6_zero_conflict);
 wire        sna_ll     = SNA_LINE == SNA_REGS[72 +: 5];
 wire        sna_rl     = SNA_ROW == SNA_REGS[32 +: 7];
 wire        sna_t1_hs  = CRTC_TYPE && SNA_HS;
