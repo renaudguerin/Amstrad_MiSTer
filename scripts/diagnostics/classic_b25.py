@@ -48,9 +48,9 @@ def include():
     return '\n'.join(lines) + '\n'
 
 
-def disk(binary):
+def disk(binary, name=b'B25     BIN', label=b'B25 diagnostic'):
     header = bytearray(128)
-    header[1:12] = b'B25     BIN'
+    header[1:12] = name
     header[18] = 2
     struct.pack_into('<H', header, 21, 0x1000)
     struct.pack_into('<H', header, 24, len(binary))
@@ -63,14 +63,14 @@ def disk(binary):
     assert blocks <= 16, 'single directory extent only'
     data = bytearray(b'\xE5' * (40 * 9 * 512))
     entry = bytearray(32)
-    entry[1:12] = b'B25     BIN'
+    entry[1:12] = name
     entry[15] = records
     entry[16:16 + blocks] = bytes(range(2, 2 + blocks))
     data[:32] = entry
     data[2048:2048 + len(file)] = file
     disk_header = bytearray(256)
     disk_header[:34] = b'MV - CPCEMU Disk-File\r\nDisk-Info\r\n'
-    disk_header[34:48] = b'B25 diagnostic'
+    disk_header[34:34 + len(label)] = label
     disk_header[48:50] = bytes([40, 1])
     struct.pack_into('<H', disk_header, 50, 256 + 9 * 512)
     out = bytearray(disk_header)
