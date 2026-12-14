@@ -512,6 +512,7 @@ assign snap_printer_data = printer_data;
 );
 
 wire legacy_crtc_hs, legacy_crtc_vs, legacy_crtc_de, legacy_crtc_field;
+wire legacy_de_pre_r6_mask;
 wire legacy_crtc_restart, legacy_crtc_frame_field, legacy_cursor;
 wire type2_crtc_hs, type2_crtc_vs, type2_crtc_de;
 wire type4_crtc_hs, type4_crtc_vs, type4_crtc_de, type4_field;
@@ -618,6 +619,7 @@ CRTC crtc
 	.HSYNC_RESTART(legacy_crtc_restart),
 	.HSYNC_WRAP_DISPLAY(legacy_hs_wrap_display),
 	.DE(legacy_crtc_de),
+	.DE_PRE_R6_MASK(legacy_de_pre_r6_mask),
 	.FIELD(legacy_crtc_field),
 	.FRAME_FIELD(legacy_crtc_frame_field),
 	.CURSOR(legacy_cursor),
@@ -1788,13 +1790,11 @@ wire rgb_context_clear = reset | sna_load | sync_filter_commit |
 wire full_timing_clear = filter_h_clear || (!plus_mode && crtc_type[1]) ||
                          sync_filter_applied != 2'd0;
 wire classic_wrap_display = !plus_mode && !crtc_type[1] && legacy_hs_wrap_display;
-// Classic Full classifies the DAC aperture on the same (byte, DE) pairing the
-// GA consumes: at the raw HS rise vram_shift_de tags the odd byte crossing the
-// character seam, which SHIFT=0 presents at the rise and SHIFT=1 loads next.
-// Raw DE at the rise instead sees the first half of the new character, which
-// the Type 0 C4=R6=C9=0 mask makes border on a displayed BO character.
-// MODEL LIMIT (B26): that R6-conflict plus in-paper HS case is unmeasured.
-wire full_aperture_de = plus_mode ? de_sel : vram_shift_de;
+// At HS rise the incoming raster owns the aperture, including at C0=0
+// and C0=R1 where the previous byte's display tag has the opposite value.
+// MODEL LIMIT (B26): an in-paper HS during the Type 0 R6=0 conflict is
+// unmeasured. Keep the ordinary eight-dot phase across its masked even byte.
+wire full_aperture_de = !plus_mode && !crtc_type[1] ? legacy_de_pre_r6_mask : de_sel;
 wire [11:0] byte_rgb;
 wire rgb_correction;
 

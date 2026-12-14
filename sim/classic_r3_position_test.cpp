@@ -491,29 +491,58 @@ void shift_byte_de_differential() {
  cout << "classic-r3-position: PASS shift differential (7 cases incl. 009D/009F notches)\n";
 }
 
-// Original D3 0323/0324: an in-paper CRTC0 HS shares the delayed
-// byte's eight-dot phase at the GA DAC. Observe the raw pin and actual
-// nonzero-to-black RGB rather than the aperture selection state.
-void classic0_in_paper_aperture(){
- Bench b(0,{5},false,false,25,11);b.boot();
- const auto captured=b.capture();
- vector<unsigned> hsync,black;
- unsigned dot=0;
- for(const auto& sample:captured){
-  if(sample.c9!=0||!sample.ce)continue;
-  if(sample.hs){
-   if(hsync.empty())need(sample.de&&sample.shift,"in-paper raw HS rise must overlap real Full SHIFT");
-   hsync.push_back(dot);
+// Full regression against c7a9b95, R0=63 R1=40 R3=5 R6=25. D3 0323/0324
+// anchor an in-paper rise. The D3 left aperture also follows the shifted
+// raster when HS reaches the next displayed line. R2=0 and R2=40 distinguish
+// incoming display eligibility from the preceding character's odd byte.
+void classic_aperture_sweep() {
+ struct Case { unsigned r2, first_black; };
+ // Bench::tick observes raw HS before the edge and RGB after it. The GA
+ // pipeline takes two dots, with another eight for the shifted aperture.
+ constexpr Case cases[] = {{0,10}, {1,10}, {11,10}, {40,2}, {50,2}, {60,10}, {63,10}};
+ for (unsigned type : {0u, 1u}) for (const auto& c : cases) {
+  Bench b(type, {5}, false, false, 25, c.r2);
+  b.boot();
+  const auto active = b.capture();
+  for (bool display : {true, false}) {
+   vector<Pixel> dots;
+   if (display) {
+    for (const auto& p : active) if (p.ce) dots.push_back(p);
+   } else {
+    b.until([&] { return b.d.c4 == 26 && b.d.c9 == 0 && b.d.c0 == 0; },
+            1000000, "no vertical-border control row");
+    for (unsigned n = 0; n < 8192; ++n) {
+     const auto p = b.tick();
+     if (p.ce) dots.push_back(p);
+    }
+   }
+   const string tag = "Type " + to_string(type) + " R2=" + to_string(c.r2) +
+                      (display ? " display" : " vertical border");
+   need(dots.size() == 2048, tag + ": expected two complete rasters");
+   // Use the first rise in raster zero. For R2=0 it can be the first dot.
+   unsigned start = 0;
+   while (start < 1024 && (!dots[start].hs || dots[start].c0 != c.r2)) ++start;
+   need(start < 1024 && dots[start].shift && dots[start].de == (display && c.r2 < 40),
+        tag + ": missing shifted raw rise or wrong incoming DE");
+   const unsigned first = display ? c.first_black : 2;
+   bool wrapped = false, entered_display = false;
+   for (unsigned dot = 0; dot < 1024; ++dot) {
+    const auto& p = dots[start + dot];
+    need(p.hs == (dot < 80), tag + ": expected one 80-dot raw pulse");
+    if (p.hs) {
+     wrapped |= p.c9 == 1;
+     entered_display |= p.de;
+    }
+    const bool black = dot >= first && dot < first + 80;
+    if ((p.ga == 0) != black || (p.rgb == 0) != black)
+     throw runtime_error(tag + ": expected " + (black ? "black" : "colour") +
+                         " at HS+" + to_string(dot) + ", GA=" + to_string(p.ga) +
+                         " public=" + to_string(p.rgb));
+   }
+   if (c.r2 >= 60)
+    need(wrapped && entered_display == display, tag + ": wrong display across wrap");
   }
-  if(sample.ga==0)black.push_back(dot);
-  dot++;
  }
- need(dot==1024&&hsync.size()==80&&black.size()==80,"one complete five-character HS and DAC blackout");
- need(hsync.back()-hsync.front()==79&&black.back()-black.front()==79,"contiguous HS and DAC blackout pulses");
- // Bench::tick samples HS before the clock and RGB after it.
- constexpr unsigned ga_rgb_pipeline=2, delayed_byte_dots=8;
- need(black.front()==hsync.front()+ga_rgb_pipeline+delayed_byte_dots,
-      "Type0 in-paper DAC blackout must include eight-dot byte phase");
 }
 
 // MODEL LIMIT (B26): the Type 0 C4=R6=C9=0 first-line conflict combined
@@ -545,49 +574,6 @@ void classic0_r6_conflict_aperture(){
   need(black.front()==hsync.front()+ga_rgb_pipeline+delayed_byte_dots,
        tag+": DAC blackout must keep the eight-dot byte phase (HS "+to_string(hsync.front())+
        ", black "+to_string(black.front())+")");
- }
-}
-
-// Original SHAKER D3 left aperture: a raw pulse can begin in
-// border and reach the next enabled scanline. The same geometry
-// in vertical border has no incoming display to delay.
-void classic_wrap_aperture(unsigned type) {
- Bench bench(type, {5}, false, false, 25, 60);
- bench.boot();
- const auto active = bench.capture();
- bench.until([&] { return bench.d.c4 == 26 && bench.d.c9 == 0 && bench.d.c0 == 0; },
-             1000000, "no vertical-border control row");
- vector<Pixel> border;
- border.reserve(8192);
- for (unsigned clock = 0; clock < 8192; ++clock) border.push_back(bench.tick());
-
- for (bool display : {true, false}) {
-  vector<Pixel> dots;
-  for (const auto& pixel : display ? active : border) if (pixel.ce) dots.push_back(pixel);
-  unsigned checked = 0;
-  for (unsigned start = 1; start + 94 < dots.size(); ++start) {
-   if (dots[start-1].hs || !dots[start].hs) continue;
-   need(dots[start].c0 == 60 && !dots[start].de && dots[start].shift,
-        "wrapping raw HS must start in shifted border");
-   bool wrapped = false;
-   bool entered_display = false;
-   for (unsigned dot = 0; dot < 80; ++dot) {
-    const auto& sample = dots[start + dot];
-    need(sample.hs, "the programmed wrapping raw HS has 80 dots");
-    wrapped |= sample.c0 == 0;
-    entered_display |= sample.de;
-   }
-   need(!dots[start+80].hs && wrapped && entered_display == display,
-        "raw pulse must wrap with the expected incoming display");
-   const unsigned blank_start = display ? 10 : 2;
-   for (unsigned dot = 0; dot < 92; ++dot) {
-    const bool black = dot >= blank_start && dot < blank_start + 80;
-    need((dots[start+dot].ga == 0) == black,
-         "wrapping HS type " + to_string(type) + " must blank the selected aperture at dot " + to_string(dot));
-   }
-   ++checked;
-  }
-  need(checked == 1, "one complete wrapping aperture in each qualified window");
  }
 }
 
@@ -846,6 +832,12 @@ struct RelockBench {
 int main(int argc,char**argv){
  Verilated::commandArgs(argc,argv);cout<<unitbuf;
  try {
+  if(argc==2 && string(argv[1])=="--aperture-only"){
+   classic_aperture_sweep();
+   classic0_r6_conflict_aperture();
+   cout<<"classic-r3-position: PASS aperture sweep and R6 conflict\n";
+   return 0;
+  }
   if(argc==2 && string(argv[1])=="--r6-aperture-only"){
    classic0_r6_conflict_aperture();
    cout<<"classic-r3-position: PASS R6 conflict aperture\n";
@@ -855,10 +847,8 @@ int main(int argc,char**argv){
    shift_byte_de_differential();
    return 0;
   }
-  classic0_in_paper_aperture();
+  classic_aperture_sweep();
   classic0_r6_conflict_aperture();
-  classic_wrap_aperture(0);
-  classic_wrap_aperture(1);
   Bench border4(1,{4},false,true),border5(1,{5},false,true);border4.boot();auto a=border4.capture();border5.boot();auto b=border5.capture();
   need(compare_left8(a,b,8,31)==752,"entire border sample window");
   unsigned staticRuns=0,anchors=0,transportRuns=0;
