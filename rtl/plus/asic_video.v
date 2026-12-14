@@ -862,9 +862,7 @@ end
 // by t04i pending a direct rule, Logon observation, or hardware capture.
 //----------------------------------------------------------------------
 
-reg       in_hsync;
 reg [3:0] hsc;
-reg       in_vsync;
 reg [3:0] vsc;
 reg       vsync_ivm_mid_width;
 reg       vsync_mid_pending;
@@ -911,32 +909,28 @@ wire ordinary_hs_crosses_display_wrap = !wr_data_now && !wr_data_pending &&
 always @(posedge CLOCK) begin
     HSYNC_WRAP_DISPLAY <= 1'b0;
 	if (!nRESET) begin
-		HSYNC    <= 1'b0;
-		in_hsync <= 1'b0;
-		hsc      <= 4'd0;
+		HSYNC <= 1'b0;
+		hsc   <= 4'd0;
 	end
 	else if (SNA_LOAD) begin
 		// Header B0 bit 1 + AE. The width counter is only meaningful while
 		// HSYNC is executing (format note 9), so an inactive restore starts
 		// the counter at 0 rather than carrying a stale count.
-		HSYNC    <= SNA_HS;
-		in_hsync <= SNA_HS;
-		hsc      <= SNA_HS ? SNA_HSW : 4'd0;
+		HSYNC <= SNA_HS;
+		hsc   <= SNA_HS ? SNA_HSW : 4'd0;
 	end
 	else if (CLKEN) begin
-		if (in_hsync) begin
+		if (HSYNC) begin
 			hsc <= hsc_next;
 			if (hsync_end_hit && !hsync_end_start_collision) begin
-				in_hsync <= 1'b0;
-				HSYNC    <= 1'b0;
+				HSYNC <= 1'b0;
 			end
 			// else: bug path — keep the pulse asserted and let hsc roll on
 		end
 		else if (hsync_start) begin
-			in_hsync <= 1'b1;
-			HSYNC    <= 1'b1;
+			HSYNC <= 1'b1;
 			HSYNC_WRAP_DISPLAY <= EXTERNAL_VIDEO_HSYNC && ordinary_hs_crosses_display_wrap;
-			hsc      <= 4'd0;
+			hsc   <= 4'd0;
 		end
 	end
 end
@@ -1004,7 +998,7 @@ wire        vsync_seam_fire = vsync_target_seam &&
 // model does not change active-pulse width/renewal or interlace half-line
 // and full-line events. Exact release sub-character phase and register
 // rewrites while pending remain unmeasured hardware boundaries.
-wire        vsync_r0_zero_schedule = vsync_seam_fire && !in_vsync &&
+wire        vsync_r0_zero_schedule = vsync_seam_fire && !VSYNC &&
                                       (r0_live == 8'd0);
 wire        vsync_r0_zero_fire = vsync_r0_zero_pending && (hcc_next != 8'd0);
 wire        vsync_fire = (vsync_seam_fire && !vsync_r0_zero_schedule) |
@@ -1014,7 +1008,7 @@ wire        vsync_fire = (vsync_seam_fire && !vsync_r0_zero_schedule) |
 // VSYNCs. Admit interlaced presentation when the most recent raw VSYNC
 // was generated with interlace enabled. Keep field identity bound to the
 // real origin so the scaler's DE-start ownership retains its parity.
-assign presentation_sync_start = CLKEN && vsync_fire && !in_vsync;
+assign presentation_sync_start = CLKEN && vsync_fire && !VSYNC;
 always @(posedge CLOCK) begin
     if (!nRESET)
         presentation_interlace <= 1'b0;
@@ -1044,7 +1038,7 @@ always @(posedge CLOCK) begin
     else if (SNA_LOAD)
         vsync_r0_zero_pending <= sx[39];
     else if (CLKEN) begin
-        if (in_vsync || vsync_fire)
+        if (VSYNC || vsync_fire)
             vsync_r0_zero_pending <= 1'b0;
         else if (vsync_r0_zero_schedule)
             vsync_r0_zero_pending <= 1'b1;
@@ -1089,22 +1083,20 @@ end
 // protection, so with R7=R4=R9=0 the pin never visibly drops (§16.4.4).
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
-		VSYNC    <= 1'b0;
-		in_vsync <= 1'b0;
-		vsc      <= 4'd0;
+		VSYNC <= 1'b0;
+		vsc   <= 4'd0;
 		vsync_ivm_mid_width <= 1'b0;
 	end
 	else if (SNA_LOAD) begin
 		// Header B0 bit 0 + AF, same "only meaningful while executing" rule
 		// as HSYNC above (format note 8).
-		VSYNC    <= SNA_VS;
-		in_vsync <= SNA_VS;
-		vsc      <= SNA_VS ? SNA_VSW : 4'd0;
+		VSYNC <= SNA_VS;
+		vsc   <= SNA_VS ? SNA_VSW : 4'd0;
 		// v3 carries the elapsed count with no partial-launch state.
 		vsync_ivm_mid_width <= sx[42];
 	end
 	else if (CLKEN) begin
-		if (in_vsync) begin
+		if (VSYNC) begin
 			if (vsync_count_tick) begin
 				vsc <= vsc_next;
 				if (vsync_last_line) begin
@@ -1114,16 +1106,14 @@ always @(posedge CLOCK) begin
 						vsc <= 4'd0;   // renewed without a gap
 					end
 					else begin
-						in_vsync <= 1'b0;
-						VSYNC    <= 1'b0;
+						VSYNC <= 1'b0;
 					end
 				end
 			end
 		end
 		else if (vsync_fire) begin
-			in_vsync <= 1'b1;
-			VSYNC    <= 1'b1;
-			vsc      <= 4'd0;
+			VSYNC <= 1'b1;
+			vsc   <= 4'd0;
 			// MODEL LIMIT (B26): original Plus SHAKER DU G16 (03D2)
 			// and its width controls qualify ordinary IVM body launches.
 			// Keep origin, adjustment and added-line launch conventions.
@@ -1223,8 +1213,8 @@ wire s1_bit4 = ~(hcc == hsync_end_char);                 // 0 at C0=R2+R3l
 // FR §21.3.4.1 p248 gives opposite event polarity at R3h=0:
 // fifteen HIGH lines, LOW outside that band (original DU03C0 check).
 wire s1_bit5 = (R3_v_sync_width == 0) ?
-                 (in_vsync && !vsync_last_line) :
-                 ~(in_vsync && vsync_last_line);
+                 (VSYNC && !vsync_last_line) :
+                 ~(VSYNC && vsync_last_line);
 // C0=0..R0-1 with VMA LSB 0xFF, or C0=R0 with VMA' LSB 0x00: the next
 // character resets the video-pointer low byte (§21.3.4.1 prose).
 wire s1_bit7 = ~((!hcc_stored_match && (vma[7:0] == 8'hFF)) ||
