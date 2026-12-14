@@ -255,7 +255,7 @@ def p6_text():
     return page_text(rows)
 
 
-def generate(start: int) -> str:
+def generate(start: int, *, session=False) -> str:
     page_texts = [
         onset_text(),
         split_text(2, '0->1', '1->2', PENS_M13 + ' (M0 ' + PENS_M0[4:24] + ')'),
@@ -264,6 +264,24 @@ def generate(start: int) -> str:
         p5_text(),
         p6_text(),
     ]
+    if session:
+        page_texts[0] = page_text([
+            (0, 2, 'P9 RELEASE - FIRST COLOURS AFTER THE BLACK BAND'),
+            (2, 2, 'C0 62 63 00   ' + ONSET_CODE + '   W WHITE R RED G GREEN K GREY'),
+            (3, 2, 'KEEP THE LAST BLACK LINE AND FIRST FULL COLOUR LINE'),
+            (5, 2, 'REFERENCE STRIPES ALTERNATE RED AND GREEN'),
+        ])
+        page_texts[3] = page_text([
+            (0, 2, 'P8 MODE 0 TO 3 ABOVE / 3 TO 0 BELOW'),
+            (1, 2, '55 AA F6 28 CE 33 CC FF - EACH BAND 8 LINES'),
+            (2, 2, 'CAPTURE BOTH SEAMS WITH THE FIRST VISIBLE DOT'),
+        ])
+        page_texts[5] = page_text([
+            (0, 2, 'P5 POST BRANCH COUNT - LN FROM SAR REDIRECT TO STOP'),
+            (1, 2, 'CONTROL = PLAIN REPEAT. DF = REPEAT MISMATCHES'),
+            (2, 5, 'CASE'), (2, 32, 'LN'), (2, 38, 'DCSR'), (2, 43, 'DF'),
+            *[(3+i, 2, label) for i, (label, *_) in enumerate(P6_CASES)],
+        ])
     lines = [
         f'START_PAGE equ {start}',
         f'PAGE_COUNT equ {PAGE_COUNT}',

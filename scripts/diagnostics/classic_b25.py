@@ -48,13 +48,15 @@ def include():
     return '\n'.join(lines) + '\n'
 
 
-def disk(binary):
+def disk(binary, name='B25', address=0x1000):
+    assert 1 <= len(name) <= 8
+    filename = name.ljust(8).encode('ascii') + b'BIN'
     header = bytearray(128)
-    header[1:12] = b'B25     BIN'
+    header[1:12] = filename
     header[18] = 2
-    struct.pack_into('<H', header, 21, 0x1000)
+    struct.pack_into('<H', header, 21, address)
     struct.pack_into('<H', header, 24, len(binary))
-    struct.pack_into('<H', header, 26, 0x1000)
+    struct.pack_into('<H', header, 26, address)
     header[64:67] = len(binary).to_bytes(3, 'little')
     struct.pack_into('<H', header, 67, sum(header[:67]))
     file = bytes(header) + binary
@@ -63,14 +65,14 @@ def disk(binary):
     assert blocks <= 16, 'single directory extent only'
     data = bytearray(b'\xE5' * (40 * 9 * 512))
     entry = bytearray(32)
-    entry[1:12] = b'B25     BIN'
+    entry[1:12] = filename
     entry[15] = records
     entry[16:16 + blocks] = bytes(range(2, 2 + blocks))
     data[:32] = entry
     data[2048:2048 + len(file)] = file
     disk_header = bytearray(256)
     disk_header[:34] = b'MV - CPCEMU Disk-File\r\nDisk-Info\r\n'
-    disk_header[34:48] = b'B25 diagnostic'
+    disk_header[34:48] = b'B25 diagnostic' if name == 'B25' else b'CPC diagnostic'
     disk_header[48:50] = bytes([40, 1])
     struct.pack_into('<H', disk_header, 50, 256 + 9 * 512)
     out = bytearray(disk_header)
