@@ -471,21 +471,27 @@ void shift_byte_de_differential() {
        name + ": burst shape unexpected (bursts=" + to_string(bursts.size()) + " notches=" +
        to_string(notches) + " solid=" + to_string(solid) + " skipped=" + to_string(skipped) +
        " pattern " + pattern + ")");
+  // Only C9=0 and C9=1, C0=0..last can enter the map. Require every
+  // distinct pair, including the solid raster after cancellation.
+  need(expected.size() == 2 * (last + 1),
+       name + ": incomplete C9=0/1 coverage, got " + to_string(expected.size()) +
+       " character pairs, expected " + to_string(2 * (last + 1)));
   // SHIFT=1: the even byte of C0 arrives at that character's S=03 load and its
   // odd byte at the next S=e0 load.
-  unsigned s1_checked = 0;
   for (size_t i = 0; i + 1 < r.s1.size(); i++) {
    const auto& ev = r.s1[i];
    const auto& od = r.s1[i + 1];
    if (ev.seq != 0x03 || od.seq != 0xe0 || ev.c4 != 0) continue;
    const auto it = expected.find(ev.c9 * 256 + ev.c0);
    if (it == expected.end()) continue;
-   need(ev.de == it->second.even && od.de == it->second.odd,
+   need(od.c4 == 0 && od.c9 == ev.c9 && od.c0 == ev.c0 + 1 &&
+        ev.de == it->second.even && od.de == it->second.odd,
         name + ": SHIFT=1 C9/C0=" + to_string(ev.c9) + "/" + to_string(ev.c0) +
         " must keep the photographed even-byte notch polarity");
-   s1_checked++;
+   expected.erase(it);
   }
-  need(s1_checked + 2 >= expected.size(), name + ": SHIFT=1 notch check incomplete");
+  need(expected.empty(), name + ": SHIFT=1 missing " + to_string(expected.size()) +
+       " character pairs");
   cout << "classic-r3-position: " << name << " pattern " << pattern << "\n";
  }
  cout << "classic-r3-position: PASS shift differential (7 cases incl. 009D/009F notches)\n";
