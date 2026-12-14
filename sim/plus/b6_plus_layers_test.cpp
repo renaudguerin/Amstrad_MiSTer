@@ -10,11 +10,12 @@ namespace {
 // inputs from published ASIC references sections 5, 6 and 8.
 // This is an output-boundary integration check, not a new ASIC timing model.
 constexpr unsigned ink0=0x327, ink1=0xe91, border=0x4ad, sprite=0xc58;
+constexpr unsigned sprite_rgb_public=sprite;
 unsigned expand(unsigned rgb) {
     return ((rgb>>8)*17<<16)|(((rgb>>4)&15)*17<<8)|((rgb&15)*17);
 }
-Program layers_program(unsigned scroll,bool sprites) {
-    Program p=video_program(5);
+Program layers_program(unsigned scroll,bool sprites,unsigned width) {
+    Program p=video_program(width);
     std::vector<uint8_t> extra;
     auto emit=[&](std::initializer_list<uint8_t> bytes) {extra.insert(extra.end(),bytes);};
     auto mem=[&](unsigned a,unsigned v) {emit({0x3e,uint8_t(v),0x32,uint8_t(a),uint8_t(a>>8)});};
@@ -62,11 +63,15 @@ struct Layers {
     uint64_t blank_sprite=0,border_sprite=0,screen0=0,screen1=0,masked_color=0,mixed_color=0;
     std::vector<uint32_t> pixels;
     std::vector<uint32_t> final_pixels;
+    // Every dot of the run: public RGB after the edge and its beam position.
+    std::vector<std::array<unsigned,3>> trace;
 };
-Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
+// Width 5 selects Full SHIFT, width 6 does not (crt_filter).
+Layers layers_run(unsigned mode,unsigned scroll,bool sprites,unsigned width=5) {
+    if(width!=5&&width!=6) throw AuditFailure("layers oracle models widths 5 and 6");
     Harness h(true,0); h.verify_mutation(0);
     h.dut.production_clocking=1; h.dut.b6_mode=mode;
-    const auto program=layers_program(scroll,sprites);
+    const auto program=layers_program(scroll,sprites,width);
     for(unsigned a=0xc000;a<0x10000;a+=2) {
         h.store(0,0x20000+a,uint8_t(0x93^((a>>1)&0x7f)));
         h.store(0,0x20001+a,uint8_t(0x6c^((a>>3)&0x7f)));
@@ -77,20 +82,19 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
     if(h.dut.b6_plus_scroll!=scroll || h.dut.dbg_video_modeq!=2 || h.dut.b6_applied!=mode)
         throw AuditFailure("layers fixture did not establish the requested scroll and modes");
     Layers r;
-    uint8_t history=0,even=0,odd=0;
-    bool history_valid=false,even_valid=false,odd_valid=false;
+    uint8_t even=0,odd=0;
+    bool even_valid=false,odd_valid=false;
     std::deque<unsigned> pens;
-    // The shifted Full byte carries DE from its accepted fetch. Follow it
-    // through word assembly and the even/odd serializer latches. Other
-    // bytes use the character's live DE.
-    bool retained_de=false;
-    std::optional<bool> fetched_de, low_de, high_de, even_de, odd_de;
-    // R2=42 puts HS inside the R1=44 display on active lines. A shifted
-    // Full pulse then enters the regular 15-dot mask one byte later.
-    bool previous_hs=false, shift_pulse=false;
-    uint8_t shifted_hs_history=0;
+    // R2=42 puts HS inside the R1=44 display on active lines; the ASIC
+    // masks the regular 15 dots after raw HS.
     std::deque<bool> horizontal_blank;
     constexpr unsigned blank_delay_dots = 15;
+    // French ACCC v1.11 §14.4 pp.134-135: Full SHIFT is the monitor moving
+    // the whole picture one byte. The ASIC renders native bytes and the
+    // transport presents its pixel and vertical-blank tag eight dots late.
+    const bool post_delay=mode==0&&width==5;
+    struct Native {unsigned pixel; bool valid, tag;};
+    std::deque<Native> native;
     // Expected values advance independently through each documented register.
     // GAMMA=1 disabled still has an input pixel register and output register;
     // mixer then samples gamma RGB each master edge, emitting on prior CE.
@@ -102,14 +106,9 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
         const bool ce=d.dbg_video_ce16;
         const bool fetch=d.b6_cpu_n&&!d.b6_ras_n&&!d.b6_cas_n;
         const unsigned word=d.dbg_video_vram_word;
-        const bool high=d.b6_bs,shift=d.b6_shift;
-        const unsigned expected_byte=mode==0&&shift?(high?word&255:history):(high?word>>8:word&255);
-        const bool byte_valid=!(mode==0&&shift&&!high&&!history_valid);
-        if(fetch&&mode==0&&shift&&high) {
-            retained_de=d.dbg_raw_de;
-            history=retained_de?word>>8:0;
-            history_valid=true;
-        }
+        const bool high=d.b6_bs;
+        const unsigned expected_byte=high?word>>8:word&255;
+        const bool byte_valid=true;
         const unsigned oldword=d.dbg_video_plus_vidword, oldbyte=d.dbg_video_vram_byte;
         unsigned assembled=oldword;
         if(d.dbg_video_cclk_p) assembled=(assembled&0xff00)|oldbyte;
@@ -120,8 +119,6 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
         if(output_enable) {final_rgb=mixer_input;final_valid=mi_valid;}
         mixer_input=gamma_output; mi_valid=go_valid;
         const bool hs=d.b6_plus_hsync;
-        if(hs&&!previous_hs) shift_pulse=mode==0&&shift&&d.dbg_raw_de;
-        previous_hs=hs;
         if(ce) {
             gamma_output=gamma_input; go_valid=gi_valid;
             // All profiles, Full included, carry the sampled blank alongside
@@ -130,7 +127,7 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
             expected_color=raw_tag?0:expand(rendered);
             color_valid=rendered_valid;
             r.masked_color+=color_valid&&raw_tag&&rendered;
-            raw_tag=d.b6_raw_vblank;
+            bool next_tag=d.b6_raw_vblank;
             const unsigned dot=d.dbg_video_pixcnt;
             // Mode-2 byte layout: MSB first, one dot per bit, eight dots
             // per byte (asic-reference §7 / Grimware Byte/Pixel structure).
@@ -140,11 +137,10 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
             const unsigned delayed=scroll&&delayed_valid?pens[pens.size()-scroll]:pen;
             pens.push_back(pen);
             if(pens.size()>16) pens.pop_front();
-            const bool de=(dot<8?even_de:odd_de).value_or(d.b6_plus_de);
+            const bool de=d.b6_plus_de;
             const bool blank_valid=horizontal_blank.size()==blank_delay_dots;
             const bool blank=blank_valid&&horizontal_blank.front();
-            horizontal_blank.push_back((hs&&!shift_pulse)||(shifted_hs_history&0x80));
-            shifted_hs_history=(shifted_hs_history<<1)|(hs&&shift_pulse);
+            horizontal_blank.push_back(hs);
             if(blank_valid) horizontal_blank.pop_front();
             const unsigned x=d.b6_plus_hp,y=d.b6_plus_line;
             const bool spr=sprites&&y>=40&&y<56&&((x>=100&&x<164)||(x>=700&&x<764));
@@ -152,6 +148,14 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
             // or the renderer's PEN/PAL_ADDR outputs as expected values.
             expected_pixel=blank?0:!de?border:spr?sprite:delayed?ink1:ink0;
             pixel_valid=pen_valid&&delayed_valid&&blank_valid&&n>128;
+            if(post_delay) {
+                native.push_back({expected_pixel,pixel_valid,next_tag});
+                const bool full=native.size()>8;
+                const Native presented=full?native.front():Native{0,false,false};
+                if(full) native.pop_front();
+                expected_pixel=presented.pixel; pixel_valid=presented.valid; next_tag=presented.tag;
+            }
+            raw_tag=next_tag;
             if(pixel_valid) {
                 ++r.dots;
                 if ((d.b6_plus_sprite_en!=spr || (spr&&d.b6_plus_sprite_rgb!=sprite)) && r.sprite_bad<8)
@@ -168,22 +172,15 @@ Layers layers_run(unsigned mode,unsigned scroll,bool sprites) {
             if(d.dbg_video_cclk_n) {
                 even=oldword&255;
                 even_valid=true;
-                even_de=low_de;
             } else if(dot==7) {
                 odd=oldword>>8;
                 odd_valid=true;
-                odd_de=high_de;
             }
             rendered=expected_pixel;rendered_valid=pixel_valid;
             converted=expected_color;converted_valid=color_valid;
         }
-        if(d.dbg_video_cclk_p) low_de=fetched_de;
-        if(d.dbg_video_cclk_n) high_de=fetched_de;
-        if(fetch) {
-            if(mode==0&&shift&&!high) fetched_de=retained_de;
-            else fetched_de.reset();
-        }
         h.tick();
+        if(ce) r.trace.push_back({h.dut.dbg_video_rgb,unsigned(h.dut.b6_plus_hp),unsigned(h.dut.b6_plus_line)});
         if(fetch) {
             r.byte_bad+=byte_valid&&h.dut.dbg_video_vram_byte!=expected_byte;
             r.nonzero_words+=word!=0;
@@ -213,6 +210,25 @@ bool errors(const Layers&r) {
 bool empty_case(const Layers&r) {
     return !r.nonzero_words||!r.asymmetric||!r.scroll_changes||!r.opaque||!r.blank_sprite||
            !r.border_sprite||!r.screen0||!r.screen1||!r.mixed_color||!r.masked_color;
+}
+// B47. French ACCC v1.11 §14.4 pp.134-135: the shaped sync width moves the
+// monitor picture, so Full SHIFT=1 (width 5) must present sprites, scroll,
+// bitmap and border exactly as SHIFT=0 (width 6) does, one byte (eight
+// dots) later. Compares every dot of the run left of the HS band, whose
+// width differs; the opaque sprite at X=100 lies inside that region.
+bool shift_moves_sprites(const Layers&five,const Layers&six) {
+    if(five.trace.size()!=six.trace.size()) throw AuditFailure("width runs differ in dot count");
+    uint64_t checked=0,sprite=0,bad=0;
+    for(size_t i=0;i+8<six.trace.size();++i) {
+        const auto&a=six.trace[i];
+        if(a[1]!=five.trace[i][1]||a[2]!=five.trace[i][2]) throw AuditFailure("width runs differ in beam");
+        if(a[1]<16||a[1]>=640||five.trace[i+8][1]<16) continue;
+        ++checked; sprite+=a[0]==sprite_rgb_public;
+        bad+=five.trace[i+8][0]!=a[0];
+    }
+    std::cout<<"B47 width5 vs width6 Full: dots="<<checked<<" sprite dots="<<sprite
+             <<" one-byte displacement mismatches="<<bad<<std::endl;
+    return !checked||sprite<1000||bad;
 }
 uint64_t differences(const std::vector<uint32_t>&a,const std::vector<uint32_t>&b) {
     if(a.size()!=b.size()) throw AuditFailure("control changed pixel sample count");
@@ -245,6 +261,13 @@ int main(int argc,char**argv) {
         for(unsigned mode=0;mode<3;++mode) {
             auto r=layers_run(mode,5,true); report(r,mode,5,true);
             bad|=errors(r)||empty_case(r);
+            if(mode==0) {
+                auto six=layers_run(0,5,true,6); report(six,0,5,true);
+                // Width 6's longer HS band hides the whole X=700 sprite, so
+                // its border-sprite count is legitimately empty.
+                bad|=shift_moves_sprites(r,six);
+                bad|=errors(six);
+            }
             if(mode==1) raw=r;
             if(mode==2) bad|=raw.pixels!=r.pixels||raw.final_pixels!=r.final_pixels;
         }

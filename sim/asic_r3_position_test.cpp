@@ -54,7 +54,7 @@ struct Guest {
     X(filter_start) X(filter_end) X(filter_extra) X(filter_nohs) \
     X(filter_shift) X(filter_size) X(filter_applied) \
     X(mode_requested) X(mode_effective) X(pen) X(palette_addr) X(palette_rgb) \
-    X(sprite_en) X(ready) X(crtc_write) X(crtc_addr) X(bus_data) \
+    X(sprite_en) X(pixel_vblank) X(ready) X(crtc_write) X(crtc_addr) X(bus_data) \
     X(video_addr) X(video_byte) X(filter_observation)
 struct Sample {
 #define DECLARE(name) unsigned name = 0;
@@ -149,12 +149,12 @@ struct Bench {
         dut.reset_btn = 0;
         return body();
     }
-    std::vector<Sample> body(unsigned row = 6) {
+    std::vector<Sample> body(unsigned row = 6, unsigned raster = 0) {
         // A Full return must earn fresh receipts after its committed mode change.
         const unsigned completeAtEntry = complete, readyLowAtEntry = readyLow;
         bool found = false;
         for (unsigned i = 0; i < 12000000; ++i) {
-            if (armed && frames >= 1 && dut.c4 == row && dut.c9 == 0 && dut.c0 == 0) {
+            if (armed && frames >= 1 && dut.c4 == row && dut.c9 == raster && dut.c0 == 0) {
                 found = true; break;
             }
             tick();
@@ -228,16 +228,32 @@ uint64_t rgb_hash(const std::vector<Sample>& samples, bool source) {
     }
     return hash;
 }
-// FNV-1a over all 8192 uint32-LE RGB values. The width-4/5
-// references replace only the two retained-byte edge strips on each
-// raster with the guest's border and the independently decoded last byte.
-// Width 6 keeps the original c0939d8 reference.
-constexpr std::array<uint64_t, 3> source_rgb_anchors = {
-    0xacc1464984c0d20dull, 0x5febb81fa824da0dull, 0x5c53983a7b15020dull
-};
-constexpr std::array<uint64_t, 3> public_rgb_anchors = {
-    0x908906adb514b20dull, 0x5febb81fa824da0dull, 0x5c53983a7b15020dull
-};
+// FNV-1a over all 8192 uint32-LE RGB values: the original c0939d8 width-6
+// reference (SHIFT=0, so ASIC and public RGB agree).
+constexpr uint64_t width6_rgb_anchor = 0x5c53983a7b15020dull;
+// French ACCC v1.11 §14.4 pp.134-135: the shaped sync width moves the
+// monitor picture, not the ASIC output. At widths 4 and 5 the ASIC RGB
+// equals width 6 outside the HS bands, whose widths differ, and the public
+// RGB is that stream two or one bytes (64 or 32 master clocks) late.
+void native_source_delayed_public(const std::vector<Sample>& samples, const std::vector<Sample>& six,
+                                  unsigned width) {
+    const unsigned late = 32 * (6 - width);
+    auto outside_hs = [](const Sample& s) { return s.c0 < 48 || s.c0 >= 60; };
+    unsigned source = 0, sourceBad = 0, delayed = 0, delayedBad = 0;
+    for (unsigned i = 0; i < six.size(); ++i) {
+        if (!outside_hs(six[i])) continue;
+        require(samples[i].c0 == six[i].c0 && samples[i].video_word == six[i].video_word,
+                "unmatched beam/VRAM input between widths");
+        ++source; sourceBad += samples[i].source_rgb != six[i].source_rgb;
+        if (i + late < six.size()) {
+            ++delayed; delayedBad += samples[i + late].public_rgb != six[i].public_rgb;
+        }
+    }
+    std::cout << "width" << width << " native ASIC RGB mismatches=" << sourceBad << '/' << source
+              << " public " << late << "-clock delay mismatches=" << delayedBad << '/' << delayed << '\n';
+    require(source > 4000 && delayed > 4000 && !sourceBad && !delayedBad,
+            "Full SHIFT must leave the ASIC RGB native and delay the public RGB");
+}
 void nonvacuous(const std::vector<Sample>& samples, unsigned width) {
     unsigned sourceDiff = 0, white = 0, red = 0, green = 0, visible = 0;
     unsigned rawRise = 0, rawFall = 0, selectedRise = 0;
@@ -271,19 +287,23 @@ void nonvacuous(const std::vector<Sample>& samples, unsigned width) {
     if (width != 6) {
         // The guest supplies a unique Mode2 marker in RAM. Its inactive
         // predecessor is border; its final active byte is decoded MSB first.
+        // Width 5 presents them one byte late, width 4 two (§14.4).
+        const unsigned late = width == 4 ? 32 : 0;
         for (unsigned raster = 0; raster < 2; ++raster) {
             const unsigned value = marker(0xc000 + 6*80 + 79 + raster*0x800);
             for (unsigned bit = 0; bit < 8; ++bit) {
-                require(samples[71 + raster*4096 + bit*4].source_rgb == 0x0f0,
+                require(samples[late + 71 + raster*4096 + bit*4].public_rgb == 0x0f0,
                         "inactive retained byte must select border");
                 const unsigned expected = value & (0x80 >> bit) ? 0xf00 : 0xfff;
-                require(samples[2631 + raster*4096 + bit*4].source_rgb == expected,
+                require(samples[late + 2631 + raster*4096 + bit*4].public_rgb == expected,
                         "final retained Mode2 byte must select marker colour");
             }
         }
     }
-    require(rgb_hash(samples, true) == source_rgb_anchors.at(width - 4), "whole ASIC RGB reference changed");
-    require(rgb_hash(samples, false) == public_rgb_anchors.at(width - 4), "whole public RGB reference changed");
+    if (width == 6) {
+        require(rgb_hash(samples, true) == width6_rgb_anchor, "whole ASIC RGB reference changed");
+        require(rgb_hash(samples, false) == width6_rgb_anchor, "whole public RGB reference changed");
+    }
     std::cout << "width" << width << " nonvacuity: public/source differences=" << sourceDiff
               << " visibleDots=" << visible << " white/red/green=" << white << '/' << red << '/' << green
               << " marker48_dot_origin=" << origin << " rawRises/Falls=" << rawRise << '/' << rawFall
@@ -358,6 +378,11 @@ void in_paper_aperture(const std::vector<Sample>& samples) {
 }
 // Original Plus SHAKER D3 left aperture. At R2=59 the HS fall
 // and the incoming DE rise coincide; at R2=60 they are one character apart.
+// The stock photos place the blackout one byte late when display follows
+// (shaker-d3-late-paper-2026-11-27). Full SHIFT delays the whole ASIC RGB,
+// so the vertical-border control (no display after the wrap) blanks one
+// byte late too: the band is straight (§14.4 pp.134-135). No photo pins
+// the vertical-border row.
 void wrapping_aperture(const std::vector<Sample>& samples, unsigned position, bool display) {
     std::vector<Sample> dots;
     for (const auto& sample : samples) if (sample.ce16) dots.push_back(sample);
@@ -369,7 +394,7 @@ void wrapping_aperture(const std::vector<Sample>& samples, unsigned position, bo
         const unsigned seam = (64 - position) * 16;
         require(dots[start + seam].c0 == 0 && dots[start + seam].raw_de == display &&
                 !dots[start + seam - 1].raw_de, "incoming Plus display at the physical wrap");
-        const unsigned blank_start = display ? 24 : 16;
+        const unsigned blank_start = 24;
         for (unsigned dot = 0; dot < 110; ++dot) {
             require(dots[start+dot].raw_hs == (dot < 80), "wrapping Plus raw HS stays 80 dots wide");
             const unsigned expected = dot >= blank_start && dot < blank_start + 80 ? 0 : 0xfff;
@@ -421,6 +446,33 @@ void overscan_window(const std::vector<Sample>& samples) {
     require(checked == 2, "two complete overscan Full windows in the two-line capture");
     std::cout << "overscan R2=50 R3=14: Full window opens on the C0=0 character, 768 dots\n";
 }
+// French ACCC v1.11 §14.4 pp.134-135: the monitor displaces the whole
+// rendered line with the shaped sync width; the ASIC's own output does not
+// depend on it. Width 6 is SHIFT=0 and width 5 SHIFT=1 (crt_filter), so at
+// width 5 everything the ASIC presents, including the Plus vertical-blank
+// tag, keeps its width-6 relation one byte later (eight dots, 32 master
+// clocks). The capture spans the VSYNC onset (R7=30: C0=0 of C4=30; the tag
+// leads into C4=29 C9=7). Compares the tag on every clock and the public RGB
+// on every dot outside the two HS bands, whose widths differ.
+void vblank_tag_follows_shift(const std::vector<Sample>& five, const std::vector<Sample>& six) {
+    unsigned tagHigh = 0, tagMismatches = 0, rgbChecked = 0, rgbMismatches = 0;
+    for (unsigned i = 0; i + 32 < six.size(); ++i) {
+        require(five[i].c0 == six[i].c0 && five[i].c4 == six[i].c4 && five[i].c9 == six[i].c9 &&
+                five[i].video_word == six[i].video_word, "unmatched beam/VRAM input between widths");
+        tagHigh += six[i].pixel_vblank;
+        tagMismatches += five[i+32].pixel_vblank != six[i].pixel_vblank;
+        if (six[i].ce16 && six[i].c0 < 46 && five[i+32].c0 < 46 && six[i+32].c0 < 46) {
+            ++rgbChecked; rgbMismatches += five[i+32].public_rgb != six[i].public_rgb;
+        }
+    }
+    require(tagHigh > 0 && tagHigh < six.size() - 32 && rgbChecked > 1000,
+            "vertical-blank onset and visible dots inside the capture");
+    require(five[100].filter_shift && !six[100].filter_shift, "width 5 selects SHIFT, width 6 does not");
+    std::cout << "width5/6 VBLANK onset: tag mismatches=" << tagMismatches << '/' << (six.size() - 32)
+              << " RGB mismatches=" << rgbMismatches << '/' << rgbChecked << '\n';
+    require(!tagMismatches && !rgbMismatches,
+            "Plus Full SHIFT must move the vertical-blank tag with its RGB");
+}
 } // namespace
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
@@ -437,6 +489,8 @@ int main(int argc, char** argv) {
                 if (!directory.empty()) dump(returnedFull, directory + "/width4-return-capture.csv");
             }
         }
+        for (unsigned width = 4; width <= 5; ++width)
+            native_source_delayed_public(captures[width-4], captures[2], width);
         position(captures[0], captures[1]);
         nonvacuous(returnedFull, 4);
         position(returnedFull, captures[1]);
@@ -453,6 +507,11 @@ int main(int argc, char** argv) {
         for (unsigned width = 4; width <= 6; ++width)
             require(window_phase(captures[width-4]) == 1,
                     "width" + std::to_string(width) + " Plus Full window off the character grid");
+        {
+            Bench five(5, ""), six(6, "");
+            five.capture(); six.capture();
+            vblank_tag_follows_shift(five.body(29, 7), six.body(29, 7));
+        }
         Bench overscan(14, "", 50);
         const auto overscanSamples = overscan.capture();
         require(window_phase(overscanSamples) == 1, "width14 Plus Full window off the character grid");

@@ -12,10 +12,13 @@ module full_video_transport (
     input         crtc_start_gen, crtc_end_gen, crtc_extra_byte,
     input         crtc_shift, post_source_shift, aperture_de, wrap_display_at_rise,
     input  [11:0] selected_source_rgb,
+    input         source_pixel_vblank,
     output [11:0] full_source_rgb,
+    output        full_source_vblank,
     output        full_video_hs,
     output        rgb_correction_active,
     output [11:0] byte_rgb,
+    output        byte_vblank,
     output        full_phase_valid,
     output [11:0] full_phase_rgb
 );
@@ -23,11 +26,12 @@ module full_video_transport (
 // French ACCC v1.11 §14.4 pp.134–135. Pair the filter's start and end
 // toggles with one complete raw pulse before using the eight-dot tap.
 // A restored pulse already in progress has no observed start.
-// The history holds native source pixels: eight taps for classic SHIFT,
-// then fourteen for the extra byte and the D6 phase taps.
+// The history holds native source pixels with their vertical-blank tag:
+// eight taps for SHIFT, then fourteen for the extra byte and the D6 phase
+// taps.
 localparam [4:0] SHIFT_TAPS = 5'd8;
 localparam FULL_RGB_TAPS = SHIFT_TAPS + 14;
-reg [11:0] full_rgb_history [0:FULL_RGB_TAPS-1];
+reg [12:0] full_rgb_history [0:FULL_RGB_TAPS-1];
 reg rgb_sampled, rgb_old_hs;
 reg rgb_raw_open, rgb_raw_fell, rgb_start_owned;
 reg rgb_start_seen, rgb_end_seen, rgb_correction;
@@ -49,7 +53,7 @@ integer rgb_i;
 always @(posedge clk) begin
     if (rgb_context_clear) begin
         for (rgb_i = 0; rgb_i < FULL_RGB_TAPS; rgb_i = rgb_i + 1)
-            full_rgb_history[rgb_i] <= 12'd0;
+            full_rgb_history[rgb_i] <= 13'd0;
         rgb_sampled <= 0;
         rgb_old_hs <= hs_sel;
         rgb_raw_open <= 0;
@@ -62,7 +66,7 @@ always @(posedge clk) begin
         if (ce_16) begin
             // Both owners publish their new pixel on this edge. Sample the
             // preceding complete pixel; slot7 is exactly eight M2 dots old.
-            full_rgb_history[0] <= selected_source_rgb;
+            full_rgb_history[0] <= {source_pixel_vblank, selected_source_rgb};
             for (rgb_i = 1; rgb_i < FULL_RGB_TAPS; rgb_i = rgb_i + 1)
                 full_rgb_history[rgb_i] <= full_rgb_history[rgb_i-1];
         end
@@ -101,10 +105,13 @@ assign rgb_correction_active = rgb_correction;
 
 // French ACCC v1.11 §14.4 pp.134–135: a one-character wider shaped sync
 // moves the whole rendered line on the monitor by eight Pixel-M2. Full SHIFT
-// models that monitor displacement, so for the classic owners it delays the
-// complete source RGB after the Gate Array. Bitmap, palette writes, mode
-// changes and DAC blank keep their native relation, and the GA receives the
-// native (byte, DE) stream. One byte is eight 16 MHz dots in every mode.
+// models that monitor displacement, so it delays the complete source RGB
+// after the video chip: the Gate Array, the Type 2 and 40226 renderers, or
+// the Plus ASIC. Bitmap, sprites, splits, soft scroll, palette writes, mode
+// changes and DAC blank keep their native relation, and the video chip
+// receives the native (byte, DE) stream. The Plus vertical-blank tag rides
+// in the same history, so it stays with its pixels. One byte is eight 16 MHz
+// dots in every mode.
 // SHIFT is classified when the filter sees the HS fall, about four dots
 // after the raw fall, and the filter clears it transiently inside the
 // pulse. Hold the select from the raw rise to that classification and take
@@ -122,7 +129,6 @@ assign rgb_correction_active = rgb_correction;
 // can still classify and switch outside black, and a masked raw fall can
 // hold the old select until the next admitted pulse. No hardware
 // observation covers these cases; left unhandled as rare (AGENTS.md).
-// Plus keeps its pre-ASIC byte shift until its ASIC RGB moves here as well.
 reg [SHIFT_TAPS-2:0] source_black_history;
 reg source_shift;
 initial begin
@@ -147,9 +153,9 @@ end
 // source bypasses the old history on a context or owner change before its
 // clear, as it did without SHIFT.
 wire [4:0] source_shift_taps = source_shift ? SHIFT_TAPS : 5'd0;
-assign full_source_rgb = source_shift && !rgb_context_clear ?
-    full_rgb_history[SHIFT_TAPS-1] : selected_source_rgb;
-assign byte_rgb = full_rgb_history[5'd7 + source_shift_taps];
+assign {full_source_vblank, full_source_rgb} = source_shift && !rgb_context_clear ?
+    full_rgb_history[SHIFT_TAPS-1] : {source_pixel_vblank, selected_source_rgb};
+assign {byte_vblank, byte_rgb} = full_rgb_history[5'd7 + source_shift_taps];
 
 // MODEL LIMIT (B26): The Full presentation origin on original D6 alternates
 // with completed ordinary four- and five-character HS pulses. A stable pair
@@ -273,8 +279,9 @@ always @(posedge clk) begin
 end
 
 assign full_phase_valid = phase_line_valid && !timing_clear;
-assign full_phase_rgb = phase_line_delay == 0 ? full_source_rgb :
+wire [12:0] phase_history_pixel =
     full_rgb_history[{1'b0, phase_line_delay} - 5'd1 + source_shift_taps];
+assign full_phase_rgb = phase_line_delay == 0 ? full_source_rgb : phase_history_pixel[11:0];
 
 // The native Gate Array blacks out on raw CRTC HS (French ACCC v1.11
 // §14.3 p.134). Plus byte transport can put the raster eight dots behind it.

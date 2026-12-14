@@ -158,7 +158,7 @@ Samples dynamic_run(unsigned machine,unsigned mode,bool probe,const std::string&
     Samples s;
     int stage=-1;unsigned age=0;bool old_hs=false;
     bool pulse_open=false;unsigned pulse_start=0;
-    uint8_t history=0;bool history_valid=false,tag=false,tag_valid=false;
+    bool tag=false,tag_valid=false;
     // Disabled gamma still has its real sampled-pixel pipeline. Feed this
     // transport oracle from the independently observed production converter,
     // never from the output being checked. Mixer captures on its old CE.
@@ -188,13 +188,11 @@ Samples dynamic_run(unsigned machine,unsigned mode,bool probe,const std::string&
         const bool ce=d.dbg_video_ce16;
         const bool fetch=d.b6_cpu_n&&!d.b6_ras_n&&!d.b6_cas_n;
         const unsigned word=d.dbg_video_vram_word;
-        const bool bs=d.b6_bs,shift=d.b6_shift;
-        // Classic Full SHIFT delays RGB after the Gate Array; only Plus
-        // shifts the fetched bytes.
-        const bool byte_shift=machine==2&&mode==0&&shift;
-        const unsigned expected_byte=byte_shift?(bs?uint8_t(word):history):(bs?word>>8:uint8_t(word));
-        const bool byte_valid=!byte_shift||bs||history_valid;
-        if(fetch&&byte_shift&&bs){history=d.dbg_raw_de?word>>8:0;history_valid=true;}
+        const bool bs=d.b6_bs;
+        // Full SHIFT delays RGB after the video chip, so every machine
+        // fetches native bytes.
+        const unsigned expected_byte=bs?word>>8:uint8_t(word);
+        const bool byte_valid=true;
         const bool blank=d.b6_raw_vblank,mask=tag;
         if(d.b6_mixer_ce)vga=mixer_r;
         mixer_r=gamma_output;
@@ -230,7 +228,7 @@ Samples dynamic_run(unsigned machine,unsigned mode,bool probe,const std::string&
                 }
             } else pulse_open=false;
             s.hs_edges[stage]+=hs&&!old_hs;s.hs_high[stage]+=hs;old_hs=hs;
-            s.blank[stage]+=d.b6_raw_vblank;s.shift[stage]+=fetch&&shift;
+            s.blank[stage]+=d.b6_raw_vblank;s.shift[stage]+=fetch&&d.b6_shift;
             s.tuple_bad+=selected_tuple(d)!=(mode==2?d.b6_raw_tuple:d.b6_full_tuple);
             if(fetch&&byte_valid)s.byte_bad+=d.dbg_video_vram_byte!=expected_byte;
             if(ce&&mode&&tag_valid&&mask){++s.mask_checks;s.mask_bad+=d.b6_color_rgb!=0;}

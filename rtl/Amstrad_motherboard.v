@@ -303,6 +303,7 @@ wire [11:0] crt_rgb;
 wire crt_raw_vblank, crt_response_available, crt_source_missing;
 wire crt_hs, crt_vs, crt_hbl, crt_vbl, crt_field, crt_frame_field;
 wire rgb_owner_match, full_video_hs;
+wire full_source_vblank, byte_vblank, rendered_byte;
 wire crt_hs_aligned, crt_vs_aligned, crt_hbl_aligned, crt_vbl_aligned;
 wire crt_vs_acquisition, crt_vbl_acquisition, crt_synthetic_busy;
 wire crt_field_aligned, crt_frame_field_aligned;
@@ -848,7 +849,7 @@ wire sna_ga_int_pending = sna_int_pending & ~(plus_mode && plus_dma_int_req);
 asic_video #(.BYTE_DISPLAY_METADATA(1'b1), .EXTERNAL_VIDEO_HSYNC(1'b1)) asic_vid
 (
 	.CLOCK(clk),
-	.VIDEO_HSYNC(plus_mode ? full_video_hs : plus_crtc_hs),
+	.VIDEO_HSYNC(plus_crtc_hs),
 	.CLKEN(plus_cclk_en_n),
 	.nRESET(~reset),
 
@@ -1321,13 +1322,9 @@ initial begin
 	vram_d_de = 1'b0;
 	vram_d_shifted_low = 1'b0;
 end
-// Classic owners (40010, Type 2 and the 40226) receive native bytes; Full
-// SHIFT delays their RGB after the renderer (full_video_transport). Plus
-// still applies it to the byte stream ahead of the ASIC, whose byte carries
-// the 40489's staged display decision. The transport's delay already takes
-// the selected source (ASIC RGB on Plus); moving Plus onto it means driving
-// post_source_shift for Plus and deleting this shift and the Plus aperture.
-wire full_vram_shift = plus_mode & (sync_filter_applied == 2'd0) & crtc_shift;
+// Every renderer (40010, Type 2, 40226 and the Plus ASIC) receives native
+// bytes; Full SHIFT delays its RGB afterwards (full_video_transport).
+wire full_vram_shift = 1'b0;
 reg [15:0] vram_first_half_word;
 initial vram_first_half_word = 16'd0;
 // The DMA word is valid once the video port holds the DMA address and SDRAM
@@ -1544,8 +1541,9 @@ wire crt_pixel_invalidate = reset | sna_load | sync_filter_commit | ~rgb_owner_m
 // by the one-dot Plus lead in amstrad_video_presentation.
 // Regressions: sim/plus run/plus_vblank_release_tests,
 // sim/plus plus-openitems-hardware (P1), plus-window-probe (P2-P4).
+// Full carries the tag through the same transport as its pixel.
 assign pixel_vblank = crt_response_active ? (crt_raw_vblank | crt_pixel_invalidate) :
-                                           source_pixel_vblank;
+                      rendered_byte ? byte_vblank : full_source_vblank;
 
 // Sync filter modes.  crt_filter does two separable jobs: it regenerates a
 // stable HSYNC/VSYNC so the scaler can lock even when the CRTC emits
@@ -1710,8 +1708,8 @@ wire rgb_context_clear = reset | sna_load | sync_filter_commit |
                          ~rgb_owner_match | (sync_filter_applied != 2'd0);
 wire full_timing_clear = filter_h_clear || (!plus_mode && crtc_type[1]) ||
                          sync_filter_applied != 2'd0;
-// Only the Plus byte shift needs a delayed DAC aperture. Classic owners
-// blank on raw HS inside the renderer and are delayed as a whole.
+// Every owner blanks on raw HS inside its renderer and is delayed as a
+// whole, with the Plus vertical-blank tag.
 wire [11:0] full_source_rgb, byte_rgb;
 wire rgb_correction;
 
@@ -1721,18 +1719,20 @@ full_video_transport full_transport (
     .crt_source_missing(crt_source_missing),
     .hs_sel(hs_sel), .profile_hblank(profile_hblank), .profile_vsync(profile_vsync),
     .crtc_start_gen(crtc_start_gen), .crtc_end_gen(crtc_end_gen),
-    .crtc_extra_byte(crtc_extra_byte), .crtc_shift(crtc_shift), .post_source_shift(!plus_mode),
-    .aperture_de(plus_mode && de_sel), .wrap_display_at_rise(plus_mode && plus_hs_wrap_display),
-    .selected_source_rgb(selected_source_rgb), .full_source_rgb(full_source_rgb),
+    .crtc_extra_byte(crtc_extra_byte), .crtc_shift(crtc_shift), .post_source_shift(1'b1),
+    .aperture_de(1'b0), .wrap_display_at_rise(1'b0),
+    .selected_source_rgb(selected_source_rgb), .source_pixel_vblank(source_pixel_vblank),
+    .full_source_rgb(full_source_rgb), .full_source_vblank(full_source_vblank),
     .full_video_hs(full_video_hs),
-    .rgb_correction_active(rgb_correction), .byte_rgb(byte_rgb),
+    .rgb_correction_active(rgb_correction), .byte_rgb(byte_rgb), .byte_vblank(byte_vblank),
     .full_phase_valid(full_phase_valid), .full_phase_rgb(full_phase_rgb)
 );
 
 // An owner change must bypass the old history immediately, before the
 // clocked context clear can run. The new owner then needs a complete pulse.
+assign rendered_byte = rgb_correction & rgb_owner_match;
 wire [11:0] rendered_rgb = crt_response_active ? crt_rgb :
-    (rgb_correction & rgb_owner_match) ? byte_rgb : full_source_rgb;
+    rendered_byte ? byte_rgb : full_source_rgb;
 assign red   = rendered_rgb[11:8];
 assign green = rendered_rgb[7:4];
 assign blue  = rendered_rgb[3:0];

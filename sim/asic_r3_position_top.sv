@@ -23,7 +23,7 @@ module asic_r3_position_top (
  output [8:0] filter_size,
  output [1:0] filter_applied, mode_requested, mode_effective,
  output [11:0] palette_rgb,
- output sprite_en, ready,
+ output sprite_en, ready, pixel_vblank,
  output [15:0] filter_observation
 );
  b18_snapshot_top #(.PLUS_MODE(1'b1), .VIDEO_RAM(1'b1)) machine (
@@ -61,6 +61,8 @@ module asic_r3_position_top (
  assign palette_addr = machine.motherboard.plus_pal_raddr;
  assign palette_rgb = machine.motherboard.plus_pal_rdata;
  assign sprite_en = machine.motherboard.plus_spr_en;
+ assign pixel_vblank = machine.motherboard.pixel_vblank;
+ assign pixel_vblank = machine.motherboard.pixel_vblank;
  assign ready = machine.motherboard.ready;
  assign mode_requested = machine.motherboard.plus_gamode;
  assign mode_effective = machine.motherboard.asic_vid.mode_q;

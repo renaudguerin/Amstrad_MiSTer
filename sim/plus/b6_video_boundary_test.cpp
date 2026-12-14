@@ -49,7 +49,6 @@ Program video_program(unsigned width, bool frequent_vsync = false) {
 
 struct Result {
     uint64_t tuple_bad=0, byte_bad=0, assembly_bad=0;
-    uint64_t pending_bad=0, pending_checks=0, reset_bad=0, reset_checks=0;
     uint64_t mask_bad=0, mask_checks=0;
     uint64_t transition_checks=0, transition_waits=0, transition_bad=0;
     uint64_t returned_low=0, qualified_prime=0, native_low=0, native_high=0;
@@ -70,7 +69,7 @@ unsigned selected_tuple(const Vp10_boot_test_top& d) {
 // never applies any request must fail the bounded commit wait. The reference
 // advances from pre-edge Full VBLANK and real bus ownership, independently of
 // the observed applied-mode register.
-void live_transitions(Harness& h,bool plus,Result& r,uint8_t& history) {
+void live_transitions(Harness& h,bool plus,Result& r) {
     unsigned applied=0;
     bool returned=false, saw_low=false, saw_prime=false;
     auto step=[&]() {
@@ -81,16 +80,11 @@ void live_transitions(Harness& h,bool plus,Result& r,uint8_t& history) {
         const unsigned next=reset||eligible?requested:applied;
         const bool fetch=d.b6_cpu_n&&!d.b6_ras_n&&!d.b6_cas_n;
         const bool shifted=d.b6_shift, high=d.b6_bs, de=d.dbg_raw_de;
-        // Only Plus shifts the byte stream; classic Full delays RGB after
-        // the Gate Array, so its bytes and history stay native.
-        const bool byte_shift=plus&&applied==0&&shifted;
+        // Full SHIFT delays RGB after the video chip on every machine, so
+        // the fetched bytes stay native in every mode.
         const unsigned word=d.dbg_video_vram_word;
-        const uint8_t byte=byte_shift?
-            (high?uint8_t(word):history):(high?word>>8:word);
-        uint8_t next_history=history;
-        if(fetch&&byte_shift&&high) next_history=de?word>>8:0;
+        const uint8_t byte=high?word>>8:word;
         const bool commit=next!=applied;
-        if(reset||commit) next_history=0;
         if(requested!=applied&&!eligible&&!reset) ++r.transition_waits;
         if(fetch&&!reset&&applied==2&&shifted) {
             if(high) ++r.native_high; else ++r.native_low;
@@ -113,14 +107,12 @@ void live_transitions(Harness& h,bool plus,Result& r,uint8_t& history) {
         r.transition_bad+=(h.dut.b6_sync_observation&15)!=(h.dut.b6_mode|(next<<2));
         r.transition_bad+=selected_tuple(h.dut)!=
             (next==2?h.dut.b6_raw_tuple:h.dut.b6_full_tuple);
-        r.transition_bad+=h.dut.b6_history!=next_history;
         if(fetch&&!reset) r.transition_bad+=h.dut.dbg_video_vram_byte!=byte;
         if(plus) r.transition_bad+=h.dut.dbg_video_plus_vidword!=(reset?0:assembled);
         if(commit) {
             ++r.transition_checks;
             if(next==0) {returned=true;saw_low=false;saw_prime=false;}
         }
-        history=next_history;
         applied=next;
     };
     auto wait_for=[&](auto predicate,const char* failure) {
@@ -144,9 +136,8 @@ void live_transitions(Harness& h,bool plus,Result& r,uint8_t& history) {
         wait_for(active_fetch,"no active RawCRT phase for return request");
         h.dut.b6_mode=0;
         wait_for([&](){return applied==0;},"Full request never reached its legal boundary");
-        // Ordinary Full VBLANK may prime zero. Score the first shifted low
-        // against the independent history, then require a real DE-qualified
-        // nonzero high half later; do not invent nonzero blank-period history.
+        // Require a SHIFT low half and a DE-qualified nonzero high half
+        // after the return, both scored as native bytes.
         wait_for([&](){return saw_low&&saw_prime;},"return never exercised shifted low and qualified prime");
     }
 }
@@ -171,8 +162,7 @@ Result run_video(bool plus,unsigned type,unsigned mode,unsigned width,bool frequ
     h.run(frequent_vsync ? 3000000 : 1800000); // setup and filter acquisition
     std::cout<<"SETUP machine="<<(plus?2:type)<<" PC="<<std::hex<<h.dut.dbg_pc<<" RGB="<<h.dut.dbg_video_rgb<<std::dec<<std::endl;
     Result r;
-    uint8_t history=0;
-    bool history_valid=false, old_de=h.dut.b6_mixer_de, complete=false;
+    bool old_de=h.dut.b6_mixer_de, complete=false;
     unsigned window=0;
     bool blank_tag=false,tag_valid=false;
     bool old_raw_vs=h.dut.dbg_raw_vsync, old_filtered_vs=h.dut.b6_full_tuple&4;
@@ -184,18 +174,10 @@ Result run_video(bool plus,unsigned type,unsigned mode,unsigned width,bool frequ
         const bool bs=d.b6_bs, shift=d.b6_shift;
         const unsigned word=d.dbg_video_vram_word;
         const uint8_t native=bs?word>>8:word;
-        // Pre-edge oracle: byte policy in
-        // hardware observations. Never
-        // recover expected history from the observed serializer output.
-        // Classic Full SHIFT is an RGB delay after the Gate Array, so only
-        // Plus shifts the fetched bytes.
-        const bool byte_shift=plus&&mode==0&&shift;
-        const uint8_t expected=byte_shift?(bs?uint8_t(word):history):native;
-        const bool check=!(byte_shift&&!bs&&!history_valid);
-        if(fetch&&byte_shift&&bs) {
-            history=d.dbg_raw_de?word>>8:0;
-            history_valid=true;
-        }
+        // Full SHIFT is an RGB delay after the video chip, so every
+        // machine fetches native bytes in every mode.
+        const uint8_t expected=native;
+        const bool check=true;
         const bool cp=d.dbg_video_cclk_p, cn=d.dbg_video_cclk_n;
         const unsigned oldword=d.dbg_video_plus_vidword, oldbyte=d.dbg_video_vram_byte;
         const unsigned assembled=(cp?(oldword&0xff00)|oldbyte:oldword);
@@ -263,46 +245,17 @@ Result run_video(bool plus,unsigned type,unsigned mode,unsigned width,bool frequ
     // Complete both fetch-phase requests on classic type0 and Plus. Ordinary
     // trace controls finish first and therefore remain comparable by tick.
     if((plus||type==0)&&mode==0&&width==5) {
-        live_transitions(h,plus,r,history);
-        // Classic Full never holds byte history (its SHIFT delays RGB after
-        // the Gate Array), so the pending and reset history probes are Plus only.
-        for(unsigned n=0;plus&&n<100000;++n) {
-            const auto &d=h.dut;
-            bool fetch=d.b6_cpu_n&&!d.b6_ras_n&&!d.b6_cas_n;
-            if(fetch&&d.b6_shift&&d.b6_bs) {
-                history=d.dbg_raw_de?d.dbg_video_vram_word>>8:0;
-                history_valid=true;
-            }
-            if(fetch&&d.b6_shift&&!d.b6_bs&&history_valid&&history&&
-               !(d.b6_full_tuple&1)&&uint8_t(d.dbg_video_vram_word)!=history) {
-                // Mid-pair and outside Full VBLANK: the applied mode must
-                // stay Full, so this accepted low phase still emits history.
-                h.dut.b6_mode=2;
-                h.tick();
-                ++r.pending_checks;
-                r.pending_bad+=h.dut.dbg_video_vram_byte!=history;
-                h.dut.b6_mode=0;
-                break;
-            }
-            h.tick();
-        }
-        // Prime real history again and assert reset just before an accepted
-        // shifted low half. This avoids letting a reset-time high fetch
-        // naturally overwrite stale history before it can be observed.
+        live_transitions(h,plus,r);
+        // Assert reset at an accepted SHIFT low half outside Full VBLANK.
         for(unsigned n=0;plus&&n<100000;++n) {
             const auto &d=h.dut;
             const bool fetch=d.b6_cpu_n&&!d.b6_ras_n&&!d.b6_cas_n;
-            if(fetch&&d.b6_shift&&d.b6_bs)
-                history=d.dbg_raw_de?d.dbg_video_vram_word>>8:0;
-            if(fetch&&d.b6_shift&&!d.b6_bs&&history&&!(d.b6_full_tuple&1)) {
+            if(fetch&&d.b6_shift&&!d.b6_bs&&!(d.b6_full_tuple&1)) {
                 h.dut.reset_btn=1;
                 // Follow the real reset sequencer. Its asynchronous request
                 // is not identical to the motherboard's reset signal.
                 for(unsigned k=0;k<256;++k) {
                     if(h.dut.dbg_reset) {
-                        const bool primed=h.dut.b6_history!=0;
-                        h.tick();
-                        if(primed) {++r.reset_checks;r.reset_bad+=h.dut.b6_history!=0;}
                         // Reset applies requests without a Full-VBLANK wait.
                         // Exercise RawCRT and then reserved3 while holding the
                         // same real reset; 3 must normalize to Full immediately.
@@ -313,7 +266,7 @@ Result run_video(bool plus,unsigned type,unsigned mode,unsigned width,bool frequ
                             const unsigned expected=requested==3?0:requested;
                             ++r.reset_policy_checks;
                             r.reset_policy_bad+=!bypass||h.dut.b6_applied!=expected||
-                                h.dut.b6_raw_crt!=(expected==2)||h.dut.b6_history!=0||
+                                h.dut.b6_raw_crt!=(expected==2)||
                                 selected_tuple(h.dut)!=(expected==2?h.dut.b6_raw_tuple:h.dut.b6_full_tuple);
                         }
                         h.dut.b6_mode=0;
@@ -365,22 +318,19 @@ int main(int argc,char**argv) {
                                       (mode!=2||r.raw_tuple_diff)&&
                                       (mode==0||r.mask_checks);
                 const bool state_case=(machine==0||machine==2)&&mode==0&&width==5;
-                const bool history_case=state_case&&machine==2;
+                const bool reset_case=state_case&&machine==2;
                 const bool failed=r.mask_bad||r.full_tag_bad||r.applied_bad||
-                                  r.pending_bad||r.reset_bad||r.transition_bad||r.reset_policy_bad||
+                                  r.transition_bad||r.reset_policy_bad||
                                   (state_case&&(r.transition_checks!=4||
                                    !r.transition_waits||r.returned_low!=2||r.qualified_prime!=2||
                                    !r.native_low||!r.native_high))||
-                                  (history_case&&(!r.pending_checks||!r.reset_checks||
-                                   r.reset_policy_checks!=2))||r.tuple_bad||r.byte_bad||r.assembly_bad||de_bad||
+                                  (reset_case&&r.reset_policy_checks!=2)||r.tuple_bad||r.byte_bad||r.assembly_bad||de_bad||
                                   !nonvacuous||(mode==0&&r.bad_width);
                 std::cout << "B6 " << (failed?"FAIL":"PASS") << " machine=" << machine
                           << " mode=" <<mode<< " hs_width="<<width
                           << " raw_vertical_mask="<<r.mask_bad<<"/"<<r.mask_checks
                           << " full_tag="<<r.full_tag_bad<<" applied="<<r.applied_bad
                           << " raw_tuple_diff="<<r.raw_tuple_diff
-                          << " pending="<<r.pending_bad<<"/"<<r.pending_checks
-                          << " reset="<<r.reset_bad<<"/"<<r.reset_checks
                           << " transition="<<r.transition_bad<<"/"<<r.transition_checks
                           << " waits="<<r.transition_waits
                           << " returned_low="<<r.returned_low<<" qualified_prime="<<r.qualified_prime
