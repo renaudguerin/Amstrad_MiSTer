@@ -72,9 +72,7 @@ module CRTC
 	// Restore contract (rtl/sna_apply.v): SNA_LOAD applies the
 	// register file. With SNA_V3 it falls on the saved character edge
 	// (CLKEN) and the counters and every other timing flop take their
-	// post-edge values, replacing that edge's tick. SNA_EXT carries the
-	// core's own exact post-edge state (SNAP_EXT on save); without it
-	// (SNA_EXT_VALID low, foreign images) the hidden state is derived from
+	// post-edge values, replacing that edge's tick. Hidden state is derived from
 	// the v3 fields. Without SNA_V3 (v1/v2 images) the counters run on.
 	input            SNA_LOAD,
 	input      [4:0] SNA_ADDR,
@@ -89,8 +87,6 @@ module CRTC
 	input            SNA_HS,       // header B0 bit 1
 	input            SNA_ADJ,      // header B0 bit 7
 	input            SNA_V3,
-	input            SNA_EXT_VALID,
-	input     [95:0] SNA_EXT,
 	
 	output reg       VSYNC,
 	output reg       HSYNC,
@@ -115,8 +111,7 @@ module CRTC
 	output     [3:0] SNAP_HSC,
 	output           SNAP_HSYNC,
 	output           SNAP_VSYNC_R,
-	output     [3:0] SNAP_VSW_ELAPSED,
-	output    [95:0] SNAP_EXT
+	output     [3:0] SNAP_VSW_ELAPSED
 `ifdef SSM_S_PASSIVE_TRACE
  , output [6:0] S_TRACE_STATE
 `endif
@@ -167,7 +162,8 @@ reg [4:0] addr;
 // event can publish after it.
 wire sna_seed = SNA_LOAD & SNA_V3;
 
-// Seed values (SNAP_EXT layout at the end of this module).
+// SNA v3 has no address history. Restart both pointers at R12/R13.
+// MODEL LIMIT: engine-private latches and pending register writes restart idle.
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
 wire        sna_hde    = SNA_HCC < SNA_REGS[8 +: 8];
 wire        sna_vde    = !SNA_ADJ && (SNA_ROW < SNA_REGS[48 +: 7]);
@@ -176,42 +172,6 @@ wire        sna_rl     = SNA_ROW == SNA_REGS[32 +: 7];
 wire        sna_t1_hs  = CRTC_TYPE && SNA_HS;
 wire  [3:0] sna_vsc_load = CRTC_TYPE ? 4'd15 : (SNA_REGS[28 +: 4] - 4'd1);
 wire  [3:0] sna_vsc      = SNA_VS ? (sna_vsc_load - SNA_VSW) : 4'd0;
-wire [95:0] sna_ext_derived = {25'd0,
-	2'd0, 1'b0,
-	sna_t1_hs ? 7'd4 : 7'd0, sna_t1_hs,
-	1'b0, {2{sna_hde && sna_vde}}, SNA_VS, {4{SNA_VS}}, sna_vsc,
-	1'b0, 1'b0, !SNA_VS,
-	4'd0,
-	1'b0, 1'b0, sna_ll && sna_rl && !SNA_ADJ, sna_rl,
-	sna_ll, sna_vde, sna_vde, sna_hde,
-	SNA_VTA, sna_r12r13, sna_r12r13};
-wire [95:0] sx = SNA_EXT_VALID ? SNA_EXT : sna_ext_derived;
-wire [13:0] sx_row_addr_r              = sx[13:0];
-wire [13:0] sx_row_addr                = sx[27:14];
-wire  [4:0] sx_c5                      = sx[32:28];
-wire        sx_hde                     = sx[33];
-wire        sx_vde                     = sx[34];
-wire        sx_vde_r                   = sx[35];
-wire        sx_line_last_r             = sx[36];
-wire        sx_row_last_r              = sx[37];
-wire        sx_frame_adj_r             = sx[38];
-wire        sx_field                   = sx[39];
-wire        sx_frame_interlace         = sx[40];
-wire        sx_parity_frame            = sx[41];
-wire        sx_parity_c9               = sx[42];
-wire        sx_parity_r6               = sx[43];
-wire        sx_crtc1_adj_from_row0     = sx[44];
-wire        sx_vsync_allow             = sx[45];
-wire        sx_vsync_mid_arm           = sx[46];
-wire        sx_vsync_active_mid        = sx[47];
-wire  [3:0] sx_vsc                     = sx[51:48];
-wire  [3:0] sx_type1_vsync_publication = sx[55:52];
-wire        sx_vsync                   = sx[56];
-wire  [1:0] sx_dde                     = sx[58:57];
-wire        sx_cursor_line             = sx[59];
-wire        sx_hsync_phaseful          = sx[60];
-wire  [6:0] sx_hsync_start_phase       = sx[67:61];
-wire  [1:0] sx_type0_r6_border         = sx[70:69];
 
 always @(*) begin
 	DO = 8'hFF;
@@ -562,17 +522,17 @@ always @(posedge CLOCK) begin
 			hcc    <= SNA_HCC;
 			line   <= SNA_LINE;
 			row    <= SNA_ROW;
-			c5     <= sx_c5;
+			c5     <= SNA_VTA;
 			in_adj <= SNA_ADJ;
-			field  <= sx_field;
-			frame_interlace     <= sx_frame_interlace;
-			crtc1_adj_from_row0 <= sx_crtc1_adj_from_row0;
-			parity_frame <= sx_parity_frame;
-			parity_c9    <= sx_parity_c9;
-			parity_r6    <= sx_parity_r6;
-			line_last_r  <= sx_line_last_r;
-			row_last_r   <= sx_row_last_r;
-			frame_adj_r  <= sx_frame_adj_r;
+			field  <= 1'b0;
+			frame_interlace     <= 1'b0;
+			crtc1_adj_from_row0 <= 1'b0;
+			parity_frame <= 1'b0;
+			parity_c9    <= 1'b0;
+			parity_r6    <= 1'b0;
+			line_last_r  <= sna_ll;
+			row_last_r   <= sna_rl;
+			frame_adj_r  <= sna_ll && sna_rl && !SNA_ADJ;
 		end
 	end
 end
@@ -611,8 +571,8 @@ always @(posedge CLOCK) begin
 			row_addr_r <= {r12_effective, r13_effective};
 		end
 		if(sna_seed) begin
-			row_addr   <= sx_row_addr;
-			row_addr_r <= sx_row_addr_r;
+			row_addr   <= sna_r12r13;
+			row_addr_r <= sna_r12r13;
 		end
 	end
 end
@@ -934,11 +894,11 @@ always @(posedge CLOCK) begin
 
 		if (sna_seed) begin
 			hsc                         <= SNA_HSC;
-			hde                         <= sx_hde;
+			hde                         <= sna_hde;
 			HSYNC                       <= SNA_HS;
 			HSYNC_WRAP_DISPLAY          <= 0;
-			hsync_phaseful              <= sx_hsync_phaseful;
-			hsync_start_phase           <= sx_hsync_start_phase;
+			hsync_phaseful              <= sna_t1_hs;
+			hsync_start_phase           <= sna_t1_hs ? 7'd4 : 7'd0;
 			hsync_off_pending           <= 0;
 			hsync_off_count             <= 0;
 			type1_hsync_start_count     <= 0;
@@ -1026,7 +986,7 @@ wire vsync_fire = (vsync_compare_allowed && (vsync_mid == vsync_tick_mid) && (vs
 // at the seam so a midpoint cannot consume it one line early.
 always @(posedge CLOCK) begin
     if(~nRESET) vsync_mid_arm <= 0;
-    else if(SNA_LOAD) vsync_mid_arm <= SNA_V3 && sx_vsync_mid_arm;
+    else if(SNA_LOAD) vsync_mid_arm <= 1'b0;
     else if(CLKEN) begin
         if(line_new) vsync_mid_arm <= vsync_mid && vsync_line_fire;
         else if(vsync_count_tick && vsync_mid_arm) vsync_mid_arm <= 0;
@@ -1066,9 +1026,7 @@ wire type0_r6_force_border = !CRTC_TYPE && !SNA_LOAD && !type0_r6_border_pending
     ((type0_r6_border == R6_BORDER_TO_ORIGIN) ||
      ((type0_r6_border == R6_BORDER_FROZEN) && (type0_frozen_origin || (R6_v_displayed != 0))));
 always @(posedge CLOCK) begin
-    if (nRESET && !CRTC_TYPE && sna_seed)
-        type0_r6_border <= sx_type0_r6_border;
-    else if (!nRESET || SNA_LOAD || CRTC_TYPE || (CLKEN && row_new && frame_new))
+    if (!nRESET || SNA_LOAD || CRTC_TYPE || (CLKEN && row_new && frame_new))
         type0_r6_border <= R6_BORDER_IDLE;
     else if ((type0_r6_border == R6_BORDER_IDLE) && type0_frozen_r6_zero_write)
         type0_r6_border <= R6_BORDER_FROZEN;
@@ -1124,8 +1082,8 @@ always @(posedge CLOCK) begin
     end else begin
         vsync_publication_type <= CRTC_TYPE;
         if (sna_seed) begin
-            VSYNC <= sx_vsync;
-            type1_vsync_publication <= sx_type1_vsync_publication;
+            VSYNC <= SNA_VS;
+            type1_vsync_publication <= {4{SNA_VS}};
         end else if (SNA_LOAD || CRTC_TYPE != vsync_publication_type) begin
             // A context replacement discards queued transport history and
             // rebases to the existing logical level. Without v3 classic SNA
@@ -1263,13 +1221,13 @@ always @(posedge CLOCK) begin
 	end
 
 	if (nRESET && sna_seed) begin
-		vsc              <= sx_vsc;
+		vsc              <= sna_vsc;
 		vsw_elapsed      <= SNA_VSW;
-		vde              <= sx_vde;
-		vde_r            <= sx_vde_r;
+		vde              <= sna_vde;
+		vde_r            <= sna_vde;
 		VSYNC_r          <= SNA_VS;
-		vsync_active_mid <= sx_vsync_active_mid;
-		vsync_allow      <= sx_vsync_allow;
+		vsync_active_mid <= 1'b0;
+		vsync_allow      <= !SNA_VS;
 	end
 end
 
@@ -1315,7 +1273,7 @@ assign DE = de[de_index];
 wire [3:0] de_pre_mask = {1'b0, dde[1:0], de_eligible};
 assign DE_PRE_R6_MASK = de_pre_mask[de_index];
 always @(posedge CLOCK)
-	if (sna_seed) dde <= sx_dde;
+	if (sna_seed) dde <= {2{sna_hde && sna_vde}};
 	else if (CLKEN) dde <= {dde[0],de[0]};
 
 // Cursor control
@@ -1327,7 +1285,7 @@ always @(posedge CLOCK) begin
 	if(~nRESET) begin
 		cursor_line <= 0;
 	end
-	else if (sna_seed) cursor_line <= sx_cursor_line;
+	else if (sna_seed) cursor_line <= 1'b0;
 	else if (CLKEN) begin
 		if (line == R10_cursor_start)
 			cursor_line <= 1;
@@ -1335,25 +1293,6 @@ always @(posedge CLOCK) begin
 			cursor_line <= 0;
 		end
 	end
-
-// Snapshot extension: the exact post-edge values of timing state the v3
-// header cannot express, in the layout below (bits 95:71 reserved, zero).
-// A foreign image without it seeds a steady-state derivation instead:
-// pointers from R12/R13 (the CPCSE fallback), display flags from the
-// counters against R1/R4/R6/R9, and every pending event idle.
-// MODEL LIMIT: engine-private latches (crtc_type0/1_engine) and in-flight
-// register-write events restart idle on a v3 load; a snapshot taken while
-// such an event is pending loses it.
-assign SNAP_EXT = {25'd0,
-	type0_r6_border, 1'b0,                                  // 70:68 (68 reserved)
-	hsync_start_phase, hsync_phaseful,                      // 67:60
-	cursor_line, dde, VSYNC, type1_vsync_publication, vsc,  // 59:48
-	vsync_active_mid, vsync_mid_arm, vsync_allow,           // 47:45
-	crtc1_adj_from_row0, parity_r6, parity_c9, parity_frame,// 44:41
-	frame_interlace, field, frame_adj_r, row_last_r,        // 40:37
-	line_last_r, vde_r, vde, hde,                           // 36:33
-	c5, row_addr, row_addr_r};                              // 32:0
-
 
 assign SNAP_ADDR = addr;
 assign SNAP_REGS = {

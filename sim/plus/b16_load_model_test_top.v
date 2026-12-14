@@ -22,13 +22,12 @@ module b16_load_model_test_top (
  output [15:0] status_menumask
 );
  wire [2:0] apply_cnt;
- wire sna_busy;
  wire [1:0] plus_model_requested;
  sna_apply apply_sequence (
   .clk(clk), .sna_download(sna_download), .romdl_wait(drain_busy),
   .boot_wr(1'b0), .sna_rle_pending(1'b0), .sna_abort(1'b0), .plus_sna_busy(1'b0),
-  .phase_ready(1'b1), .lead(6'd0),
-  .finish_pending(), .apply_cnt(apply_cnt), .sna_start(), .sna_load(sna_load), .sna_load_armed(), .sna_busy(sna_busy),
+  .phase_ready(1'b1),
+  .finish_pending(), .apply_cnt(apply_cnt), .sna_load(sna_load),
   .sna_hold(sna_hold), .owner_reset_hold(owner_reset_hold)
  );
  plus_load_model selection (
@@ -48,7 +47,7 @@ module b16_load_model_test_top (
  wire [1:0] crtc_applied;
  classic_crtc_select crtc_selector (
   .clk(clk), .reset_apply(reset_apply), .requested(status[3:2]),
-  .sna_busy(sna_busy), .crtc_type(crtc_type), .applied_request(crtc_applied)
+  .sna_busy(sna_hold), .crtc_type(crtc_type), .applied_request(crtc_applied)
  );
  // Stand-in for classic_rom_loader's reset latch of the firmware language.
  reg [1:0] language_applied = 2'd0;

@@ -66,12 +66,9 @@ module Amstrad_motherboard #(
 	input   [1:0] sync_filter,
 	input         no_wait,
 
-	// Restore contract (sna_apply): sna_start starts the CPU at M1/T1
-	// and applies the memory map; sna_load_armed requests a load on the
-	// next selected character edge. sna_v3 enables the classic CRTC / GA
-	// counter seeds; without it (v1/v2 images) their counters run on.
-	input         sna_start,
-	input         sna_load_armed,
+	// All owners apply on the selected character edge. V1/v2 images
+	// leave the classic CRTC and GA counters running.
+	input         sna_load,
 	input         sna_v3,
 	input [211:0] sna_cpu_dir,
 	input   [4:0] sna_crtc_addr,
@@ -124,14 +121,6 @@ module Amstrad_motherboard #(
 	input   [1:0] sna_ga_vsdelay,
 	input   [5:0] sna_ga_intcnt,
 	input         sna_int_pending,
-	// Core snapshot extension (plus_sna_header / sna_save_capture): the
-	// exact post-edge timing state the v3 fields cannot express. Bits
-	// 167:0 belong to the video timing owner (CRTC / ASIC video), 335:168
-	// to the Gate Array (40010 / ASIC sync). Without it (foreign images) the
-	// owners derive the hidden state from the v3 fields.
-	input         sna_ext_valid,
-	input [335:0] sna_ext,
-	output [335:0] snap_ext,
 	// High when the snapshot carried a CPC+ chunk, so the ASIC palette was
 	// restored at full 12-bit depth and must not be overwritten by the
 	// header's 5-bit hardware colours.
@@ -415,16 +404,7 @@ end
 
 // The live GA deassertion releases /INT immediately, including after IACK.
 wire classic_cpu_int_n = classic_irq_clear || ga_int_n || classic_irq_assertion[7];
-// From sna_start through sna_load the interrupt owners still hold
-// pre-restore counters; present the saved request (header B4) to the CPU.
-// MODEL LIMIT: an /INT edge the original run produced inside this lead
-// window (at most 63 master clocks) moves to its start.
-reg sna_lead_window;
-initial sna_lead_window = 1'b0;
-always @(posedge clk)
-	if (reset || sna_load) sna_lead_window <= 1'b0;
-	else if (sna_start) sna_lead_window <= 1'b1;
-wire INT_n = (sna_start || sna_lead_window) ? ~sna_int_pending :
+wire INT_n = sna_load ? ~sna_int_pending :
              plus_mode ? plus_int_n :
              classic_crtc4 ? plus_ga_int_n : classic_cpu_int_n;
 wire M1_n;
@@ -506,7 +486,7 @@ assign snap_printer_data = printer_data;
 	.REG(cpu_reg),
 	.INSN_START(cpu_insn_start),
 	.OPCODE_VALID(cpu_opcode_valid),
-	.DIRSet(sna_start),
+	.DIRSet(sna_load),
 	.DIRSetM1(1'b1),
 	.DIR(sna_cpu_dir)
 );
@@ -540,17 +520,6 @@ wire  [7:0] plus_crtc_dout;
 wire  [7:0] crtc_dout_sel = plus_mode ? plus_crtc_dout :
                             classic_crtc4 ? type4_crtc_dout : crtc_dout;
 
-wire [95:0] classic_snap_crtc_ext;
-wire [167:0] classic_snap_ga_ext;
-wire [167:0] plus_snap_crtc_ext;
-wire  [47:0] plus_snap_ga_ext;
-wire [95:0] type2_snap_crtc_ext;
-wire [167:0] type4_snap_crtc_ext;
-wire [2:0] snap_profile = plus_mode ? 3'b100 : {1'b0, crtc_type};
-// ED describes the CPU phase on every tagged image. Only the private
-// video and GA state requires an exact owner match, including on Plus.
-wire sna_ext_match = sna_ext_valid && (sna_ext[335:333] == snap_profile);
-
 // HARDWARE VERIFIED: the 2026-11-29 CPC 664 CRTC0 SHAKER 03FB
 // base and R4-only-later photos change counts one character before
 // the early-store model (shaker-c0-more-664-20261129).
@@ -559,9 +528,7 @@ wire sna_ext_match = sna_ext_valid && (sna_ext[335:333] == snap_profile);
 // (SHAKER 03AD, French ACCC v1.11 §12.2 pp.94–95). The adjustment
 // comparator retains its inclusive window (§11.2.2 pp.82–83).
 //
-// Keep snapshot admission off this path. Owner reset holds through the
-// drain. From sna_start the CPU has at most 63 clocks before sna_load,
-// but its earliest I/O write starts 112 clocks after M1/T1.
+// Owner reset holds through the drain. The CPU starts at M1/T1 on apply.
 reg crtc_wr_hold;
 wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset;
 wire classic_r4_bus_write = io_wr && !A[14] && !A[9] && A[8] &&
@@ -610,9 +577,6 @@ CRTC crtc
 	.SNA_HS(sna_hsync),
 	.SNA_ADJ(sna_crtc_adj),
 	.SNA_V3(sna_v3),
-	.SNA_EXT_VALID(sna_ext_match),
-	.SNA_EXT(sna_ext[95:0]),
-	.SNAP_EXT(classic_snap_crtc_ext),
 
 	.VSYNC(legacy_crtc_vs),
 	.HSYNC(legacy_crtc_hs),
@@ -667,9 +631,6 @@ crtc_type2 crtc2 (
 	.SNA_HS(sna_hsync),
 	.SNA_ADJ(sna_crtc_adj),
 	.SNA_V3(sna_v3),
-	.SNA_EXT_VALID(sna_ext_match),
-	.SNA_EXT(sna_ext[95:0]),
-	.SNAP_EXT(type2_snap_crtc_ext),
 
 	.SNAP_ADDR(type2_snap_crtc_addr),
 	.SNAP_REGS(type2_snap_crtc_regs),
@@ -853,7 +814,6 @@ asic_ga_timing asic_ga
 
 	// B8-5 snapshot apply: settled header register file plus sync/interrupt
 	// phase. Restoring the shadows here never raises LEGACY_PAL_WR.
-	.SNA_MAP(sna_start && classic_crtc4),
 	.SNA_LOAD(sna_load),
 	.SNA_INKSEL(sna_ga_inksel),
 	.SNA_PALETTE(sna_ga_palette),
@@ -867,10 +827,7 @@ asic_ga_timing asic_ga
 	.SNAP_HROMEN(plus_snap_ga_hromen),
 	.SNAP_LROMEN(plus_snap_ga_lromen),
 	.SNAP_INTCNT(plus_snap_ga_intcnt),
-	.SNAP_HCNT(plus_snap_ga_hcnt),
-	.SNA_EXT_VALID(sna_ext_match),
-	.SNA_GA_EXT(sna_ext[215:168]),
-	.SNAP_GA_EXT(plus_snap_ga_ext)
+	.SNAP_HCNT(plus_snap_ga_hcnt)
 );
 
 // Header B4 attribution (B8-5). The field is a single aggregate "an interrupt
@@ -968,10 +925,7 @@ asic_video #(.BYTE_DISPLAY_METADATA(1'b1), .EXTERNAL_VIDEO_HSYNC(1'b1)) asic_vid
 	.SNAP_ADDR(plus_snap_crtc_addr),
 	.SNAP_REGS(plus_snap_crtc_regs),
 	.SNAP_HSC(plus_snap_crtc_hsc),
-	.SNAP_VSC(plus_snap_crtc_vsc),
-	.SNA_EXT_VALID(sna_ext_match),
-	.SNA_EXT(sna_ext[167:0]),
-	.SNAP_EXT(plus_snap_crtc_ext)
+	.SNAP_VSC(plus_snap_crtc_vsc)
 );
 
 // The cost-reduced 40226 uses the integrated GA timing and legacy palette.
@@ -1031,10 +985,7 @@ asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 	.SNAP_ADDR(type4_snap_crtc_addr),
 	.SNAP_REGS(type4_snap_crtc_regs),
 	.SNAP_HSC(type4_snap_crtc_hsc),
-	.SNAP_VSC(type4_snap_crtc_vsc),
-	.SNA_EXT_VALID(sna_ext_match),
-	.SNA_EXT(sna_ext[167:0]),
-	.SNAP_EXT(type4_snap_crtc_ext)
+	.SNAP_VSC(type4_snap_crtc_vsc)
 );
 
 // ASIC register page (P2). The accepted legacy palette write event comes
@@ -1344,12 +1295,8 @@ asic_sprites #(
 // state e0 latches the even byte, state 03 the odd byte (ring order
 // e0 -> ... -> 03 within one character). Validated end-to-end against
 // the p1_video integration bench (test p1a).
-// An integrated CRTC restore seeds the word the seeding edge latched (extension bits
-// 235:216): its fetch used the pre-restore video pointer.
-wire plus_vid_seed = sna_load && integrated_timing && sna_ext_match;
 always @(posedge clk) begin
 	if (reset) plus_vidword <= 16'd0;
-	else if (plus_vid_seed) plus_vidword <= sna_ext[231:216];
 	else begin
 		if (plus_cclk_en_p) plus_vidword[7:0]  <= vram_d;
 		if (plus_cclk_en_n) plus_vidword[15:8] <= vram_d;
@@ -1357,8 +1304,7 @@ always @(posedge clk) begin
 end
 
 always @(posedge clk) begin
-	if (plus_vid_seed && plus_mode) plus_vid_de <= sna_ext[235:232];
-	else if (plus_video_clear) plus_vid_de <= 4'd0;
+	if (plus_video_clear) plus_vid_de <= 4'd0;
 	else begin
 		if (plus_cclk_en_p) plus_vid_de[1:0] <= {vram_d_shifted_low, vram_d_de};
 		if (plus_cclk_en_n) plus_vid_de[3:2] <= {vram_d_shifted_low, vram_d_de};
@@ -1475,7 +1421,6 @@ wire cclk_en_p;
 wire ga_cclk_en_n, ga_cclk_en_p;
 assign cclk_en_p = integrated_timing ? plus_cclk_en_p : ga_cclk_en_p;
 assign cclk_en_n = integrated_timing ? plus_cclk_en_n : ga_cclk_en_n;
-wire sna_load = sna_load_armed && cclk_en_n;
 
 // Classic CRTC write acceptance (French ACCC v1.11 section 4.4.3 p26 and
 // section 4.4.4 Diagram B p31). OUTI/OUTD update a CRTC register in their
@@ -1877,16 +1822,12 @@ ga40010 GateArray (
 	.SNA_INKSEL(sna_ga_inksel),
 	.SNA_PALETTE(sna_ga_palette),
 	.SNA_CONFIG(sna_ga_config),
-	.SNA_MAP(sna_start),
 	.SNA_V3(sna_v3),
-	.SNA_EXT_VALID(sna_ext_match),
-	.SNA_GA_EXT(sna_ext[335:168]),
 	.SNA_HS(sna_hsync),
 	.SNA_VS(sna_crtc_vs),
 	.SNA_VSDELAY(sna_ga_vsdelay),
 	.SNA_INTCNT(sna_ga_intcnt),
 	.SNA_INT_PENDING(sna_int_pending),
-	.SNAP_GA_EXT(classic_snap_ga_ext),
 
 	.SNAP_INKSEL(classic_snap_ga_inksel),
 	.SNAP_BORDER(classic_snap_ga_border),
@@ -1913,7 +1854,7 @@ Amstrad_MMU MMU
 	.A(A),
 	.D(D),
 	.io_WR(io_wr),
-	.sna_load(sna_start),
+	.sna_load(sna_load),
 	.sna_ram_config(sna_ram_config),
 	.sna_rom_select(sna_rom_select),
 	.ram_A(mem_addr),
@@ -1950,11 +1891,11 @@ i8255 PPI
 	.we(io_wr & ~dma_ppi_wait),
 	.oe(io_rd & ~dma_ppi_wait),
 
-	.ipa(portAin), 
+	.ipa(portAin),
 	.opa(portAout),
 	.ipb(ppi_ipb),
 	.opb(),
-	.ipc(8'hFF), 
+	.ipc(8'hFF),
 	.opc(portC),
 
 	.plus_mode(plus_mode),
@@ -2011,46 +1952,34 @@ YM2149 PSG
 
 assign snap_ppi_porta_in = portAin;
 assign snap_ppi_portb_in = ppi_ipb;
-// Each CRTC supplies the complete register file, counters and private
-// history for the same edge. Discrete CRTCs lack R16/17 and use only
-// the low 96 bits of the video extension. Type 2 saves logical HSYNC
-// here and the delayed pin in its private history.
-wire [167:0] snap_crtc_ext;
+// Discrete CRTCs lack R16/17. Type 2 reports logical HSYNC.
 assign {snap_crtc_addr, snap_crtc_regs, snap_crtc_hcc, snap_crtc_row,
         snap_crtc_line, snap_crtc_c5, snap_crtc_in_adj, snap_crtc_hsc,
-        snap_crtc_hsync, snap_crtc_vsync_r, snap_crtc_vsw_elapsed, snap_crtc_ext} =
+        snap_crtc_hsync, snap_crtc_vsync_r, snap_crtc_vsw_elapsed} =
     plus_mode ?
         {plus_snap_crtc_addr, plus_snap_crtc_regs, plus_snap_crtc_hcc, plus_vc,
          plus_rc, 5'd0, plus_adj, plus_snap_crtc_hsc,
-         plus_crtc_hs, plus_crtc_vs, plus_snap_crtc_vsc, plus_snap_crtc_ext} :
+         plus_crtc_hs, plus_crtc_vs, plus_snap_crtc_vsc} :
     classic_crtc4 ?
         {type4_snap_crtc_addr, type4_snap_crtc_regs, type4_snap_crtc_hcc, type4_vc,
          type4_rc, 5'd0, type4_adj, type4_snap_crtc_hsc,
-         type4_crtc_hs, type4_crtc_vs, type4_snap_crtc_vsc, type4_snap_crtc_ext} :
+         type4_crtc_hs, type4_crtc_vs, type4_snap_crtc_vsc} :
     classic_crtc2 ?
         {type2_snap_crtc_addr, 16'd0, type2_snap_crtc_regs, type2_snap_crtc_hcc, type2_snap_crtc_row,
          type2_snap_crtc_line, type2_snap_crtc_c5, type2_snap_crtc_in_adj, type2_snap_crtc_hsc,
-         type2_snap_crtc_hsync, type2_snap_crtc_vsync_r, type2_snap_crtc_vsw_elapsed,
-         72'd0, type2_snap_crtc_ext} :
+         type2_snap_crtc_hsync, type2_snap_crtc_vsync_r, type2_snap_crtc_vsw_elapsed} :
         {classic_snap_crtc_addr, 16'd0, classic_snap_crtc_regs, classic_snap_crtc_hcc, classic_snap_crtc_row,
          classic_snap_crtc_line, classic_snap_crtc_c5, classic_snap_crtc_in_adj, classic_snap_crtc_hsc,
-         classic_snap_crtc_hsync, classic_snap_crtc_vsync_r, classic_snap_crtc_vsw_elapsed,
-         72'd0, classic_snap_crtc_ext};
+         classic_snap_crtc_hsync, classic_snap_crtc_vsync_r, classic_snap_crtc_vsw_elapsed};
 
-// The two integrated CRTCs share the GA and fetched word. Only Plus
-// has DMA interrupts and byte tags (plus_vid_de is held clear on 40226).
-wire [164:0] snap_ga_ext;
 assign {snap_ga_inksel, snap_ga_border, snap_ga_inkr, snap_ga_hromen, snap_ga_lromen,
-        snap_ga_mode, snap_ga_intcnt, snap_ga_hcnt, snap_ga_int_n, snap_ga_ext} =
+        snap_ga_mode, snap_ga_intcnt, snap_ga_hcnt, snap_ga_int_n} =
     integrated_timing ?
         {plus_snap_ga_inksel, asic_border, asic_inkr, plus_snap_ga_hromen, plus_snap_ga_lromen,
-         plus_gamode, plus_snap_ga_intcnt, plus_snap_ga_hcnt, plus_mode ? plus_int_n : plus_ga_int_n,
-         97'd0, plus_vid_de, plus_vidword, plus_snap_ga_ext} :
+         plus_gamode, plus_snap_ga_intcnt, plus_snap_ga_hcnt, plus_mode ? plus_int_n : plus_ga_int_n} :
         {classic_snap_ga_inksel, classic_snap_ga_border, classic_snap_ga_inkr,
          classic_snap_ga_hromen, classic_snap_ga_lromen, classic_snap_ga_mode,
-         classic_snap_ga_intcnt, classic_snap_ga_hcnt, ga_int_n, classic_snap_ga_ext[164:0]};
-
-assign snap_ext = {snap_profile, snap_ga_ext, snap_crtc_ext};
+         classic_snap_ga_intcnt, classic_snap_ga_hcnt, ga_int_n};
 
 // Raw FF taps in plus_sna_chunk_words order.
 assign snap_asic = {plus_spr_x, plus_spr_y, plus_spr_mag, snap_asic_pal,

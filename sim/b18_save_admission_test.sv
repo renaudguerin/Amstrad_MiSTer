@@ -6,8 +6,7 @@ module b18_save_admission_test;
     reg clk = 1'b0;
     reg reset = 1'b0;
     reg ioctl_download = 1'b0;
-    reg sna_busy = 1'b0;
-    reg sna_load = 1'b0;
+    reg sna_hold = 1'b0;
     reg plus_mode = 1'b0;
     reg mf2_en = 1'b0;
     reg cart_mem_req = 1'b0;
@@ -65,7 +64,7 @@ module b18_save_admission_test;
         .halt_n(halt_n),
         .cpu_reg(cpu_reg),
         .hw_hdr({1080{1'b0}}),
-        .m1(1'b1), .char_edge(1'b1), .ext('0),
+        .m1(1'b1), .char_edge(1'b1),
         .hold(save_hold),
         .captured(captured),
         .refused(refused),
@@ -128,10 +127,9 @@ module b18_save_admission_test;
     endtask
 
     initial begin
-        // M1 and the character edge are tied active: the capture's timing
-        // sample settles two clocks after start, before any boundary below.
-        step();
-        step();
+        // M1 and the character edge are tied active. Allow the first
+        // post-tick sample and both GA clocks before testing admission.
+        repeat (4) step();
         // A normal empty classic machine remains eligible and captures at the
         // next instruction boundary.
         request_save();
@@ -234,8 +232,7 @@ module b18_save_admission_test;
 
         reset = 1'b1; #1; check_control("reset"); reset = 1'b0;
         ioctl_download = 1'b1; #1; check_control("download"); ioctl_download = 1'b0;
-        sna_busy = 1'b1; #1; check_control("snapshot restore busy"); sna_busy = 1'b0;
-        sna_load = 1'b1; #1; check_control("snapshot load"); sna_load = 1'b0;
+        sna_hold = 1'b1; #1; check_control("snapshot restore busy"); sna_hold = 1'b0;
         mf2_en = 1'b1; #1; check_control("Multiface"); mf2_en = 1'b0;
         cart_service_busy = 1'b1; #1; check_control("cartridge load"); cart_service_busy = 1'b0;
 

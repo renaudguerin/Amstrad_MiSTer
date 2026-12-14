@@ -27,7 +27,7 @@ module video_window_origin_top (
   .load_addr(25'd0), .load_data(8'd0), .mem_din(mem_din), .cart_dout(8'hff),
   .cart_ack(1'b0), .ddram_busy(1'b0),
   .mem_addr(mem_addr), .mem_dout(mem_dout), .mem_rd(), .mem_wr(mem_wr),
-  .load_mem_wr(), .load_mem_addr(), .sna_start(), .sna_load(), .sna_hold(),
+  .load_mem_wr(), .load_mem_addr(), .sna_load(), .sna_hold(),
   .owner_reset(owner_reset), .cpu_addr(cpu_addr), .cpu_insn_start(cpu_insn_start),
   .cpu_halt_n(), .video_word(video_word), .video_addr(video_addr)
  );

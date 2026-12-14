@@ -123,7 +123,7 @@ module asic_ga_diff_top (
 		.INT_N(ga_INT_N),
 		.VBLANK(ga_VBLANK),
 		.SNA_LOAD(1'b0),
-		.SNA_MAP(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_GA_EXT(168'd0), .SNA_HS(1'b0), .SNA_VS(1'b0), .SNA_VSDELAY(2'd0), .SNA_INTCNT(6'd0), .SNA_INT_PENDING(1'b0), .SNAP_GA_EXT(),
+		.SNA_V3(1'b0), .SNA_HS(1'b0), .SNA_VS(1'b0), .SNA_VSDELAY(2'd0), .SNA_INTCNT(6'd0), .SNA_INT_PENDING(1'b0),
 		.SNA_INKSEL(5'b0),
 		.SNA_PALETTE(136'b0),
 		.SNA_CONFIG(8'b0)
@@ -150,8 +150,7 @@ module asic_ga_diff_top (
 		.crtc_adj(1'b0),
 		.intack(~M1_N & ~IORQ_N),
 		.int_last_raster(),
-		.SNA_MAP(1'b0), .SNA_LOAD(1'b0),
-		.SNA_EXT_VALID(1'b0), .SNA_GA_EXT(48'd0), .SNAP_GA_EXT(),
+		.SNA_LOAD(1'b0),
 		.SNA_INKSEL(5'd0),
 		.SNA_PALETTE(136'd0),
 		.SNA_CONFIG(8'd0),

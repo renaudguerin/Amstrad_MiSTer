@@ -200,14 +200,7 @@ module asic_video #(
 	output     [4:0] SNAP_ADDR,
 	output   [143:0] SNAP_REGS,
 	output     [3:0] SNAP_HSC,
-	output     [3:0] SNAP_VSC,
-
-	// Core snapshot extension: exact post-edge pointer, display and pending
-	// state (SNAP_EXT on save, SNA_EXT on restore). Without it (foreign
-	// images) each field takes the deterministic seed documented at its owner.
-	input            SNA_EXT_VALID,
-	input    [167:0] SNA_EXT,
-	output   [167:0] SNAP_EXT
+	output     [3:0] SNAP_VSC
 );
 
 /* verilator lint_off WIDTH */
@@ -415,28 +408,10 @@ assign HSYNC_WRAP_REARM = EXTERNAL_VIDEO_HSYNC && !ASIC_40226 &&
     // together. The two checks stay distinct.
     (R0_h_total >= 8'd62);
 
-// Extension layout (SNAP_EXT at the end of this module); bits 167:116 zero.
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
 // The R6 border latch takes the state its rule implies for the restored
 // row: set once C4 has reached R6. The restore line itself stays blank.
 wire        sna_vde    = SNA_LINE < SNA_REGS[48 +: 7];
-wire [167:0] sna_ext_derived = {52'd0,
-	2'd0,                                  // 115:114 zero
-	1'b0, 5'd0, 12'd0,                     // 113:96 de_first_char, PEN, RGB
-	4'd0,                                  // 95:92 byte display tags
-	3'd0, SNA_MODE,                        // 91:87 mode decoder
-	1'b0, 8'd0, 8'd0,                      // 86:70 de_hold, zero, even byte
-	{17{SNA_HS}}, {4{SNA_HS}},             // 69:49 blank and mode HSYNC history
-	SNA_REGS[64],                          // 48 presentation_interlace
-	1'b0, 4'd0,                            // 47:43 frame16 toggle, count
-	4'd0,                                  // 42:39 vsync pending events
-	SNA_HCC == SNA_REGS[8 +: 8],           // 38 r1_match_on_entry
-	SNA_REGS[64], 3'd0,                    // 37:34 interlace, parities, line
-	2'b00, 1'b0, sna_vde, 1'b0,            // 33:29 dde, reserved, vde, hde
-	1'b0, sna_r12r13, sna_r12r13};         // 28:0 split_held, pointers
-wire [167:0] sx = SNA_EXT_VALID ? SNA_EXT : sna_ext_derived;
-// Reserved fields and byte metadata in instances with metadata disabled.
-wire unused_sna_ext = |{sx[167:114], sx[95:89], sx[85:78], sx[69:68], sx[31]};
 
 // Status and terminal split capture use the live total. Line end and
 // STATUS1 bit 7 retain the stored comparison.
@@ -587,10 +562,10 @@ always @(posedge CLOCK) begin
 		raster         <= SNA_ADJ ? SNA_VTA : SNA_RASTER;
 		in_adj         <= SNA_ADJ;
 		// Not serialized by the format: deterministic reset seed.
-		interlace_line <= sx[34];
-		parity_frame   <= sx[35];
-		parity_c9      <= sx[36];
-		frame_interlace <= sx[37];
+		interlace_line <= 1'b0;
+		parity_frame   <= 1'b0;
+		parity_c9      <= 1'b0;
+		frame_interlace <= SNA_REGS[64];
 	end
 	else begin
 		if (CLKEN && hcc_last) begin
@@ -680,7 +655,7 @@ always @(posedge CLOCK) begin
         r1_match_on_entry <= 1'b1; // reset C0=R1=0
     else if (SNA_LOAD)
         // The snapshot records the current counter and register.
-        r1_match_on_entry <= sx[38];
+        r1_match_on_entry <= SNA_HCC == SNA_REGS[8 +: 8];
     else if (CLKEN)
         r1_match_on_entry <= (hcc_next == R1_h_displayed);
 end
@@ -747,11 +722,10 @@ always @(posedge CLOCK) begin
 		split_held <= 1'b0;
 	end
 	else if (SNA_LOAD) begin
-		// The core extension restores both pointers and split history.
-		// Foreign images seed both pointers from the settled R12/R13.
-		vma       <= sx[13:0];
-		vma_latch <= sx[27:14];
-		split_held <= sx[28];
+		// V3 supplies R12/R13 but no split or pointer history.
+		vma       <= sna_r12r13;
+		vma_latch <= sna_r12r13;
+		split_held <= 1'b0;
 	end
 	else if (CLKEN) begin
 		vma_latch <= vma_latch_next;
@@ -818,11 +792,11 @@ always @(posedge CLOCK) begin
 		dde <= 2'b00;
 	end
 	else if (SNA_LOAD) begin
-		// A foreign image blanks the restore line (hde low) and seeds the
+		// A snapshot blanks the restore line (hde low) and seeds the
 		// R6 latch from C4 (sna_vde); hde re-derives at the next line seam.
-		hde <= sx[29];
-		vde <= sx[30];
-		dde <= sx[33:32];
+		hde <= 1'b0;
+		vde <= sna_vde;
+		dde <= 2'd0;
 	end
 	else if (CLKEN) begin
 		if (hcc_last) begin
@@ -1018,7 +992,7 @@ always @(posedge CLOCK) begin
     if (!nRESET)
         presentation_interlace <= 1'b0;
     else if (SNA_LOAD)
-        presentation_interlace <= sx[48];
+        presentation_interlace <= SNA_REGS[64];
     else if (presentation_sync_start)
         presentation_interlace <= R8_interlace[0];
 end
@@ -1041,7 +1015,7 @@ always @(posedge CLOCK) begin
     if (!nRESET)
         vsync_r0_zero_pending <= 1'b0;
     else if (SNA_LOAD)
-        vsync_r0_zero_pending <= sx[39];
+        vsync_r0_zero_pending <= 1'b0;
     else if (CLKEN) begin
         if (VSYNC || vsync_fire)
             vsync_r0_zero_pending <= 1'b0;
@@ -1060,8 +1034,8 @@ always @(posedge CLOCK) begin
 	end
 	else if (SNA_LOAD) begin
 		// Interlace pending events are not serialized: deterministic clear.
-		vsync_mid_pending   <= sx[40];
-		vsync_delay_pending <= sx[41];
+		vsync_mid_pending   <= 1'b0;
+		vsync_delay_pending <= 1'b0;
 	end
 	else if (CLKEN) begin
 		if (!ivm_active && !sync_interlace_active) begin
@@ -1098,7 +1072,7 @@ always @(posedge CLOCK) begin
 		VSYNC <= SNA_VS;
 		vsc   <= SNA_VS ? SNA_VSW : 4'd0;
 		// v3 carries the elapsed count with no partial-launch state.
-		vsync_ivm_mid_width <= sx[42];
+		vsync_ivm_mid_width <= 1'b0;
 	end
 	else if (CLKEN) begin
 		if (VSYNC) begin
@@ -1268,10 +1242,8 @@ always @(posedge CLOCK) begin
 		frame16_toggle <= 1'b0;
 	end
 	else if (SNA_LOAD) begin
-		// The core extension restores the STATUS2 bit 3 counter and toggle.
-		// Foreign snapshots seed both to zero.
-		frame16_cnt    <= sx[46:43];
-		frame16_toggle <= sx[47];
+		frame16_cnt    <= 4'd0;
+		frame16_toggle <= 1'b0;
 	end
 	else if (frame_origin) begin
 		if (frame16_cnt == 4'd15) begin
@@ -1352,18 +1324,11 @@ wire display_sample_de = ASIC_40226 ? DE :
 assign VIDEO_DE_SAMPLE = display_sample_de;
 
 wire byte_display_enabled;
-wire [3:0] byte_display_state;
 generate
 if (BYTE_DISPLAY_METADATA) begin : g_byte_display_metadata
     reg [1:0] even_display, odd_display;
     always @(posedge CLOCK) begin
-        if (!nRESET) begin
-            even_display <= 2'd0;
-            odd_display <= 2'd0;
-        end else if (SNA_LOAD) begin
-            even_display <= sx[93:92];
-            odd_display <= sx[95:94];
-        end else if (VIDEO_BYTE_CLEAR) begin
+        if (!nRESET || SNA_LOAD || VIDEO_BYTE_CLEAR) begin
             even_display <= 2'd0;
             odd_display <= 2'd0;
         end else if (PIXEN) begin
@@ -1372,12 +1337,10 @@ if (BYTE_DISPLAY_METADATA) begin : g_byte_display_metadata
         end
     end
     wire [1:0] byte_display = pix_cnt[3] ? odd_display : even_display;
-    assign byte_display_state = {odd_display, even_display};
     assign byte_display_enabled = !VIDEO_BYTE_CLEAR && byte_display[1] ?
                                   byte_display[0] : de_hold;
 end else begin : g_character_display_only
     assign byte_display_enabled = de_hold;
-    assign byte_display_state = 4'd0;
 end
 endgenerate
 
@@ -1398,8 +1361,7 @@ always @(posedge CLOCK) begin
 end
 
 always @(posedge CLOCK) begin
-	if (!nRESET) de_hold <= 1'b0;
-	else if (SNA_LOAD) de_hold <= sx[86];
+	if (!nRESET || SNA_LOAD) de_hold <= 1'b0;
 	else if (PIXEN && CLKEN) de_hold <= display_sample_de;
 end
 
@@ -1408,7 +1370,7 @@ end
 // A later R3 write cannot change the completed pulse.
 always @(posedge CLOCK) begin
 	if (!nRESET) mode_hsync_history <= 4'b0000;
-	else if (SNA_LOAD) mode_hsync_history <= sx[52:49];
+	else if (SNA_LOAD) mode_hsync_history <= {4{SNA_HS}};
 	else if (CLKEN) mode_hsync_history <= {mode_hsync_history[2:0], HSYNC};
 end
 
@@ -1430,11 +1392,8 @@ always @(posedge CLOCK) begin
 	else if (SNA_LOAD) begin
 		// The settled header owns the decoder while the GA restores its
 		// shadow on this same edge; sampling GAMODE would read old state.
-		mode_q <= sx[88:87];
-		// A save samples the character edge, before a queued mode event
-		// reaches this decoder, so a saved image never holds a handoff in
-		// flight. Ignore its flags (F9h bits 1..3). The GA restores the
-		// queued event (C0h bit 5).
+		mode_q <= SNA_MODE;
+		// V3 has no in-flight mode change.
 		type4_mode_pending <= 1'b0;
 		type3_mixed_byte <= 1'b0;
 	end
@@ -1499,11 +1458,8 @@ wire advance = s == 3'd0 ? (ASIC_40226 && mode_q == 2'd2) :
 reg [7:0] shift_q;
 wire [7:0] taps = advance ? {shift_q[6:0], 1'b0} : shift_q;
 always @(posedge CLOCK) begin
-	if (!nRESET) shift_q <= 8'd0;
-	// Pre-restore fetches must not escape after resume. A save is taken
-	// before dot 0 advances, so the extension carries the whole even byte
-	// (a foreign image clears it).
-	else if (SNA_LOAD) shift_q <= sx[77:70];
+	// Discard pre-restore fetches.
+	if (!nRESET || SNA_LOAD) shift_q <= 8'd0;
 	else if (PIXEN) shift_q <= CLKEN ? VIDEOD[7:0] :
 	                           pix_cnt == 4'd7 ? VIDEOD[15:8] : taps;
 end
@@ -1569,7 +1525,7 @@ always @(posedge CLOCK) begin
 	end
 	else if (SNA_LOAD) begin
 		// Soft-scroll delay line holds pre-restore pens: discard.
-		// MODEL LIMIT: the extension does not carry these 60 bits, so with
+		// MODEL LIMIT: SNA v3 omits the delay line, so with
 		// SSCR[3:0] != 0 up to 15 pixels after the restored edge show pen 0
 		// where the uninterrupted run shows its pending pens
 		// (sna-round-trip-test runs with SSCR = 0).
@@ -1588,12 +1544,7 @@ wire [3:0] pen_delayed = (SSCR[3:0] == 4'd0) ? pen_nib : pen_delay[SSCR[3:0] - 4
 // Tracks the first character of active display on each line for SSCR[7] border masking.
 reg de_first_char;
 always @(posedge CLOCK) begin
-	if (!nRESET) begin
-		de_first_char <= 1'b0;
-	end
-	else if (SNA_LOAD) begin
-		de_first_char <= sx[113];
-	end
+	if (!nRESET || SNA_LOAD) de_first_char <= 1'b0;
 	else if (PIXEN && CLKEN) begin
 		de_first_char <= (!de_hold && display_sample_de) || (hcc_last && display_sample_de);
 	end
@@ -1659,7 +1610,7 @@ always @(posedge CLOCK) begin
     // Pixel history is not serialized. Normalize to the settled incoming pin
     // (HSYNC itself updates on this edge), discarding old pending transitions.
     // Seeding from old HSYNC or zero would leak color on an active-HS restore.
-    else if (SNA_LOAD) horizontal_blank_history <= sx[53 +: HORIZONTAL_BLANK_DOTS];
+    else if (SNA_LOAD) horizontal_blank_history <= {HORIZONTAL_BLANK_DOTS{SNA_HS}};
     else if (PIXEN) horizontal_blank_history <=
         {horizontal_blank_history[HORIZONTAL_BLANK_DOTS-2:0],
          EXTERNAL_VIDEO_HSYNC ? VIDEO_HSYNC : HSYNC};
@@ -1677,15 +1628,11 @@ assign HWRAP = CLKEN & hcc_last;
 wire show_spr = eff_de & SPR_EN;
 
 always @(posedge CLOCK) begin
-	if (!nRESET) begin
+	if (!nRESET || SNA_LOAD) begin
 		RGB_R <= 4'h0;
 		RGB_G <= 4'h0;
 		RGB_B <= 4'h0;
 		PEN   <= 5'd0;
-	end
-	else if (SNA_LOAD) begin
-		{RGB_R, RGB_G, RGB_B} <= sx[107:96];
-		PEN   <= sx[112:108];
 	end
 	else if (PIXEN) begin
 		PEN   <= {~eff_de, pen_delayed};
@@ -1697,19 +1644,5 @@ always @(posedge CLOCK) begin
 		         show_spr ? SPR_RGB[3:0]  : rgb_mux[3:0];
 	end
 end
-
-// Snapshot extension (see sna_ext_derived for the foreign-image seeds).
-wire [16:0] blank_history_ext = horizontal_blank_history;
-// Zero fields: 115:114 and 91:89 (no handoff at a save edge), 85:78
-// (the odd byte is fetched again before dot 8) and 31 (reserved).
-assign SNAP_EXT = {54'd0, de_first_char, PEN, RGB_R, RGB_G, RGB_B,
-                   byte_display_state, 3'd0, mode_q, de_hold, 8'd0, shift_q,
-                   blank_history_ext, mode_hsync_history,
-                   presentation_interlace,
-                   frame16_toggle, frame16_cnt,
-                   vsync_ivm_mid_width, vsync_delay_pending, vsync_mid_pending,
-                   vsync_r0_zero_pending, r1_match_on_entry,
-                   frame_interlace, parity_c9, parity_frame, interlace_line,
-                   dde, 1'b0, vde, hde, split_held, vma_latch, vma};
 
 endmodule

@@ -111,7 +111,6 @@ module classic_mode_boundary_top (
         .captured(captured),
         .save_hold(save_hold),
         .save_done(),
-        .sna_start(),
         .sna_load(sna_load),
         .sna_hold(sna_hold),
         .owner_reset(owner_reset),
@@ -144,6 +143,8 @@ module classic_mode_boundary_top (
         .classic_hcc(),
         .ga_mode_sync(),
         .ga_blank_sample(),
+        .ga_blank_mode(),
+        .ga_mode_pending(),
         .ga_colour_mode()
     );
 

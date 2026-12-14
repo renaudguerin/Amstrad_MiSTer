@@ -2033,7 +2033,7 @@ void test_b8_ga_vsync_delay(Vplus_p8_test_top& dut) {
 	}
 
 	// B2=0: the delay has expired or never started. Both take the parked
-	// terminal state, the classic syncgen_sync rule (foreign-image contract,
+	// terminal state, the classic syncgen_sync rule (SNA v3 contract,
 	// rtl/sna_apply.v). Inside an active raw VSYNC the restored level must
 	// not manufacture a re-sync either, so that frame's shaped pulse is
 	// skipped; B3 already carries the post-resync interrupt count.

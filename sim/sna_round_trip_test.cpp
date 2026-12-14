@@ -1,17 +1,9 @@
-// SNA round trip: a snapshot the core saves and reloads must continue
-// exactly as uninterrupted execution does.
-//
-// One deterministic guest program runs from RAM with interrupts enabled and
-// CRTC, Gate Array and screen writes at phases that drift against the frame.
-// An uninterrupted instance supplies the reference. A second, identical
-// instance saves through the production capture, header formatter and DDR
-// stream at chosen instruction boundaries. Each image is reloaded through
-// the production header decoders, loader and apply controller at all 64
-// master-clock upload completion phases of one character. From the restored
-// instruction's opcode fetch, every clock must match the reference for two
-// frames on the CPU bus. Compare CRTC counters and pins, Gate Array sync,
-// interrupt and raw video from the next character. Check the actual
-// first opcode byte sampled on the restored memory read as well.
+// Compare a production v3 save and reload with uninterrupted execution.
+// A RAM program writes the CRTC, GA mode and screen while taking interrupts.
+// V3 records live post-tick counters, but no CPU sub-character phase or
+// display address history. Align both runs at that character edge, allow
+// one frame to settle, then compare the entire next frame clock by clock.
+// Require the first opcode to match even inside the settling window.
 //
 // The same source links against the classic and the Plus fixtures. Usage:
 //   sna_round_trip_tests <crtc-type 0|1|2|4|plus> [save-point ...]
@@ -287,7 +279,7 @@ std::vector<uint8_t> image_of(const Program& p) {
 
 void start(Bench& b, const Program& p) {
     b.load(image_of(p), 0);
-    b.until([&] { return b.dut.sna_start; }, 4096, "initial apply");
+    b.until([&] { return b.dut.sna_load; }, 4096, "initial apply");
     b.until([&] { return !b.dut.sna_hold; }, 4096, "initial release");
 }
 
@@ -345,6 +337,16 @@ std::vector<SavePoint> save_points(const Program& p, bool plus) {
          [](const std::vector<uint8_t>& s) {
              return (s[0xb0] & 1) ? std::string() : std::string("B0 has no VSYNC");
          }},
+        // The short frame can begin inside the previous pulse. Check AF
+        // as well as B0 to ensure this save is well inside a fresh VSYNC.
+        {"mid-vsync", frame_clocks + 72 * 32 * clocks_per_character,
+         [](const Bench& b, bool, const Program&) {
+             return b.dut.video_vs && ((b.obs.crtc >> 8) & 127) == 18;
+         },
+         [](const std::vector<uint8_t>& s) {
+             return (s[0xb0] & 1) && s[0xaf] >= 3 && s[0xaf] <= 6
+                        ? std::string() : std::string("missed middle of VSYNC");
+         }},
         {"interrupt-pending", frame_clocks + 20000,
          [](const Bench& b, bool, const Program& p) {
              return !((b.obs.ga >> 11) & 1) && b.dut.cpu_addr >= p.label.at("di_wait") &&
@@ -358,7 +360,7 @@ std::vector<SavePoint> save_points(const Program& p, bool plus) {
 
 struct Saved {
     std::vector<uint8_t> image;
-    uint64_t launch;  // reference clock whose observation first shows M1 low
+    uint64_t edge;  // post-tick sample in the uninterrupted machine
 };
 
 Saved save(bool plus, unsigned type, const Program& p, const SavePoint& sp) {
@@ -366,7 +368,7 @@ Saved save(bool plus, unsigned type, const Program& p, const SavePoint& sp) {
     start(b, p);
     const uint64_t origin = b.cycle;
     bool armed = false, old_start = b.dut.cpu_insn_start, old_m1 = false;
-    uint64_t last_m1 = 0;
+    uint64_t edge = 0;
     while (!b.dut.captured) {
         const bool boundary = b.dut.cpu_insn_start && !old_start;
         old_start = b.dut.cpu_insn_start;
@@ -374,10 +376,12 @@ Saved save(bool plus, unsigned type, const Program& p, const SavePoint& sp) {
             b.dut.save_req = 1;
             armed = true;
         }
+        const bool character = (b.obs.ga >> 16) & 1;
         b.tick();
         b.dut.save_req = 0;
         const bool m1 = m1_low(b.obs);
-        if (m1 && !old_m1) last_m1 = b.cycle;
+        if (m1 && !old_m1) edge = 0;
+        if (character && !edge) edge = b.cycle;
         old_m1 = m1;
         require(b.cycle - origin < 8 * frame_clocks, sp.name + ": no capture");
     }
@@ -385,10 +389,10 @@ Saved save(bool plus, unsigned type, const Program& p, const SavePoint& sp) {
     Saved s;
     s.image.assign(b.slot.begin() + 16, b.slot.begin() + 16 + header_size + ram_size);
     if (plus) s.image.insert(s.image.end(), b.slot.begin() + 16 + header_size + ram_size, b.slot.end());
-    s.launch = last_m1 - origin;
-    const unsigned profile = plus ? 4 : type == 4 ? 3 : type;
-    require(s.image[0xa4] == type && s.image[0x6d] == p.header[0x6d] &&
-            (s.image[0xcf] >> 5) == profile, sp.name + ": wrong CRTC, machine or profile");
+    require(edge > origin, sp.name + ": no character edge at capture");
+    s.edge = edge - origin;
+    require(s.image[0xa4] == type && s.image[0x6d] == p.header[0x6d],
+            sp.name + ": wrong CRTC or machine");
     const std::string bad = sp.check(s.image);
     require(bad.empty(), sp.name + ": " + bad + " (A9=" + std::to_string(s.image[0xa9]) +
                              " AE=" + std::to_string(s.image[0xae]) +
@@ -408,10 +412,9 @@ Mismatch compare(const Obs& ref, const Obs& rep, uint64_t i) {
     // Most clocks agree. Decode fields only when a packed observation
     // differs, ignoring undriven DO outside writes and the separate DI tap.
     const uint32_t mask = writing(ref) || writing(rep) ? 0xffffffffu : 0xff00ffffu;
-    if (!((ref.cpu ^ rep.cpu) & mask) && (i < clocks_per_character ||
-        (ref.crtc == rep.crtc && ref.ga == rep.ga && ref.video == rep.video))) return {};
+    if (!((ref.cpu ^ rep.cpu) & mask) && ref.crtc == rep.crtc &&
+        ref.ga == rep.ga && ref.video == rep.video) return {};
     for (const Field& f : fields) {
-        if (i < clocks_per_character && f.word != 0) continue;  // CPU first
         if (std::string(f.name) == "D(write)" && !(writing(ref) || writing(rep))) continue;
         const uint64_t a = field_value(ref, f), b = field_value(rep, f);
         if (a != b) {
@@ -427,8 +430,7 @@ Mismatch compare(const Obs& ref, const Obs& rep, uint64_t i) {
     return {};
 }
 
-// An internal CPU tail can put the opcode read ahead of the video
-// restore edge. Redirect the saved PC into RAM behind the lower ROM.
+// Check the very first opcode behind the lower ROM on Type 4.
 void check_first_fetch(const Saved& saved) {
     auto image = saved.image;
     image[0x23] = 0;
@@ -436,20 +438,18 @@ void check_first_fetch(const Saved& saved) {
     image[header_size + 0x1000] = 0x76; // HALT behind the ROM (fixture ROM returns FF)
     Bench b(false, 4);
     b.load(image, 64);
-    b.until([&] { return b.dut.sna_start; }, 4096, "Type 4 map apply");
-    b.until([&] { return b.dut.mem_rd && m1_low(b.obs); }, 64, "Type 4 opcode read");
+    b.until([&] { return b.dut.sna_load; }, 4096, "Type 4 map apply");
+    b.until([&] { return b.dut.mem_rd && m1_low(b.obs); }, 128, "Type 4 opcode read");
     require(b.dut.mem_addr == ram_base + 0x1000,
-            "Type 4 first fetch expected RAM before video load, got " + hex(b.dut.mem_addr) +
-            " lead=" + std::to_string(image[0xed]));
-    b.until([&] { return b.dut.sna_load; }, 64, "opcode read did not precede video restore");
+            "Type 4 first fetch expected RAM, got " + hex(b.dut.mem_addr));
     b.until([&] { return b.first_opcode >= 0; }, 128, "first opcode missing");
     require(b.first_opcode == 0x76, "Type 4 fetched the wrong opcode");
     b.until([&] { return !(b.obs.cpu & (1u << 30)); }, 256, "first HALT did not execute");
 }
 
 // French ACCC v1.11 §12.4.1 pp.97–99. On the last raster the normal
-// R2=46 sync starts well after the line opened. A foreign v3 image has
-// no saved last-line latch, so exercise the fallback through frame wrap.
+// R2=46 sync starts well after the line opened. A v3 image has
+// no saved last-line latch, so exercise the derived seed through frame wrap.
 void check_type2_frame_end() {
     Program p(false, 2);
     const uint8_t regs[] = {63, 40, 46, 0x8e, 38, 0, 25, 30, 0, 7, 0, 0, 0x30, 0};
@@ -461,68 +461,25 @@ void check_type2_frame_end() {
     p.header[0xb0] = 2;   // HSYNC active
     Bench b(false, 2);
     b.load(image_of(p), 64);
-    b.until([&] { return b.dut.sna_load; }, 8192, "Type 2 foreign restore");
+    b.until([&] { return b.dut.sna_load; }, 8192, "Type 2 v3 restore");
     b.tick();
     b.tick_many(14 * clocks_per_character);
     require((b.obs.crtc & 0xfffff) == 0, "Type 2 missed frame end after a mid-HSYNC restore");
 }
 
-// A4 is descriptive. ED belongs to the CPU even with another profile.
-// Poison both private owners so a match at frame origin cannot hide a leak.
-void check_fallback(bool plus, unsigned type, const Saved& saved) {
-    auto image = saved.image;
-    const unsigned profile = image[0xcf] >> 5;
-    image[0xa4] = 0xff;               // never select hardware from this byte
-    image[0xee] = image[0x50] ^ 0xff; // low VMA byte disagrees with R13
-    image[0xbb] = 0xff;               // GA hcnt = 31, impossible v3 seed
-    image[0xb0] = image[0xb2] = 0;
-    const unsigned origin = ((image[0x4f] & 63) << 8) | image[0x50];
-    const unsigned ma = (origin + (type == 2 ? image[0xa9] : 0)) & 0x3fff;
-    auto check_v3 = [&](unsigned lead, const std::string& source) {
-        Bench b(plus, type);
-        b.load(image, 64);
-        b.until([&] { return b.dut.sna_start; }, 4096, "fallback start");
-        const auto start = b.cycle;
-        b.until([&] { return b.dut.sna_load; }, 64, "fallback edge");
-        require(b.cycle - start == lead, "wrong fallback CPU lead");
-        b.tick();
-        require(((b.obs.crtc >> 24) & 0x3fff) == ma && (b.obs.ga & 31) == 30 &&
-                (b.obs.crtc & 255) == image[0xa9], source + ": wrong v3 derivation");
-    };
-    require(image[0xed] != 8, "default lead would mask profile gating");
-    for (unsigned other = 0; other < 8; ++other) {
-        if (other == profile) continue;
-        image[0xcf] = (image[0xcf] & 31) | (other << 5);
-        check_v3(image[0xed], "profile " + hex(other));
-    }
-    image[0xcf] = saved.image[0xcf];
-    // Version 1 is the retired layout: it must not be parsed as this one.
-    image[0xec] = 1;
-    check_v3(8, "stale extension version");
-    image[0xec] = saved.image[0xec];
-    image[0xe8] = 0;
-    check_v3(8, "foreign image");
-
-    // A v1/v2 register file still programs R0. No counter, private
-    // history or lead from the v3 tail may affect its first scanline.
+// A v1/v2 register file still programs R0. V3 counters must not affect it.
+void check_legacy(bool plus, unsigned type, const Saved& saved) {
     for (unsigned version : {1u, 2u}) {
-        image = saved.image;
+        auto image = saved.image;
         image[0x10] = version;
         image[0xa9] = 0xa5;
         image[0xb3] = 43;
-        image[0xee] = 0xef;
-        image[0xef] = 0xbe;
-        image[0xbb] = 0xff;
         Bench old(plus, type);
         old.load(image, 64);
-        old.until([&] { return old.dut.sna_start; }, 4096, "legacy start");
-        old.tick_many(8);
-        require(old.dut.sna_load, "v1/v2 read ED");
+        old.until([&] { return old.dut.sna_load; }, 4096, "legacy apply");
         old.tick();
         const unsigned c0 = old.obs.crtc & 255;
-        require(c0 < 32 && ((old.obs.ga >> 5) & 63) != 43 &&
-                ((old.obs.crtc >> 24) & 0x3fff) != 0x3eef && (old.obs.ga & 31) != 31,
-                "v1/v2 read v3 counters or private state");
+        require(c0 < 32 && ((old.obs.ga >> 5) & 63) != 43, "v1/v2 read v3 counters");
         for (unsigned col = 1; col <= 32; ++col) {
             old.tick_many(clocks_per_character);
             require((old.obs.crtc & 255) == (c0 + col) % 32, "v1/v2 lost R0");
@@ -530,37 +487,7 @@ void check_fallback(bool plus, unsigned type, const Saved& saved) {
     }
 }
 
-// A GA update can be registered on the sampled edge, one master clock
-// before the decoder takes it. Compare against the uninterrupted guest
-// for 32 characters, including visible pixels after a short HSYNC.
-void check_mode_handoff(bool plus, unsigned type) {
-    Program p(plus, type);
-    p.header[0x46] = 0x82;  // R2=22, width 2
-    std::fill(p.ram.begin() + 0x8000, p.ram.end(), 0);
-    p.org(0x8001);
-    p.db({0x01, 0x8e, 0x7f, 0xed, 0x49});  // LD BC,7F8E / OUT (C),C, then NOPs
-    SavePoint point{"mode-handoff", 25 * clocks_per_character,
-        [](const Bench&, bool, const Program&) { return true; },
-        [](const std::vector<uint8_t>& s) {
-            return s[0xa9] == 25 && (s[0x40] & 3) == 2 ? "" : "missed mode handoff";
-        }};
-    auto saved = save(plus, type, p, point);
-    Bench ref(plus, type), replay(plus, type);
-    start(ref, p);
-    ref.tick_many(saved.launch + saved.image[0xed]);
-    replay.load(saved.image, 64);
-    replay.until([&] { return replay.dut.sna_load; }, 4096, "mode handoff load");
-    replay.tick();
-    for (unsigned i = 0; i < 32 * clocks_per_character; ++i) {
-        require(ref.obs.video == replay.obs.video,
-                "mode handoff video mismatch at E+" + std::to_string(i));
-        ref.tick();
-        replay.tick();
-    }
-}
-
 int run(bool plus, unsigned type, const std::vector<std::string>& only) {
-    if ((plus || type == 4) && only.empty()) check_mode_handoff(plus, type);
     const Program p(plus, type);
     const std::string machine = plus ? "Plus" : "CRTC" + std::to_string(type);
     const uint64_t window = 2 * frame_clocks;
@@ -578,9 +505,9 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
         if (sp.name == "after-add-hl-bc") {
             if (type == 2) check_type2_frame_end();
             if (type == 4) check_first_fetch(saved.back());
-            check_fallback(plus, type, saved.back());
+            check_legacy(plus, type, saved.back());
         }
-        last = std::max(last, saved.back().launch);
+        last = std::max(last, saved.back().edge);
     }
 
     // Uninterrupted reference, indexed by clocks after the initial release.
@@ -600,27 +527,25 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
     for (unsigned k = 0; k < points.size(); ++k) {
         const auto& s = saved[k];
         const auto& sp = points[k];
-        require(m1_low(reference[s.launch]) && !m1_low(reference[s.launch - 1]),
-                sp.name + ": reference launch is not an M1 edge");
+        require((reference[s.edge - 1].ga >> 16) & 1, sp.name + ": missing reference CCLK");
+        require((reference[s.edge].crtc & 0xff) == s.image[0xa9],
+                sp.name + ": wrong post-tick HCC");
         unsigned pass = 0;
         std::map<std::string, unsigned> reasons;
         std::string first;
         for (unsigned phase = 0; phase < clocks_per_character; ++phase) {
             Bench b(plus, type);
             b.load(s.image, clocks_per_character + phase);
-            b.until([&] { return b.dut.sna_start; }, 4096, sp.name + ": apply");
-            // The restored instruction's first observed M1.
-            bool old_m1 = m1_low(b.obs);
-            uint64_t guard = 0;
-            while (!(m1_low(b.obs) && !old_m1)) {
-                old_m1 = m1_low(b.obs);
-                b.tick();
-                require(++guard < 4096, sp.name + ": no restored M1");
-            }
+            b.until([&] { return b.dut.sna_load; }, 4096, sp.name + ": apply");
+            b.tick(); // saved character edge
+            b.tick_many(frame_clocks);
+            const unsigned pc = s.image[0x23] | (s.image[0x24] << 8);
+            require(b.first_opcode == s.image[header_size + pc],
+                    sp.name + ": wrong first opcode at " + hex(pc));
             Mismatch m;
-            for (uint64_t i = 0; i < window && m.ok; ++i) {
-                if (i) b.tick();
-                m = compare(reference[s.launch + i], b.obs, i);
+            for (uint64_t i = frame_clocks; i < window && m.ok; ++i) {
+                if (i > frame_clocks) b.tick();
+                m = compare(reference[s.edge + i], b.obs, i);
             }
             // SNA_RT_DEBUG=<n>: on phase 0, list the next n mismatching clocks.
             if (!m.ok && phase == 0 && std::getenv("SNA_RT_DEBUG")) {
@@ -628,13 +553,10 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
                 std::cout << "  debug +" << m.at << ' ' << m.what << '\n';
                 for (uint64_t i = m.at + 1; i < window && n; ++i) {
                     b.tick();
-                    const Mismatch d = compare(reference[s.launch + i], b.obs, i);
+                    const Mismatch d = compare(reference[s.edge + i], b.obs, i);
                     if (!d.ok) { std::cout << "  debug +" << i << ' ' << d.what << '\n'; --n; }
                 }
             }
-            const unsigned pc = s.image[0x23] | (s.image[0x24] << 8);
-            if (m.ok) require(b.first_opcode == s.image[header_size + pc],
-                    sp.name + ": wrong first opcode at " + hex(pc));
             if (m.ok) ++pass;
             else {
                 const std::string key = m.what.substr(0, m.what.find(' '));
@@ -645,10 +567,10 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
             }
         }
         std::cout << (pass == clocks_per_character ? "PASS " : "FAIL ") << machine << ' '
-                  << sp.name << ": " << pass << "/64 phases match two frames"
+                  << sp.name << ": " << pass << "/64 phases match frame 2"
                   << " (A9=" << unsigned(s.image[0xa9]) << " PC="
                   << hex(s.image[0x23] | (s.image[0x24] << 8))
-                  << " ED=" << unsigned(s.image[0xed]) << ")" << std::endl;
+                  << ")" << std::endl;
         if (pass != clocks_per_character) {
             ++failures;
             std::cout << "  first: " << first << '\n';
