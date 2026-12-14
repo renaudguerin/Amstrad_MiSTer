@@ -14,6 +14,14 @@ Every original-hardware result also gets a deterministic regression that replays
 
 Use the decap-derived 40010 circuit as the topology and phase reference for the classic Gate Array. See [CREDITS.md](CREDITS.md) and upstream commit `489f340`. Before changing its mode latch, shifter or sync, locate the first divergence with the same accepted inputs. Check motherboard timing and presentation at their own boundaries. The one-way shifter follows upstream. See [mode acquisition and timing limits](docs/ga40010.md) for the 36AA latch evidence and the separate pen and blank timing models.
 
+## Snapshot restore
+
+Snapshots use standard SNA v3 fields only, with no private extension. Restore loads every v3 field into its owner, recomputes derived flags from the restored counters and registers, gives edge detectors and sync histories the restored pin levels, and starts everything else at reset or idle. A restored run may differ from an uninterrupted one only during the first frame; `sna-round-trip-test` checks that. Extra saved state needs a visible error lasting beyond the first frame or a shifted interrupt, and the maintainer's agreement; it goes in a custom chunk, never in header bytes. The contract lives in `rtl/sna_apply.v`.
+
+## Rare edge cases
+
+Ask the maintainer before adding handling for an unusual input combination, an unrealistic machine state or compatibility with foreign or legacy data. Code simplicity ranks above exhaustive coverage of improbable situations. Reviewers flag such cases as trade-offs, not correctness requirements. Real defects on realistic paths are still fixed.
+
 ## Consolidate shared decisions
 
 When successive fixes touch the same decision or expose a regression where their cases overlap, examine the affected rules together. Identify the invariant and which state owns it. If the evidence supports one decision, proactively make the smallest consolidation that expresses it in one place. Keep distinct hardware mechanisms and timing boundaries separate.
