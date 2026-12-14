@@ -97,11 +97,11 @@ assign obs_applied_config = {plus_mode, display_mix, hq2x, pixel_rate_select, ra
 // The normal filtered raster is 768 dots by about 273 lines, counted in
 // native dots from horizontal blanking end and lines from vertical blanking
 // end so the same window applies at every adaptive pixel rate. The
-// firmware's 640-by-200 paper occupies dots 64..703 and lines 40..239. The
-// columns follow from the motherboard's Full window origin, which opens the
-// window on the selected source's presented character grid for every
-// family (sim video-window-origin-test, asic-r3-position-test); this stage
-// delays the mask and the pixel alike. The lines are from a MiSTer 1080p
+// firmware's Mode 1 paper on the GA40010 occupies dots 64..703 and
+// lines 40..239. Full follows the Mode 0/1 grid. Mode 2 paper spans
+// 63..702 (French ACCC v1.11 §9.1 p.48, sim video-window-origin-test).
+// Keep the crop fixed across mode changes and delay mask and pixel alike.
+// The lines are from a MiSTer 1080p
 // capture of BASIC BORDER 3 with the default CRTC programming,
 // local/captures/border-crop-20261204/border-narrow-basic-border3.png,
 // sha256 7ea16c29b915801d6781602c07219eac52151a352a39c64f9eafbdeb018ca4f6.

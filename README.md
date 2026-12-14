@@ -138,7 +138,9 @@ screen.
 output shows. **Full** keeps the whole picture. **Narrow** keeps a 672×216
 window, the standard 640×200 firmware picture with a small margin; 216 lines
 fill a 1080p screen at exactly 5× vertically. **None** crops to the 640×200
-firmware picture itself. Overscan software loses its edges in both Narrow and
+firmware picture itself. On classic Types 0–2 the window stays aligned to
+Modes 0 and 1. Mode 2 starts one dot earlier, so **None** cuts its first
+dot and shows one border dot on the right. Overscan software loses its edges in both Narrow and
 None, so use **Full** for titles that draw in the border or move the picture.
 Both crops take precedence over Vertical crop. Direct Video and Raw CRT keep
 the full raster. An unscaled analog output blanks the cropped area without

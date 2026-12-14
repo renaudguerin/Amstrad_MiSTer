@@ -1524,45 +1524,24 @@ wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 // the filtered HSYNC rise and opens the 768-dot window on a CRTC character
 // edge (character phase 0, counting in 4-dot CE_4 steps). At R3=14 that edge
 // is 16 dots after the raw HSYNC fall; other pulse widths move the fall by
-// whole characters, not the phase. Each source presents a character's first dot a fixed number of dots
-// after its C0 edge, measured at the motherboard RGB/HBLANK pair:
-//   GA40010, Types 0-2   15 dots (the inherited decap serializer of 489f340
-//                        gives the same dot on the same GA inputs)
-//   40226, Type 4        16 dots
-//   40489, Plus          17 dots
-// The window opens on a presented character boundary when it is moved by the
-// latency minus one character. Whole characters then fill it: the default
-// screen's paper occupies dots 64..703 and an R2=50, R1=48 overscan line fills
-// all 768 dots. On Plus this also hides the hidden character's last dot that
-// the ASIC blank releases (pHx credits, RVI short lines inside HSYNC).
-// The whole filtered tuple moves together through one delay, so every
-// consumer below (Full/Raw pixels selection, the commit point and the CRT
-// response) sees the same tuple. Relative to the pixels, the compared blank
-// edges move by the offset and the sync by the delay remainder: GA40010 blank
-// one dot earlier, sync three dots later. Edges crt_filter forces outside its
-// border compares (HBLANK at a selected HS rise, VBLANK at a vertical
-// re-anchor) take only the delay. Pixel paths, raw sync, IRQ/mode timing and
-// Raw CRT are untouched. Like crt_filter, the delay ignores reset, so a reset
-// still commits outside Full VBLANK.
-// A negative offset opens crt_filter's window one CE_4 tick (4 dots) early
-// and delays the tuple by the remainder; the table covers offsets -4..3.
+// whole characters. Keep one origin across mode changes. The GA40010
+// Mode 0/1 grid is 16 dots after C0 at the motherboard RGB/HBLANK pair.
+// Firmware Mode 1 paper spans dots 64..703. R2=50, R1=48 fills all 768
+// dots in Modes 0/1. Both Mode 2 edges lead by one dot (French ACCC
+// v1.11 §9.1 p.48), leaving border at x767 on that overscan line.
+// Type 4 keeps its 40226 origin. Plus needs one extra dot to exclude
+// the hidden character's last dot (pHx credits, RVI short lines).
+// Delay the whole filtered tuple for selection, commit and CRT response.
+// Like crt_filter, the delay ignores reset so a reset still commits
+// outside Full VBLANK.
 // Regressions: sim video-window-origin-test, asic-r3-position-test.
 localparam integer WINDOW_CHARACTER_DOTS = 16;
-localparam integer WINDOW_TICK_DOTS = 4;
-localparam integer GA40010_PIXEL_LATENCY = 15;
+localparam integer GA40010_PIXEL_LATENCY = 16;
 localparam integer ASIC40226_PIXEL_LATENCY = 16;
 localparam integer ASIC40489_PIXEL_LATENCY = 17;
-localparam integer GA40010_WINDOW_OFFSET = GA40010_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
-localparam integer ASIC40226_WINDOW_OFFSET = ASIC40226_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
-localparam integer ASIC40489_WINDOW_OFFSET = ASIC40489_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
-localparam integer GA40010_WINDOW_LEAD = GA40010_WINDOW_OFFSET < 0 ? 1 : 0;
-localparam integer ASIC40226_WINDOW_LEAD = ASIC40226_WINDOW_OFFSET < 0 ? 1 : 0;
-localparam integer ASIC40489_WINDOW_LEAD = ASIC40489_WINDOW_OFFSET < 0 ? 1 : 0;
-localparam [1:0] GA40010_WINDOW_DELAY = GA40010_WINDOW_OFFSET + WINDOW_TICK_DOTS * GA40010_WINDOW_LEAD;
-localparam [1:0] ASIC40226_WINDOW_DELAY = ASIC40226_WINDOW_OFFSET + WINDOW_TICK_DOTS * ASIC40226_WINDOW_LEAD;
-localparam [1:0] ASIC40489_WINDOW_DELAY = ASIC40489_WINDOW_OFFSET + WINDOW_TICK_DOTS * ASIC40489_WINDOW_LEAD;
-wire window_lead = plus_mode ? ASIC40489_WINDOW_LEAD != 0 :
-                   classic_crtc4 ? ASIC40226_WINDOW_LEAD != 0 : GA40010_WINDOW_LEAD != 0;
+localparam [1:0] GA40010_WINDOW_DELAY = GA40010_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
+localparam [1:0] ASIC40226_WINDOW_DELAY = ASIC40226_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
+localparam [1:0] ASIC40489_WINDOW_DELAY = ASIC40489_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
 wire [1:0] window_delay = plus_mode ? ASIC40489_WINDOW_DELAY :
                           classic_crtc4 ? ASIC40226_WINDOW_DELAY : GA40010_WINDOW_DELAY;
 wire [3:0] filtered_tuple = {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
@@ -1722,7 +1701,6 @@ crt_filter crt_filter
 	.H_CONTEXT_CLEAR(filter_h_clear),
 	.BYTE_PHASE_RECOVERY(!plus_mode && !crtc_type[1] && sync_filter_applied == 2'd0),
 	.WRAPPED_HSYNC_REARM(plus_mode && plus_hs_wrap_rearm),
-	.WINDOW_LEAD(window_lead),
 	.HSYNC_O(hsync_filtered),
 	.VSYNC_O(vsync_filtered),
 	.HBLANK(hblank_filtered),

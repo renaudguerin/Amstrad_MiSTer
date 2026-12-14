@@ -1,9 +1,6 @@
-// Full window origin for the classic video sources (Types 0-2 through the
-// GA40010, Type 4 through the 40226). The 768-dot window must open on a
-// presented character boundary of the selected source, so it holds whole
-// characters: the default screen's 640-dot paper occupies window dots
-// 64..703, and an R2=50, R1=48 overscan line ends exactly on the window's
-// last dot. Plus is covered by asic-r3-position-test (window phase 1).
+// The GA40010 Full window follows the Mode 0/1 grid. Four characters
+// flank the firmware's 40 columns on each side. Keep the 40226 Mode 2
+// control unchanged. Plus is covered by asic-r3-position-test.
 // Owner: rtl/Amstrad_motherboard.v "Full window origin" table.
 #include "Vvideo_window_origin_top.h"
 #include "verilated.h"
@@ -19,7 +16,7 @@ void need(bool ok, const std::string& why) { if (!ok) throw std::runtime_error(w
 
 struct Dot { unsigned c0, rgb; bool hb, vb; };
 
-std::vector<Dot> line(unsigned type, unsigned r1, unsigned r2) {
+std::vector<Dot> line(unsigned type, unsigned r1, unsigned r2, unsigned mode) {
     Vvideo_window_origin_top d;
     std::vector<uint8_t> ram(0x800000, 0xff);
     std::vector<uint8_t> rom(16384, 0xff);
@@ -34,7 +31,7 @@ std::vector<Dot> line(unsigned type, unsigned r1, unsigned r2) {
     for (unsigned r = 0; r < 14; ++r) { out(0xbc00, r); out(0xbd00, regs[r]); }
     out(0x7f00, 0); out(0x7f00, 0x4b);   // pen 0 white: all-zero RAM is solid paper
     out(0x7f00, 16); out(0x7f00, 0x52);  // border bright green
-    out(0x7f00, 0x8e);                   // Mode 2, ROMs off
+    out(0x7f00, 0x8c | mode);            // ROMs off
     const unsigned idle = a; e(0x18); e(0xfe);
     // The ROM image runs from reset; RAM holds the same code for when
     // the Mode write disables the lower ROM.
@@ -95,11 +92,18 @@ int main(int argc, char** argv) {
         const char* name[4] = {"Type 0", "Type 1", "Type 2", "Type 4"};
         constexpr unsigned border = 0x020;  // bright green as a classic DAC pair
         for (unsigned type = 0; type < 4; ++type) {
-            const Window w = window(line(type, 40, 46), border);
-            std::printf("%s default screen: window %u dots, paper [%u,%u)\n", name[type], w.width, w.first, w.end);
+            const unsigned mode = type == 3 ? 2 : 1;
+            const Window w = window(line(type, 40, 46, mode), border);
+            std::printf("%s Mode %u default screen: window %u dots, paper [%u,%u)\n", name[type], mode, w.width, w.first, w.end);
             need(w.width == 768, std::string(name[type]) + " Full window must stay 768 dots");
             need(w.first == 64 && w.end == 704,
                  std::string(name[type]) + " paper must occupy window dots 64..703 (whole characters)");
+            if (type == 3) continue;
+            // French ACCC v1.11 §9.1 p.48: both border transitions on the
+            // 40010 are one 16 MHz dot earlier in Mode 2 than in Mode 1.
+            const Window m2 = window(line(type, 40, 46, 2), border);
+            need(m2.width == w.width && m2.first + 1 == w.first && m2.end + 1 == w.end,
+                 std::string(name[type]) + " Mode 2 paper must lead Mode 1 by one dot");
         }
         // R2=50 with R3=14 ends HSYNC on C0=0, so 48 characters fill the window.
         // Type 2 is omitted: its HSYNC wraps past R0 here. The 40226 blanks the
@@ -107,12 +111,17 @@ int main(int argc, char** argv) {
         // v1.11 §14.7.2 p.144), so its left edge is not paper; the right edge
         // shows the same window origin.
         for (unsigned type : {0u, 1u, 3u}) {
-            const Window w = window(line(type, 48, 50), border);
-            std::printf("%s overscan R2=50 R1=48: window %u dots, paper [%u,%u)\n", name[type], w.width, w.first, w.end);
+            const unsigned mode = type == 3 ? 2 : 1;
+            const Window w = window(line(type, 48, 50, mode), border);
+            std::printf("%s Mode %u overscan R2=50 R1=48: window %u dots, paper [%u,%u)\n", name[type], mode, w.width, w.first, w.end);
             need(w.width == 768 && w.end == 768,
                  std::string(name[type]) + " overscan must end on the window's last dot");
             need(w.first == (type == 3 ? 2u : 0u),
                  std::string(name[type]) + " overscan must start on the window's first character");
+            if (type == 3) continue;
+            const Window m2 = window(line(type, 48, 50, 2), border);
+            need(m2.width == 768 && m2.first == 0 && m2.end == 767,
+                 std::string(name[type]) + " Mode 2 overscan must leave one trailing border dot");
         }
         std::cout << "video-window-origin: PASS classic Full window on the presented character grid (Types 0, 1, 2, 4)\n";
         return 0;
