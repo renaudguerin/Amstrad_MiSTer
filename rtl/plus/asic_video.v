@@ -401,9 +401,20 @@ wire [4:0]  r0_addr_now = (wr_commit & ~wr_rs_q) ? wr_d_q[4:0] : addr;
 wire r0_write_now = wr_data_now && (r0_addr_now == 5'd0);
 // Supply the filter with real Plus raster geometry. A short physical R0
 // can alias to a nominal learned period after masking multiple raw rises.
+// Wrapped admission in rtl/crt_filter.v also needs a learned period of
+// WRAPPED_MIN_PERIOD = 190 + 60 + 2 = 252 CE4 ticks. C0 runs 0..R0 and a
+// character lasts four CE4 ticks, so the programmed raster must reach the
+// same 63 characters: R0 >= 62. Change both constants together. They are
+// mirrored because a shared include would need a search path in every
+// simulation build of these two modules. The two checks stay distinct.
+localparam [8:0] HSYNC_WRAP_MIN_PERIOD = 9'd252;
+localparam [8:0] CE4_PER_CHAR = 9'd4;
+localparam [8:0] HSYNC_WRAP_MIN_CHARS =
+    (HSYNC_WRAP_MIN_PERIOD + CE4_PER_CHAR - 9'd1) / CE4_PER_CHAR;
+localparam [7:0] HSYNC_WRAP_MIN_R0 = HSYNC_WRAP_MIN_CHARS[7:0] - 8'd1;
 assign HSYNC_WRAP_REARM = EXTERNAL_VIDEO_HSYNC && !ASIC_40226 &&
     nRESET && !SNA_LOAD && !r0_write_now && !r0_write_pending &&
-    (R0_h_total >= 8'd62);
+    (R0_h_total >= HSYNC_WRAP_MIN_R0);
 
 // Extension layout (SNAP_EXT at the end of this module); bits 167:116 zero.
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};

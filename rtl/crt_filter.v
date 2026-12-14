@@ -224,6 +224,10 @@ always @(posedge CLK) begin : hsyncfilt
     localparam [8:0] WRAPPED_HIGH_BUDGET = 9'd60;
     // A 64-us raster may arrive one character early after R2 moves.
     // Include the low-sample clock that retires the mask.
+    // 252 CE4 ticks are 63 four-tick characters. The Plus source qualifies
+    // WRAPPED_HSYNC_REARM with programmed R0 >= 62 from a mirrored copy of
+    // this period (rtl/plus/asic_video.v HSYNC_WRAP_MIN_PERIOD). Keep both:
+    // a short physical R0 can alias to a nominal learned period.
     localparam [8:0] WRAPPED_MIN_PERIOD = MIN_LOW_TICKS + WRAPPED_HIGH_BUDGET + 9'd2;
     reg [8:0] line_time;
     reg [6:0] pulse_width;
