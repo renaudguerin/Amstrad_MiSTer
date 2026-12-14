@@ -512,7 +512,7 @@ assign snap_printer_data = printer_data;
 );
 
 wire legacy_crtc_hs, legacy_crtc_vs, legacy_crtc_de, legacy_crtc_field;
-wire legacy_crtc_restart, legacy_crtc_frame_field, legacy_cursor, legacy_de_sample_next;
+wire legacy_crtc_restart, legacy_crtc_frame_field, legacy_cursor;
 wire type2_crtc_hs, type2_crtc_vs, type2_crtc_de;
 wire type4_crtc_hs, type4_crtc_vs, type4_crtc_de, type4_field;
 wire [13:0] legacy_ma, type2_ma;
@@ -618,7 +618,6 @@ CRTC crtc
 	.HSYNC_RESTART(legacy_crtc_restart),
 	.HSYNC_WRAP_DISPLAY(legacy_hs_wrap_display),
 	.DE(legacy_crtc_de),
-	.DE_SAMPLE_NEXT(legacy_de_sample_next),
 	.FIELD(legacy_crtc_field),
 	.FRAME_FIELD(legacy_crtc_frame_field),
 	.CURSOR(legacy_cursor),
@@ -1370,11 +1369,16 @@ reg vram_bs;
 reg [7:0] vram_d;
 reg [7:0] vram_din_shift;
 reg vram_shift_de;
+reg vram_first_half_de;
 reg vram_d_de, vram_d_shifted_low;
+reg vram_d_high_de, vram_d_shifted_high;
 initial begin
 	vram_shift_de = 1'b0;
+	vram_first_half_de = 1'b0;
 	vram_d_de = 1'b0;
 	vram_d_shifted_low = 1'b0;
+	vram_d_high_de = 1'b0;
+	vram_d_shifted_high = 1'b0;
 end
 wire full_vram_shift = (sync_filter_applied == 2'd0) & crtc_shift;
 // The Plus byte carries the 40489's staged display decision.
@@ -1416,7 +1420,10 @@ always @(posedge clk) begin
 			// phases. Keep the word seen by the first phase for the second
 			// phase. The next pair observes subsequent completed refills.
 			// French ACCC v1.11 sections 8 and 8.3, pp. 44-45.
-			if (!vram_bs) vram_first_half_word <= vram_din;
+			if (!vram_bs) begin
+				vram_first_half_word <= vram_din;
+				vram_first_half_de <= retained_byte_de;
+			end
 			// B6 byte policy: only Full compensates with the live filter
 			// SHIFT, sampled on each accepted fetch.  Both raw modes return
 			// the native low/high byte order, including when SHIFT changes
@@ -1429,9 +1436,11 @@ always @(posedge clk) begin
 				vram_d <= vram_bs ? vram_pair_word[7:0] : vram_din_shift;
 			end else
 				vram_d <= vram_bs ? vram_pair_word[15:8] : vram_pair_word[7:0];
-			// Retimed low half and its display owner leave together.
+			// Retimed halves and their display owners leave together.
 			vram_d_shifted_low <= full_vram_shift && !vram_bs;
 			vram_d_de <= vram_shift_de;
+			vram_d_shifted_high <= full_vram_shift && vram_bs;
+			vram_d_high_de <= vram_first_half_de;
 		end
 	end
 	// Retained shifted history must not reappear from an earlier mode visit
@@ -1441,17 +1450,23 @@ always @(posedge clk) begin
 	if (reset | sync_filter_commit) vram_din_shift <= 8'd0;
 	if (filter_h_clear) begin
 		vram_shift_de <= 1'b0;
+		vram_first_half_de <= 1'b0;
 		vram_d_de <= 1'b0;
 		vram_d_shifted_low <= 1'b0;
+		vram_d_high_de <= 1'b0;
+		vram_d_shifted_high <= 1'b0;
 	end
 end
 
 // French ACCC v1.11 §17.1–17.2.1 pp.177–179: R1 counts complete
-// two-byte characters. On the classic Full path the retained byte crosses
-// the raw DISPEN seam. Its saved display tag belongs to the accepted byte,
-// including when live SHIFT changes between RAM acceptance and GA load.
-wire ga_video_de = !plus_mode && !crtc_type[1] && !filter_h_clear &&
-                   vram_d_shifted_low ? vram_d_de : crtc_de;
+// two-byte characters. On the classic Full path each shifted byte (even or
+// odd) crosses the half-character seam; keep its saved display tag paired
+// with the accepted byte, including when raw DE alternates mid-character
+// (CRTC 0 R6=0 / R1>R0) or live SHIFT changes between fetch and GA load.
+wire ga_video_de = !plus_mode && !crtc_type[1] && !filter_h_clear ?
+                   (vram_d_shifted_low  ? vram_d_de :
+                    vram_d_shifted_high ? vram_d_high_de : crtc_de) :
+                   crtc_de;
 
 wire cclk_en_p;
 wire ga_cclk_en_n, ga_cclk_en_p;
@@ -1823,7 +1838,6 @@ ga40010 GateArray (
 	.VSYNC_I(crtc_vs),
 	.DISPEN(crtc_de),
 	.VIDEO_DISPEN(ga_video_de),
-	.DISPEN_SAMPLE_NEXT(legacy_de_sample_next && !classic_crtc2 && !integrated_timing),
 	.CCLK(),
 	.CCLK_EN_P(ga_cclk_en_p),
 	.CCLK_EN_N(ga_cclk_en_n),

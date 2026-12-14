@@ -39,7 +39,6 @@ module ga40010 (
 	input  wire        VSYNC_I,
 	input  wire        DISPEN,
 	input  wire        VIDEO_DISPEN,
-	input  wire        DISPEN_SAMPLE_NEXT,
 	output wire        CCLK,
 	output wire        CCLK_EN_P,
 	output wire        CCLK_EN_N,
