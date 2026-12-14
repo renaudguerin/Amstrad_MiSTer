@@ -620,8 +620,8 @@ end
 // v1.11 §20.3.4 p.244 opening-sentence/current-pointer-model reading (the
 // later prose drops C9; hardware confirmation remains open) is used here:
 // at the frame origin C4=C9=C0=0 BOTH pointers reload from R12/R13, except
-// that VMA' keeps a screen-split capture made on the terminal line (see
-// split_held). At any other line start VMA loads from VMA'. The row-end
+// that a terminal-line split inhibits the VMA' reload (see split_held).
+// At any other line start VMA loads the updated VMA'. The row-end
 // capture VMA' <- VMA fires at C0==R1 on the live row-end test
 // (row_latch_done: displayed RA >= R9 outside IVM) and is suppressed during
 // vertical adjustment, which instead re-solidifies the captured row base
@@ -707,11 +707,24 @@ wire split_latch_event = CLKEN && split_match &&
 // A split captured on the terminal line of a frame survives the frame
 // origin in VMA' while VMA still reloads from R12/R13 (original Plus probe
 // 11, SPLT=55 matching line 311 through the eight-bit compare; AmSpirit
-// identical): frame line 0 shows R12/R13, line 1 onwards SSA. VMA' priority
-// is split capture > frame-origin init > row capture. split_held remembers
-// a capture made earlier on the current line; a C0=R1=R0 capture coincides
-// with the line end under stable R0 and is seen directly.
+// identical): frame line 0 shows R12/R13, line 1 onwards SSA.
+// A split earlier on this line blocks only the origin seed. A new row
+// capture can still replace it. A current split wins even at C0=R1=R0.
 reg split_held;
+wire frame_origin = CLKEN && hcc_last && pointer_frame_origin;
+wire [13:0] frame_address = {R12_start_addr_h[5:0], R13_start_addr_l};
+
+reg [13:0] vma_latch_next;
+always @* begin
+	if (frame_origin && !split_held && !split_latch_event)
+		vma_latch_next = frame_address;
+	else if (split_latch_event)
+		vma_latch_next = SSA;
+	else if (row_latch_event)
+		vma_latch_next = vma;
+	else
+		vma_latch_next = vma_latch;
+end
 
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
@@ -720,40 +733,26 @@ always @(posedge CLOCK) begin
 		split_held <= 1'b0;
 	end
 	else if (SNA_LOAD) begin
-		// The format serializes no video-pointer state, and split history plus
-		// mid-frame R12/R13 writes make it non-unique. Both pointers therefore
-		// take the deterministic frame-origin seed from the SETTLED header
-		// R12/R13 — the same value the next real frame origin would reload.
+		// The core extension restores both pointers and split history.
+		// Foreign images seed both pointers from the settled R12/R13.
 		vma       <= sx[13:0];
 		vma_latch <= sx[27:14];
 		split_held <= sx[28];
 	end
 	else if (CLKEN) begin
-		if (split_latch_event)
-			vma_latch <= SSA;
-		else if (row_latch_event)
-			vma_latch <= vma;
+		vma_latch <= vma_latch_next;
 
 		if (hcc_last)               split_held <= 1'b0;
 		else if (split_latch_event) split_held <= 1'b1;
 
 		if (hcc_last) begin
-			// §20.3.4 frame-start reload has highest priority for VMA.
-			// Otherwise a simultaneous C0=R1=R0 row-end capture supplies
-			// the next row base, so do not overwrite VMA with the stale
-			// latch value on that same edge (ACCC §17.1 p.177 / §17.6.1
-			// p.186).
-			if (pointer_frame_origin) begin
-				vma <= {R12_start_addr_h[5:0], R13_start_addr_l};
-				if (!split_held && !split_latch_event)
-					vma_latch <= {R12_start_addr_h[5:0], R13_start_addr_l};
-			end
-			else if (split_latch_event) begin
-				vma <= SSA;
-			end
-			else if (!row_latch_event) begin
-				vma <= vma_latch;
-			end
+			// §20.3.4: VMA always starts the frame at R12/R13. Other
+			// lines use the capture on this edge, including C0=R1=R0
+			// (ACCC §17.1 p.177 / §17.6.1 p.186).
+			if (pointer_frame_origin)
+				vma <= frame_address;
+			else
+				vma <= vma_latch_next;
 		end
 		else if (!hcc_last) begin
 			// VMA increments on every character cell processed,
@@ -1256,7 +1255,6 @@ wire s2_bit7 = !interlace_line &&
 // R12/R13 (C4=C9=C0, §20.3.4 p.244, FR p.243).
 reg  [3:0] frame16_cnt;
 reg        frame16_toggle;
-wire frame_origin = CLKEN && hcc_last && pointer_frame_origin;
 
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
