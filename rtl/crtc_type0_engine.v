@@ -341,6 +341,8 @@ reg        type0_r9_early_write_held;
 reg        type0_r9_write_seen;
 reg        type0_r9_row_step_pending;
 wire       type0_r9_row_step_write;
+// One decoded R9 data write feeds every Type 0 R9 classifier below.
+wire       type0_r9_data_write = register_write && addr == 5'd09;
 reg        type0_c0_1_adjust;
 reg        type0_r0_zero_entry_consumed;
 reg        type0_zero_adj_entry;
@@ -379,13 +381,16 @@ wire       type0_r4_at_c0_write = addr == 5'd04 && hcc < 2 &&
                                    (register_write || (CLKEN && R4_PENDING && !CRTC_TYPE && !in_adj));
 wire       type0_c0_1_break_write = !CRTC_TYPE && hcc == 1 && frame_adj_r && !in_adj &&
                                    ((type0_r4_at_c0_write && DI[6:0] != row) ||
-                                    (register_write && addr == 5'd09 && DI[4:0] != line));
+                                    (type0_r9_data_write && DI[4:0] != line));
 wire       type0_c0_1_adjust_active = type0_c0_1_adjust | type0_c0_1_break_write;
+// A C0=1 R9 break at C4=R4 owns this rollover and arms the pending C9/R9
+// phase below (French §11.2.2 p83 example 3, §13.2.4 p108).
+wire       type0_c0_1_r9_break = type0_c0_1_break_write && addr == 5'd09 &&
+                                 row == R4_v_total;
 // Include the accepting write: with R0=1 this is also the rollover edge,
 // before type0_r9_live_compare can latch the pending R9 phase.
 wire       type0_c0_1_r9_owner = type0_r9_compare_active ||
-    (type0_c0_1_break_write && addr == 5'd09 && row == R4_v_total &&
-     !type0_r4_switch_active);
+    (type0_c0_1_r9_break && !type0_r4_switch_active);
 wire       type0_c0_1_r5_owner = type0_c0_1_adjust_active && !type0_c0_1_r9_owner;
 
 // Technical information sourced from the "Amstrad CPC CRTC Compendium" by
@@ -695,7 +700,7 @@ assign pr6_write = row_r6_landing && !frame_new_w &&
                    (row_new || !(R6_v_displayed == 0 && line == 0));
 assign pr6_value = parity_frame ^ 1'd1;
 
-wire       type0_r9_at_c0_write = register_write && addr == 5'd09 && hcc < 2;
+wire       type0_r9_at_c0_write = type0_r9_data_write && hcc < 2;
 wire       type0_r5_at_c0_write = type0_r5_write && hcc == 0;
 wire [6:0] type0_c0_r4 = type0_r4_at_c0_write ? DI[6:0] : R4_v_total;
 // ACCC v1.11 §12.2 (pp. 93–95): on CRTC 0, evaluating whether C9==R9 and
@@ -757,25 +762,31 @@ assign type0_r4_window_write = !CRTC_TYPE && register_write && addr == 5'd04 &&
 								  hcc >= 2 && hcc <= R0_h_total &&
 								  type0_adjustment_selected && !in_adj;
 assign type0_r4_switch_write = type0_r4_window_write && DI[6:0] != row;
-wire       type0_r9_data_write = register_write && addr == 5'd09;
+// One R9 write from C0=2 on a line outside adjustment, classified once by
+// its position relative to R0 and by the adjustment selection. French ACCC
+// v1.11 §11.2.2 p83 separates an adjustment write through R0-1, which keeps
+// C9/R9 pending, from one at R0. An unselected line classifies only the
+// terminal rewrite below.
+wire       type0_r9_line_write = !CRTC_TYPE && type0_r9_data_write &&
+                                 hcc >= 2 && !in_adj;
+wire       type0_r9_pre_terminal_write = type0_r9_line_write && hcc < R0_h_total;
+wire       type0_r9_terminal_write = type0_r9_line_write && hcc_last;
+assign type0_r9_compare_write = type0_r9_pre_terminal_write && type0_adjustment_selected;
+// A strobe held from a qualifying pre-terminal comparison stays pre-terminal.
+// One that began outside that window is still classified at R0.
+assign type0_r9_at_r0_write = type0_r9_terminal_write && type0_adjustment_selected &&
+                              !type0_r9_early_write_held;
 // French ACCC v1.11 §10.3.1.2 pp76–77: on an ordinary line with an
 // existing C9/R9 match, a terminal-character write retains the C4 step
 // even when the new R9 makes C9 increment. Last Line keeps its own
 // frame reset (§12.2 pp94–95). Limit this trial to the demonstrated
 // progressive, R5=0 aperture and to the first clock of a decoded write.
-assign type0_r9_row_step_write = nRESET && !SNA_LOAD && !CRTC_TYPE && type0_r9_data_write &&
-                                 !type0_r9_write_seen && hcc_last && hcc >= 2 &&
-                                 !in_adj && !type0_adjustment_selected &&
+assign type0_r9_row_step_write = nRESET && !SNA_LOAD && type0_r9_terminal_write &&
+                                 !type0_adjustment_selected && !type0_r9_write_seen &&
                                  !type0_last_line_armed && !ivm_disp_r && !tog_line &&
                                  (R8_interlace == 2'd0) && (R5_v_total_adj == 5'd0) &&
                                  line_last_r && (line == R9_v_max_line) &&
                                  (DI[4:0] != line);
-
-assign type0_r9_compare_write = !CRTC_TYPE && type0_r9_data_write &&
-								  hcc >= 2 && hcc < R0_h_total &&
-								  type0_adjustment_selected && !in_adj;
-assign type0_r9_at_r0_write = !CRTC_TYPE && type0_r9_data_write && !type0_r9_early_write_held &&
-								 hcc_last && hcc >= 2 && type0_adjustment_selected && !in_adj;
 
 // A forced line end consumes the short-line exception even when
 // the adjustment endpoint prevents entry on that same edge.
@@ -844,7 +855,7 @@ always @(posedge CLOCK) begin
 		// §13.2.4 p108: a C0=1 R9 break enters adjustment on this line,
 		// retaining C9/R9 while C4=R4. An R4 break selects R5 instead;
 		// later R9 writes cannot start a new pending phase after that.
-		else if((type0_c0_1_break_write && addr == 5'd09 && row == R4_v_total) ||
+		else if(type0_c0_1_r9_break ||
 				(type0_r9_compare_write && !type0_c0_1_adjust_active))
 			type0_r9_live_compare <= 1;
 		// Consume the pending R9 comparator when C4 advances, including
