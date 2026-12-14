@@ -531,19 +531,18 @@ wire adj_exit_zero_line_end = adj_exit_write_capture && CLKEN && hcc_end &&
 assign adj_retired_origin = nRESET && !SNA_LOAD && adj_state_retired &&
                             adj_exit_progressive &&
                             crtc1_stuck_r5_row_reset_event;
+
+// The capture expires at every line end. A qualifying zero end transfers
+// the previous capture to retirement unless cancellation or a true frame wins.
+wire adj_exit_cancel = !nRESET || SNA_LOAD || !CRTC_TYPE ||
+                       !adj_exit_progressive || (r5_write_hit && (|DI[4:0]));
 always @(posedge CLOCK) begin
-    if(!nRESET || SNA_LOAD || !CRTC_TYPE || (CLKEN && hcc_end) || !adj_exit_progressive)
-        adj_exit_write_capture <= 0;
-    else if(r5_write_hit && (|DI[4:0]))
+    if(adj_exit_cancel || (CLKEN && hcc_end))
         adj_exit_write_capture <= 0;
     else if(adj_exit_write_accept)
         adj_exit_write_capture <= 1;
 
-    if(!nRESET || SNA_LOAD || !CRTC_TYPE || !adj_exit_progressive)
-        adj_state_retired <= 0;
-    else if(r5_write_hit && (|DI[4:0]))
-        adj_state_retired <= 0;
-    else if(CLKEN && frame_new_w)
+    if(adj_exit_cancel || (CLKEN && frame_new_w))
         adj_state_retired <= 0;
     else if(adj_exit_zero_line_end)
         adj_state_retired <= 1;
