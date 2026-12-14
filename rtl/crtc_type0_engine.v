@@ -777,9 +777,12 @@ assign type0_r9_compare_write = !CRTC_TYPE && type0_r9_data_write &&
 assign type0_r9_at_r0_write = !CRTC_TYPE && type0_r9_data_write && !type0_r9_early_write_held &&
 								 hcc_last && hcc >= 2 && type0_adjustment_selected && !in_adj;
 
-assign in_adj_route = !CRTC_TYPE && line_new && !type0_adjust_end &&
-                                             (type0_r4_switch_active | type0_r9_compare_active |
-												type0_c0_1_adjust_active);
+// A forced line end consumes the short-line exception even when
+// the adjustment endpoint prevents entry on that same edge.
+wire type0_forced_adjust_line_end = line_new && (type0_r4_switch_active |
+                                                type0_r9_compare_active |
+                                                type0_c0_1_adjust_active);
+assign in_adj_route = !CRTC_TYPE && !type0_adjust_end && type0_forced_adjust_line_end;
 
 // ACCC v1.10 sections 11.2.2 and 13.2.1/13.2.6: on the first repeated C0=0,
 // C9 freezes but a matching C9/R9 consumes the already-armed C4 increment
@@ -896,8 +899,7 @@ always @(posedge CLOCK) begin
 			else if(frozen_row_advance && row == R4_v_total)
 				type0_r5_after_freeze <= 1;
 
-			if(line_new && (type0_r4_switch_active | type0_r9_compare_active |
-							type0_c0_1_adjust_active))
+			if(type0_forced_adjust_line_end)
 				// French §12.2 p95 and §13.2.4 p108: forced C0=1
 				// entry counts calculated C9 to R5. The one-extra-line flag
 				// below belongs only to unmodified short-R0 entry (§13.2.1 p106).
