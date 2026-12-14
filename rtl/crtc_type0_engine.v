@@ -487,19 +487,26 @@ wire       type0_ivm_limit = type0_ivm_paired_entry ?
                              (parity_frame && (line == R9_v_max_line)) :
                              ({1'b0, type0_live_limit_value} == type0_limit_target6);
 
-wire [4:0] type0_r5_adjust_target_effective = type0_r5_window_write ?
-											(DI[4:0] - 1'd1) : type0_r5_adjust_target;
 wire       type0_r5_write = !CRTC_TYPE && register_write && addr == 5'd05;
 wire [4:0] type0_effective_r5 = type0_r5_write ? DI[4:0] : R5_v_total_adj;
-wire       type0_r5_window_write = type0_r5_write && hcc <= 2 &&
+wire       type0_r5_early_write = type0_r5_write && hcc <= 2;
+wire       type0_r5_window_write = type0_r5_early_write &&
                                   (in_adj || type0_c0_1_r5_owner);
-wire       type0_r5_override_active = (type0_r5_adjust_override | type0_r5_window_write) &
-                                      (in_adj || type0_c0_1_r5_owner);
 wire       type0_zero_adj_entry_active = type0_zero_adj_entry &
-										 ~(type0_r5_write && (hcc <= 2) && (|DI[4:0]));
-wire [4:0] type0_adjust_line_max =
-					(type0_r5_override_active ? type0_r5_adjust_target_effective :
-					 (type0_effective_r5 - 1'd1));
+                                         ~(type0_r5_early_write && (|DI[4:0]));
+// Compare both targets in parallel with R4/R9 arbitration. The saved
+// target is R5-1, while live R5 compares against C9+1 modulo 32.
+// An early write supplies live R5 even when replacing a saved target.
+wire       type0_r5_use_saved = type0_r5_adjust_override && !type0_r5_early_write;
+wire       type0_r5_live_match = (line + 5'd1) == type0_effective_r5;
+wire       type0_r5_adjust_match = type0_r5_use_saved ?
+                                   (line == type0_r5_adjust_target) : type0_r5_live_match;
+// The forced R5 owner takes the first rollover branch below. Elsewhere
+// (including an R9 reset) only in_adj can select the saved target.
+wire       type0_r5_limit_match = in_adj ? type0_r5_adjust_match : type0_r5_live_match;
+wire       type0_r5_zero = (in_adj && type0_r5_use_saved) ?
+                           (&type0_r5_adjust_target) : !(|type0_effective_r5);
+wire       type0_r5_override_active = in_adj && (type0_r5_adjust_override || type0_r5_early_write);
 wire       type0_r9_at_r0_write;
 wire       type0_r9_at_r0_active = type0_r9_at_r0_pending | type0_r9_at_r0_write;
 // Section 10.3.1.1: once `Last Line` is false, the rollover uses the live
@@ -519,8 +526,7 @@ wire       type0_last_line_armed = line_last_r & row_last_r;
 // already selected R5 on this current additional line. Its calculated next
 // C9 may reach the selected target at the first boundary. Pending R9 owns
 // a different comparator and must not take this completion path.
-wire       type0_r5_limit_match = (line == type0_adjust_line_max);
-wire       type0_c0_1_r5_end = type0_c0_1_r5_owner && type0_r5_limit_match;
+wire       type0_c0_1_r5_end = type0_c0_1_r5_owner && type0_r5_adjust_match;
 // French §11.2.2 p83 and §13.2.4 p108: pending C4=R4 still owns
 // R9 on the first forced additional line. A pre-R0 restoration can
 // match it at this boundary. The accepting C0=1 edge and exact-R0
@@ -578,8 +584,7 @@ wire       type0_adj_r9_rollover = in_adj && !type0_c0_1_adjust_active &&
                                   !type0_adj_r4_broken &&
                                   (row == R4_v_total) && type0_live_line_last &&
                                   !type0_selected_rollover_line_last;
-wire       type0_adj_r9_zero_end = type0_adj_r9_rollover &&
-                                  (type0_adjust_line_max == 5'd31);
+wire       type0_adj_r9_zero_end = type0_adj_r9_rollover && type0_r5_zero;
 wire       type0_rollover_line_last = type0_selected_rollover_line_last |
                                      type0_adj_r9_rollover;
 // French ACCC v1.11 §11.2.2 pp82–83 and §13.2.4 p108:
@@ -588,8 +593,7 @@ wire       type0_rollover_line_last = type0_selected_rollover_line_last |
 // adjustment ends before displaying an extra C4=R4+1/C9=0 line.
 wire       type0_r9_zero_adjust_end = (in_adj | type0_c0_1_r9_match) &&
                                      type0_r9_compare_active &&
-                                     type0_rollover_line_last &&
-                                     (type0_adjust_line_max == 5'd31);
+                                     type0_rollover_line_last && type0_r5_zero;
 // French ACCC v1.11 §11.2.2 pp82–83: on ordinary entry R9 resets
 // C9, and adjustment ends when the calculated C9 reaches R5. R5 can
 // have become zero since the C0=2 admission sample (§13.2.1 pp105–106).
@@ -751,12 +755,14 @@ assign     c1_last_line_validate = !CRTC_TYPE && (hcc == 1) && !in_adj &&
 
 // The live break strobe requires C0=1 and frame_adj_r, which already
 // selects this route. Keep that strobe out of the rollover selection.
-wire       type0_adjustment_selected = type0_c0_1_adjust |
-									 ((hcc == 2) ?
-									  frame_adj_r & |type0_effective_r5 : frame_adj_r);
+// R4 and R9 writes cannot also write R5. Classify them from stored R5
+// so their comparator selection need not wait for the write bypass.
+wire       type0_adjustment_armed = type0_c0_1_adjust || (frame_adj_r && hcc != 2);
+wire       type0_adjustment_selected = type0_adjustment_armed || (frame_adj_r && |type0_effective_r5);
+wire       type0_adjustment_stored = type0_adjustment_armed || (frame_adj_r && |R5_v_total_adj);
 assign type0_r4_window_write = !CRTC_TYPE && register_write && addr == 5'd04 &&
 								  hcc >= 2 && hcc <= R0_h_total &&
-								  type0_adjustment_selected && !in_adj;
+								  type0_adjustment_stored && !in_adj;
 assign type0_r4_switch_write = type0_r4_window_write && DI[6:0] != row;
 // One R9 write from C0=2 on a line outside adjustment, classified once by
 // its position relative to R0 and by the adjustment selection. French ACCC
@@ -767,10 +773,10 @@ wire       type0_r9_line_write = !CRTC_TYPE && type0_r9_data_write &&
                                  hcc >= 2 && !in_adj;
 wire       type0_r9_pre_terminal_write = type0_r9_line_write && hcc < R0_h_total;
 wire       type0_r9_terminal_write = type0_r9_line_write && hcc_last;
-assign type0_r9_compare_write = type0_r9_pre_terminal_write && type0_adjustment_selected;
+assign type0_r9_compare_write = type0_r9_pre_terminal_write && type0_adjustment_stored;
 // A strobe held from a qualifying pre-terminal comparison stays pre-terminal.
 // One that began outside that window is still classified at R0.
-assign type0_r9_at_r0_write = type0_r9_terminal_write && type0_adjustment_selected &&
+assign type0_r9_at_r0_write = type0_r9_terminal_write && type0_adjustment_stored &&
                               !type0_r9_early_write_held;
 // French ACCC v1.11 §10.3.1.2 pp76–77: on an ordinary line with an
 // existing C9/R9 match, a terminal-character write retains the C4 step
@@ -778,7 +784,7 @@ assign type0_r9_at_r0_write = type0_r9_terminal_write && type0_adjustment_select
 // frame reset (§12.2 pp94–95). Limit this trial to the demonstrated
 // progressive, R5=0 aperture and to the first clock of a decoded write.
 assign type0_r9_row_step_write = nRESET && !SNA_LOAD && type0_r9_terminal_write &&
-                                 !type0_adjustment_selected && !type0_r9_write_seen &&
+                                 !type0_adjustment_stored && !type0_r9_write_seen &&
                                  !type0_last_line_armed && !ivm_disp_r && !tog_line &&
                                  (R8_interlace == 2'd0) && (R5_v_total_adj == 5'd0) &&
                                  line_last_r && (line == R9_v_max_line) &&
@@ -871,7 +877,7 @@ always @(posedge CLOCK) begin
 		else if(CLKEN && line_new) type0_r9_at_r0_pending <= 0;
 		// A line boundary consumes the current-line override.  An accepted
 		// write on that same edge still affects the combinational rollover
-		// through type0_r5_adjust_target_effective, but must not leak into the
+		// through type0_effective_r5, but must not leak into the
 		// next line's state.
 		if(CLKEN && line_new) begin
 			type0_r5_adjust_override <= 0;
