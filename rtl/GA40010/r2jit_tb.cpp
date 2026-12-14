@@ -958,16 +958,20 @@ void publication_width_and_context() {
     }
 }
 
-// HARDWARE VERIFIED: original CPC CRTC0 Logon System photographs
-// AP_CRTC0_A2.webp (SHAKER AP 009C: 40 eight-dot dashes across R1=40, pitch 16),
-// B7_01BC_I.webp (SHAKER B7 01BC: even byte border above 'C', odd byte displayed
-// above 'R', preceding C0=63 border to the left of 'C'), and AP_009D_B.webp /
-// AP_009F_D.webp (mid-line R6=0/8 notches on even bytes).
-// French ACCC v1.11 §18.3.2 p.191: on C4=R6=C9=0 before C0=R1, BORDER R6 asserts
-// on the first half of each character and clears 0.5 us later; reaching C0=R1
-// with R6=0 makes border definitive. Every character C0=0..R1-1 therefore renders
-// as border even byte + displayed odd byte (BO), giving R1 dashes (16 for R1=16,
-// 40 for R1=40), bounded by border on C0=63 and definitive border from C0=R1.
+// HARDWARE VERIFIED: original CPC CRTC0 Logon System SHAKER photographs
+// images/cpc/CPC/AP_CRTC0_A2.webp (SHAKER AP 009C: 40 eight-dot dashes across
+// R1=40, pitch 16), images/cpc/CPC/B7_CRTC0_I.webp (SHAKER B7 01BC: even byte
+// border above 'C', odd byte displayed above 'R', preceding C0=63 border to
+// the left of 'C'), and images/cpc/CPC/AP_CRTC0_B.webp /
+// images/cpc/CPC/AP_CRTC0_D.webp (SHAKER AP 009D/009F: mid-line R6=0/8 notches
+// on even bytes).
+// French ACCC v1.11 §18.3.2 p.191: reaching C0=R1 with R6=0 makes border
+// definitive.
+// MODEL LIMIT (B26): raw DE pin checks follow the BORDER bullets (opposite the
+// DE sentence); the photographs constrain visible RGB. Every character
+// C0=0..R1-1 renders as border even byte + displayed odd byte (BO), giving R1
+// dashes (16 for R1=16, 40 for R1=40), bounded by border on C0=63 and
+// definitive border from C0=R1.
 void check_type0_r6_origin_display() {
     constexpr unsigned even_ink = 62, odd_ink = 1, border = 13;
     for (unsigned r1_val : {16u, 40u}) {

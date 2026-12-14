@@ -1371,14 +1371,14 @@ reg [7:0] vram_din_shift;
 reg vram_shift_de;
 reg vram_first_half_de;
 reg vram_d_de, vram_d_shifted_low;
-reg vram_d_high_de, vram_d_shifted_high;
+reg vram_d_even_de, vram_d_shifted_even;
 initial begin
 	vram_shift_de = 1'b0;
 	vram_first_half_de = 1'b0;
 	vram_d_de = 1'b0;
 	vram_d_shifted_low = 1'b0;
-	vram_d_high_de = 1'b0;
-	vram_d_shifted_high = 1'b0;
+	vram_d_even_de = 1'b0;
+	vram_d_shifted_even = 1'b0;
 end
 wire full_vram_shift = (sync_filter_applied == 2'd0) & crtc_shift;
 // The Plus byte carries the 40489's staged display decision.
@@ -1439,8 +1439,8 @@ always @(posedge clk) begin
 			// Retimed halves and their display owners leave together.
 			vram_d_shifted_low <= full_vram_shift && !vram_bs;
 			vram_d_de <= vram_shift_de;
-			vram_d_shifted_high <= full_vram_shift && vram_bs;
-			vram_d_high_de <= vram_first_half_de;
+			vram_d_shifted_even <= full_vram_shift && vram_bs;
+			vram_d_even_de <= vram_first_half_de;
 		end
 	end
 	// Retained shifted history must not reappear from an earlier mode visit
@@ -1453,19 +1453,22 @@ always @(posedge clk) begin
 		vram_first_half_de <= 1'b0;
 		vram_d_de <= 1'b0;
 		vram_d_shifted_low <= 1'b0;
-		vram_d_high_de <= 1'b0;
-		vram_d_shifted_high <= 1'b0;
+		vram_d_even_de <= 1'b0;
+		vram_d_shifted_even <= 1'b0;
 	end
 end
 
 // French ACCC v1.11 §17.1–17.2.1 pp.177–179: R1 counts complete
-// two-byte characters. On the classic Full path each shifted byte (even or
-// odd) crosses the half-character seam; keep its saved display tag paired
-// with the accepted byte, including when raw DE alternates mid-character
-// (CRTC 0 R6=0 / R1>R0) or live SHIFT changes between fetch and GA load.
+// two-byte characters. On the classic Full path, SHIFT=1 delays the
+// entire (byte, DE) stream by one byte so each shifted byte (odd or even)
+// keeps the display tag it was accepted with (for the even byte,
+// vram_first_half_de updates through the final !vram_bs clock at S=e0).
+// This single board-side rule preserves one-byte SHIFT parity across all
+// mid-character DE changes (R6=0 conflict, R6=C4 close, Type 1 R6 open,
+// R1>R0 spurious border) and live SHIFT changes between fetch and GA load.
 wire ga_video_de = !plus_mode && !crtc_type[1] && !filter_h_clear ?
                    (vram_d_shifted_low  ? vram_d_de :
-                    vram_d_shifted_high ? vram_d_high_de : crtc_de) :
+                    vram_d_shifted_even ? vram_d_even_de : crtc_de) :
                    crtc_de;
 
 wire cclk_en_p;
