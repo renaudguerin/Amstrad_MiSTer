@@ -2032,37 +2032,37 @@ void test_b8_ga_vsync_delay(Vplus_p8_test_top& dut) {
 			     " clocks after raw HSYNC fall, expected +16 (1 char)");
 	}
 
-	// B2=0 with an active raw VSYNC: the re-sync already happened, so the
-	// shaped pulse is up at the apply and no second re-sync is manufactured.
-	b8_global_reset(dut, tick);
-	B8Header h0;
-	b8_set_short_frame_crtc(h0);
-	h0.b0 = 0x01;
-	h0.vsdelay = 0;
-	B8ChunkParams p0;
-	p0.dcsr = 0x00;
-	B8ApplySample s0;
-	b8_stream_chunk_apply(dut, tick, p0, h0, &s0);
-	if (!s0.ga_vsync_o)
-		fail("B8-5 GA delay: B2=0 with active VSYNC did not restore the shaped pulse");
-
-	// B2=0 with no VSYNC: parked lost-sync state, nothing shapes.
-	b8_global_reset(dut, tick);
-	B8Header hp;
-	b8_set_short_frame_crtc(hp);
-	hp.crtc[7] = 60;  // R7 beyond R4: no natural VSYNC during the window
-	hp.b0 = 0x00;
-	hp.vsdelay = 0;
-	B8ApplySample sp;
-	b8_stream_chunk_apply(dut, tick, p0, hp, &sp);
-	if (sp.ga_vsync_o)
-		fail("B8-5 GA delay: B2=0 without VSYNC shaped a pulse anyway");
-	for (int i = 0; i < 3; ++i) {
-		b8_wait_hsync_falls(dut, tick, 1, "GA delay parked");
-		for (int d = 0; d < 20; ++d) {
-			if (dut.ga_vsync_o)
-				fail("B8-5 GA delay: parked state shaped a VSYNC from HSYNCs alone");
-			tick();
+	// B2=0: the delay has expired or never started. Both take the parked
+	// terminal state, the classic syncgen_sync rule (foreign-image contract,
+	// rtl/sna_apply.v). Inside an active raw VSYNC the restored level must
+	// not manufacture a re-sync either, so that frame's shaped pulse is
+	// skipped; B3 already carries the post-resync interrupt count.
+	struct Parked { uint8_t b0; uint8_t r7; const char* name; };
+	const Parked parked[] = {
+		{0x01, 6, "B2=0 with active VSYNC"},
+		{0x00, 60, "B2=0 without VSYNC"},  // R7 beyond R4: no natural VSYNC
+	};
+	for (const Parked& c : parked) {
+		b8_global_reset(dut, tick);
+		B8Header hp;
+		b8_set_short_frame_crtc(hp);
+		hp.crtc[7] = c.r7;
+		hp.b0 = c.b0;
+		hp.vsdelay = 0;
+		B8ChunkParams pp;
+		pp.dcsr = 0x00;
+		B8ApplySample sp;
+		b8_stream_chunk_apply(dut, tick, pp, hp, &sp);
+		if (sp.ga_vsync_o)
+			fail(std::string("B8-5 GA delay: ") + c.name + " shaped a pulse at the apply");
+		for (int i = 0; i < 3; ++i) {
+			b8_wait_hsync_falls(dut, tick, 1, "GA delay parked");
+			for (int d = 0; d < 20; ++d) {
+				if (dut.ga_vsync_o)
+					fail(std::string("B8-5 GA delay: ") + c.name +
+					     " shaped a VSYNC from HSYNCs alone");
+				tick();
+			}
 		}
 	}
 

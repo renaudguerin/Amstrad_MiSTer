@@ -51,7 +51,7 @@ struct Bench {
             d.regs[i / 4] |= unsigned(registers[i]) << (8 * (i % 4));
         run(128);
         d.RESET_N = 1; d.sna_load = 1; tick(); d.sna_load = 0; run(8);
-        // Let the real snapshot display reseed finish before scoring pixels.
+        // A snapshot blanks its restore line; wait for display before scoring.
         until([&] { return bool(d.de); });
         until([&] { return d.hcc == 2; });
         mode_events = 0; width = 0;

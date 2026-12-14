@@ -496,9 +496,10 @@ void check_fallback(bool plus, unsigned type, const Saved& saved) {
         check_v3(image[0xed], "profile " + hex(other));
     }
     image[0xcf] = saved.image[0xcf];
-    image[0xec] = 2;
-    check_v3(8, "unknown extension version");
+    // Version 1 is the retired layout: it must not be parsed as this one.
     image[0xec] = 1;
+    check_v3(8, "stale extension version");
+    image[0xec] = saved.image[0xec];
     image[0xe8] = 0;
     check_v3(8, "foreign image");
 

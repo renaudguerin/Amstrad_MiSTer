@@ -45,7 +45,6 @@ module syncgen_sync (
 	input  [47:0] SNA_SYNC_EXT,
 	input  SNA_HS,
 	input  SNA_VS,
-	input  [3:0] SNA_HSC,
 	input  [1:0] SNA_VSDELAY,
 	input  [5:0] SNA_INTCNT,
 	input  SNA_INT_PENDING,
@@ -79,28 +78,16 @@ reg        vsync_o_d; // u812
 wire       irqack_rst;
 
 // Snapshot seeds. A foreign image derives hcnt from the B2 VSYNC delay
-// (2 -> 00, 1 -> 01, otherwise the idle terminal state) and hdelay from
-// the CRTC HSYNC width count; the remaining edge detectors take the
-// levels the v3 flags imply.
-function [3:0] hdelay_after;
-	input [3:0] chars;
-	case (chars)
-	4'd0: hdelay_after = 4'h0;
-	4'd1: hdelay_after = 4'h1;
-	4'd2: hdelay_after = 4'h6;
-	4'd3: hdelay_after = 4'h7;
-	4'd4: hdelay_after = 4'h4;
-	4'd5: hdelay_after = 4'h5;
-	default: hdelay_after = 4'h8;
-	endcase
-endfunction
+// (2 -> 00, 1 -> 01, otherwise the idle terminal state). The HSYNC delay
+// restarts idle; the edge detectors take the levels the v3 flags imply, so
+// a restore inside HSYNC shapes that one pulse late (foreign-image
+// contract, sna_apply.v). intcnt counts raw HSYNC falls and is unaffected.
 wire [4:0] sna_hcnt = SNA_VSDELAY == 2'd2 ? 5'h00 :
                       SNA_VSDELAY == 2'd1 ? 5'h01 : 5'h1E;
-wire [3:0] sna_hdelay = SNA_HS ? hdelay_after(SNA_HSC) : 4'h0;
 wire [47:0] sna_ga_derived = {25'd0,
-	~SNA_INT_PENDING, SNA_INTCNT[5], sna_hdelay[2], ~SNA_HS | sna_hdelay[3],
-	sna_hcnt[2] & ~sna_hcnt[3] & ~sna_hcnt[4], SNA_VS, ~SNA_HS,
-	1'b0, 1'b0, sna_hdelay,
+	~SNA_INT_PENDING, SNA_INTCNT[5], 1'b0, ~SNA_HS,
+	1'b0, SNA_VS, ~SNA_HS,
+	1'b0, 1'b0, 4'h0,
 	sna_hcnt == 5'h00 ? 5'h01 : sna_hcnt == 5'h01 ? 5'h06 : sna_hcnt,
 	sna_hcnt};
 wire [47:0] gx = SNA_EXT_VALID ? SNA_SYNC_EXT : sna_ga_derived;

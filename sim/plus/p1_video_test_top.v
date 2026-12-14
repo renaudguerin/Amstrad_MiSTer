@@ -319,7 +319,7 @@ module p1_video_test_top (
 		.BLUE_OE_N(), .BLUE(), .GREEN_OE_N(), .GREEN(),
 		.RED_OE_N(), .RED(),
 		.SNA_LOAD(1'b0), .SNA_INKSEL(5'b0), .SNA_PALETTE(136'b0),
-		.SNA_MAP(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_GA_EXT(168'd0), .SNA_HS(1'b0), .SNA_VS(1'b0), .SNA_HSC(4'd0), .SNA_VSDELAY(2'd0), .SNA_INTCNT(6'd0), .SNA_INT_PENDING(1'b0), .SNAP_GA_EXT(),
+		.SNA_MAP(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_GA_EXT(168'd0), .SNA_HS(1'b0), .SNA_VS(1'b0), .SNA_VSDELAY(2'd0), .SNA_INTCNT(6'd0), .SNA_INT_PENDING(1'b0), .SNAP_GA_EXT(),
 		.SNA_CONFIG(8'b0)
 	);
 	// ga_din mux analogue: e244 path unused here, feed vram byte directly.
