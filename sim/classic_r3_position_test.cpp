@@ -190,29 +190,38 @@ void classic_paper(const vector<Pixel>& pixels, unsigned width){
  }
 }
 
-// French ACCC v1.11 §18.3.2 p.191 and the stock B7 slot ordering:
-// the advancing Type 0 R6=0 case takes both real DE observations even
-// when a shifted video byte was already accepted under Full.
-void r6_shifted_sample_next(){
+// HARDWARE VERIFIED (Logon CPC CRTC0 AP_CRTC0_A2.webp, B7_01BC_I.webp) and
+// French ACCC v1.11 §18.3.2 p.191: on Type 0 R6=0 under Full SHIFT (R3=5),
+// each shifted byte carries its accepted DE tag through the GA buffer so all
+// 40 characters C0=0..39 yield alternating border even + displayed odd bytes
+// (40 high and 40 low shifted tags across C0=0..40, followed by border).
+void r6_shifted_display_dashes(){
  Bench b(0,{5},false,false,0);b.boot();
  b.until([&]{return b.armed&&b.frames>=3&&b.d.c4==0&&b.d.c9==0&&b.d.c0==0;},
          24000000,"Type 0 R6=0 frame origin");
  b.setup();
- unsigned samples=0,settled=0;
+ unsigned shifted_high=0,shifted_low=0;
+ bool prev_de=false;
  for(unsigned n=0;n<4096;n++){
-  const bool observe=b.d.ga_de_sample_next;
-  const bool pending=b.d.ga_de_sample_pending;
   const auto p=b.tick();
-  if(observe&&p.shift&&p.ce&&(p.seq==0xe0||p.seq==0x03)){
-   need(bool(b.d.ga_buffer_de)==bool(p.de),"R6 initial GA sample must see raw DE");
-   samples++;
-  }
-  if(pending){
-   need(bool(b.d.ga_buffer_de)==bool(p.de),"R6 deferred GA sample must see raw DE");
-   settled++;
+  if(p.shift&&p.ce&&(p.seq==0xe0||p.seq==0x03)){
+   const bool buf=bool(b.d.ga_buffer_de);
+   // Under Full SHIFT, S=e0 receives the prior character's odd byte (high for C0=1..40)
+   // and S=03 receives the current character's even byte (low for all C0).
+   if(p.c4==0&&p.c9==0&&p.c0>=1&&p.c0<=40&&p.seq==0xe0){
+    need(buf,"R6 shifted odd byte must stay displayed for C0=1..40");
+    shifted_high++;
+   } else if(p.c4==0&&p.c9==0&&p.c0<40&&p.seq==0x03){
+    need(!buf,"R6 shifted even byte must stay border for C0=0..39");
+    shifted_low++;
+   } else if(p.c4==0&&p.c9==0&&p.c0>=41){
+    need(!buf,"R6 shifted definitive R1 border must stay low from C0=41");
+   }
+   prev_de=buf;
   }
  }
- need(samples==79&&settled==79,"R6 sample-next must overlap actual shifted fetches");
+ (void)prev_de;
+ need(shifted_high==40&&shifted_low==40,"R6 shifted fetches must preserve all 40 dashes");
 }
 
 // Original D3 0323/0324: an in-paper CRTC0 HS shares the delayed
@@ -584,7 +593,7 @@ int main(int argc,char**argv){
      need(compare_left8(p[lo],p[hi],1,48)==1520,"first-following-frame visible relation");rapidRelations++;}
    }
   }
-  r6_shifted_sample_next();
+  r6_shifted_display_dashes();
   // Two actual normal callers produce unedited save headers and coherent RAM.
   Bench producer6(1,{6});producer6.boot();producer6.until([&]{return producer6.armed&&producer6.frames>=1&&producer6.d.c4==6&&producer6.d.c9==0&&producer6.d.c0==20;},5000000,"normal6 capture source");producer6.setup();auto six=producer6.save();
   Bench h(1,{4});h.boot();h.until([&]{return h.armed&&h.frames>=1&&h.d.c4==6&&h.d.c9==0&&h.d.c0==20;},5000000,"normal4 lifecycle source");h.setup();h.nonzero();h.probe=Bench::Delayed;

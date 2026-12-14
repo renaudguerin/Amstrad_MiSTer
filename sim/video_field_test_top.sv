@@ -16,7 +16,7 @@ module video_field_test_top (
         .R_nW(1'b0), .RS(rs), .DI(data), .DO(),
         .SNA_LOAD(1'b0), .SNA_ADDR(5'd0), .SNA_REGS(144'd0),
         .SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_EXT(96'd0), .SNAP_EXT(),
-        .VSYNC(raw_vs), .HSYNC(hsync), .HSYNC_RESTART(), .DE(display), .DE_SAMPLE_NEXT(),
+        .VSYNC(raw_vs), .HSYNC(hsync), .HSYNC_RESTART(), .DE(display),
         .FIELD(raw_field), .FRAME_FIELD(field_out),
         .CURSOR(), .MA(), .RA(), .SNAP_HCC(c0), .SNAP_ROW(c4), .SNAP_LINE(c9)
     );

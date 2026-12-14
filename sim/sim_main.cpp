@@ -8017,14 +8017,18 @@ void t34_type0_r6_zero_first_line_cancellation(TestBench& test) {
     // Control: with R6 still zero, the first-line conflict is observable and
     // the following line remains blank.  This also proves that the fixture is
     // on C4=C9=0 rather than accidentally checking an ordinary displayed line.
+    // French ACCC v1.11 §18.3.2 p.191 (and HARDWARE VERIFIED Logon CPC CRTC0
+    // photos AP_CRTC0_A2.webp, B7_01BC_I.webp, AP_009D_B.webp, AP_009F_D.webp):
+    // BORDER R6 asserts for the first half of each character and clears 0.5 us
+    // later so the odd byte carries pixels across all R1 characters.
     test.expect_c4("t34 control starts on C4=0", 0);
     test.expect_line("t34 control starts on C9=0", 0);
-    test.expect_de_high(
-        "t34 control sees the p.191 displayed half of the R6=0 conflict");
+    test.expect_de_low(
+        "t34 control sees the border half at character start (French §18.3.2 p.191)");
     test.run_clock_ticks(7);
     test.run_clock_ticks(1);
-    test.expect_de_low(
-        "t34 control sees the p.191 border half 0.5 us after character start");
+    test.expect_de_high(
+        "t34 control sees the displayed half 0.5 us after character start");
     test.run_characters(4);  // C0=4 is the reachable R1 border point.
     test.expect_byte("t34 control reaches C0=R1", 4, test.c0());
     test.expect_de_low(
@@ -8046,12 +8050,12 @@ void t34_type0_r6_zero_first_line_cancellation(TestBench& test) {
     test.reset();
     test.run_characters(4 * 8 - 1);
     test.run_clock_ticks(1);
-    test.expect_de_high(
-        "t34 cancellation reaches the first displayed half of the conflict");
+    test.expect_de_low(
+        "t34 cancellation reaches the first border half of the conflict");
     test.run_clock_ticks(7);
     test.run_clock_ticks(1);
-    test.expect_de_low(
-        "t34 cancellation reaches the first border half before the write");
+    test.expect_de_high(
+        "t34 cancellation reaches the first displayed half before the write");
     test.run_characters(2);
     test.select_register(6);
     test.write_selected_register_at_clken(2);
@@ -8120,9 +8124,9 @@ void test_type0_frozen_origin_r6_restore_order(TestBench& test) {
             test.expect_ra("BU following origin is raster zero", 0);
             test.expect_de_high("BU following origin displays normally");
         } else {
-            test.expect_de_high("BU R0-first restore resumes the displayed half");
+            test.expect_de_low("BU R0-first restore resumes the border half");
             test.run_clock_ticks(kClockTicksPerCharacter / 2);
-            test.expect_de_low("BU R0-first restore keeps the ordinary border half");
+            test.expect_de_high("BU R0-first restore keeps the ordinary displayed half");
             test.run_characters(39);
             test.expect_byte("BU R0-first restore reaches R1", 40, test.c0());
             test.expect_de_low("BU R0-first restore reaches the normal R1 border");
