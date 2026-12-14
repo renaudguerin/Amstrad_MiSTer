@@ -189,9 +189,12 @@ Samples dynamic_run(unsigned machine,unsigned mode,bool probe,const std::string&
         const bool fetch=d.b6_cpu_n&&!d.b6_ras_n&&!d.b6_cas_n;
         const unsigned word=d.dbg_video_vram_word;
         const bool bs=d.b6_bs,shift=d.b6_shift;
-        const unsigned expected_byte=mode==0&&shift?(bs?uint8_t(word):history):(bs?word>>8:uint8_t(word));
-        const bool byte_valid=mode!=0||!shift||bs||history_valid;
-        if(fetch&&mode==0&&shift&&bs){history=d.dbg_raw_de?word>>8:0;history_valid=true;}
+        // Classic Full SHIFT delays RGB after the Gate Array; only Plus
+        // shifts the fetched bytes.
+        const bool byte_shift=machine==2&&mode==0&&shift;
+        const unsigned expected_byte=byte_shift?(bs?uint8_t(word):history):(bs?word>>8:uint8_t(word));
+        const bool byte_valid=!byte_shift||bs||history_valid;
+        if(fetch&&byte_shift&&bs){history=d.dbg_raw_de?word>>8:0;history_valid=true;}
         const bool blank=d.b6_raw_vblank,mask=tag;
         if(d.b6_mixer_ce)vga=mixer_r;
         mixer_r=gamma_output;
@@ -287,7 +290,11 @@ int main(int argc,char**argv) {
                 // Only type0's five-character HS trace is the deliberate visible
                 // byte-shift discriminator. Type1 may not yet have acquired;
                 // the contract does not require all machines/traces to differ.
-                if(mode==1&&machine==0)failed|=!differences[1]||differences[2]!=0;
+                // The classic select after the Gate Array changes only on
+                // black RGB or at an HS rise/END. The missing-HS trace never
+                // blanks, so it keeps the short trace's SHIFT and may differ.
+                // MODEL LIMIT: no hardware observation of SHIFT without HS.
+                if(mode==1&&machine==0)failed|=!differences[1];
                 if(mode)failed|=!s.mask_checks;
                 std::cout<<"B6 dynamic "<<(failed?"FAIL":"PASS")<<" machine="<<machine<<" mode="<<mode
                          <<" tuple="<<s.tuple_bad<<" byte="<<s.byte_bad<<" mask="<<s.mask_bad<<"/"<<s.mask_checks

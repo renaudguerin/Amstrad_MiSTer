@@ -59,18 +59,25 @@ uint64_t capture_hash(const vector<Pixel>& a,unsigned Pixel::*colour){
  return h;
 }
 // Canonical uint32-LE FNV-1a over the projection above for 8192 clocks.
-// The historical RGB anchors and classic transport digests come from
-// the original captures. Colour is zero in the transport projection.
+// The historical RGB anchors come from the original captures.
 static constexpr uint64_t width6_capture[2] = {
  0xaa07a67c324faa55ull, 0xe8ad563d13c8d815ull,
 };
-static constexpr uint64_t shifted_transport[2][2] = {
- {0x50ca8a8344854ef5ull, 0xace33265ae09b47dull},
- {0x5cd59b75237db375ull, 0x5e2699158672897dull},
-};
+// The video fetch and Gate Array input stream, without HS-width observers.
+// Full SHIFT acts after the Gate Array, so every width must reproduce the
+// width-6 stream exactly.
+uint64_t native_stream_hash(const vector<Pixel>& a){
+ uint64_t h=14695981039346656037ull;
+ for(const auto& p:a){
+  const unsigned v[]={p.c0,p.c4,p.c9,p.seq,p.ce,p.ce4,p.vs,p.de,p.fetch,p.bs,p.addr,p.word,
+   p.before,p.after,p.buf,p.applied,p.mode,p.decode,p.ready};
+  for(unsigned x:v)for(unsigned j=0;j<4;j++){h^=(x>>(8*j))&255;h*=1099511628211ull;}
+ }
+ return h;
+}
 struct Bench {
  Vclassic_mode_boundary_top d;Program program;vector<unsigned> widths;bool rapid,border;
- vector<uint8_t> ram=vector<uint8_t>(0x800000,0xff);array<unsigned,8> rawPast{};
+ vector<uint8_t> ram=vector<uint8_t>(0x800000,0xff);array<unsigned,16> rawPast{};
  uint64_t ticks=0,modeEvents=0,readyLow=0;unsigned pc=0,frames=0,oldrow=0,writes=0;int stage=-1;
  bool armed=false,ins=false,wr=false,pal=false,cart=false,clean=false,lastEnd=false,lastHS=false,postRise=false,postFall=false;
  unsigned classifications=0,visible=0,ink11=0,ink12=0;bool watch=false,pendingDirect=false;
@@ -107,7 +114,7 @@ struct Bench {
   // are copied: qualify a complete actual source pulse after the context.
   if(clear){rawPast.fill(0);clean=false;postRise=postFall=false;probe=pendingDirect?Direct:None;}
   else {
-   if(d.ce16){for(unsigned j=7;j>0;j--)rawPast[j]=rawPast[j-1];rawPast[0]=d.classic_rgb;}
+   if(d.ce16){for(unsigned j=15;j>0;j--)rawPast[j]=rawPast[j-1];rawPast[0]=d.classic_rgb;}
    if(!clean){clean=true;postRise=postFall=false;}
    else {
     if(!lastHS&&d.raw_hs){postRise=true;postFall=false;}
@@ -123,7 +130,9 @@ struct Bench {
   p.applied=d.applied_mode;p.mode=d.requested_mode;p.decode=d.effective_decode;p.ready=d.ready;
   if(reset)need(p.rgb==0,"public reset or SNA must discard prior nonzero RGB");
   else if(p.applied!=0||probe==Direct)need(p.rgb==p.ga,"raw or restored6 public bypass");
-  else if(probe==Delayed)need(p.rgb==rawPast[7],"public4 must follow prior raw pixels by8 M2");
+  // Width 4: the extra byte, plus one byte when the post-GA Full SHIFT is
+  // selected. SHIFT is the filter's classification, which can lag a reset.
+  else if(probe==Delayed)need(p.rgb==rawPast[d.full_shift?15:7],"public4 must follow prior raw pixels by8 M2 plus SHIFT");
   modeEvents+=d.mode_sync;readyLow+=!d.ready;d.clk=0;d.eval();ticks++;return p;
  }
  void run(unsigned n){while(n--)tick();}
@@ -142,7 +151,7 @@ struct Bench {
  // END can precede the first fully programmed field after a CPU/CRTC reset.
  // Qualify a natural frame after idle before requiring visible source pixels.
  void active(){until([&]{return armed&&frames>=1&&d.c4==6&&d.c9==0&&d.c0==20;},3000000,"fixed active source point absent");setup();}
- void nonzero(){need(d.c4==6&&d.c9==0&&d.c0==20,"predetermined nonzero opportunity");for(unsigned x:rawPast)need(x==32||x==42,"preceding programmed nonzero native pixels");}
+ void nonzero(){need(d.c4==6&&d.c9==0&&d.c0==20&&d.full_shift,"predetermined nonzero opportunity with Full SHIFT");for(unsigned x:rawPast)need(x==32||x==42,"preceding programmed nonzero native pixels");}
  void mode(unsigned n){d.filter_request=n;until([&]{return d.applied_mode==n;},2000000,"public mode commit absent");run(8192);}
  vector<uint8_t> save(){
   d.save_req=1;tick();d.save_req=0;until([&]{return d.captured;},10000,"actual save capture absent");need(d.save_hold,"save must own coherent RAM/header");
@@ -170,8 +179,10 @@ void classic_paper(const vector<Pixel>& pixels, unsigned width){
  for(unsigned raster:{0u,1u}){
   const unsigned addr=0xc000+6*80+raster*0x800;
   const unsigned begin=raster*raster_clocks+first_unshifted;
-  const unsigned ga_start=begin+(width==6 ? 0 : byte_clocks);
-  const unsigned rgb_start=ga_start+(width==4 ? byte_clocks : 0);
+  // The GA renders the native stream; SHIFT and the width-4 extra byte
+  // each delay the public RGB by one byte.
+  const unsigned ga_start=begin;
+  const unsigned rgb_start=ga_start+(6-width)*byte_clocks;
   for(auto [first,colour]: {pair{ga_start,&Pixel::ga},pair{rgb_start,&Pixel::rgb}}){
    const auto& before=pixels[first-4];
    need(before.ce && before.*colour==border,"border before first RAM byte");
@@ -193,15 +204,13 @@ void classic_paper(const vector<Pixel>& pixels, unsigned width){
 // byte) establish the visible result on Type 0 R6=0 (French ACCC v1.11
 // §18.3.2 p.191): every character C0=0..39 is border even + displayed odd,
 // then border from C0=R1.
-// Differential Full SHIFT invariant:
-// Observable: at each Gate Array video-buffer load edge (ce16 && (seq==0xe0 || seq==0x03)),
-// record the post-clock latched Gate Array pair { de = bool(DISPEN_BUF),
-// byte = DISPEN_BUF ? VIDEO_BUF : 0 }. (When DISPEN_BUF==0, video.sv forces border_sel=1
-// and ignores VIDEO_BUF, while vram_din_shift zeroes shifted border bytes.)
-// For the exact same Z80 program, RAM contents, and CRTC type running in Full mode
-// (applied_mode==0) with identical lockstep (c0, c4, c9, seq, raw_de), the SHIFT=1 (R3=5)
-// stream must equal the SHIFT=0 (R3=6) stream delayed by exactly one byte load:
-//   shifted[i] == unshifted[i - 1]  for all load indices i >= 1 in the captured window.
+// Differential Full SHIFT invariant. At each Gate Array video-buffer load
+// edge (ce16 && (seq==0xe0 || seq==0x03)), record the post-clock latched pair
+// { de = DISPEN_BUF, byte = DISPEN_BUF ? VIDEO_BUF : 0 } (border ignores
+// VIDEO_BUF). For the same Z80 program, RAM and CRTC type in Full mode with
+// identical CRTC lockstep, the SHIFT=1 (R3=5) Gate Array latches exactly the
+// SHIFT=0 (R3=6) stream, and its public RGB is the SHIFT=0 RGB eight dots
+// later outside the HS bands (left8_relation below).
 struct GaLoad {
  unsigned c0, c4, c9, seq, raw_de, shift;
  bool de;
@@ -211,23 +220,44 @@ struct GaLoad {
  unsigned r6_bus, r6_age;
 };
 
-vector<GaLoad> capture_ga_loads(
-  unsigned type, unsigned width, unsigned rows, unsigned r1,
+// French ACCC v1.11 §14.4 pp.134–135: a one-character wider shaped sync
+// moves the rendered line on the monitor by eight Pixel-M2. The CPC's own
+// relations between bitmap, palette, mode and DAC blank do not depend on
+// the monitor, so Full SHIFT must move all of them together. The Gate
+// Array therefore receives the native (byte, DE) stream at every width,
+// and only the public RGB is delayed by one byte (8 dots at 16 MHz).
+// MODEL LIMIT (B26): the ACCC calls the 5/6 displacement less precise than
+// 4/5; eight dots is the existing Full choice, not a measured magnitude.
+struct Lockstep {
+ vector<GaLoad> loads;
+ vector<uint8_t> rgb, hs, ce;
+ vector<uint32_t> crtc, bus;
+ vector<unsigned> mode_write_c0;
+};
+
+Lockstep capture_lockstep(
+  unsigned type, unsigned width, unsigned rows, unsigned r1, unsigned hs_pos,
   const vector<uint8_t>& idle_code,
   unsigned start_c4, unsigned start_c9, unsigned start_c0,
-  unsigned window_clocks) {
- Bench b(type, {width}, false, false, rows, 50, r1);
+  unsigned window_clocks, bool mode_writes = false) {
+ Bench b(type, {width}, false, false, rows, hs_pos, r1);
  if (!idle_code.empty())
   copy(idle_code.begin(), idle_code.end(), b.ram.begin() + b.program.idle);
  b.boot();
  b.until([&]{return b.armed && b.frames >= 3 &&
                     b.d.c4 == start_c4 && b.d.c9 == start_c9 && b.d.c0 == start_c0;},
-         24000000, "differential window start absent");
- b.setup();
- vector<GaLoad> out;
- out.reserve(window_clocks / 32);
+         24000000, "lockstep window start absent");
+ if (mode_writes)
+  need(b.d.r2_value == hs_pos && b.d.r3_value == width && b.d.applied_mode == 0 &&
+       !b.d.filter_nohs && b.d.filter_size == 256, "real CPU/Full acquisition guard");
+ else
+  b.setup();
+ Lockstep out;
+ out.loads.reserve(window_clocks / 32);
+ out.rgb.reserve(window_clocks); out.hs.reserve(window_clocks); out.ce.reserve(window_clocks);
+ out.crtc.reserve(window_clocks);
  unsigned r6_bus = rows, r6_age = 1u << 20;
- bool write_level = false;
+ bool write_level = false, ctrl_level = false, pal_level = false;
  for (unsigned n = 0; n < window_clocks; n++) {
   const auto p = b.tick();
   // A held write repeats one value; its first qualified clock changes R6.
@@ -239,13 +269,61 @@ vector<GaLoad> capture_ga_loads(
    r6_age++;
   }
   write_level = write;
+  const bool ctrl = b.d.ga_ctrl_accept, pal = b.d.border_accept || b.d.ink_accept;
+  if ((ctrl && !ctrl_level) || (pal && !pal_level))
+   out.bus.push_back(n << 8 | b.d.ga_data);
+  if (ctrl && !ctrl_level && (b.d.ga_data & 0xc0) == 0x80)
+   out.mode_write_c0.push_back(p.c0);
+  ctrl_level = ctrl; pal_level = pal;
+  out.rgb.push_back(uint8_t(p.rgb)); out.hs.push_back(uint8_t(p.hs)); out.ce.push_back(uint8_t(p.ce));
+  out.crtc.push_back(p.c0 | p.c4 << 8 | p.c9 << 16);
   if (p.ce && (p.seq == 0xe0 || p.seq == 0x03)) {
    const bool de = bool(b.d.ga_buffer_de);
-   out.push_back(GaLoad{p.c0, p.c4, p.c9, p.seq, p.de, p.shift, de,
-                        de ? uint8_t(p.buf) : uint8_t(0), r6_bus, r6_age});
+   out.loads.push_back(GaLoad{p.c0, p.c4, p.c9, p.seq, p.de, p.shift, de,
+                              de ? uint8_t(p.buf) : uint8_t(0), r6_bus, r6_age});
   }
  }
  return out;
+}
+
+struct Left8 { unsigned checked = 0, mismatch = 0, load_mismatch = 0; string first; };
+
+// Public RGB at SHIFT=1 equals public RGB at SHIFT=0 eight dots earlier,
+// outside the union of both runs' HS bands (the wider pulse blanks 16 dots
+// more), and the two Gate Arrays latch identical (DISPEN, byte) streams.
+Left8 left8_relation(const string& name, const Lockstep& native, const Lockstep& shifted) {
+ need(native.crtc == shifted.crtc, name + ": CRTC counters must run in lockstep");
+ need(native.bus == shifted.bus, name + ": CPU Gate Array writes must be identical");
+ need(native.loads.size() == shifted.loads.size(), name + ": load count mismatch");
+ Left8 r;
+ for (size_t i = 0; i < native.loads.size(); i++) {
+  const auto& a = native.loads[i];
+  const auto& b = shifted.loads[i];
+  if (a.de != b.de || a.byte != b.byte) {
+   if (!r.load_mismatch)
+    r.first = "load " + to_string(i) + " c4/c9/c0=" + to_string(a.c4) + "/" + to_string(a.c9) +
+              "/" + to_string(a.c0) + " native(de=" + to_string(a.de) + ",byte=" + to_string(a.byte) +
+              ") shifted(de=" + to_string(b.de) + ",byte=" + to_string(b.byte) + ")";
+   r.load_mismatch++;
+  }
+ }
+ constexpr long byte_ticks = 32, band_tail = 12;
+ long last_hs = -1000000;
+ for (size_t i = 0; i < shifted.rgb.size(); i++) {
+  if (native.hs[i] || shifted.hs[i]) last_hs = long(i);
+  if (!shifted.ce[i] || i < size_t(byte_ticks) || long(i) - last_hs < byte_ticks + band_tail) continue;
+  r.checked++;
+  if (shifted.rgb[i] != native.rgb[i - byte_ticks]) {
+   if (!r.mismatch && r.first.empty()) {
+    const uint32_t c = native.crtc[i];
+    r.first = "tick " + to_string(i) + " c4/c9/c0=" + to_string((c >> 8) & 0xff) + "/" +
+              to_string(c >> 16) + "/" + to_string(c & 0xff) + " shifted=" + to_string(shifted.rgb[i]) +
+              " native-8=" + to_string(native.rgb[i - byte_ticks]);
+   }
+   r.mismatch++;
+  }
+ }
+ return r;
 }
 
 struct DiffSummary {
@@ -258,16 +336,18 @@ DiffSummary check_shift_diff_case(
   const vector<uint8_t>& idle_code,
   unsigned start_c4, unsigned start_c9, unsigned start_c0,
   unsigned window_clocks) {
- auto s0 = capture_ga_loads(type, 6, rows, r1, idle_code, start_c4, start_c9, start_c0, window_clocks);
- auto s1 = capture_ga_loads(type, 5, rows, r1, idle_code, start_c4, start_c9, start_c0, window_clocks);
- need(s0.size() == s1.size() && s0.size() >= 64, name + ": load count mismatch");
- DiffSummary res{std::move(s0), std::move(s1), 0, 0};
- unsigned checked_shifted = 0;
+ auto n6 = capture_lockstep(type, 6, rows, r1, 50, idle_code, start_c4, start_c9, start_c0, window_clocks);
+ auto n5 = capture_lockstep(type, 5, rows, r1, 50, idle_code, start_c4, start_c9, start_c0, window_clocks);
+ need(n6.loads.size() >= 64, name + ": too few loads");
+ const auto rel = left8_relation(name, n6, n5);
+ need(rel.load_mismatch == 0 && rel.mismatch == 0,
+      name + ": SHIFT=1 Gate Array stream or public RGB mismatch (" + to_string(rel.load_mismatch) +
+      " loads, " + to_string(rel.mismatch) + " dots) first " + rel.first);
+ need(rel.checked >= window_clocks / 4 * 3 / 4, name + ": too few public dots checked");
+ DiffSummary res{std::move(n6.loads), std::move(n5.loads), 0, 0};
  for (size_t i = 0; i < res.s0.size(); i++) {
   const auto& a = res.s0[i];
   const auto& b = res.s1[i];
-  need(a.c0 == b.c0 && a.c4 == b.c4 && a.c9 == b.c9 && a.seq == b.seq && a.raw_de == b.raw_de,
-       name + ": SHIFT=0 and SHIFT=1 runs diverged in CRTC/raw_de at load " + to_string(i));
   need(a.shift == 0, name + ": R3=6 run must stay SHIFT=0 at load " + to_string(i));
   if (b.c0 < 52 || b.c0 >= 56)
    need(b.shift == 1, name + ": R3=5 run must stay SHIFT=1 outside HSYNC at load " + to_string(i) + " c0=" + to_string(b.c0));
@@ -275,20 +355,7 @@ DiffSummary check_shift_diff_case(
    if (res.s0[i - 1].de && !a.de) res.mid_close++;
    if (!res.s0[i - 1].de && a.de) res.mid_open++;
   }
-  if (i > 0 && res.s1[i - 1].shift == 1 && b.shift == 1) {
-   checked_shifted++;
-   const auto& exp = res.s0[i - 1];
-   if (b.de != exp.de || b.byte != exp.byte) {
-    throw runtime_error(
-     name + ": SHIFT=1 mismatch at load " + to_string(i) +
-     " c4/c9/c0=" + to_string(b.c4) + "/" + to_string(b.c9) + "/" + to_string(b.c0) +
-     " seq=" + (b.seq == 0xe0 ? "e0" : "03") +
-     " exp(de=" + to_string(exp.de) + ",byte=" + to_string(exp.byte) + ")" +
-     " got(de=" + to_string(b.de) + ",byte=" + to_string(b.byte) + ")");
-   }
-  }
  }
- need(checked_shifted >= 100, name + ": too few shifted loads checked (" + to_string(checked_shifted) + ")");
  return res;
 }
 
@@ -436,41 +503,33 @@ void shift_byte_de_differential() {
        to_string(notches) + " solid=" + to_string(solid) + " skipped=" + to_string(skipped) +
        " pattern " + pattern + ")");
   // Only C9=0 and C9=1, C0=0..last can enter the map. Require every
-  // distinct pair, including the solid raster after cancellation.
+  // distinct pair, including the solid raster after cancellation. SHIFT=1
+  // latches the same stream, so it keeps the photographed even-byte notch
+  // polarity and its public RGB carries it eight dots later.
   need(expected.size() == 2 * (last + 1),
        name + ": incomplete C9=0/1 coverage, got " + to_string(expected.size()) +
        " character pairs, expected " + to_string(2 * (last + 1)));
-  // SHIFT=1: the even byte of C0 arrives at that character's S=03 load and its
-  // odd byte at the next S=e0 load.
-  for (size_t i = 0; i + 1 < r.s1.size(); i++) {
-   const auto& ev = r.s1[i];
-   const auto& od = r.s1[i + 1];
-   if (ev.seq != 0x03 || od.seq != 0xe0 || ev.c4 != 0) continue;
-   const auto it = expected.find(ev.c9 * 256 + ev.c0);
-   if (it == expected.end()) continue;
-   need(od.c4 == 0 && od.c9 == ev.c9 && od.c0 == ev.c0 + 1 &&
-        ev.de == it->second.even && od.de == it->second.odd,
-        name + ": SHIFT=1 C9/C0=" + to_string(ev.c9) + "/" + to_string(ev.c0) +
-        " must keep the photographed even-byte notch polarity");
-   expected.erase(it);
-  }
-  need(expected.empty(), name + ": SHIFT=1 missing " + to_string(expected.size()) +
-       " character pairs");
   cout << "classic-r3-position: " << name << " pattern " << pattern << "\n";
  }
  cout << "classic-r3-position: PASS shift differential (7 cases incl. 009D/009F notches)\n";
 }
 
-// Full regression against c7a9b95, R0=63 R1=40 R3=5 R6=25. D3 0323/0324
-// anchor an in-paper rise. The D3 left aperture also follows the shifted
-// raster when HS reaches the next displayed line. R2=0 and R2=40 distinguish
-// incoming display eligibility from the preceding character's odd byte.
+// Full DAC blackout at R0=63 R1=40 R3=5 R6=25. HARDWARE VERIFIED: stock
+// SHAKER CRTC1 D3 0325-0334 photos put the blackout of an in-paper rise
+// eight dots after the native phase, with the shifted paper
+// (local/dev/docs/investigations/hardware-runs/shaker-crtc1-d3-aperture-2026-11-26.md);
+// CRTC0/1 0320/0321/032B/032C do the same when HS reaches the next displayed
+// line (shaker-d3-late-paper-2026-11-27.md). The Gate Array blanks on raw HS
+// at every position; Full SHIFT moves the whole public line, so border and
+// vertical-border rises move too. That part is the monitor model (French
+// ACCC v1.11 §14.4 pp.134-135), not a measured band phase.
 void classic_aperture_sweep() {
- struct Case { unsigned r2, first_black; };
  // Bench::tick observes raw HS before the edge and RGB after it. The GA
- // pipeline takes two dots, with another eight for the shifted aperture.
- constexpr Case cases[] = {{0,10}, {1,10}, {11,10}, {40,2}, {50,2}, {60,10}, {63,10}};
- for (unsigned type : {0u, 1u}) for (const auto& c : cases) {
+ // pipeline takes two dots; Full SHIFT adds eight to the public RGB.
+ constexpr unsigned ga_first_black = 2, public_first_black = 10;
+ constexpr unsigned r2_cases[] = {0, 1, 11, 40, 50, 60, 63};
+ for (unsigned type : {0u, 1u}) for (unsigned r2 : r2_cases) {
+  struct { unsigned r2; } c{r2};
   Bench b(type, {5}, false, false, 25, c.r2);
   b.boot();
   const auto active = b.capture();
@@ -494,7 +553,6 @@ void classic_aperture_sweep() {
    while (start < 1024 && (!dots[start].hs || dots[start].c0 != c.r2)) ++start;
    need(start < 1024 && dots[start].shift && dots[start].de == (display && c.r2 < 40),
         tag + ": missing shifted raw rise or wrong incoming DE");
-   const unsigned first = display ? c.first_black : 2;
    bool wrapped = false, entered_display = false;
    for (unsigned dot = 0; dot < 1024; ++dot) {
     const auto& p = dots[start + dot];
@@ -503,9 +561,11 @@ void classic_aperture_sweep() {
      wrapped |= p.c9 == 1;
      entered_display |= p.de;
     }
-    const bool black = dot >= first && dot < first + 80;
-    if ((p.ga == 0) != black || (p.rgb == 0) != black)
-     throw runtime_error(tag + ": expected " + (black ? "black" : "colour") +
+    const bool ga_black = dot >= ga_first_black && dot < ga_first_black + 80;
+    const bool public_black = dot >= public_first_black && dot < public_first_black + 80;
+    if ((p.ga == 0) != ga_black || (p.rgb == 0) != public_black)
+     throw runtime_error(tag + ": expected GA " + (ga_black ? "black" : "colour") +
+                         " and public " + (public_black ? "black" : "colour") +
                          " at HS+" + to_string(dot) + ", GA=" + to_string(p.ga) +
                          " public=" + to_string(p.rgb));
    }
@@ -515,35 +575,47 @@ void classic_aperture_sweep() {
  }
 }
 
-// MODEL LIMIT (B26): the Type 0 C4=R6=C9=0 first-line conflict combined
-// with an in-paper HS is unmeasured on hardware. The Full aperture follows the
-// one-byte (byte, DE) delay that SHIFT applies before the GA: an HS rising on
-// a BO character (border even, displayed odd byte; French ACCC v1.11 §18.3.2
-// p.191) is inside display, like the R6=25 control, and must keep the same
-// eight-dot DAC phase so the shifted odd-byte dash is not cut.
+// The Type 0 C4=R6=C9=0 first-line conflict (BO characters, French ACCC
+// v1.11 §18.3.2 p.191) with an in-paper HS is unmeasured on hardware. No
+// rule is specific to it: the Gate Array blanks on raw HS and latches the
+// native BO stream, and Full SHIFT delays the public line as a whole, so
+// the odd-byte dash before the blackout survives at both R6 values.
 void classic0_r6_conflict_aperture(){
  for(unsigned rows:{0u,25u}){
-  Bench b(0,{5},false,false,rows,11);b.boot();
-  b.until([&]{return b.armed&&b.frames>=3&&b.d.c4==0&&b.d.c9==0&&b.d.c0==0;},24000000,"R6 aperture window absent");
-  b.setup();
-  vector<unsigned> hsync,black;
-  unsigned dot=0;
-  for(unsigned n=0;n<4096;n++){
-   const auto p=b.tick();
-   if(p.c4!=0||p.c9!=0||!p.ce)continue;
-   if(p.hs){
-    if(hsync.empty())need(p.shift,"R6 aperture HS rise must overlap real Full SHIFT");
-    hsync.push_back(dot);
-   }
-   if(p.ga==0)black.push_back(dot);
-   dot++;
-  }
   const string tag="R6="+to_string(rows)+" C4=C9=0 aperture";
-  need(hsync.size()==80&&black.size()>=80,tag+": one five-character HS and DAC blackout");
-  constexpr unsigned ga_rgb_pipeline=2,delayed_byte_dots=8;
-  need(black.front()==hsync.front()+ga_rgb_pipeline+delayed_byte_dots,
-       tag+": DAC blackout must keep the eight-dot byte phase (HS "+to_string(hsync.front())+
-       ", black "+to_string(black.front())+")");
+  for(unsigned width:{5u,6u}){
+   Bench b(0,{width},false,false,rows,11);b.boot();
+   b.until([&]{return b.armed&&b.frames>=3&&b.d.c4==0&&b.d.c9==0&&b.d.c0==0;},24000000,"R6 aperture window absent");
+   b.setup();
+   vector<unsigned> hsync,ga_black,public_black;
+   unsigned dot=0;
+   for(unsigned n=0;n<4096;n++){
+    const auto p=b.tick();
+    if(p.c4!=0||p.c9!=0||!p.ce)continue;
+    if(p.hs){
+     if(hsync.empty())need(p.shift==(width==5),tag+": HS rise must see Full SHIFT only at R3=5");
+     hsync.push_back(dot);
+    }
+    if(p.ga==0)ga_black.push_back(dot);
+    if(p.rgb==0)public_black.push_back(dot);
+    dot++;
+   }
+   need(hsync.size()==width*16&&ga_black.size()>=hsync.size()&&public_black.size()>=hsync.size(),
+        tag+": one HS and DAC blackout");
+   constexpr unsigned ga_rgb_pipeline=2,shift_dots=8;
+   need(ga_black.front()==hsync.front()+ga_rgb_pipeline&&
+        public_black.front()==hsync.front()+ga_rgb_pipeline+(width==5?shift_dots:0),
+        tag+": GA blackout at the native phase, public eight dots later at R3=5 (HS "+
+        to_string(hsync.front())+", GA "+to_string(ga_black.front())+", public "+
+        to_string(public_black.front())+")");
+  }
+  const auto n6=capture_lockstep(0,6,rows,40,11,{},0,0,0,4096);
+  const auto n5=capture_lockstep(0,5,rows,40,11,{},0,0,0,4096);
+  const auto rel=left8_relation(tag,n6,n5);
+  need(rel.load_mismatch==0&&rel.mismatch==0&&rel.checked>=700,
+       tag+": SHIFT=1 must latch the native BO stream and move it eight dots ("+
+       to_string(rel.load_mismatch)+" loads, "+to_string(rel.mismatch)+"/"+to_string(rel.checked)+
+       " dots) first "+rel.first);
  }
 }
 
@@ -634,11 +706,11 @@ struct RelockBench {
  string name;
  unsigned warm, target, r2;
  vector<uint8_t> ram = vector<uint8_t>(0x800000, 0xff);
- array<unsigned, 8> history{};
+ array<unsigned, 16> history{};
  uint64_t tick = 0, r2Tick = 0, transition = 0, firstComplete = 0, rawStart = 0, window = 0;
  unsigned pc = 0, visible = 0, accept11 = 0, accept12 = 0;
  unsigned rawEdges = 0, pubEdges = 0, mismatch = 0, historyBad = 0;
- unsigned complete = 0, vsAfter = 0, warmVS = 0;
+ unsigned complete = 0, vsAfter = 0, warmVS = 0, shiftedSamples = 0;
  uint64_t modeEvents = 0, readyLow = 0;
  bool ins = false, wr = false, oldHS = false, oldVS = false, oldPal = false;
  bool eligible = false, seenLoop = false, capturing = false, prevScore = false;
@@ -705,7 +777,7 @@ struct RelockBench {
   oldPal = accept;
 
   if (ce) {
-   for (unsigned i = 7; i > 0; i--) history[i] = history[i - 1];
+   for (unsigned i = 15; i > 0; i--) history[i] = history[i - 1];
    history[0] = d.classic_rgb;
   }
 
@@ -755,7 +827,9 @@ struct RelockBench {
         "programmed BORDER colors in raw/public outputs");
    visible++;
    mismatch += (d.public_rgb != d.classic_rgb);
-   historyBad += (d.public_rgb != history[7]);
+   // The extra byte plus one byte while the post-GA Full SHIFT is selected.
+   historyBad += (d.public_rgb != history[d.full_shift ? 15 : 7]);
+   shiftedSamples += d.full_shift;
    if (prevScore) {
     rawEdges += (prevGA != d.classic_rgb);
     pubEdges += (prevPub != d.public_rgb);
@@ -798,6 +872,70 @@ struct RelockBench {
  }
 };
 
+
+// Free-running pen 1 and BORDER writes: 39 us per iteration, so the
+// palette changes sweep every position in paper and border.
+vector<uint8_t> palette_split_code() {
+ return {0x01,0x00,0x7f,
+         0x3e,0x01,0xed,0x79, 0x3e,0x4e,0xed,0x79, 0x3e,0x4c,0xed,0x79,
+         0x3e,0x10,0xed,0x79, 0x3e,0x47,0xed,0x79, 0x3e,0x52,0xed,0x79,
+         0x18,0xe6};
+}
+
+// One mode write per 64 us line (OUT 4 + XOR 2 + 55 NOP + JR 3), toggling
+// Modes 1 and 2. The pad places the write in a fixed character.
+vector<uint8_t> line_mode_code(unsigned pad) {
+ vector<uint8_t> c(pad, 0x00);
+ for (uint8_t x : {0x01,0x00,0x7f, 0x3e,0x82, 0xed,0x79, 0xee,0x03}) c.push_back(x);
+ c.insert(c.end(), 55, 0x00);
+ c.push_back(0x18); c.push_back(0xc3);
+ return c;
+}
+
+void post_ga_shift_relation() {
+ // In-paper HS at R2=11 (D3-style). The R3=5 shaped pulse covers C0 13..15
+ // and the R3=6 pulse C0 13..16, so a mode write at C0=14 is acquired on
+ // the same line at both widths (docs/ga40010.md, mode acquisition). The
+// OUT strobe is seen at C0 13 and 14.
+ constexpr unsigned in_paper_hs = 11, mode_pad = 27;
+ struct Case { string name; unsigned hs; vector<uint8_t> code; };
+ const Case cases[] = {
+  {"palette_split", 50, palette_split_code()},
+  {"palette_split_in_paper_hs", in_paper_hs, palette_split_code()},
+  {"in_paper_hs_mode_write", in_paper_hs, line_mode_code(mode_pad)},
+ };
+ unsigned failures = 0;
+ string report;
+ for (unsigned type : {0u, 1u}) for (const auto& c : cases) {
+  const string name = c.name + "_type" + to_string(type);
+  const bool modes = c.code == line_mode_code(mode_pad);
+  const auto native = capture_lockstep(type, 6, 25, 40, c.hs, c.code, 2, 0, 0, 32 * 4096, modes);
+  const auto shifted = capture_lockstep(type, 5, 25, 40, c.hs, c.code, 2, 0, 0, 32 * 4096, modes);
+  for (const auto& l : shifted.loads)
+   if (l.c0 < c.hs || l.c0 > c.hs + 6) need(l.shift, name + ": R3=5 run must hold Full SHIFT outside HS");
+  if (modes) {
+   need(native.mode_write_c0.size() >= 30, name + ": expected one mode write per line");
+   for (unsigned x : native.mode_write_c0)
+    need(x >= in_paper_hs + 2 && x <= in_paper_hs + 4,
+         name + ": mode write must land inside both shaped pulses, got C0=" + to_string(x));
+  } else {
+   unsigned alt = 0;
+   for (size_t i = 0; i < native.rgb.size(); i++) alt += native.ce[i] && native.rgb[i] != 0 &&
+     native.rgb[i] != 8 && native.rgb[i] != 32 && native.rgb[i] != 42;
+   need(alt > 1000, name + ": palette split colours must be visible");
+  }
+  const auto r = left8_relation(name, native, shifted);
+  need(r.checked > 24000, name + ": too few public samples checked");
+  report += "classic-r3-position: post-GA " + name + " loads " + to_string(r.load_mismatch) + "/" +
+            to_string(native.loads.size()) + " differ, LEFT8 " + to_string(r.mismatch) + "/" +
+            to_string(r.checked) + " differ" + (r.first.empty() ? "" : " first " + r.first) + "\n";
+  failures += r.load_mismatch + r.mismatch;
+ }
+ cout << report;
+ need(failures == 0, "post-GA Full SHIFT relation failed");
+ cout << "classic-r3-position: PASS post-GA SHIFT relation (6 callers)\n";
+}
+
 }
 int main(int argc,char**argv){
  Verilated::commandArgs(argc,argv);cout<<unitbuf;
@@ -813,6 +951,10 @@ int main(int argc,char**argv){
    cout<<"classic-r3-position: PASS R6 conflict aperture\n";
    return 0;
   }
+  if(argc==2 && string(argv[1])=="--post-ga-only"){
+   post_ga_shift_relation();
+   return 0;
+  }
   if(argc==2 && string(argv[1])=="--shift-diff-only"){
    shift_byte_de_differential();
    return 0;
@@ -822,19 +964,19 @@ int main(int argc,char**argv){
   Bench border4(1,{4},false,true),border5(1,{5},false,true);border4.boot();auto a=border4.capture();border5.boot();auto b=border5.capture();
   need(compare_left8(a,b,8,31)==752,"entire border sample window");
   unsigned staticRuns=0,anchors=0,transportRuns=0;
+  array<uint64_t,2> native_stream{};
   for(unsigned type:{0u,1u}){
    array<vector<Pixel>,3> p;
-   for(unsigned w=4;w<=6;w++){
+   for(unsigned w=6;w>=4;w--){
     Bench h(type,{w});h.boot();p[w-4]=h.capture();
     if(w==6){
      const uint64_t expected=width6_capture[type];
      need(capture_hash(p[w-4],&Pixel::ga)==expected,"whole old VRAM/rawGA/acquisition regression");
-     if(w!=4){
-      need(capture_hash(p[w-4],&Pixel::rgb)==expected,"whole unchanged public RGB");
-      anchors++;
-     }
+     need(capture_hash(p[w-4],&Pixel::rgb)==expected,"whole unchanged public RGB");
+     anchors++;
+     native_stream[type]=native_stream_hash(p[w-4]);
     } else {
-     need(capture_hash(p[w-4],nullptr)==shifted_transport[type][w-4],"unchanged classic byte transport and timing");
+     need(native_stream_hash(p[w-4])==native_stream[type],"classic byte transport must stay native at every width");
      transportRuns++;
     }
     classic_paper(p[w-4],w);
@@ -854,7 +996,7 @@ int main(int argc,char**argv){
      need(capture_hash(p.back(),&Pixel::rgb)==width6_capture[1],"rapid width6 public anchor");
      anchors++;
     } else {
-     need(capture_hash(p.back(),nullptr)==shifted_transport[1][w-4],"unchanged rapid Type 1 byte transport and timing");
+     need(native_stream_hash(p.back())==native_stream[1],"rapid Type 1 byte transport must stay native");
      transportRuns++;
     }
     classic_paper(p.back(),w);
@@ -863,6 +1005,7 @@ int main(int argc,char**argv){
    }
   }
   shift_byte_de_differential();
+  post_ga_shift_relation();
   // Two actual normal callers produce unedited save headers and coherent RAM.
   Bench producer6(1,{6});producer6.boot();producer6.until([&]{return producer6.armed&&producer6.frames>=1&&producer6.d.c4==6&&producer6.d.c9==0&&producer6.d.c0==20;},5000000,"normal6 capture source");producer6.setup();auto six=producer6.save();
   Bench h(1,{4});h.boot();h.until([&]{return h.armed&&h.frames>=1&&h.d.c4==6&&h.d.c9==0&&h.d.c0==20;},5000000,"normal4 lifecycle source");h.setup();h.nonzero();h.probe=Bench::Delayed;
@@ -870,7 +1013,7 @@ int main(int argc,char**argv){
   h.d.reset_btn=1;h.run(1024);h.stage=-1;h.writes=0;h.armed=false;h.frames=0;h.d.reset_btn=0;
   h.source_class();h.probe=Bench::Delayed;h.active();h.nonzero();auto four=h.save();h.restore(four,4);h.restore(six,6);
   need(staticRuns==6&&rapidRelations==6&&anchors==4&&transportRuns==12,"fixed owner coverage count");
-  cout<<"classic-r3-position: PASS12 callers; BORDER0/752; both types visible0/1520 DE0/80+0/144; 12 classic transport anchors and complete RAM paper; width6 exact; Type0 R6 shifted aperture; 6 rapid relations; public nonzero reset/Full-rearm; loader-reset SNA4to4+4to6\n";
+  cout<<"classic-r3-position: PASS12 callers; BORDER0/752; both types visible0/1520 DE0/80+0/144; 12 native transport identities and complete RAM paper; width6 exact; Type0 R6 conflict aperture; 6 rapid relations; public nonzero reset/Full-rearm; loader-reset SNA4to4+4to6\n";
 
   // Combined R2 relocation and R3 width transition regression:
   // Full width6 publicRGB must follow rawGA after complete new width6 raw pulses.
@@ -884,9 +1027,11 @@ int main(int argc,char**argv){
   };
   vector<RelockResult> relockResults;
   relockResults.reserve(5);
+  vector<unsigned> relockShifted;
   for (const auto& c : relockCases) {
    RelockBench b(c.name, c.warm, c.target, c.r2);
    relockResults.push_back(b.run());
+   relockShifted.push_back(b.shiftedSamples);
   }
 
   const auto& pos4 = relockResults[0];
@@ -907,21 +1052,22 @@ int main(int argc,char**argv){
        "MAIN and relocation control rawGA/visibility timeline mismatch");
 
   need(pos4.historyBad == 0 && pos4.mismatch > 0,
-       "positive4 control must follow 8-dot history (historyBad=0, mismatch>0)");
+       "positive4 control must follow 16-dot history (historyBad=0, mismatch>0)");
   need(pos4.rawEdges > 0 && pos4.pubEdges > 0,
        "positive4 control must exercise actual edge transitions, not uniform color");
 
   need(bypass6.mismatch == 0, "bypass6_fixed control must pass zero public/rawGA mismatch");
-  need(bypass6.historyBad > 0, "bypass6_fixed control history8 mismatch");
+  need(bypass6.historyBad > 0, "bypass6_fixed control history16 mismatch");
 
   need(relocate6.mismatch == 0, "relocate6 control must pass zero public/rawGA mismatch");
-  need(relocate6.historyBad > 0, "relocate6 control history8 mismatch");
+  need(relocate6.historyBad > 0, "relocate6 control history16 mismatch");
 
   need(relocate4.historyBad == 0 && relocate4.mismatch > 0,
-       "relocate4 control must follow 8-dot history (historyBad=0, mismatch>0)");
+       "relocate4 control must follow 16-dot history (historyBad=0, mismatch>0)");
   need(relocate4.rawEdges > 0 && relocate4.pubEdges > 0,
        "relocate4 control must exercise actual edge transitions, not uniform color");
 
+  cout << "classic-r3-position: relock SHIFT samples positive4=" << relockShifted[0] << " relocate4=" << relockShifted[3] << "/768\n";
   cout << "classic-r3-position: relock controls PASS ("
        << "positive4 mismatch=" << pos4.mismatch << "/768 historyBad=" << pos4.historyBad
        << ", bypass6 mismatch=" << bypass6.mismatch << "/768 historyBad=" << bypass6.historyBad

@@ -81,11 +81,14 @@ void live_transitions(Harness& h,bool plus,Result& r,uint8_t& history) {
         const unsigned next=reset||eligible?requested:applied;
         const bool fetch=d.b6_cpu_n&&!d.b6_ras_n&&!d.b6_cas_n;
         const bool shifted=d.b6_shift, high=d.b6_bs, de=d.dbg_raw_de;
+        // Only Plus shifts the byte stream; classic Full delays RGB after
+        // the Gate Array, so its bytes and history stay native.
+        const bool byte_shift=plus&&applied==0&&shifted;
         const unsigned word=d.dbg_video_vram_word;
-        const uint8_t byte=applied==0&&shifted?
+        const uint8_t byte=byte_shift?
             (high?uint8_t(word):history):(high?word>>8:word);
         uint8_t next_history=history;
-        if(fetch&&applied==0&&shifted&&high) next_history=de?word>>8:0;
+        if(fetch&&byte_shift&&high) next_history=de?word>>8:0;
         const bool commit=next!=applied;
         if(reset||commit) next_history=0;
         if(requested!=applied&&!eligible&&!reset) ++r.transition_waits;
@@ -184,9 +187,12 @@ Result run_video(bool plus,unsigned type,unsigned mode,unsigned width,bool frequ
         // Pre-edge oracle: byte policy in
         // hardware observations. Never
         // recover expected history from the observed serializer output.
-        const uint8_t expected=(mode==0&&shift)?(bs?uint8_t(word):history):native;
-        const bool check=!(mode==0&&shift&&!bs&&!history_valid);
-        if(fetch&&mode==0&&shift&&bs) {
+        // Classic Full SHIFT is an RGB delay after the Gate Array, so only
+        // Plus shifts the fetched bytes.
+        const bool byte_shift=plus&&mode==0&&shift;
+        const uint8_t expected=byte_shift?(bs?uint8_t(word):history):native;
+        const bool check=!(byte_shift&&!bs&&!history_valid);
+        if(fetch&&byte_shift&&bs) {
             history=d.dbg_raw_de?word>>8:0;
             history_valid=true;
         }
@@ -258,7 +264,9 @@ Result run_video(bool plus,unsigned type,unsigned mode,unsigned width,bool frequ
     // trace controls finish first and therefore remain comparable by tick.
     if((plus||type==0)&&mode==0&&width==5) {
         live_transitions(h,plus,r,history);
-        for(unsigned n=0;n<100000;++n) {
+        // Classic Full never holds byte history (its SHIFT delays RGB after
+        // the Gate Array), so the pending and reset history probes are Plus only.
+        for(unsigned n=0;plus&&n<100000;++n) {
             const auto &d=h.dut;
             bool fetch=d.b6_cpu_n&&!d.b6_ras_n&&!d.b6_cas_n;
             if(fetch&&d.b6_shift&&d.b6_bs) {
@@ -281,7 +289,7 @@ Result run_video(bool plus,unsigned type,unsigned mode,unsigned width,bool frequ
         // Prime real history again and assert reset just before an accepted
         // shifted low half. This avoids letting a reset-time high fetch
         // naturally overwrite stale history before it can be observed.
-        for(unsigned n=0;n<100000;++n) {
+        for(unsigned n=0;plus&&n<100000;++n) {
             const auto &d=h.dut;
             const bool fetch=d.b6_cpu_n&&!d.b6_ras_n&&!d.b6_cas_n;
             if(fetch&&d.b6_shift&&d.b6_bs)
@@ -357,11 +365,14 @@ int main(int argc,char**argv) {
                                       (mode!=2||r.raw_tuple_diff)&&
                                       (mode==0||r.mask_checks);
                 const bool state_case=(machine==0||machine==2)&&mode==0&&width==5;
+                const bool history_case=state_case&&machine==2;
                 const bool failed=r.mask_bad||r.full_tag_bad||r.applied_bad||
                                   r.pending_bad||r.reset_bad||r.transition_bad||r.reset_policy_bad||
-                                  (state_case&&(!r.pending_checks||!r.reset_checks||r.transition_checks!=4||
+                                  (state_case&&(r.transition_checks!=4||
                                    !r.transition_waits||r.returned_low!=2||r.qualified_prime!=2||
-                                   !r.native_low||!r.native_high||r.reset_policy_checks!=2))||r.tuple_bad||r.byte_bad||r.assembly_bad||de_bad||
+                                   !r.native_low||!r.native_high))||
+                                  (history_case&&(!r.pending_checks||!r.reset_checks||
+                                   r.reset_policy_checks!=2))||r.tuple_bad||r.byte_bad||r.assembly_bad||de_bad||
                                   !nonvacuous||(mode==0&&r.bad_width);
                 std::cout << "B6 " << (failed?"FAIL":"PASS") << " machine=" << machine
                           << " mode=" <<mode<< " hs_width="<<width

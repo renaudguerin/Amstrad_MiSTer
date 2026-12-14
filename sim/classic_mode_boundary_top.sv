@@ -49,7 +49,7 @@ module classic_mode_boundary_top (
     output [4:0] palette_target, palette_data,
     output [8:0] filter_size,
     output [1:0] applied_mode,
-    output classic_raw_blank, ga_buffer_de,
+    output classic_raw_blank, ga_buffer_de, full_shift,
     output [7:0] c0,
     output [6:0] c4,
     output [4:0] c9,
@@ -184,6 +184,8 @@ module classic_mode_boundary_top (
     // Expose classic raw GA RGB {red, green, blue}
     assign classic_rgb = {machine.motherboard.ga_red, machine.motherboard.ga_green, machine.motherboard.ga_blue};
     assign ga_buffer_de = machine.motherboard.GateArray.DISPEN_BUF;
+    // Classic Full SHIFT select after the Gate Array (full_video_transport).
+    assign full_shift = machine.motherboard.full_transport.source_shift;
     assign classic_raw_blank = machine.motherboard.GateArray.HCNTLT28 | machine.motherboard.crtc_hs;
 
     // CRTC counter and timing status
