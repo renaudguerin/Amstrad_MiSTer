@@ -119,8 +119,7 @@ wire [7:0] shift_inp = ({8{shift}} & shift_out) |
                        ({8{keep}}  & shift_reg);
 always @(posedge clk) begin
     if (MODEL_RESET) shift_reg <= 0;
-    // Older images store the original byte and a four-bit cursor.
-    else if (SNA_SEED) shift_reg <= SNA_STATE[7:0] << SNA_STATE[12:9];
+    else if (SNA_SEED) shift_reg <= SNA_STATE[7:0];
     else if (cen_16) shift_reg <= shift_inp;
 end
 
@@ -157,7 +156,6 @@ always @(posedge clk) begin
 end
 
 // Only the blank validity path consumes the falling-edge transaction.
-// Age and validity describe the current byte for this path and snapshots.
 reg [1:0] blank_mode = 0, pending_mode = 0;
 reg mode_pending = 0;
 // Both PHI enables already include cen_16 in ga40010.
@@ -186,51 +184,39 @@ always @(posedge clk) begin
 end
 
 reg byte_valid = 0;
-reg [3:0] age = 0;
 
-// Save the effective byte at cursor zero. Bits 33:24 stay reserved.
-assign SNAP_STATE[16:0] = {age, 4'd0, byte_valid, shift_reg};
+// Save the effective byte. Bits 16:9 and 33:24 are reserved.
+assign SNAP_STATE[16:0] = {8'd0, byte_valid, shift_reg};
 assign SNAP_STATE[33:24] = 10'd0;
 always @(posedge clk) begin
-    if (MODEL_RESET) begin
-        byte_valid <= 0;
-        age <= 0;
-    end else if (SNA_SEED) begin
-        age <= SNA_STATE[16:13];
-        byte_valid <= SNA_STATE[8];
-    end else if (cen_16) begin
-        if (load) byte_valid <= VIDEO_VALID;
-        age <= load ? 4'd0 : age + 4'd1;
-    end
+    if (MODEL_RESET) byte_valid <= 0;
+    else if (SNA_SEED) byte_valid <= SNA_STATE[8];
+    else if (cen_16 && load) byte_valid <= VIDEO_VALID;
 end
 
 // The old byte is sampled on LOAD, on alternate dots and every Mode 2 dot.
-// Keep the saved age parity even when it differs from the free-running shifter.
-wire blank_refresh = load || age[0] || blank_mode == 2;
+// u1013 is low on the odd dots after LOAD; the sequencer runs through
+// restore, so it holds the saved phase at S=03.
+wire blank_refresh = load || !u1013 || blank_mode == 2;
 wire sample_valid = byte_valid && blank_refresh;
 reg permit = 0;
 reg blank_stage1 = 1, blank_stage2 = 1;
 
 // At PHI- (03/3f/fc/c0) a valid byte has a refresh on this dot or
 // the preceding one (01/1f/fe/e0). Neither is PHI+. A reset clears
-// validity and a snapshot resumes after 03. Keep the phase history
-// for snapshots only. A negative accept flushes both blank stages.
+// validity and a snapshot resumes after 03. A negative accept flushes
+// both blank stages. Bit 54 is reserved.
 wire invalidate = PHASE_N && mode_pending && byte_valid;
 wire next_permit = !invalidate && (permit || (sample_valid && !accept));
-reg colour_in_phase = 0;
-assign SNAP_STATE[57:54] = {blank_stage2, blank_stage1, permit, colour_in_phase};
+assign SNAP_STATE[57:54] = {blank_stage2, blank_stage1, permit, 1'b0};
 always @(posedge clk) begin
     if (MODEL_RESET) begin
-        colour_in_phase <= 0;
         permit <= 0;
         blank_stage1 <= 1;
         blank_stage2 <= 1;
     end else if (SNA_SEED) begin
-        {blank_stage2, blank_stage1, permit, colour_in_phase} <= SNA_STATE[57:54];
+        {blank_stage2, blank_stage1, permit} <= SNA_STATE[57:55];
     end else if (cen_16) begin
-        if (PHASE_P) colour_in_phase <= 0;
-        else if (blank_refresh) colour_in_phase <= byte_valid;
-
         permit <= next_permit;
         blank_stage1 <= FORCE_BLANK || !next_permit;
         blank_stage2 <= invalidate || blank_stage1;

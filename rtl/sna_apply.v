@@ -23,6 +23,16 @@
 //     tick. Owners keep the single-pulse SNA_LOAD semantics they have alone.
 // With lead 0 both pulses fall on E.
 //
+// Foreign-image contract. An image without a matching core extension
+// (foreign, other profile, other extension version) loads every v3 field
+// into its owner, recomputes the flags the live logic would derive from
+// the restored counters and registers, and sets edge detectors and sync
+// histories to the restored pin levels. Everything else starts at reset
+// or idle. A further foreign-only seed is justified only when the reset
+// value causes an error lasting more than one frame or shifts interrupt
+// timing. A layout change of the core extension bumps its version, so an
+// older image takes this path instead of being misparsed.
+//
 // The controller finds E from phase_ready, the selected CCLK_EN_N, which
 // recurs every 64 master clocks: it waits for one character edge, counts
 // 64 - lead clocks to sna_start, then issues sna_load on the next edge.

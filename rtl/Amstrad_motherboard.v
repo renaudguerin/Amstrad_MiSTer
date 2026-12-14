@@ -1883,7 +1883,6 @@ ga40010 GateArray (
 	.SNA_GA_EXT(sna_ext[335:168]),
 	.SNA_HS(sna_hsync),
 	.SNA_VS(sna_crtc_vs),
-	.SNA_HSC(sna_crtc_hsw),
 	.SNA_VSDELAY(sna_ga_vsdelay),
 	.SNA_INTCNT(sna_ga_intcnt),
 	.SNA_INT_PENDING(sna_int_pending),

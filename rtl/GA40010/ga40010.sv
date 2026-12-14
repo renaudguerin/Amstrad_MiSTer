@@ -90,7 +90,6 @@ module ga40010 (
 	input [167:0] SNA_GA_EXT,
 	input        SNA_HS,
 	input        SNA_VS,
-	input  [3:0] SNA_HSC,
 	input  [1:0] SNA_VSDELAY,
 	input  [5:0] SNA_INTCNT,
 	input        SNA_INT_PENDING,

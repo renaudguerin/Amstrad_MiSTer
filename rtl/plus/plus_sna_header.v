@@ -33,14 +33,20 @@
 //  clears on each new download, so a CPC+ snapshot cannot leak state into a
 //  following plain one (or vice versa).
 //
-//  Core extension (offsets E8-FF and B8-CF, unused by the v3 format and by
-//  the CPCSE extension at B5-B7/D0-E4): "MiST", version 1, then the lead in
+//  Core extension at offsets E8-FF and B8-CF. B8-CF sits between WinAPE's
+//  Plus fields at B5-B7 (also written by CPCEC) and CPCSE's block at D0-E4.
+//  E8-FF lies inside the emulator ID string at E0-FF (CPCEC writes its
+//  caption from E0), so only the magic and version check below keeps
+//  another emulator's bytes from being read as ours. Layout: "MiST",
+//  version 2, then the lead in
 //  master clocks from the restored instruction's M1/T1 to the character edge
 //  the counters describe, then owner state the v3 counters cannot express
 //  (bytes EE-FF, continued at B8-CF). The motherboard checks the video
 //  profile tag in CF[7:5] before applying the private timing state.
-//  Images without the extension restart M1/T1 at DEFAULT_LEAD, the
-//  position of an instruction that follows a whole-NOP instruction.
+//  Images without the extension, or with another version, restart M1/T1 at
+//  DEFAULT_LEAD, the position of an instruction that follows a whole-NOP
+//  instruction, and take the foreign-image path (rtl/sna_apply.v). Any
+//  layout change bumps the version here and in sna_save_capture.
 //
 //  AE/AF are documented as 0-16 while the counters they seed are free-running
 //  nibbles compared against R3l/R3h. 16 and 0 are the same nibble, so the low
@@ -123,7 +129,7 @@ module plus_sna_header #(
 	reg   [5:0] ext_lead_r;
 	reg [8*(EXT_BYTES+EXT2_BYTES)-1:0] ext_state_r;
 
-	assign ext_valid = v3 && (ext_tag_r == {8'h01, 8'h54, 8'h53, 8'h69, 8'h4D});
+	assign ext_valid = v3 && (ext_tag_r == {8'h02, 8'h54, 8'h53, 8'h69, 8'h4D});
 	assign lead      = ext_valid ? ext_lead_r : DEFAULT_LEAD;
 	assign ext_state = ext_valid ? ext_state_r : {8*(EXT_BYTES+EXT2_BYTES){1'b0}};
 

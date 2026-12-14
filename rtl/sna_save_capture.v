@@ -162,12 +162,13 @@ module sna_save_capture #(
 		end
 		assembled_header[DYN_LO*8 +: 8*DYN_BYTES] = dyn_sample;
 
-		// Core extension: magic, version 1, lead, then owner state.
+		// Core extension: magic, version 2, lead, then owner state. Bump the
+		// version with plus_sna_header on any layout change.
 		assembled_header[(EXT_BASE + 0)*8 +: 8] = 8'h4D; // 'M'
 		assembled_header[(EXT_BASE + 1)*8 +: 8] = 8'h69; // 'i'
 		assembled_header[(EXT_BASE + 2)*8 +: 8] = 8'h53; // 'S'
 		assembled_header[(EXT_BASE + 3)*8 +: 8] = 8'h54; // 'T'
-		assembled_header[(EXT_BASE + 4)*8 +: 8] = 8'h01;
+		assembled_header[(EXT_BASE + 4)*8 +: 8] = 8'h02;
 		assembled_header[(EXT_BASE + 5)*8 +: 8] = {2'b00, lead};
 		assembled_header[(EXT_BASE + 6)*8 +: 8*EXT_BYTES] = ext_sample[0 +: 8*EXT_BYTES];
 		assembled_header[EXT2_BASE*8 +: 8*EXT2_BYTES] = ext_sample[8*EXT_BYTES +: 8*EXT2_BYTES];

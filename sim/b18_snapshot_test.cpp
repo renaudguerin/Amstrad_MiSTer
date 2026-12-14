@@ -151,10 +151,10 @@ static void run_case(unsigned model,unsigned type) {
     d.save_req=1;b.tick();d.save_req=0;
     b.until([&]{return d.captured;},10000,"save not captured");
     require(d.save_hold,"capture did not hold CPU");
-    // Core extension (rtl/sna_save_capture.v): "MiST", version 1 and a lead
+    // Core extension (rtl/sna_save_capture.v): "MiST", version 2 and a lead
     // below one character; its owner state at B8-CF and EE-FF is opaque here
     // (sna-round-trip-test replays it).
-    const uint8_t ext_tag[]={'M','i','S','T',1};
+    const uint8_t ext_tag[]={'M','i','S','T',2};
     for(unsigned i=0;i<256;++i) {
         const unsigned got=bits(d.saved_header,i*8);
         if(i>=0xe8&&i<0xed) bytecheck(i,got,ext_tag[i-0xe8],"capture extension tag");

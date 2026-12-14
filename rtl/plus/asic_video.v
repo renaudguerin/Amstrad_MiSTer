@@ -417,6 +417,9 @@ assign HSYNC_WRAP_REARM = EXTERNAL_VIDEO_HSYNC && !ASIC_40226 &&
 
 // Extension layout (SNAP_EXT at the end of this module); bits 167:116 zero.
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
+// The R6 border latch takes the state its rule implies for the restored
+// row: set once C4 has reached R6. The restore line itself stays blank.
+wire        sna_vde    = SNA_LINE < SNA_REGS[48 +: 7];
 wire [167:0] sna_ext_derived = {52'd0,
 	2'd0,                                  // 115:114 zero
 	1'b0, 5'd0, 12'd0,                     // 113:96 de_first_char, PEN, RGB
@@ -429,11 +432,11 @@ wire [167:0] sna_ext_derived = {52'd0,
 	4'd0,                                  // 42:39 vsync pending events
 	SNA_HCC == SNA_REGS[8 +: 8],           // 38 r1_match_on_entry
 	SNA_REGS[64], 3'd0,                    // 37:34 interlace, parities, line
-	2'b00, 1'b1, 2'b00,                    // 33:29 dde, vde_reseed, vde, hde
+	2'b00, 1'b0, sna_vde, 1'b0,            // 33:29 dde, reserved, vde, hde
 	1'b0, sna_r12r13, sna_r12r13};         // 28:0 split_held, pointers
 wire [167:0] sx = SNA_EXT_VALID ? SNA_EXT : sna_ext_derived;
 // Reserved fields and byte metadata in instances with metadata disabled.
-wire unused_sna_ext = |{sx[167:114], sx[95:89], sx[85:78], sx[69:68]};
+wire unused_sna_ext = |{sx[167:114], sx[95:89], sx[85:78], sx[69:68], sx[31]};
 
 // Status and terminal split capture use the live total. Line end and
 // STATUS1 bit 7 retain the stored comparison.
@@ -798,7 +801,6 @@ end
 
 reg       hde;
 reg       vde;
-reg       vde_reseed;
 reg [1:0] dde;
 
 wire      disp_raw = hde & vde;
@@ -813,15 +815,13 @@ always @(posedge CLOCK) begin
 	if (!nRESET) begin
 		hde <= 1'b0;
 		vde <= 1'b0;
-		vde_reseed <= 1'b0;
 		dde <= 2'b00;
 	end
 	else if (SNA_LOAD) begin
-		// Not serialized: the display-enable phase re-derives at the next
-		// line seam from the restored counters and R1/R6.
+		// A foreign image blanks the restore line (hde low) and seeds the
+		// R6 latch from C4 (sna_vde); hde re-derives at the next line seam.
 		hde <= sx[29];
 		vde <= sx[30];
-		vde_reseed <= sx[31];
 		dde <= sx[33:32];
 	end
 	else if (CLKEN) begin
@@ -829,11 +829,8 @@ always @(posedge CLOCK) begin
 			hde <= (R1_h_displayed != 8'd0);
 			if (pointer_frame_origin)
 				vde <= (charline_n != R6_v_displayed);
-			else if (vde_reseed)
-				vde <= (charline_n < R6_v_displayed);
 			else if (charline_n == R6_v_displayed)
 				vde <= 1'b0;
-			vde_reseed <= 1'b0;
 		end
 		else if ((hcc + 8'd1) == R1_h_displayed) begin
 			hde <= 1'b0;
@@ -912,7 +909,7 @@ wire ordinary_hs_crosses_display_wrap = !wr_data_now && !wr_data_pending &&
     (R3_h_sync_width != 0) && ({4'd0, R3_h_sync_width} <= R0_h_total) &&
     (hsync_end_char > {1'b0, R0_h_total}) && (R1_h_displayed != 0) &&
     (R8_skew == 0) && !R8_interlace[0] && !in_adj && !interlace_line &&
-    vde && !vde_reseed && !last_charline && (following_charline < {1'b0, R6_v_displayed});
+    vde && !last_charline && (following_charline < {1'b0, R6_v_displayed});
 
 always @(posedge CLOCK) begin
     HSYNC_WRAP_DISPLAY <= 1'b0;
@@ -1703,9 +1700,8 @@ end
 
 // Snapshot extension (see sna_ext_derived for the foreign-image seeds).
 wire [16:0] blank_history_ext = horizontal_blank_history;
-// Zero fields: 115:114 and 91:89 (no handoff at a save edge) and 85:78
-// (the odd byte is fetched again before dot 8). Older images may hold the
-// consumed odd byte there. Neither old nor new readers display it.
+// Zero fields: 115:114 and 91:89 (no handoff at a save edge), 85:78
+// (the odd byte is fetched again before dot 8) and 31 (reserved).
 assign SNAP_EXT = {54'd0, de_first_char, PEN, RGB_R, RGB_G, RGB_B,
                    byte_display_state, 3'd0, mode_q, de_hold, 8'd0, shift_q,
                    blank_history_ext, mode_hsync_history,
@@ -1714,6 +1710,6 @@ assign SNAP_EXT = {54'd0, de_first_char, PEN, RGB_R, RGB_G, RGB_B,
                    vsync_ivm_mid_width, vsync_delay_pending, vsync_mid_pending,
                    vsync_r0_zero_pending, r1_match_on_entry,
                    frame_interlace, parity_c9, parity_frame, interlace_line,
-                   dde, vde_reseed, vde, hde, split_held, vma_latch, vma};
+                   dde, 1'b0, vde, hde, split_held, vma_latch, vma};
 
 endmodule

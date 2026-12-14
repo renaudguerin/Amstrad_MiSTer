@@ -461,20 +461,17 @@ module asic_ga_timing
 	// Caprice32's runtime and loader):
 	//   B2 = 2 -> no HSYNC seen yet     -> hcnt 00, next 01
 	//   B2 = 1 -> one HSYNC seen        -> hcnt 01, next 06
-	//   B2 = 0 -> delay already expired -> hcnt 06 while a raw VSYNC is still
-	//             active (vsync_o_d seeded 1 so the re-sync does not fire a
-	//             second time), otherwise the parked lost-sync state 1E.
+	//   otherwise                       -> the parked terminal state 1E
+	// This is the classic syncgen_sync rule. A foreign restore late in
+	// VSYNC therefore skips that frame's shaped VSYNC; B3 already carries
+	// the post-resync interrupt count (foreign-image contract, sna_apply.v).
 	// hcnt_next is seeded with hcnt's successor because it is a registered
-	// lookup: a stale value would jump the chain on the next HSYNC. B2 = 3 is
-	// outside the documented range and falls into the B2 = 0 case.
+	// lookup: a stale value would jump the chain on the next HSYNC.
 	//------------------------------------------------------------------
 	wire [4:0] sna_hcnt_seed = (SNA_VSDELAY == 2'd2) ? 5'h00 :
-	                           (SNA_VSDELAY == 2'd1) ? 5'h01 :
-	                           SNA_VS                ? 5'h06 : 5'h1E;
+	                           (SNA_VSDELAY == 2'd1) ? 5'h01 : 5'h1E;
 	wire [4:0] sna_hcnt_next_seed = (SNA_VSDELAY == 2'd2) ? 5'h01 :
-	                                (SNA_VSDELAY == 2'd1) ? 5'h06 :
-	                                SNA_VS                ? 5'h07 : 5'h1E;
-	wire       sna_vsync_o_seed = (SNA_VSDELAY == 2'd0) & SNA_VS;
+	                                (SNA_VSDELAY == 2'd1) ? 5'h06 : 5'h1E;
 
 	// Edge detectors. On the apply edge the sync histories take the
 	// SETTLED header levels; while pri_valid is low after reset/import,
@@ -971,7 +968,7 @@ module asic_ga_timing
 		1'b0, 1'b0,                                   // 38:37 irqack, intcntclr_52 holds
 		3'd0, 1'b0, 1'b0, SNA_HS,                     // 36:31 mode tracking
 		pri_adj_d, pri_line_d, 1'b0, SNA_HS,          // 30:19 PRI pipe (line kept)
-		sna_vsync_o_seed, SNA_VS, ~SNA_HS,            // 18:16 edge detectors
+		1'b0, SNA_VS, ~SNA_HS,                        // 18:16 edge detectors
 		1'b0, ~SNA_HS, 4'd0,                          // 15:10 hdelay
 		sna_hcnt_next_seed, sna_hcnt_seed};           // 9:0 hcnt
 	assign SNAP_GA_EXT = {2'd0, ASIC_MODE_SYNC_EN, ack_raster, last_raster,

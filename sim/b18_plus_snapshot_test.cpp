@@ -457,10 +457,10 @@ void save(Program& program, const std::filesystem::path& file) {
     const uint8_t* header = b.slot.data() + 16;
     const uint8_t* chunk_header = header + header_size + program.ram_size;
     const uint8_t tag[] = {'C', 'P', 'C', '+', 0xf8, 0x08, 0, 0};
-    // Core extension (rtl/sna_save_capture.v): "MiST", version 1 and a lead
+    // Core extension (rtl/sna_save_capture.v): "MiST", version 2 and a lead
     // below one character; its owner state at B8-CF and EE-FF is opaque here
     // (sna-round-trip-test replays it).
-    const uint8_t ext_tag[] = {'M', 'i', 'S', 'T', 1};
+    const uint8_t ext_tag[] = {'M', 'i', 'S', 'T', 2};
     std::copy(std::begin(ext_tag), std::end(ext_tag), program.header.begin() + 0xe8);
     require(header[0xed] < 64, "SNA header extension lead");
     std::copy(header + 0xb8, header + 0xd0, program.header.begin() + 0xb8);
