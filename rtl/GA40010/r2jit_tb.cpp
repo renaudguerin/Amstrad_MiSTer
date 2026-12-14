@@ -84,12 +84,12 @@ public:
         });
     }
 
-    std::vector<R1Sample> capture_r6_origin_display(bool conflict) {
+    std::vector<R1Sample> capture_r6_origin_display(bool conflict, unsigned r1_val = 16) {
         source_memory_ = true;
         for (unsigned i = 0; i < ram_.size(); i++)
             ram_[i] = (i & 1) ? 0xff : 0x00;
         configure(46, 0x84);
-        write_crtc(1, 16);
+        write_crtc(1, r1_val);
         write_crtc(4, 38);
         write_crtc(6, conflict ? 0 : 25);
         write_crtc(7, 30);
@@ -102,14 +102,13 @@ public:
         write_io(0x7fff, 0x82);
         wait_for("Mode2", [&] { return dut_->GA_VIDEO_MODE == 2; }, 2000000);
         wait_for("real preceding raster", [&] {
-            return dut_->CRTC_ROW == 38 && dut_->CRTC_RASTER == 7;
-        }, 2000000);
-        wait_for("interior of true first line", [&] {
-            return dut_->CRTC_ROW == 0 && dut_->CRTC_RASTER == 0 && dut_->CRTC_C0 == 13;
+            return dut_->CRTC_ROW == 38 && dut_->CRTC_RASTER == 7 && dut_->CRTC_C0 == 62;
         }, 2000000);
         std::vector<R1Sample> result;
-        while (dut_->CRTC_C0 < 20) {
+        bool entered_origin = false;
+        while (true) {
             const bool pix = dut_->CEN_16;
+            if (dut_->CRTC_ROW == 0 && dut_->CRTC_RASTER == 0) entered_origin = true;
             R1Sample sample{unsigned(dut_->CRTC_C0), unsigned(dut_->GA_SEQ), 0,
                             unsigned(dut_->VRAM_ADDR), bool(dut_->CRTC_DE_RAW), false};
             clock();
@@ -117,6 +116,9 @@ public:
                 sample.rgb = rgb();
                 sample.after = dut_->CRTC_DE_RAW;
                 result.push_back(sample);
+                if (entered_origin && dut_->CRTC_ROW == 0 && dut_->CRTC_RASTER == 0 &&
+                    dut_->CRTC_C0 == r1_val + 4)
+                    break;
             }
         }
         return result;
@@ -956,54 +958,86 @@ void publication_width_and_context() {
     }
 }
 
-// French ACCC v1.11 §18.3.2 p.191 explains the E0 fall and definitive R1.
-// The stock 01BC order fixes the eligible advancing byte/DE alignment.
-// Pin/raster timing selects the case. Tagged VRAM and the ordinary paired
-// run locate the two real byte slots without a private production signal.
+// HARDWARE VERIFIED: original CPC CRTC0 Logon System photographs
+// AP_CRTC0_A2.webp (SHAKER AP 009C: 40 eight-dot dashes across R1=40, pitch 16),
+// B7_01BC_I.webp (SHAKER B7 01BC: even byte border above 'C', odd byte displayed
+// above 'R', preceding C0=63 border to the left of 'C'), and AP_009D_B.webp /
+// AP_009F_D.webp (mid-line R6=0/8 notches on even bytes).
+// French ACCC v1.11 §18.3.2 p.191: on C4=R6=C9=0 before C0=R1, BORDER R6 asserts
+// on the first half of each character and clears 0.5 us later; reaching C0=R1
+// with R6=0 makes border definitive. Every character C0=0..R1-1 therefore renders
+// as border even byte + displayed odd byte (BO), giving R1 dashes (16 for R1=16,
+// 40 for R1=40), bounded by border on C0=63 and definitive border from C0=R1.
 void check_type0_r6_origin_display() {
     constexpr unsigned even_ink = 62, odd_ink = 1, border = 13;
-    Bench ordinary(false), conflict(false);
-    auto control = ordinary.capture_r6_origin_display(false);
-    auto trial = conflict.capture_r6_origin_display(true);
-    if (trial.size() != control.size())
-        throw TestFailure("R1 sample grid moved");
-    unsigned falls = 0, definitive = 0, anchor = control.size();
-    for (unsigned index = 0; index < control.size(); index++) {
-        const auto& a = control[index];
-        const auto& b = trial[index];
-        if (a.c0 != b.c0 || a.seq != b.seq || a.ma != b.ma)
-            throw TestFailure("CRTC or byte address moved");
-        if (b.c0 == 15 && b.seq == 0xe0 && b.before && !b.after) falls++;
-        if (b.c0 == 15 && b.seq == 0x03 && !b.before && !b.after) definitive++;
-        if (index < 16 || index + 32 >= control.size())
-            continue;
-        bool matches = a.c0 == 15;
-        for (unsigned j = 0; j < 32; j++) {
-            const unsigned expected = j < 8 ? even_ink : j < 16 ? odd_ink : border;
-            matches &= control[index + j].rgb == expected;
+    for (unsigned r1_val : {16u, 40u}) {
+        Bench ordinary(false), conflict(false);
+        auto control = ordinary.capture_r6_origin_display(false, r1_val);
+        auto trial = conflict.capture_r6_origin_display(true, r1_val);
+        if (trial.size() != control.size())
+            throw TestFailure("R1 sample grid moved");
+        unsigned rises = 0, r1_falls = 0, start = control.size();
+        for (unsigned index = 0; index < control.size(); index++) {
+            const auto& a = control[index];
+            const auto& b = trial[index];
+            if (a.c0 != b.c0 || a.seq != b.seq || a.ma != b.ma)
+                throw TestFailure("CRTC or byte address moved");
+            if (b.c0 == r1_val - 1 && b.seq == 0xe0 && !b.before && b.after) rises++;
+            if (b.c0 == r1_val - 1 && b.seq == 0x03 && b.before && !b.after) r1_falls++;
+            if (start == control.size() && index >= 16 && index + r1_val * 16 + 16 < control.size()) {
+                bool ok = true;
+                for (unsigned j = 0; j < 8; j++) ok &= control[index - 8 + j].rgb == border;
+                for (unsigned j = 0; j < 8; j++) ok &= control[index + j].rgb == even_ink;
+                for (unsigned j = 8; j < 16; j++) ok &= control[index + j].rgb == odd_ink;
+                if (ok) start = index;
+            }
         }
-        if (matches) {
-            if (anchor != control.size())
-                throw TestFailure("ambiguous paired ordinary word");
-            anchor = index;
+        if (start == control.size())
+            throw TestFailure("missing ordinary paired display start");
+        // Verify full ordinary R6=25 control line: C0=0..R1-1 are EO, C0=R1 is BB.
+        for (unsigned ch = 0; ch < r1_val; ch++) {
+            for (unsigned j = 0; j < 16; j++) {
+                const unsigned exp = j < 8 ? even_ink : odd_ink;
+                if (control[start + ch * 16 + j].rgb != exp)
+                    throw TestFailure("ordinary R6=25 display word mismatch");
+            }
         }
+        for (unsigned j = 0; j < 16; j++) {
+            if (control[start + r1_val * 16 + j].rgb != border)
+                throw TestFailure("ordinary R6=25 R1 border mismatch");
+        }
+        // Verify conflict R6=0 line: C0=63 odd is border, C0=0..R1-1 are BO (R1 dashes),
+        // and C0=R1..R1+1 are definitive border.
+        unsigned pre_bad = 0, body_bad = 0, last_bad = 0, def_bad = 0;
+        for (unsigned j = 0; j < 8; j++)
+            pre_bad += trial[start - 8 + j].rgb != border;
+        for (unsigned ch = 0; ch + 1 < r1_val; ch++) {
+            for (unsigned j = 0; j < 16; j++)
+                body_bad += trial[start + ch * 16 + j].rgb != (j < 8 ? border : odd_ink);
+        }
+        for (unsigned j = 0; j < 16; j++)
+            last_bad += trial[start + (r1_val - 1) * 16 + j].rgb != (j < 8 ? border : odd_ink);
+        for (unsigned j = 0; j < 32; j++)
+            def_bad += trial[start + r1_val * 16 + j].rgb != border;
+        std::cout << "R1=" << r1_val << " real Type0 E0 rising=" << rises
+                  << " R1_fall=" << r1_falls << " start=" << start
+                  << " pre_bad=" << pre_bad << " body_bad=" << body_bad
+                  << " last_bad=" << last_bad << " def_bad=" << def_bad << '\n';
+        if (rises != 1 || r1_falls != 1 || pre_bad || body_bad || last_bad || def_bad)
+            throw TestFailure("Type0 R6=0 origin dashes or definitive R1 border mismatch");
     }
-    if (falls != 1 || definitive != 1)
-        throw TestFailure("missing raw E0 fall or unchanged definitive R1");
-    if (anchor == control.size())
-        throw TestFailure("missing ordinary asymmetric final word");
-    unsigned prior_bad = 0, last_even_bad = 0, definitive_bad = 0;
-    for (unsigned j = 0; j < 16; j++)
-        prior_bad += trial[anchor - 16 + j].rgb != (j < 8 ? border : odd_ink);
-    for (unsigned j = 0; j < 8; j++)
-        last_even_bad += trial[anchor + j].rgb != border;
-    for (unsigned j = 8; j < 32; j++)
-        definitive_bad += trial[anchor + j].rgb != border;
-    std::cout << "R1=16 real Type0 E0 falling=" << falls << " definitive=" << definitive
-              << " word_anchor=" << anchor << " previous_bad=" << prior_bad
-              << " last_even_bad=" << last_even_bad << " definitive_bad=" << definitive_bad << '\n';
-    if (prior_bad || last_even_bad || definitive_bad)
-        throw TestFailure("R1=16 last active tag or definitive border differs");
+    // Type 1 control: R6=0 at origin stays border throughout the line (ACCC §18.3.3 p.192).
+    Bench t1_ctrl(true), t1_r6_0(true);
+    auto t1_c = t1_ctrl.capture_r6_origin_display(false, 16);
+    auto t1_z = t1_r6_0.capture_r6_origin_display(true, 16);
+    for (unsigned i = 0; i < t1_z.size(); i++) {
+        if (t1_z[i].rgb == even_ink || t1_z[i].rgb == odd_ink)
+            throw TestFailure("Type1 R6=0 control leaked active pixels");
+    }
+    unsigned t1_active = 0;
+    for (const auto& s : t1_c) t1_active += (s.rgb == even_ink || s.rgb == odd_ink);
+    if (t1_active != 16 * 16)
+        throw TestFailure("Type1 R6=25 control active width changed");
 }
 }  // namespace
 
@@ -1012,6 +1046,7 @@ int main(int argc, char** argv) {
     try {
         if(argc==2 && std::string(argv[1])=="--publication-only") { publication_width_and_context(); return 0; }
         if(argc==2 && std::string(argv[1])=="--njit-only") { ordinary_njit_words(); return 0; }
+        if(argc==2 && std::string(argv[1])=="--r6-origin-only") { check_type0_r6_origin_display(); return 0; }
         if (argc != 2 || std::string(argv[1]) == "--onehot-only") {
             constexpr unsigned expected[] = {40, 0, 8, 0, 2, 0, 32, 0};
             for (unsigned bit = 0; bit < std::size(expected); ++bit) {

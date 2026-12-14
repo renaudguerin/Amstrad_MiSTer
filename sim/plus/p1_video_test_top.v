@@ -269,7 +269,7 @@ module p1_video_test_top (
 	// same register program, bus and fake VRAM, wired exactly like
 	// rtl/Amstrad_motherboard.v. Its twice-per-character VIDEO_BUF latches
 	// are exported for slot-by-slot comparison with the Plus PEN stream.
-	wire c_crtc_hs, c_crtc_vs, c_crtc_de, c_field, c_cursor, de_sample_next;
+	wire c_crtc_hs, c_crtc_vs, c_crtc_de, c_field, c_cursor;
 	wire c_crtc_hsync_restart;
 	wire [13:0] c_ma;
 	wire [4:0]  c_ra;
@@ -283,7 +283,7 @@ module p1_video_test_top (
 		.DI(vid_di), .DO(c_crtc_dout),
 		.SNA_LOAD(1'b0), .SNA_ADDR(5'b0), .SNA_REGS(144'b0),
 		.SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_EXT(96'd0), .SNAP_EXT(),
-		.VSYNC(c_crtc_vs), .HSYNC(c_crtc_hs), .HSYNC_WRAP_DISPLAY(), .HSYNC_RESTART(c_crtc_hsync_restart), .DE(c_crtc_de), .DE_SAMPLE_NEXT(de_sample_next),
+		.VSYNC(c_crtc_vs), .HSYNC(c_crtc_hs), .HSYNC_WRAP_DISPLAY(), .HSYNC_RESTART(c_crtc_hsync_restart), .DE(c_crtc_de),
 		.FIELD(c_field), .CURSOR(c_cursor),
 		.MA(c_ma), .RA(c_ra)
 	);
@@ -310,7 +310,7 @@ module p1_video_test_top (
 		.clk(clk), .cen_16(cen_16), .fast(fast), .RESET_N(RESET_N),
 		.A(ga_addr[15:14]), .D(c_ga_din),
 		.MREQ_N(1'b1), .M1_N(ga_m1_n), .RD_N(1'b1), .IORQ_N(ga_iorq_n),
-		.HSYNC_I(c_crtc_hs), .VIDEO_HSYNC_I(c_crtc_hs), .HSYNC_RESTART_I(c_crtc_hsync_restart), .VSYNC_I(c_crtc_vs), .DISPEN(c_crtc_de), .VIDEO_DISPEN(c_crtc_de), .DISPEN_SAMPLE_NEXT(de_sample_next),
+		.HSYNC_I(c_crtc_hs), .VIDEO_HSYNC_I(c_crtc_hs), .HSYNC_RESTART_I(c_crtc_hsync_restart), .VSYNC_I(c_crtc_vs), .DISPEN(c_crtc_de), .VIDEO_DISPEN(c_crtc_de),
 		.CCLK(), .CCLK_EN_P(), .CCLK_EN_N(), .PHI_N(), .PHI_EN_N(),
 		.PHI_EN_P(), .RAS_N(), .CAS_N(), .READY(), .CASAD_N(), .CPU_N(),
 		.MWE_N(), .E244_N(), .ROMEN_N(), .RAMRD_N(),

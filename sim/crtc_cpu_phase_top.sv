@@ -39,7 +39,7 @@ module crtc_cpu_phase_top(
  end
  wire [7:0] selected_data = direct_write ? write_data : data;
  wire selected_write = direct_write || !(iorq_n | wr_n);
- wire cn, cp, hs, vs, de, de_sample_next;
+ wire cn, cp, hs, vs, de;
  wire hs_restart;
  wire red, green, blue, red_oe_n, green_oe_n, blue_oe_n;
  assign dac_rgb = {red, red_oe_n, green, green_oe_n, blue, blue_oe_n};
@@ -68,7 +68,7 @@ module crtc_cpu_phase_top(
    .A(2'b10), .D(video_enable ? video_data : selected_data),
    .MREQ_N(1'b1), .M1_N(1'b1),
    .RD_N(1'b1), .IORQ_N(~selected_write),
-   .HSYNC_I(hs), .VIDEO_HSYNC_I(hs), .HSYNC_RESTART_I(hs_restart), .VSYNC_I(vs), .DISPEN(de), .VIDEO_DISPEN(de), .DISPEN_SAMPLE_NEXT(de_sample_next),
+   .HSYNC_I(hs), .VIDEO_HSYNC_I(hs), .HSYNC_RESTART_I(hs_restart), .VSYNC_I(vs), .DISPEN(de), .VIDEO_DISPEN(de),
    .CCLK_EN_P(cp), .CCLK_EN_N(cn), .PHI_EN_P(phi_p),
    .PHI_EN_N(), .PHI_N(), .CCLK(), .RAS_N(), .CAS_N(),
    .CASAD_N(), .READY(), .CPU_N(), .MWE_N(), .E244_N(), .ROMEN_N(),
@@ -86,6 +86,6 @@ module crtc_cpu_phase_top(
    .DI(selected_data), .DO(),
    .SNA_LOAD(sna_load), .SNA_ADDR(sna_addr), .SNA_REGS(sna_regs),
    .SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0), .SNA_EXT_VALID(1'b0), .SNA_EXT(96'd0), .SNAP_EXT(),
-   .VSYNC(vs), .HSYNC(hs), .HSYNC_RESTART(hs_restart), .DE(de), .DE_SAMPLE_NEXT(de_sample_next), .FIELD(), .CURSOR(), .MA(ma), .RA()
+   .VSYNC(vs), .HSYNC(hs), .HSYNC_RESTART(hs_restart), .DE(de), .FIELD(), .CURSOR(), .MA(ma), .RA()
  );
 endmodule

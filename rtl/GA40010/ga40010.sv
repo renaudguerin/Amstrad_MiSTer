@@ -42,7 +42,6 @@ module ga40010 (
 	input  VSYNC_I,
 	input  DISPEN,
 	input  VIDEO_DISPEN,
-	input  DISPEN_SAMPLE_NEXT,
 
 	output CCLK,
 	output CCLK_EN_P,
@@ -275,8 +274,6 @@ end
 
 wire vidbuf_clk_en = cen_16 & (S == 8'he0 || S == 8'h03);
 reg DISPEN_BUF;
-reg DISPEN_SAMPLE_PENDING;
-initial DISPEN_SAMPLE_PENDING = 1'b0;
 reg [7:0] VIDEO_BUF;
 // SNA does not serialize pending prefetches. A byte becomes eligible only
 // after a real post-apply fetch; loading an old VIDEO_BUF cannot publish it.
@@ -296,23 +293,13 @@ always @(posedge clk) begin
 	else if (vidbuf_clk_en) VIDEO_BUF_VALID <= 1'b1;
 end
 always @(posedge clk) begin
-	// The byte still arrives at S=e0/03. In the qualified Type 0
-	// conflict, sample settled DE before the next serializer load.
-	DISPEN_SAMPLE_PENDING <= SNA_LOAD ? vbuf_seed[9] :
-	                         !reset && vidbuf_clk_en && DISPEN_SAMPLE_NEXT;
 	if (SNA_LOAD) {DISPEN_BUF, VIDEO_BUF} <= vbuf_seed[8:0];
-	else begin
-		if (vidbuf_clk_en) begin
-			// The advancing Type 0 R6 conflict owns both raw observations.
-			// Otherwise sample the display tag paired with the accepted byte.
-			DISPEN_BUF <= DISPEN_SAMPLE_NEXT ? DISPEN : VIDEO_DISPEN;
-			VIDEO_BUF <= D;
-		end
-		if (DISPEN_SAMPLE_PENDING && !reset)
-			DISPEN_BUF <= DISPEN;
+	else if (vidbuf_clk_en) begin
+		DISPEN_BUF <= VIDEO_DISPEN;
+		VIDEO_BUF <= D;
 	end
 end
-assign SNAP_GA_EXT = {44'd0, VIDEO_BUF_VALID, DISPEN_SAMPLE_PENDING, DISPEN_BUF,
+assign SNAP_GA_EXT = {44'd0, VIDEO_BUF_VALID, 1'b0, DISPEN_BUF,
                       VIDEO_BUF, video_state, SNAP_SYNC_EXT};
 
 //////// VIDEO CONTROL ////////

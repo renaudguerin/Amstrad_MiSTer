@@ -97,7 +97,6 @@ module CRTC
 	output reg       HSYNC_RESTART,
 	output reg       HSYNC_WRAP_DISPLAY,
 	output           DE,
-	output           DE_SAMPLE_NEXT,
 	output           FIELD,
 	output           FRAME_FIELD,
 	output           CURSOR,
@@ -1166,11 +1165,6 @@ always @(posedge CLOCK) begin
 		vsync_allow <= 1;
 	end
 	else if (CLKEN) begin
-		if (type0_r6_zero_toggle) begin
-			vde <= ~vde;
-			vde_r <= ~vde_r;
-		end
-
 		// French ACCC v1.11 §16.3 p169 and §16.4.1.1 p170:
 		// after a blocked inactive Type0 comparison, a transient unequal
 		// R7 does not rearm until C9 returns0 with C4 unequal to R7.
@@ -1245,12 +1239,6 @@ always @(posedge CLOCK) begin
 			end
 		end
 	end
-	else if (nCLKEN) begin
-		if (type0_r6_zero_toggle) begin
-			vde <= ~vde;
-			vde_r <= ~vde_r;
-		end
-	end
 
 	if (r7_write_hit) begin
 		if(row != DI[6:0]) begin
@@ -1311,26 +1299,21 @@ always @(posedge CLOCK) begin
 	else if(nCLKEN)   de_second_half <= 1;
 end
 
-// MODEL LIMIT (B26): French ACCC v1.11 §18.3.2 p.191 defines the pin's
-// continued alternation in the Type 0 R6=0 conflict. SHAKER B7 01BC
-// also resolves which half carries pixels at the Gate Array aperture.
-// Qualify only the advancing, unskewed conflict within the active line.
-// The physical DE-to-GA aperture and the other DE routes are unmeasured.
-wire type0_display_write = reg_data_write &&
-    ((addr == 5'd0 && DI != R0_h_total) ||
-     (addr == 5'd1 && DI != R1_h_displayed) ||
-     (addr == 5'd6 && DI[6:0] != 0) ||
-     (addr == 5'd8 && DI[5:4] != R8_skew));
-// These lookaheads own DE only at CLKEN. At nCLKEN the last
-// active character still alternates before the definitive R1 border.
-wire type0_de_boundary = CLKEN && (line_new || row_commit || type0_r6_zero_origin_r1_hit);
-assign DE_SAMPLE_NEXT = nRESET && !SNA_LOAD && type0_r6_zero_toggle &&
-                        !e0_r0_frozen && !in_adj && !type0_de_boundary &&
-                        hde && (vde == vde_r) && (R8_skew == 0) &&
-                        (R1_h_displayed <= R0_h_total) && !type0_r6_force_border &&
-                        !r1_write_border && !type0_display_write;
+// HARDWARE VERIFIED: original CPC CRTC0 Logon System photos AP_CRTC0_A2.webp
+// (SHAKER AP 009C: 40 eight-dot dashes across R1=40, pitch 16), B7_01BC_I.webp
+// (SHAKER B7 01BC: border even byte above 'C', displayed odd byte above 'R',
+// border on C0=63 left of 'C'), and AP_009D_B.webp / AP_009F_D.webp (mid-line
+// R6=0/8 notches on even bytes).
+// French ACCC v1.11 §18.3.2 p.191: on C4=R6=C9=0 before the definitive C0=R1
+// border, BORDER R6 asserts at character start (!de_second_half) and clears
+// 0.5 us later (de_second_half). Keeping vde/vde_r high underneath lets an
+// R6>0 write cancel the conflict immediately on either half and preserves the
+// displayed second half of C0=R1-1 before C0=R1 closes display.
+// MODEL LIMIT (B26): raw HD6845S DE/CCLK pin phase inside the character and
+// the combination of R6=0 with nonzero R8_skew remain unmeasured on a 664.
 wire de_unskewed = hde & vde & vde_r & !type0_r6_force_border &
-					~(e0_spurious_border_off & de_second_half);
+					~(e0_spurious_border_off & de_second_half) &
+					~(type0_r6_zero_toggle & !de_second_half & !type0_r6_border_pending);
 wire [3:0] de = {1'b0, dde[1:0], de_unskewed};
 reg  [1:0] dde;
 always @(posedge CLOCK)
