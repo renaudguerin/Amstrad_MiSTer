@@ -163,7 +163,6 @@ module p10_boot_test_top #(
     output [20:0] b6_sync_observation,
     output [3:0] b6_full_tuple,
     output [3:0] b6_raw_tuple,
-    output [7:0] b6_history,
     output b6_raw_crt, b6_pixel_vblank,
     output b6_raw_vblank, b6_shift, b6_cpu_n, b6_ras_n, b6_cas_n, b6_bs,
     output b6_mixer_de, b6_mixer_ce, b6_mixer_hs, b6_mixer_vs,
@@ -813,8 +812,7 @@ module p10_boot_test_top #(
 
 	// These taps stay in this simulation-only wrapper so the production
 	// motherboard interface remains unchanged. `hs_sel`/`vs_sel` enter the
-	// filter; motherboard outputs form the selected monitor tuple. Payload is
-	// shared and filter-dependent because crtc_shift participates in vram_d.
+	// filter; motherboard outputs form the selected monitor tuple.
 	assign dbg_raw_hsync          = mb.hs_sel;
 	assign dbg_raw_vsync          = mb.vs_sel;
 	assign dbg_raw_de             = mb.de_sel;
@@ -859,7 +857,6 @@ module p10_boot_test_top #(
     assign b6_full_tuple = {mb.acquisition_hsync, mb.acquisition_vsync,
                            mb.acquisition_hblank, mb.acquisition_vblank};
     assign b6_raw_tuple = {mb.hsync_ga, mb.vsync_ga, mb.hs_sel, mb.vblank_ga};
-    assign b6_history = mb.vram_din_shift;
     assign b6_raw_vblank = mb.vblank_ga;
     assign b6_shift = mb.crtc_shift;
     assign b6_cpu_n = mb.cpu_n;

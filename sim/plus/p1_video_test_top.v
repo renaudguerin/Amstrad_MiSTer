@@ -170,7 +170,7 @@ module p1_video_test_top (
 		.RS(vid_RS),
 		.DI(vid_di),
 		.DO(),
-		.HSYNC(crtc_hs), .VIDEO_HSYNC(crtc_hs), .PROGRESSIVE(),
+		.HSYNC(crtc_hs), .PROGRESSIVE(),
 		.VSYNC(crtc_vs),
 		.DE(crtc_de),
 		.FRAME_FIELD(),
@@ -185,7 +185,7 @@ module p1_video_test_top (
 		.SSCR(8'd0),
 		.PIXEN(cen_16),
 		.VIDEOD(vidword),
-		.VIDEO_BYTE_DE(4'd0), .VIDEO_BYTE_CLEAR(1'b0), .VIDEO_DE_SAMPLE(), .HSYNC_WRAP_DISPLAY(), .HSYNC_WRAP_REARM(),
+		.HSYNC_WRAP_REARM(),
 		.MODE_UPDATE_EN(video_mode_update_en),
 		.GAMODE(gamode),
 		.BORDER_I(border),
@@ -226,7 +226,6 @@ module p1_video_test_top (
 
 	reg vram_bs;
 	reg [7:0] vram_d;
-	reg [7:0] vram_din_shift;
 	wire [1:0] sync_filter = 2'd2; // bench uses the raw path
 
 	always @(posedge clk) begin

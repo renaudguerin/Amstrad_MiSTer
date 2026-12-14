@@ -1,13 +1,13 @@
 // Real ASIC-page, sprite and RGB pipeline wired at the motherboard boundary.
 // Drive bus writes between dots and on the RGB sampling edge.
 module sprite_rgb_phase_lane (
-	input clock, reset, pixen, clken, video_hsync, display_enabled, sna_load,
+	input clock, reset, pixen, clken, sna_load,
 	input [143:0] sna_regs,
 	input mem_wr, mem_rd,
 	input [13:0] addr,
 	input [7:0] data,
 	output [70:0] pixels,
-	output [232:0] video_state,
+	output [230:0] video_state,
 	output [400:0] page_state,
 	output hwrap
 );
@@ -26,7 +26,7 @@ module sprite_rgb_phase_lane (
 	wire [383:0] snap_pal;
 	wire [7:0] snap_dcsr;
 	wire [7:0] sscr, splt, ssa_hi, ssa_lo;
-	wire hs, hs_wrap, hs_rearm, vs, de, field, frame_field, progressive, adj, de_sample;
+	wire hs, hs_rearm, vs, de, field, frame_field, progressive, adj;
 	wire fq_req, fq_ack, acc_en, wr_en, spr_en, read_driven;
 
 	asic_regs page (
@@ -61,16 +61,14 @@ module sprite_rgb_phase_lane (
 		.SPR_EN(spr_en), .SPR_RGB(spr_rgb), .SPR_IDX(spr_idx), .SPR_WIN(spr_win)
 	);
 
-	asic_video #(.BYTE_DISPLAY_METADATA(1'b1), .EXTERNAL_VIDEO_HSYNC(1'b1)) video (
-		.CLOCK(clock), .nRESET(!reset), .PIXEN(pixen), .CLKEN(clken), .VIDEO_HSYNC(video_hsync),
+	asic_video video (
+		.CLOCK(clock), .nRESET(!reset), .PIXEN(pixen), .CLKEN(clken),
 		.ENABLE(1'b0), .nCS(1'b1), .R_nW(1'b0), .RS(1'b0), .DI(8'd0), .DO(crtc_data),
-		.HSYNC(hs), .HSYNC_WRAP_DISPLAY(hs_wrap), .HSYNC_WRAP_REARM(hs_rearm),
+		.HSYNC(hs), .HSYNC_WRAP_REARM(hs_rearm),
 		.VSYNC(vs), .DE(de), .FIELD(field), .FRAME_FIELD(frame_field), .PROGRESSIVE(progressive),
 		.MA(ma), .RA(ra), .HCC(hcc), .LINE(line), .ROW(row), .ADJ(adj),
 		.SPLT(splt), .SSA({ssa_hi[5:0], ssa_lo}), .SSCR(sscr),
-		.VIDEOD(16'd0), .VIDEO_BYTE_DE({1'b1, display_enabled, 1'b1, display_enabled}),
-		.VIDEO_BYTE_CLEAR(1'b0),
-		.VIDEO_DE_SAMPLE(de_sample), .MODE_UPDATE_EN(1'b0), .GAMODE(2'd0),
+		.VIDEOD(16'd0), .MODE_UPDATE_EN(1'b0), .GAMODE(2'd0),
 		.BORDER_I(5'd16), .INKR_I(80'd0), .RGB_R(rgb[11:8]), .RGB_G(rgb[7:4]),
 		.RGB_B(rgb[3:0]), .PEN(pen), .HWRAP(hwrap), .SPR_EN(spr_en), .SPR_RGB(spr_rgb),
 		.PAL_EN(1'b1), .PAL_ADDR(pal_addr), .PAL_RGB(pal_rgb),
@@ -81,15 +79,14 @@ module sprite_rgb_phase_lane (
 	);
 
 	assign pixels = {spr_win, spr_en, spr_idx, spr_rgb, rgb, pen, fq_req, fq_addr, fq_ack, fq_data};
-	assign video_state = {sna_load, hwrap, hs, hs_wrap, hs_rearm, vs, de, field, frame_field,
-	                      progressive, ma, ra, hcc, line, row, adj, de_sample, pal_addr, pal_rgb,
+	assign video_state = {sna_load, hwrap, hs, hs_rearm, vs, de, field, frame_field,
+	                      progressive, ma, ra, hcc, line, row, adj, pal_addr, pal_rgb,
 	                      snap_addr, snap_regs, snap_hsc, snap_vsc, crtc_data};
 	assign page_state = {snap_pal, snap_dcsr, cpu_data, read_driven};
 endmodule
 
 module sprite_rgb_phase_test;
-	bit clock, reset, video_hsync, sna_load, mem_wr, mem_rd;
-	bit display_enabled = 1;
+	bit clock, reset, sna_load, mem_wr, mem_rd;
 	bit [143:0] sna_regs;
 	bit [13:0] addr;
 	bit [7:0] data;
@@ -98,14 +95,14 @@ module sprite_rgb_phase_test;
 	wire clken = cycle % 64 == 0;
 	wire hwrap;
 	wire [70:0] pixels;
-	wire [232:0] video_state;
+	wire [230:0] video_state;
 	wire [400:0] page_state;
 	sprite_rgb_phase_lane dut (.*);
 
 `ifdef SPRITE_RGB_REFERENCE
 	wire ref_hwrap;
 	wire [70:0] ref_pixels;
-	wire [232:0] ref_video_state;
+	wire [230:0] ref_video_state;
 	wire [400:0] ref_page_state;
 	sprite_rgb_phase_lane_ref reference_lane (
 		.pixels(ref_pixels), .video_state(ref_video_state), .page_state(ref_page_state),
@@ -249,8 +246,6 @@ module sprite_rgb_phase_test;
 			sprite = int'(random_value[11:8]);
 			pos = int'(random_value[27:18]);
 			x_phase = cycle % 4;
-			video_hsync = dut.hcc == 62 || (random_value[4:0] == 0 && dut.hcc < 4);
-			display_enabled = dut.hcc < 64 && !(dut.hcc == 1 && dut.line[0]);
 			case (random_value[6:0])
 				0, 1: begin
 					write_addr = 'h2000 + 8*sprite;

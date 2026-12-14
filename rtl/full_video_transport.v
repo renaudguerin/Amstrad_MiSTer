@@ -1,7 +1,6 @@
-// Full filter presentation only. Classic SHIFT delays the Gate Array's RGB
-// by a byte; Plus HS to the DAC can lag raw HS by a byte. Neither the
-// corrected aperture nor the pixel history clocks the CRTC, memory arbiter,
-// sync shaper or interrupt counter.
+// Full filter presentation only. SHIFT delays the video chip's RGB by a
+// byte. The pixel history clocks neither the CRTC, the memory arbiter, the
+// sync shaper nor the interrupt counter.
 //
 // Timing reference: Amstrad CPC CRTC Compendium v1.11, Serge Querne
 // (Longshot / Logon System), https://shaker.logonsystem.eu (CC BY-NC-ND 4.0).
@@ -10,12 +9,11 @@ module full_video_transport (
     input         rgb_context_clear, timing_clear, crt_source_missing,
     input         hs_sel, profile_hblank, profile_vsync,
     input         crtc_start_gen, crtc_end_gen, crtc_extra_byte,
-    input         crtc_shift, post_source_shift, aperture_de, wrap_display_at_rise,
+    input         crtc_shift,
     input  [11:0] selected_source_rgb,
     input         source_pixel_vblank,
     output [11:0] full_source_rgb,
     output        full_source_vblank,
-    output        full_video_hs,
     output        rgb_correction_active,
     output [11:0] byte_rgb,
     output        byte_vblank,
@@ -110,8 +108,11 @@ assign rgb_correction_active = rgb_correction;
 // the Plus ASIC. Bitmap, sprites, splits, soft scroll, palette writes, mode
 // changes and DAC blank keep their native relation, and the video chip
 // receives the native (byte, DE) stream. The Plus vertical-blank tag rides
-// in the same history, so it stays with its pixels. One byte is eight 16 MHz
-// dots in every mode.
+// in the same history, so it stays with its pixels. The HS blank moves with
+// the picture too: original SHAKER D3 shows it one byte late when SHIFT is
+// set and the raster follows (shaker-d3-late-paper-2026-11-27, classic and
+// Plus); no photo pins a vertical-border row. One byte is eight 16 MHz dots
+// in every mode.
 // SHIFT is classified when the filter sees the HS fall, about four dots
 // after the raw fall, and the filter clears it transiently inside the
 // pulse. Hold the select from the raw rise to that classification and take
@@ -146,7 +147,7 @@ always @(posedge clk) begin
         if (ce_16)
             source_black_history <= {source_black_history[SHIFT_TAPS-3:0], source_black};
         if (rgb_new_end || (ce_16 && source_quiet && !source_shift_hold))
-            source_shift <= post_source_shift && crtc_shift;
+            source_shift <= crtc_shift;
     end
 end
 // Like rgb_correction, the taps follow the registered select. The direct
@@ -282,33 +283,5 @@ assign full_phase_valid = phase_line_valid && !timing_clear;
 wire [12:0] phase_history_pixel =
     full_rgb_history[{1'b0, phase_line_delay} - 5'd1 + source_shift_taps];
 assign full_phase_rgb = phase_line_delay == 0 ? full_source_rgb : phase_history_pixel[11:0];
-
-// The native Gate Array blacks out on raw CRTC HS (French ACCC v1.11
-// §14.3 p.134). Plus byte transport can put the raster eight dots behind it.
-// Align the DAC aperture when the pulse begins inside Plus display.
-// aperture_de describes the incoming raster at the rise. The CRTC owns
-// display eligibility and the separate prediction of display across wrap.
-// Keep the classification through the fall, including R2 restarts while
-// HS stays high. The original pins continue to drive CRTC and timing consumers.
-reg full_aperture_shift;
-reg [7:0] full_aperture_history;
-initial begin
-    full_aperture_shift = 0;
-    full_aperture_history = 0;
-end
-wire full_aperture_at_rise = crtc_shift && (aperture_de || wrap_display_at_rise);
-wire full_aperture_delayed = hs_sel &&
-    (rgb_raw_rise ? full_aperture_at_rise : full_aperture_shift);
-assign full_video_hs = timing_clear ? hs_sel :
-    ((hs_sel && !full_aperture_delayed) || full_aperture_history[7]);
-always @(posedge clk) begin
-    if (timing_clear) begin
-        full_aperture_shift <= 0;
-        full_aperture_history <= 0;
-    end else begin
-        if (rgb_raw_rise) full_aperture_shift <= full_aperture_at_rise;
-        if (ce_16) full_aperture_history <= {full_aperture_history[6:0], full_aperture_delayed};
-    end
-end
 
 endmodule

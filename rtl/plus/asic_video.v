@@ -43,13 +43,10 @@
 
 module asic_video #(
 	// The 40226 profile selects its horizontal RGB blank and Mode 2 phase.
-	parameter ASIC_40226 = 1'b0,
-	parameter BYTE_DISPLAY_METADATA = 1'b0,
-	parameter EXTERNAL_VIDEO_HSYNC = 1'b0
+	parameter ASIC_40226 = 1'b0
 )
 (
 	input            CLOCK,
-	input            VIDEO_HSYNC, // Optional Full-phase RGB blank source
 	input            CLKEN,      // 1 µs character-clock enable
 	input            nRESET,
 
@@ -66,7 +63,6 @@ module asic_video #(
 	// RA the scanline address C9 (which carries the adjustment index on
 	// types 3/4, ACCC §11.2.6).
 	output reg       HSYNC,
-	output reg       HSYNC_WRAP_DISPLAY,
 	output           HSYNC_WRAP_REARM,
 	output reg       VSYNC,
 	output           DE,
@@ -118,13 +114,6 @@ module asic_video #(
 	input               PIXEN,     // 16 MHz dot enable; 16 dots per character
 	input      [15:0]   VIDEOD,    // VRAM word for the current MA address:
 	                               // {odd byte (second half), even byte}
-	// For each video half, bit 1 qualifies the recorded display decision.
-	// These inputs are unused when metadata is disabled for this instance.
-	/* verilator lint_off UNUSEDSIGNAL */
-	input      [3:0]    VIDEO_BYTE_DE,
-	input               VIDEO_BYTE_CLEAR,
-	/* verilator lint_on UNUSEDSIGNAL */
-	output              VIDEO_DE_SAMPLE,
 	input               MODE_UPDATE_EN, // registered GA pulse at pix_cnt=0 before PIXEN
 	input      [1:0]    GAMODE,    // legacy GA screen mode (RMR VM bits)
 	input      [4:0]    BORDER_I,  // border hardware colour number
@@ -401,7 +390,7 @@ wire [4:0]  r0_addr_now = (wr_commit & ~wr_rs_q) ? wr_d_q[4:0] : addr;
 wire r0_write_now = wr_data_now && (r0_addr_now == 5'd0);
 // Supply the filter with real Plus raster geometry. A short physical R0
 // can alias to a nominal learned period after masking multiple raw rises.
-assign HSYNC_WRAP_REARM = EXTERNAL_VIDEO_HSYNC && !ASIC_40226 &&
+assign HSYNC_WRAP_REARM = !ASIC_40226 &&
     nRESET && !SNA_LOAD && !r0_write_now && !r0_write_pending &&
     // crt_filter WRAPPED_MIN_PERIOD is 190 + 60 + 2 = 252 CE4 ticks, i.e.
     // 63 four-tick characters; C0 runs 0..R0, so R0 >= 62. Change both
@@ -871,22 +860,8 @@ wire       hsync_end_start_collision = (hsync_width != 4'd0) &&
                                         hsync_start;
 
 wire [8:0] hsync_end_char = {1'b0, R2_h_sync_pos} + {5'd0, R3_h_sync_width};
-wire [7:0] following_charline = {1'b0, charline} + 8'd1;
-// MODEL LIMIT (B26): original Plus SHAKER D3 left apertures qualify
-// an ordinary pulse that reaches the next enabled display raster,
-// including an HS fall coincident with the C0=0 display start.
-// Select the RGB aperture at launch, using stable programmed widths.
-// Exclude every data write through its commit edge. This also excludes
-// all three pending overrides of the programmed R0, R2 and R3 values.
-wire ordinary_hs_crosses_display_wrap = !wr_data_now && !wr_data_pending &&
-    (R2_h_sync_pos != 0) && (R2_h_sync_pos <= R0_h_total) &&
-    (R3_h_sync_width != 0) && ({4'd0, R3_h_sync_width} <= R0_h_total) &&
-    (hsync_end_char > {1'b0, R0_h_total}) && (R1_h_displayed != 0) &&
-    (R8_skew == 0) && !R8_interlace[0] && !in_adj && !interlace_line &&
-    vde && !last_charline && (following_charline < {1'b0, R6_v_displayed});
 
 always @(posedge CLOCK) begin
-    HSYNC_WRAP_DISPLAY <= 1'b0;
 	if (!nRESET) begin
 		HSYNC <= 1'b0;
 		hsc   <= 4'd0;
@@ -908,7 +883,6 @@ always @(posedge CLOCK) begin
 		end
 		else if (hsync_start) begin
 			HSYNC <= 1'b1;
-			HSYNC_WRAP_DISPLAY <= EXTERNAL_VIDEO_HSYNC && ordinary_hs_crosses_display_wrap;
 			hsc   <= 4'd0;
 		end
 	end
@@ -1321,28 +1295,6 @@ wire display_sample_de = ASIC_40226 ? DE :
                          display_skew == 2'b00 ? disp_raw :
                          display_skew == 2'b01 ? dde[0] :
                          display_skew == 2'b10 ? dde[1] : 1'b0;
-assign VIDEO_DE_SAMPLE = display_sample_de;
-
-wire byte_display_enabled;
-generate
-if (BYTE_DISPLAY_METADATA) begin : g_byte_display_metadata
-    reg [1:0] even_display, odd_display;
-    always @(posedge CLOCK) begin
-        if (!nRESET || SNA_LOAD || VIDEO_BYTE_CLEAR) begin
-            even_display <= 2'd0;
-            odd_display <= 2'd0;
-        end else if (PIXEN) begin
-            if (CLKEN) even_display <= VIDEO_BYTE_DE[1:0];
-            else if (pix_cnt == 4'd7) odd_display <= VIDEO_BYTE_DE[3:2];
-        end
-    end
-    wire [1:0] byte_display = pix_cnt[3] ? odd_display : even_display;
-    assign byte_display_enabled = !VIDEO_BYTE_CLEAR && byte_display[1] ?
-                                  byte_display[0] : de_hold;
-end else begin : g_character_display_only
-    assign byte_display_enabled = de_hold;
-end
-endgenerate
 
 reg  [1:0] mode_q;     // GAMODE latched on the qualified GA event
 reg  [3:0] mode_hsync_history;
@@ -1553,7 +1505,7 @@ end
 // At the character seam the 40226's first advanced Mode 2 dot belongs
 // to the incoming byte and its coincident display qualification.
 wire mode2_display_seam = ASIC_40226 && mode_q == 2'b10 && CLKEN;
-wire eff_de   = (mode2_display_seam ? DE : byte_display_enabled) & ~(SSCR[7] & de_first_char);
+wire eff_de   = (mode2_display_seam ? DE : de_hold) & ~(SSCR[7] & de_first_char);
 
 // FR §9.2.2 pp.49–50: the 40226 presents the new legacy colour on
 // the second video byte. Mode 2 presents that byte one dot earlier.
@@ -1612,8 +1564,7 @@ always @(posedge CLOCK) begin
     // Seeding from old HSYNC or zero would leak color on an active-HS restore.
     else if (SNA_LOAD) horizontal_blank_history <= {HORIZONTAL_BLANK_DOTS{SNA_HS}};
     else if (PIXEN) horizontal_blank_history <=
-        {horizontal_blank_history[HORIZONTAL_BLANK_DOTS-2:0],
-         EXTERNAL_VIDEO_HSYNC ? VIDEO_HSYNC : HSYNC};
+        {horizontal_blank_history[HORIZONTAL_BLANK_DOTS-2:0], HSYNC};
 end
 wire        blank = horizontal_blank_history[HORIZONTAL_BLANK_DOTS-1];
 

@@ -624,7 +624,7 @@ module plus_p8_test_top (
 		.DI(video_crtc_din),
 		.DO(video_crtc_dout),
 
-		.HSYNC(video_hs), .VIDEO_HSYNC(video_hs), .PROGRESSIVE(),
+		.HSYNC(video_hs), .PROGRESSIVE(),
 		.VSYNC(video_vs),
 		.FIELD(),
 		.FRAME_FIELD(),
@@ -643,7 +643,7 @@ module plus_p8_test_top (
 
 		.PIXEN(1'b1),
 		.VIDEOD(16'd0),
-		.VIDEO_BYTE_DE(4'd0), .VIDEO_BYTE_CLEAR(1'b0), .VIDEO_DE_SAMPLE(), .HSYNC_WRAP_DISPLAY(), .HSYNC_WRAP_REARM(),
+		.HSYNC_WRAP_REARM(),
 		.MODE_UPDATE_EN(video_mode_update_en),
 		.GAMODE(ga_mode_out),
 		.BORDER_I(ga_border_out),

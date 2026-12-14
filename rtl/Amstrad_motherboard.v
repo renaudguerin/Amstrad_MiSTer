@@ -302,7 +302,7 @@ assign native_cadence = raw_crt | crt_response_active;
 wire [11:0] crt_rgb;
 wire crt_raw_vblank, crt_response_available, crt_source_missing;
 wire crt_hs, crt_vs, crt_hbl, crt_vbl, crt_field, crt_frame_field;
-wire rgb_owner_match, full_video_hs;
+wire rgb_owner_match;
 wire full_source_vblank, byte_vblank, rendered_byte;
 wire crt_hs_aligned, crt_vs_aligned, crt_hbl_aligned, crt_vbl_aligned;
 wire crt_vs_acquisition, crt_vbl_acquisition, crt_synthetic_busy;
@@ -698,9 +698,6 @@ wire [4:0]  leg_pal_data;
 wire [1:0]  plus_gamode;
 wire [3:0]  plus_rgb_r, plus_rgb_g, plus_rgb_b;
 reg  [15:0] plus_vidword;
-reg [3:0] plus_vid_de;
-wire plus_display_sample;
-wire plus_video_clear = filter_h_clear || !plus_mode;
 // P4 sprite engine plumbing (asic_video seam + composited plane, and the
 // asic_regs video services it consumes).
 wire         plus_hwrap;
@@ -725,7 +722,7 @@ wire  [11:0] plus_pal_rdata;
 // retaining the classic MMU and peripherals (French ACCC §29.1 pp.294–295).
 wire [13:0] ma_sel = plus_mode ? plus_ma : classic_crtc4 ? type4_ma : MA;
 wire [4:0]  ra_sel = plus_mode ? plus_ra : classic_crtc4 ? type4_ra : RA;
-wire        plus_hs_wrap_display, plus_hs_wrap_rearm;
+wire        plus_hs_wrap_rearm;
 wire        hs_sel = plus_mode ? plus_crtc_hs : classic_crtc4 ? type4_crtc_hs : crtc_hs;
 wire        vs_sel = plus_mode ? plus_crtc_vs : classic_crtc4 ? type4_crtc_vs : crtc_vs;
 wire        de_sel = plus_mode ? plus_crtc_de : classic_crtc4 ? type4_crtc_de : crtc_de;
@@ -846,10 +843,9 @@ wire sna_ga_int_pending = sna_int_pending & ~(plus_mode && plus_dma_int_req);
 // classic CRTC sparse decode. On Plus hardware an IN on either write port
 // performs the corresponding write with the live bus byte ([KT] Ports;
 // asic-reference sections 4/13), so DI remains D during read cycles too.
-asic_video #(.BYTE_DISPLAY_METADATA(1'b1), .EXTERNAL_VIDEO_HSYNC(1'b1)) asic_vid
+asic_video asic_vid
 (
 	.CLOCK(clk),
-	.VIDEO_HSYNC(plus_crtc_hs),
 	.CLKEN(plus_cclk_en_n),
 	.nRESET(~reset),
 
@@ -861,7 +857,6 @@ asic_video #(.BYTE_DISPLAY_METADATA(1'b1), .EXTERNAL_VIDEO_HSYNC(1'b1)) asic_vid
 	.DO(plus_crtc_dout),
 
 	.HSYNC(plus_crtc_hs),
-	.HSYNC_WRAP_DISPLAY(plus_hs_wrap_display),
 	.HSYNC_WRAP_REARM(plus_hs_wrap_rearm),
 	.VSYNC(plus_crtc_vs),
 	.DE(plus_crtc_de),
@@ -882,9 +877,6 @@ asic_video #(.BYTE_DISPLAY_METADATA(1'b1), .EXTERNAL_VIDEO_HSYNC(1'b1)) asic_vid
 
 	.PIXEN(ce_16),
 	.VIDEOD(plus_vidword),
-	.VIDEO_BYTE_DE(plus_vid_de),
-	.VIDEO_BYTE_CLEAR(plus_video_clear),
-	.VIDEO_DE_SAMPLE(plus_display_sample),
 	.GAMODE(plus_gamode),
 	.MODE_UPDATE_EN(plus_mode_update_en),
 	.BORDER_I(asic_border),
@@ -930,7 +922,6 @@ asic_video #(.BYTE_DISPLAY_METADATA(1'b1), .EXTERNAL_VIDEO_HSYNC(1'b1)) asic_vid
 // The cost-reduced 40226 uses the integrated GA timing and legacy palette.
 asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 	.CLOCK(clk),
-	.VIDEO_HSYNC(type4_crtc_hs),
 	.CLKEN(plus_cclk_en_n && classic_crtc4),
 	.nRESET(~reset && classic_crtc4),
 	.ENABLE((io_rd | io_wr) && classic_crtc4),
@@ -940,7 +931,6 @@ asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 	.DI(classic_crtc_di),
 	.DO(type4_crtc_dout),
 	.HSYNC(type4_crtc_hs),
-	.HSYNC_WRAP_DISPLAY(),
 	.HSYNC_WRAP_REARM(),
 	.VSYNC(type4_crtc_vs),
 	.DE(type4_crtc_de),
@@ -956,9 +946,6 @@ asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 	.SPLT(8'd0), .SSA(14'd0), .SSCR(8'd0),
 	.PIXEN(ce_16 && classic_crtc4),
 	.VIDEOD(plus_vidword),
-	.VIDEO_BYTE_DE(4'd0),
-	.VIDEO_BYTE_CLEAR(1'b0),
-	.VIDEO_DE_SAMPLE(),
 	.MODE_UPDATE_EN(plus_mode_update_en),
 	.GAMODE(plus_gamode),
 	.BORDER_I(asic_border),
@@ -1302,29 +1289,12 @@ always @(posedge clk) begin
 	end
 end
 
-always @(posedge clk) begin
-	if (plus_video_clear) plus_vid_de <= 4'd0;
-	else begin
-		if (plus_cclk_en_p) plus_vid_de[1:0] <= {vram_d_shifted_low, vram_d_de};
-		if (plus_cclk_en_n) plus_vid_de[3:2] <= {vram_d_shifted_low, vram_d_de};
-	end
-end
-
 wire [14:0] crtc_vram_addr = {ma_sel[13:12], ra_sel[2:0], ma_sel[9:0]};
 
 reg vram_bs;
 reg [7:0] vram_d;
-reg [7:0] vram_din_shift;
-reg vram_shift_de;
-reg vram_d_de, vram_d_shifted_low;
-initial begin
-	vram_shift_de = 1'b0;
-	vram_d_de = 1'b0;
-	vram_d_shifted_low = 1'b0;
-end
 // Every renderer (40010, Type 2, 40226 and the Plus ASIC) receives native
 // bytes; Full SHIFT delays its RGB afterwards (full_video_transport).
-wire full_vram_shift = 1'b0;
 reg [15:0] vram_first_half_word;
 initial vram_first_half_word = 16'd0;
 // The DMA word is valid once the video port holds the DMA address and SDRAM
@@ -1363,32 +1333,8 @@ always @(posedge clk) begin
 			// phase. The next pair observes subsequent completed refills.
 			// French ACCC v1.11 sections 8 and 8.3, pp. 44-45.
 			if (!vram_bs) vram_first_half_word <= vram_din;
-			// B6 byte policy: only Plus Full compensates with the live
-			// filter SHIFT, sampled on each accepted fetch. Both raw modes
-			// return the native low/high byte order, including when SHIFT
-			// changes between the two halves of one pair.
-			if (full_vram_shift) begin
-				if (vram_bs) begin
-					vram_din_shift <= plus_display_sample ? vram_pair_word[15:8] : 8'd0;
-					vram_shift_de <= plus_display_sample;
-				end
-				vram_d <= vram_bs ? vram_pair_word[7:0] : vram_din_shift;
-			end else
-				vram_d <= vram_bs ? vram_pair_word[15:8] : vram_pair_word[7:0];
-			// Retimed halves and their display owners leave together.
-			vram_d_shifted_low <= full_vram_shift && !vram_bs;
-			vram_d_de <= vram_shift_de;
+			vram_d <= vram_bs ? vram_pair_word[15:8] : vram_pair_word[7:0];
 		end
-	end
-	// Retained shifted history must not reappear from an earlier mode visit
-	// or from before a reset.  The first shifted high half afterwards primes
-	// it through the normal rule above; a first shifted low half emits zero.
-	// Last assignment in this block deliberately wins over that rule.
-	if (reset | sync_filter_commit) vram_din_shift <= 8'd0;
-	if (filter_h_clear) begin
-		vram_shift_de <= 1'b0;
-		vram_d_de <= 1'b0;
-		vram_d_shifted_low <= 1'b0;
 	end
 end
 
@@ -1556,12 +1502,13 @@ assign pixel_vblank = crt_response_active ? (crt_raw_vblank | crt_pixel_invalida
 // live holes in acquisition DE moves the scaler's geometry instead of only
 // the pixels.  The raw geometry experiment is Raw CRT, and it is explicit.
 //
-//   0 Full         Existing steady byte and timing behaviour; shifted history
-//                  now clears on reset and committed mode changes.
+//   0 Full         Existing steady timing behaviour; SHIFT delays the
+//                  rendered RGB, whose history clears on reset and committed
+//                  mode changes.
 //   1 Raw pixels   Same complete Full acquisition tuple, so DE windows are
-//                  identical to Full for the same trace.  Only the byte
-//                  policy changes (native order, no SHIFT compensation) plus
-//                  the raw vertical-blank pixel mask.  The raw sync effect
+//                  identical to Full for the same trace.  Only the pixel
+//                  policy changes (no SHIFT or extra-byte delay) plus the
+//                  raw vertical-blank pixel mask.  The raw sync effect
 //                  lives in pixel values, not in acquisition geometry.
 //   2 Raw CRT      Raw path: GA-shaped monitor sync, raw CRTC HSYNC as the
 //                  horizontal blank, GA vertical blank.  The user-approved
@@ -1698,8 +1645,8 @@ end
 endgenerate
 
 // Full keeps byte history across a CRTC type change on the same RGB
-// source. Pulse qualification and the DAC aperture belong to the exact
-// timing owner and must restart even when the RGB source is unchanged.
+// source. Pulse qualification belongs to the exact timing owner and must
+// restart even when the RGB source is unchanged.
 reg rgb_owner;
 initial rgb_owner = 0;
 always @(posedge clk) rgb_owner <= plus_mode;
@@ -1719,11 +1666,9 @@ full_video_transport full_transport (
     .crt_source_missing(crt_source_missing),
     .hs_sel(hs_sel), .profile_hblank(profile_hblank), .profile_vsync(profile_vsync),
     .crtc_start_gen(crtc_start_gen), .crtc_end_gen(crtc_end_gen),
-    .crtc_extra_byte(crtc_extra_byte), .crtc_shift(crtc_shift), .post_source_shift(1'b1),
-    .aperture_de(1'b0), .wrap_display_at_rise(1'b0),
+    .crtc_extra_byte(crtc_extra_byte), .crtc_shift(crtc_shift),
     .selected_source_rgb(selected_source_rgb), .source_pixel_vblank(source_pixel_vblank),
     .full_source_rgb(full_source_rgb), .full_source_vblank(full_source_vblank),
-    .full_video_hs(full_video_hs),
     .rgb_correction_active(rgb_correction), .byte_rgb(byte_rgb), .byte_vblank(byte_vblank),
     .full_phase_valid(full_phase_valid), .full_phase_rgb(full_phase_rgb)
 );
