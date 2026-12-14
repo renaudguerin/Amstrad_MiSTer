@@ -167,6 +167,9 @@ reg [4:0] addr;
 // event can publish after it.
 wire sna_seed = SNA_LOAD & SNA_V3;
 
+localparam [1:0] R6_BORDER_IDLE = 2'd0, R6_BORDER_FROZEN = 2'd1,
+                 R6_BORDER_TO_ORIGIN = 2'd2;
+
 // Seed values (SNAP_EXT layout at the end of this module).
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
 wire        sna_hde    = SNA_HCC < SNA_REGS[8 +: 8];
@@ -177,13 +180,19 @@ wire        sna_hde    = SNA_HCC < SNA_REGS[8 +: 8];
 wire        sna_r6_zero_conflict = !CRTC_TYPE && SNA_ROW == 0 && SNA_LINE == 0 &&
                                    SNA_REGS[48 +: 7] == 0 && sna_hde;
 wire        sna_vde    = !SNA_ADJ && (SNA_ROW < SNA_REGS[48 +: 7] || sna_r6_zero_conflict);
+// MODEL LIMIT (B26): a foreign v3 header cannot say whether R6 was
+// written to zero while C0 was frozen. Assume the SHAKER BU 021B write
+// history at frozen origin. Keep the underlying gates open so R0-first
+// resumes the conflict, while R6-first holds border until frame origin.
+wire        sna_frozen_r6 = sna_r6_zero_conflict && !SNA_ADJ &&
+                            SNA_HCC == 0 && SNA_REGS[0 +: 8] == 0;
 wire        sna_ll     = SNA_LINE == SNA_REGS[72 +: 5];
 wire        sna_rl     = SNA_ROW == SNA_REGS[32 +: 7];
 wire        sna_t1_hs  = CRTC_TYPE && SNA_HS;
 wire  [3:0] sna_vsc_load = CRTC_TYPE ? 4'd15 : (SNA_REGS[28 +: 4] - 4'd1);
 wire  [3:0] sna_vsc      = SNA_VS ? (sna_vsc_load - SNA_VSW) : 4'd0;
 wire [95:0] sna_ext_derived = {25'd0,
-	2'd0, 1'b0,
+	sna_frozen_r6 ? R6_BORDER_FROZEN : R6_BORDER_IDLE, 1'b0,
 	sna_t1_hs ? 7'd4 : 7'd0, sna_t1_hs,
 	1'b0, {2{sna_hde && sna_vde}}, SNA_VS, {4{SNA_VS}}, sna_vsc,
 	1'b0, 1'b0, !SNA_VS,
@@ -1051,8 +1060,6 @@ wire r7_write_fire = CRTC_TYPE ? e1_r7_write_fire : e0_r7_write_fire;
 // R6 still zero (French ACCC v1.11 §18.3.2 p.191). If R6 has already
 // recovered, the border persists until the normal frame origin.
 // The combined frozen-origin hardware aperture remains unmeasured.
-localparam [1:0] R6_BORDER_IDLE = 2'd0, R6_BORDER_FROZEN = 2'd1,
-                 R6_BORDER_TO_ORIGIN = 2'd2;
 reg [1:0] type0_r6_border;
 reg de_second_half;
 reg type0_r6_border_pending;

@@ -8163,9 +8163,7 @@ void test_type0_frozen_origin_r6_restore_order(TestBench& test) {
     }};
     constexpr unsigned frame_chars = (3 * 8 + 1) * 64;
 
-    // Run reverse first. This catches a permanently complementary vertical
-    // gate pair independently of the frozen DE output itself.
-    for (bool restore_r6_first : {false, true}) {
+    auto run = [&](bool foreign, bool restore_r6_first) {
         test.set_crtc_type(0);
         program_registers(test, registers);
         test.select_register(0);
@@ -8183,6 +8181,14 @@ void test_type0_frozen_origin_r6_restore_order(TestBench& test) {
         test.expect_byte("BU held origin remains at C0=0", 0, test.c0());
         test.expect_c4("BU held origin remains at C4=0", 0);
         test.expect_ra("BU held origin remains at RA=0", 0);
+
+        if (foreign) {
+            // The v3 header captures the frozen counters and registers but
+            // cannot record the preceding nonzero-to-zero R6 write (BU 021B).
+            test.load_foreign_v3_snapshot_at_clken(
+                {{0, 40, 46, 0x8e, 2, 1, 0, 18, 0, 7}}, 0, 0, 0);
+            test.select_register(6);
+        }
 
         if (restore_r6_first) {
             test.expect_de_low("BU nonzero-to-zero R6 blanks the frozen origin");
@@ -8207,6 +8213,10 @@ void test_type0_frozen_origin_r6_restore_order(TestBench& test) {
             test.expect_byte("BU R0-first restore reaches R1", 40, test.c0());
             test.expect_de_low("BU R0-first restore reaches the normal R1 border");
         }
+    };
+    for (bool foreign : {false, true}) {
+        run(foreign, false);  // R0 first resumes alternation.
+        run(foreign, true);   // R6 first holds border until frame origin.
     }
 }
 
