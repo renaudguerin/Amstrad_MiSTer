@@ -272,39 +272,35 @@ module asic_regs
 	wire  [7:0] eff_data = sna_wr ? sna_data : D_in;
 	wire  [1:0] eff_wsel = eff_addr[13:12];
 
+	// CPU writes to the DMA register page &6C00-&6C0F (A-side, never the
+	// SNA drain). The SNA path restores SAR through sna_load and the
+	// prescalers through sna_load shadows, so a drain-time level here must
+	// not fabricate a SAR strobe, a live-truncation event or a W1C. b8
+	// tests cover the restored countdown, not absence of transient
+	// drain-time pulses.
+	// Channel n owns offsets 4n..4n+3: SAR at +0/+1, PPR at +2, +3 inert.
+	// Offsets C-E are inert; F is DCSR (dcsr_w1c_hit below).
+	wire       cpu_dma_page = !reset && asic_cs && mem_wr && !sna_wr &&
+	                          (wsel == 2'b10) && (A[11:4] == 8'hC0);
+	wire [2:0] cpu_dma_chan = {A[3:2] == 2'd2, A[3:2] == 2'd1, A[3:2] == 2'd0};
+	wire [2:0] sar_dec = {3{cpu_dma_page && !A[1]}} & cpu_dma_chan;
+	wire [2:0] ppr_dec = {3{cpu_dma_page && (A[1:0] == 2'b10)}} & cpu_dma_chan;
+
 	// Register the CPU SAR write strobe alongside sar_lo/sar_hi so every
 	// DMA register input crosses from asic_regs on a flip-flop and SAR
-	// commits on the same post-/WR clock as DCSR enable and PPR. SNA
-	// restores reload sar_cur via sna_load, so sna_wr never pulses sar*_wr.
-	wire sar0_dec = !reset && asic_cs && mem_wr && !sna_wr &&
-	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h0 || A[3:0] == 4'h1);
-	wire sar1_dec = !reset && asic_cs && mem_wr && !sna_wr &&
-	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h4 || A[3:0] == 4'h5);
-	wire sar2_dec = !reset && asic_cs && mem_wr && !sna_wr &&
-	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h8 || A[3:0] == 4'h9);
-	reg sar0_wr_r, sar1_wr_r, sar2_wr_r;
-	assign sar0_wr = sar0_wr_r;
-	assign sar1_wr = sar1_wr_r;
-	assign sar2_wr = sar2_wr_r;
+	// commits on the same post-/WR clock as DCSR enable and PPR.
+	reg [2:0] sar_wr_q;
+	assign {sar2_wr, sar1_wr, sar0_wr} = sar_wr_q;
 
-	// B20-1 CPU-only PPR decode (A-side, never the SNA drain): the SNA
-	// path restores prescalers through sna_load shadows, so a drain-time
-	// level here must not fabricate a live-truncation event. CPU-only
-	// exclusion follows from the decode below; b8 tests cover the restored
-	// countdown, not absence of transient drain-time pulses.
-	wire ppr0_dec = !reset && asic_cs && mem_wr && !sna_wr &&
-	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h2);
-	wire ppr1_dec = !reset && asic_cs && mem_wr && !sna_wr &&
-	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'h6);
-	wire ppr2_dec = !reset && asic_cs && mem_wr && !sna_wr &&
-	                (wsel == 2'b10) && (A[11:4] == 8'hC0) && (A[3:0] == 4'hA);
-
-	reg ppr0_dec_q, ppr1_dec_q, ppr2_dec_q;
-	reg ppr0_wr_r, ppr1_wr_r, ppr2_wr_r;
+	// B20-1 live PPR write: each channel releases when its own select
+	// drops, so a strobe that moves between channels releases the old one.
+	// The release both stores the captured byte and raises the registered
+	// event, so both DMA consumers see one value.
+	reg [2:0] ppr_dec_q;
+	reg [2:0] ppr_wr_q;
 	reg [7:0] ppr_write_data;
-	assign ppr0_wr = ppr0_wr_r;
-	assign ppr1_wr = ppr1_wr_r;
-	assign ppr2_wr = ppr2_wr_r;
+	wire [2:0] ppr_release = ppr_dec_q & ~ppr_dec;
+	assign {ppr2_wr, ppr1_wr, ppr0_wr} = ppr_wr_q;
 
 	// The DMA may prefetch speculatively during /WR, but the CPU data
 	// bus feeds only these register shadows. DMA samples the settled
@@ -409,9 +405,7 @@ module asic_regs
 	// DCSR flag write-one-to-clear window: a &6C0F write while the page is
 	// selected (reference section 9).
 	// DCSR bit 6 = ch0, bit 5 = ch1, bit 4 = ch2
-	wire       dcsr_w1c_hit = !reset && asic_cs && mem_wr && !sna_wr &&
-	                          (wsel == 2'b10) && (A[11:4] == 8'hC0) &&
-	                          (A[3:0] == 4'hF);
+	wire       dcsr_w1c_hit = cpu_dma_page && (A[3:0] == 4'hF);
 	wire       dcsr_sna_hit = !reset && sna_wr &&
 	                          (sna_addr[13:12] == 2'b10) && (sna_addr[11:4] == 8'hC0) &&
 	                          (sna_addr[3:0] == 4'hF);
@@ -466,9 +460,9 @@ module asic_regs
 			sar_lo[0]<= 8'd0; sar_hi[0] <= 8'd0; ppr[0] <= 8'd0;
 			sar_lo[1]<= 8'd0; sar_hi[1] <= 8'd0; ppr[1] <= 8'd0;
 			sar_lo[2]<= 8'd0; sar_hi[2] <= 8'd0; ppr[2] <= 8'd0;
-			sar0_wr_r  <= 1'b0; sar1_wr_r  <= 1'b0; sar2_wr_r  <= 1'b0;
-			ppr0_dec_q <= 1'b0; ppr1_dec_q <= 1'b0; ppr2_dec_q <= 1'b0;
-			ppr0_wr_r  <= 1'b0; ppr1_wr_r  <= 1'b0; ppr2_wr_r  <= 1'b0;
+			sar_wr_q   <= 3'd0;
+			ppr_dec_q  <= 3'd0;
+			ppr_wr_q   <= 3'd0;
 			for (k = 0; k < 16; k = k + 1) begin
 				spr_x_lo[k] <= 8'd0;
 				spr_x_hi[k] <= 2'd0;
@@ -526,20 +520,13 @@ module asic_regs
 		// captured byte with the event so both DMA consumers see one value.
 		// Register the SAR write level on the same clock as sar_lo/sar_hi.
 		if (!reset) begin
-			sar0_wr_r  <= sar0_dec;
-			sar1_wr_r  <= sar1_dec;
-			sar2_wr_r  <= sar2_dec;
-			ppr0_dec_q <= ppr0_dec;
-			ppr1_dec_q <= ppr1_dec;
-			ppr2_dec_q <= ppr2_dec;
-			ppr0_wr_r  <= ppr0_dec_q && !ppr0_dec;
-			ppr1_wr_r  <= ppr1_dec_q && !ppr1_dec;
-			ppr2_wr_r  <= ppr2_dec_q && !ppr2_dec;
-			if (ppr0_dec || ppr1_dec || ppr2_dec)
+			sar_wr_q  <= sar_dec;
+			ppr_dec_q <= ppr_dec;
+			ppr_wr_q  <= ppr_release;
+			if (|ppr_dec)
 				ppr_write_data <= D_in;
-			if (ppr0_dec_q && !ppr0_dec) ppr[0] <= ppr_write_data;
-			if (ppr1_dec_q && !ppr1_dec) ppr[1] <= ppr_write_data;
-			if (ppr2_dec_q && !ppr2_dec) ppr[2] <= ppr_write_data;
+			for (k = 0; k < 3; k = k + 1)
+				if (ppr_release[k]) ppr[k] <= ppr_write_data;
 		end
 
 		if (!reset && eff_cs) begin
@@ -841,9 +828,9 @@ module asic_regs
 		leg_border_q = 5'b11111;
 		import_pending = 1'b1;
 		pal_r = 12'd0;
-		sar0_wr_r = 1'b0; sar1_wr_r = 1'b0; sar2_wr_r = 1'b0;
-		ppr0_dec_q = 1'b0; ppr1_dec_q = 1'b0; ppr2_dec_q = 1'b0;
-		ppr0_wr_r = 1'b0; ppr1_wr_r = 1'b0; ppr2_wr_r = 1'b0;
+		sar_wr_q = 3'd0;
+		ppr_dec_q = 3'd0;
+		ppr_wr_q = 3'd0;
 	end
 
 endmodule
