@@ -433,9 +433,10 @@ module asic_regs
 		end
 	end
 
-	// Arbitrate the flags present before the pulse. A same-edge INT can
-	// set a flag below, but cannot win this acknowledge. Keep the one-hot
-	// result: empty pulses can share vector codes with DMA2 and DMA0.
+	// Arbitrate the flags present before the pulse. A DMA INT instruction
+	// on this edge (dma_int_set) can set a flag below but cannot win this
+	// acknowledge. Keep the one-hot result because empty pulses can share
+	// vector codes with DMA2 and DMA0.
 	wire       ack_start = intack && !intack_d;
 	wire [2:0] dma_winner = dcsr_flags[2] ? 3'b100 :
 	                        dcsr_flags[1] ? 3'b010 :
@@ -728,7 +729,7 @@ module asic_regs
 				if (int_pending)
 					ack_src <= 3'b110;
 				else if (|dma_winner)
-					ack_src <= {dma_winner[0], dma_winner[1], 1'b0};
+					ack_src <= {dma_winner[0], dma_winner[1], 1'b0}; // DMA2→000, DMA1→010, DMA0→100
 				else
 					ack_src <= ack_seen && intack_m1 ? 3'b100 : 3'b000;
 			end
