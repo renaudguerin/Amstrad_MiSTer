@@ -62,7 +62,6 @@ module asic_r3_position_top (
  assign palette_rgb = machine.motherboard.plus_pal_rdata;
  assign sprite_en = machine.motherboard.plus_spr_en;
  assign pixel_vblank = machine.motherboard.pixel_vblank;
- assign pixel_vblank = machine.motherboard.pixel_vblank;
  assign ready = machine.motherboard.ready;
  assign mode_requested = machine.motherboard.plus_gamode;
  assign mode_effective = machine.motherboard.asic_vid.mode_q;
