@@ -91,9 +91,7 @@ module CRTC
 	output reg       VSYNC,
 	output reg       HSYNC,
 	output reg       HSYNC_RESTART,
-	output reg       HSYNC_WRAP_DISPLAY,
 	output           DE,
-	output           DE_PRE_R6_MASK,
 	output           FIELD,
 	output           FRAME_FIELD,
 	output           CURSOR,
@@ -623,21 +621,6 @@ reg write_held_d;
 wire hsync_context_changed = SNA_LOAD || CRTC_TYPE != hsync_type_d;
 wire hsync_on = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
 
-// MODEL LIMIT (B26): original SHAKER D3 left apertures qualify an
-// ordinary HS pulse that reaches the next enabled display line.
-// Predict only interior progressive wraps using register values
-// at the actual HS launch. Exclude JIT, restart and pulses at
-// least a full line wide. The DAC owns this choice through the fall.
-wire [8:0] hsync_end_char = {1'b0, R2_h_sync_pos} + {5'd0, R3_h_sync_width};
-wire [7:0] following_row = {1'b0, row} + 8'd1;
-wire ordinary_hs_crosses_display_wrap = !hsync_context_changed &&
-                          (hcc == R2_h_sync_pos) && (hsc == 0) &&
-                          ({4'd0, R3_h_sync_width} <= R0_h_total) &&
-                          (R2_h_sync_pos <= R0_h_total) &&
-                          (hsync_end_char > {1'b0, R0_h_total}) &&
-                          (R1_h_displayed != 0) && (R8_skew == 0) &&
-                          !R8_interlace[0] && !in_adj && vde && vde_r &&
-                          (following_row < {1'b0, R6_v_displayed});
 // ACCC v1.11 FR section 15.3.2 p.150, 15.3.4 p.152: on type 1, when C0 == R2
 // at the character where C3l reaches R3l, HSYNC does not end; C3l (the 4-bit
 // hsc) keeps counting, wraps, and the test repeats at the next C3l == R3l.
@@ -726,9 +709,6 @@ wire type0_r3_terminal_write = register_write & ~register_write_d &
 					(DI[3:0] != 0) & (DI[3:0] != R3_h_sync_width);
 
 always @(posedge CLOCK) begin
-	// Publish the registered qualification on the same edge as raw HS.
-	HSYNC_WRAP_DISPLAY <= 0;
-
 	if(~nRESET) begin
 		hsc                       <= 0;
 		hde                       <= 0;
@@ -846,7 +826,6 @@ always @(posedge CLOCK) begin
 				if (type1_hsync_start_pending) begin
 					if (type1_hsync_start_count == 0) begin
 						HSYNC                     <= 1;
-						HSYNC_WRAP_DISPLAY        <= ordinary_hs_crosses_display_wrap;
 						hsync_phaseful            <= 1;
 						hsync_start_phase         <= hsync_char_phase;
 						type1_hsync_start_pending <= 0;
@@ -859,7 +838,6 @@ always @(posedge CLOCK) begin
 				end
 			end else if (hsync_on) begin
 				HSYNC              <= 1;
-				HSYNC_WRAP_DISPLAY <= ordinary_hs_crosses_display_wrap;
 				hsync_phaseful     <= 0;
 			end
 		end
@@ -904,7 +882,6 @@ always @(posedge CLOCK) begin
 			hsc                         <= SNA_HSC;
 			hde                         <= sna_hde;
 			HSYNC                       <= SNA_HS;
-			HSYNC_WRAP_DISPLAY          <= 0;
 			hsync_phaseful              <= sna_t1_hs;
 			hsync_start_phase           <= sna_t1_hs ? 7'd4 : 7'd0;
 			hsync_off_pending           <= 0;
@@ -1268,10 +1245,6 @@ reg  [1:0] dde;
 wire [1:0] de_index = CRTC_TYPE ? e1_de_index : e0_de_index;
 wire [3:0] de = {1'b0, dde[1:0], de_unskewed};
 assign DE = de[de_index];
-// Only the live tap has a half-character mask. Keep the same skew history
-// and display-off selection for the raster seen by the Full DAC aperture.
-wire [3:0] de_pre_mask = {1'b0, dde[1:0], de_eligible};
-assign DE_PRE_R6_MASK = de_pre_mask[de_index];
 always @(posedge CLOCK)
 	if (sna_seed) dde <= {2{sna_hde && sna_vde}};
 	else if (CLKEN) dde <= {dde[0],de[0]};

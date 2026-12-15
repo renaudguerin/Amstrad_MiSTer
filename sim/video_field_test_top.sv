@@ -10,7 +10,6 @@ module video_field_test_top (
 );
     wire hsync, display;
     CRTC crtc (
-        .DE_PRE_R6_MASK(), .HSYNC_WRAP_DISPLAY(),
         .CLOCK(clk), .CLKEN(clken), .nCLKEN(nclken), .nRESET(reset_n),
         .CRTC_TYPE(crtc_type), .ENABLE(enable), .R4_PENDING(1'b0), .WRITE_HELD(1'b0), .nCS(~enable),
         .R_nW(1'b0), .RS(rs), .DI(data), .DO(),

@@ -17,8 +17,7 @@
 // presented address in the !cpu_n branch so the zero-latency fake backend
 // has the address ahead of the CAS window; production
 // (Amstrad_motherboard.v) latches it in the else branch. Omitted branches
-// are vacuous under bench bindings (no DMA engine here; sync_filter
-// hardwired to 2'd2 selects the raw path). The two always blocks marked
+// are vacuous under bench bindings (no DMA engine here). The two always blocks marked
 // [functional model — see header] are kept functionally aligned on the
 // points above, not textually in sync. p1_mobo_bench elaborates the real
 // Amstrad_motherboard for bus/GA seam checks, but its vram_din is tied to 0;
@@ -226,7 +225,6 @@ module p1_video_test_top (
 
 	reg vram_bs;
 	reg [7:0] vram_d;
-	wire [1:0] sync_filter = 2'd2; // bench uses the raw path
 
 	always @(posedge clk) begin
 		reg cas_n_old;
@@ -280,7 +278,7 @@ module p1_video_test_top (
 		.DI(vid_di), .DO(c_crtc_dout),
 		.SNA_LOAD(1'b0), .SNA_ADDR(5'b0), .SNA_REGS(144'b0),
 		.SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0),
-		.VSYNC(c_crtc_vs), .HSYNC(c_crtc_hs), .DE_PRE_R6_MASK(), .HSYNC_WRAP_DISPLAY(), .HSYNC_RESTART(c_crtc_hsync_restart), .DE(c_crtc_de),
+		.VSYNC(c_crtc_vs), .HSYNC(c_crtc_hs), .HSYNC_RESTART(c_crtc_hsync_restart), .DE(c_crtc_de),
 		.FIELD(c_field), .CURSOR(c_cursor),
 		.MA(c_ma), .RA(c_ra)
 	);

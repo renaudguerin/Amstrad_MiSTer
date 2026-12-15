@@ -199,7 +199,6 @@ module classic_irq_phase_top(
   );
 
   CRTC crtc(
-      .DE_PRE_R6_MASK(), .HSYNC_WRAP_DISPLAY(),
     .CLOCK(clk),
     .CLKEN(cclk_en_n),
     .nCLKEN(cclk_en_p),
