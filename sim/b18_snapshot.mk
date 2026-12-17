@@ -166,10 +166,6 @@ classic-mode-boundary-test: $(CLASSIC_MODE_BOUNDARY_BIN) $(CLASSIC_L36X_BIN)
 $(eval $(call classic_boundary_bench,$(CLASSIC_MODE_BOUNDARY_BIN),classic_mode_boundary_test.cpp))
 $(eval $(call classic_boundary_bench,$(CLASSIC_L36X_BIN),classic_l36x.cpp))
 
-# Full SHIFT probe prediction, not a test: scripts/diagnostics/full_shift_probe_sim.py.
-FULL_SHIFT_PROBE_BIN := $(OBJ_DIR)/classic_mode_boundary/full_shift_probe_classic
-$(eval $(call classic_boundary_bench,$(FULL_SHIFT_PROBE_BIN),../scripts/diagnostics/full_shift_probe_classic.cpp))
-
 # Public classic Full rendered-line positioning and context boundaries.
 CLASSIC_R3_POSITION_BIN := $(OBJ_DIR)/classic_r3_position/classic_r3_position_tests
 .PHONY: classic-r3-position-test
