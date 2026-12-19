@@ -409,16 +409,30 @@ wire INT_n = sna_load ? ~sna_int_pending :
 wire M1_n;
 wire [7:0] ppi_dout;
 wire [7:0] ppi_cpu_dout;
-// PA1: original 6128 Plus V4 screen26 (IMG_3968) returns the retained
-// instruction byte on otherwise undriven GA reads: 78/40/50/58/60/68.
-// GA partially decodes A15=0,A14=1. Preserve responder priority in its
-// overlapping PPI (A11=0) and peripheral (A10=0: FDC/Kempston) aliases;
-// those unmeasured conflicts keep their existing bus path. CRTC requires
-// A14=0; the other supported I/O readers require A15=1. Never infer bus
-// ownership from a returned FF, nor substitute a model-specific 79.
-wire plus_ga_open_read = plus_mode & io_rd & M1_n & ~A[15] & A[14] & A[11] & A[10];
-wire [7:0] cpu_read_data = plus_ga_open_read ? memory_bus_byte : cpu_din;
-wire [7:0] cpu_data_bus = crtc_dout_sel & ppi_cpu_dout & cpu_read_data;
+
+// HARDWARE VERIFIED: 6128 Plus D6READ V1, 2026-12-19, IMG_4514 and
+// IMG_4541 in local/captures/hardware-session-2026-12-19/6128-plus/phone/.
+// All 112 D6 (PPI C) and 9F (CRTC R15) reads per run return the written
+// byte. DF and FF return 78/50/00/A5/A2 for ED78/ED50/DB00/DBA5/EDA2.
+// MODEL LIMIT (B26): the photos cannot distinguish continued drive from
+// charge retention. Keep the last PPI/CRTC response across IC116 gaps
+// within one raw IN. Leave the shaped enables and DMA arbitration intact.
+wire plus_in = plus_mode & M1_n & ~IORQ_n & ~RD_n;
+wire [7:0] board_read_data = crtc_dout_sel & ppi_cpu_dout;
+reg [7:0] plus_read_hold;
+always @(posedge clk) begin
+	if (reset | ~plus_in) plus_read_hold <= 8'hFF;
+	else if (io_rd) plus_read_hold <= board_read_data;
+end
+
+// Unserved reads use the last memory byte, including immediate operands
+// (PA1 V4 screen 26, IMG_3968, GA reads 78/40/50/58/60/68). A14 and A11
+// exclude CRTC and PPI. Reserve A10 low for FDC, Kempston, Multiplay and PlayCity,
+// and FD10 for Symbiface even when disabled. Never infer drive from FF.
+wire plus_bus_read = plus_in & A[10] & (A != 16'hFD10);
+wire plus_open_read = plus_bus_read & A[14] & A[11];
+wire [7:0] cpu_data_bus = plus_open_read ? memory_bus_byte :
+	cpu_din & ((plus_bus_read & ~io_rd) ? plus_read_hold : board_read_data);
 wire [7:0] plus_io_data = io_rd ? io_bus_byte : D;
 
 // Write-only Plus ports see the byte left by the final opcode fetch of the
