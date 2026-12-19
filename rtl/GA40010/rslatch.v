@@ -2,6 +2,7 @@
 
 module rslatch (
     input clock,
+    input clear, // synchronous clear of stored state only
     input s,    // set
     input r,    // reset
     output reg [WIDTH-1:0] q  // output
@@ -31,7 +32,7 @@ always @(*) begin
 end
 
 always @(posedge clock) begin
-    val_reg <= q;
+    val_reg <= clear ? 0 : q;
 end
 
 endmodule
