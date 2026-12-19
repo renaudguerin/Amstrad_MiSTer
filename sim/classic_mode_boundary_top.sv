@@ -195,7 +195,7 @@ module classic_mode_boundary_top (
     assign hsc = machine.motherboard.crtc.hsc;
     assign raw_hs = machine.motherboard.crtc_hs;
     assign dbg_char_phase = machine.motherboard.crtc.hsync_char_phase;
-    assign dbg_write = machine.motherboard.crtc.register_write;
+    assign dbg_write = crtc_data_write;
     assign dbg_write_d = machine.motherboard.crtc.register_write_d;
     assign dbg_jit_write = machine.motherboard.crtc.r2_jit_write;
     assign crtc_reg = machine.motherboard.crtc.addr;
