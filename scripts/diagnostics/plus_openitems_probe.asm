@@ -346,11 +346,19 @@ page_mx2:       ld a,0x8D : ld (TOP_LMODE),a    ; 1 -> 3
                 ld a,0x8D : ld (BOT_RMODE),a
                 jr run_split_page
 
-page_mx3:       ld a,0x8E : ld (TOP_LMODE),a    ; 2 -> 3
+page_mx3:
+                ifdef EQUAL_RATE
+                ld a,0x8C : ld (TOP_LMODE),a
+                ld a,0x8F : ld (TOP_RMODE),a
+                ld a,0x8F : ld (BOT_LMODE),a
+                ld a,0x8C : ld (BOT_RMODE),a
+                else
+                ld a,0x8E : ld (TOP_LMODE),a    ; 2 -> 3
                 ld a,0x8F : ld (TOP_RMODE),a
                 ld a,0x8F : ld (BOT_LMODE),a    ; 3 -> 2
                 ld a,0x8E : ld (BOT_RMODE),a
 
+                endif
 run_split_page: ld hl,pal_p9 : ld de,0x6400 : ld bc,32 : ldir
                 ld hl,0x0000 : ld (ASIC_BORDER),hl
 
@@ -392,7 +400,12 @@ run_split_page: ld hl,pal_p9 : ld de,0x6400 : ld bc,32 : ldir
                 jp z,advance_page
                 jp .frame
 
-band_bits:      db 0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01
+band_bits:
+                ifdef EQUAL_RATE
+                db 0x55,0xAA,0xF6,0x28,0xCE,0x33,0xCC,0xFF
+                else
+                db 0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01
+                endif
 
 fill_band_56:   push de
                 ld c,a : ld b,8

@@ -133,9 +133,15 @@ module asic_dma (
 	// SAR rewrite keeps the loop state. Section B replays P8/9 BASE, REP3,
 	// CMB1, CMB2 on channels 0, 1 and 2 with identical counts
 	// (0000 0005 0004 0003).
-	// MODEL LIMIT: the branch lands on INT+STOP, so P6 cannot tell a
-	// remaining count of 8 (the NBA reload below) from any other nonzero
-	// count; counting repeated branches after the redirect would.
+	// HARDWARE VERIFIED: 6128 Plus, 2026-12-19, WALK P5,
+	// local/captures/hardware-session-2026-12-19/6128-plus/phone/IMG_4511.HEIC.
+	// The redirected LOOP now targets NOP, LOOP, INT+STOP. On all channels
+	// 6003 (initial REPEAT 2/3/4), 6005 and 6009 give LN=0006,000A,0012:
+	// one redirected LOOP, N-1 NOP/LOOP pairs, then INT+STOP. Plain REPEAT 3
+	// gives 0006 too. See sim/plus plus-session-hardware.
+	// MODEL LIMIT: these counts establish the remaining branches for those
+	// words. The internal reload sequence and other flag combinations
+	// (including the 6013 INT case in d22) remain inferred.
 	// Keep loop_cnt in remaining backward branches, also its SNA format.
 	// Regressions: sim/plus b20-dma-hardware, sim/plus plus-batch-hardware,
 	// sim/plus plus-openitems-hardware (P6), sim/plus run/asic_dma_tests (d22).
@@ -329,8 +335,8 @@ module asic_dma (
 					// Plus Probe Batch P8/9 DMA0 (IMG_4425.HEIC): CMB1=0004,
 					// CMB2=0003, CMB3=0000 exclude no-op and REPEAT-first order.
 					// Open-items P6/6 (IMG_4440.HEIC) confirms all three loop targets
-					// and a nonzero count after a taken combined REPEAT|LOOP;
-					// the exact count from the NBA reload is MODEL LIMIT (header).
+					// and WALK P5 (IMG_4511.HEIC) counts the remaining branches
+					// after a taken combined REPEAT|LOOP (see above).
 					if (instr[channel][14]) begin
 						if (instr[channel][5]) dcsr_ena_clr[channel] <= 1'b1;
 						if (instr[channel][4]) dma_int_set[channel] <= 1'b1;
