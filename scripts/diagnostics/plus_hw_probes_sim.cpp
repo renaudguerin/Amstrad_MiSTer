@@ -10,12 +10,12 @@
 int main(int argc, char **argv) {
 	try {
 		Verilated::commandArgs(argc, argv);
-		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--rgb-lines=N | --b20 | --vram | --overlap [--contend] [--records=N] [tap_frame | --tap=FRAME:HEX]...]");
+		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--b20 | --vram | --overlap] [--gx4000] [--rgb-lines=N] [--contend] [--records=N] [tap_frame | --tap=FRAME:HEX]...");
 		const unsigned frames = std::stoul(argv[3]);
 		const bool overlap = argc > 4 && std::string(argv[4]) == "--overlap";
 		const bool b20 = argc > 4 && std::string(argv[4]) == "--b20";
 		const bool vram = argc > 4 && std::string(argv[4]) == "--vram";
-		bool contend = false;
+		bool contend = false, gx4000 = false;
 		unsigned records = 20, rgb_lines = 0;
 		struct Tap { unsigned frame, scan; };
 		std::vector<Tap> taps;
@@ -28,7 +28,8 @@ int main(int argc, char **argv) {
 		};
 		for (int i = overlap || b20 || vram ? 5 : 4; i < argc; ++i) {
 			const std::string arg(argv[i]);
-			if (arg == "--contend") contend = true;
+			if (arg == "--gx4000") gx4000 = true;
+			else if (arg == "--contend") contend = true;
 			else if (arg.rfind("--rgb-lines=", 0) == 0) {
 				rgb_lines = number(arg.substr(12), 10);
 				require(rgb_lines >= 1 && rgb_lines <= 400, "RGB line count outside 1..400");
@@ -51,7 +52,7 @@ int main(int argc, char **argv) {
 		Harness h;
 		h.dut.d5_key = 0;
 		h.dut.production_clocking = 1;
-		h.dut.plus_model_i = 2;
+		h.dut.plus_model_i = gx4000 ? 1 : 2;
 		h.initialize();
 		h.download(read_cpr_file(argv[1]));
 		wait_for_cpr_apply(h);

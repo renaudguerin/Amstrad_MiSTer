@@ -120,27 +120,34 @@ def check(name, ram, *, strict=False):
     return errors
 
 
-# HARDWARE VERIFIED 6128 Plus, GXREAD.CPR, 19 Dec 2026.
+# HARDWARE VERIFIED GXREAD.CPR, 19 Dec 2026. Both machines return the
+# instruction bytes on undriven reads and 80/C1/F7 at all 16 DCSR aliases.
 # local/captures/hardware-session-2026-12-19/6128-plus/phone/IMG_4513.HEIC
-# Same B20 completion flag and buffer, but this cartridge boots directly.
-def gxread(binary, work):
+# local/captures/hardware-session-2026-12-19/gx4000/phone/IMG_4549.jpg
+def gxread(binary, work, *, gx4000, strict):
     work.mkdir(parents=True, exist_ok=True)
     image = work / 'GXREAD.CPR'
     subprocess.run(['sjasmplus', '--nologo', '--msg=war', f'--inc={SOURCE}',
                     f'--raw={image}', SOURCE / 'gxread.asm'], check=True)
     if sha256(image.read_bytes()).hexdigest() != 'd485a48f851b956d24620bb3d7191747450d86e6ddc711cd6bff4ceab14d56de':
         raise ValueError('GXREAD differs from the photographed cartridge')
-    subprocess.run([binary, image, work / 'gxread', '35', '--b20'], check=True)
+    flags = ['--gx4000'] if gx4000 else []
+    subprocess.run([binary, image, work / 'gxread', '35', '--b20', *flags], check=True)
     ram = (work / 'gxread-b20-results.bin').read_bytes()
+    return check_gxread(ram, gx4000=gx4000, strict=strict)
+
+
+def check_gxread(ram, *, gx4000, strict):
+    model = 'GX4000' if gx4000 else '6128 Plus'
     if len(ram) != 0x200 or ram[0x30] != 0xa5:
-        raise RuntimeError('GXREAD did not finish')
+        raise RuntimeError(f'GXREAD {model} did not finish')
     # Offsets in the results page at &8100. A pending raster under DI
     # leaves bit 7 low after DMA ACK until the raster is acknowledged.
     ack = bytes.fromhex('C0 04 00 EE 00 06 80')
     rows = {
         0x00: bytes.fromhex('80 06'),
         0x50: bytes.fromhex('3F 3F 3F 3F 3F 00 3F 00'),
-        0x60: bytes(8),
+        0x60: bytes.fromhex('01 00 00 00 00 00 00 00') if gx4000 else bytes(8),
         0x70: bytes([0x80]) * 16,
         0x80: bytes([0xC1]) * 16,
         0x90: bytes([0xF7]) * 16,
@@ -154,19 +161,25 @@ def gxread(binary, work):
     errors = 0
     for offset, expected in rows.items():
         actual = ram[0x100 + offset:0x100 + offset + len(expected)]
+        # MODEL LIMIT: IMG_4549 was launched from the C4CPC menu with no
+        # analogue input. ADC7 read 01 once, then 00 on seven more frames
+        # and the later channel sweep. The direct replay uses fixed 00.
+        if gx4000 and offset == 0x60 and not strict and actual == bytes(8):
+            print('XFAIL GXREAD GX4000 8160: first ADC7 sample hardware=01 rtl=00')
+            continue
         if actual != expected:
-            print(f'FAIL GXREAD 81{offset:02X} hardware={expected.hex(" ")} rtl={actual.hex(" ")}')
+            print(f'FAIL GXREAD {model} 81{offset:02X} hardware={expected.hex(" ")} rtl={actual.hex(" ")}')
             errors += 1
-    print(f'GXREAD: {errors} failures', flush=True)
+    print(f'GXREAD {model}: {errors} failures', flush=True)
     return errors
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    cases = (*IMAGES, 'gxread')
+    cases = (*IMAGES, 'gxread', 'gxread-gx4000')
     parser.add_argument('--case', choices=cases, nargs='+', default=cases)
     parser.add_argument('--strict', action='store_true',
-                        help='compare every photographed poll and STOP bit literally, including known phase differences')
+                        help='compare all photographed values literally, including STOP timing and ADC7')
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--out', type=Path, default=ROOT / 'output_files/b20-dma-hardware')
     args = parser.parse_args()
@@ -174,8 +187,8 @@ def main():
 
     def run(name):
         work = args.out / name
-        if name == 'gxread':
-            return gxread(binary, work)
+        if name in ('gxread', 'gxread-gx4000'):
+            return gxread(binary, work, gx4000=name == 'gxread-gx4000', strict=args.strict)
         cpr = build(work, name)
         prefix = work / name
         subprocess.run([str(binary), str(cpr), str(prefix), '120', '--b20'], check=True)
