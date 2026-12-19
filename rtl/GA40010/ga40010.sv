@@ -160,7 +160,7 @@ assign PHI_EN_P = cen_16 & (S == 8'h00 || S == 8'h0f || S == 8'hff || S == 8'hf0
 wire   READY_a = (~CASAD_N_a & READY_a) | (S[3] & ~S[6]);
 /* verilator lint_on UNOPTFLAT */
 `endif
-rslatch ready_l(clk, S[3] & ~S[6], CASAD_N, READY);
+rslatch ready_l(clk, 1'b0, S[3] & ~S[6], CASAD_N, READY);
 
 assign CPU_N = ~(S[1] & ~S[7]);
 assign CCLK = ~(S[2] | S[5]);
