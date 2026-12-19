@@ -3112,6 +3112,35 @@ void t07j_status2_bits5_and7_adjustment_and_extra(TestBench& test) {
     }
 }
 
+// HARDWARE VERIFIED 6128 Plus, P1V3.CPR (IMG_4544.HEIC, 2026-12-19).
+// Each run sees two STATUS2 B0 lows. At R8=3 the gaps span 36/37
+// lines for R5=0 and 44/45 for R5=8, including the field that steps
+// past R9 (ACCC FR v1.11 §19.8.4 pp.235–236, §21.3.4.2 p.249).
+void t07k_status2_field_pair(TestBench& test) {
+    constexpr unsigned line = 64;
+    for (unsigned r5 : {0u, 8u}) {
+        test.reset();
+        const std::array<unsigned, 10> registers = {63, 40, 46, 0x8e, 7, r5, 3, 4, 3, 7};
+        for (unsigned reg = 0; reg < registers.size(); ++reg)
+            test.write_register(reg, registers[reg]);
+        test.select_register(3);
+        const unsigned short_span = (36 + r5) * line;
+        const unsigned long_span = short_span + line;
+        test.run_to_frame_start(2 * long_span);
+        seek_status2_body_end(test, 2 * long_span);
+        unsigned long_fields = 0;
+        for (unsigned field = 0; field < 2; ++field) {
+            const unsigned span = seek_status2_body_end(test, 2 * long_span);
+            if (span != short_span && span != long_span)
+                throw TestFailure("R5=" + std::to_string(r5) +
+                                  " unexpected B0 spacing " + std::to_string(span));
+            long_fields += span == long_span;
+        }
+        if (long_fields != 1)
+            throw TestFailure("expected one long field in STATUS2 pair");
+    }
+}
+
 // ACCC §21.3.4.2 p.250 (FR p.249): bit 3 is stable for a whole frame and toggles
 // every 16 frame origins. With R9=7, R4=0, and R0=1, each frame has eight
 // scanlines and 16 characters. Two 16-frame intervals catch a frame-origin
@@ -3839,7 +3868,7 @@ void test_display_skew_sampling(TestBench& test) {
     test.expect_pen("reset clears display sampling history", true, 0);
 }
 
-constexpr std::array<TestCase, 94> kTests = {{
+constexpr std::array<TestCase, 95> kTests = {{
     {"t01a reset and R0=0 acceptance", t01a_reset_and_r0_zero},
     {"t01b R0=64-character line period", t01b_r63_period},
     {"t01c five-bit register select alias", t01c_register_select_alias},
@@ -3942,6 +3971,7 @@ constexpr std::array<TestCase, 94> kTests = {{
     {"t07i STATUS2 bit 4 in short and long fields", t07i_status2_interlaced_bit4},
     {"t07j STATUS2 bits 5 and 7 in adjustment and extra line",
      t07j_status2_bits5_and7_adjustment_and_extra},
+    {"t07k STATUS2 interlace field pair", t07k_status2_field_pair},
     {"t07g read-only slots, dual read ports and neutral cycles", t07g_readonly_and_neutral_cycles},
     {"t08a screen split capture and advance", t08a_split_screen_capture_and_advance},
     {"t08b screen split disabled when zero", t08b_split_screen_disabled_when_zero},
