@@ -733,7 +733,7 @@ void t04h_live_r2_end_start_collision(TestBench& test) {
 }
 
 // P6.CPR on the 6128 Plus (IMG_4512/4539, 19 Dec 2026) saw no IRQ
-// during HS16. plus_p6_hardware_test.py checks the measured window.
+// during HS16. plus_session_hardware_test.py checks the measured window.
 // MODEL LIMIT: exercise the inferred raw pulse through repeated collisions
 // and its release when the next R2 is one character later (HS17).
 void t04i_r3_zero_collision_extends(TestBench& test) {

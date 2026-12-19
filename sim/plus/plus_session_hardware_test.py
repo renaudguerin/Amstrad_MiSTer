@@ -16,6 +16,7 @@ from plus_session_probe import build
 
 # Kit standalones. See plus_session_probe for WALK and cold entry conditions.
 CPR_SHA256 = {
+    'P6': '6737d68c63b7bf05bd19b8ce185d68ca3b345b260d1cbe4ac62c0e54f38e67f1',
     'P8': 'ce2ea6beaa42a41830ccf3855f1ce22bc8cb30a5f5df61c0037066c6ec929dc9',
     'P2': '59d62731bacd167e9e3e2b0a49778bb47f8b3b06ce1c71fe6b0993a579a5c65c',
     'P4': 'ac6aa9501d95f7796e77a0fd2e562bfd872e30d56ba9da6c19660676808c6b4b',
@@ -33,7 +34,11 @@ CPR_SHA256 = {
 # Both runs show the same IRQ count/tick or early VS/late VS/STATUS1.
 # IMG_4511.HEIC: LN, DCSR and DF for R2/R3/R4 then 6003, R2 then
 # 6005/6009 and plain R3 on each channel.
+# IMG_4512.HEIC (WALK) and IMG_4539.HEIC (standalone P6).
+# HS15/16/17 count and first 9 us tick over 480 iterations, then VS
+# 0/1/4/7 PPI samples on lines 7, 8 and 10. Both columns agree.
 TABLES = {
+    'P6': ['01 00C2', '00 FFFF', '01 0079', '01 0000'] + ['01 0101'] * 3,
     'P2': ['01 0001'] * 11 + ['00 FFFF'] * 2,
     'P4': (['00 00FE'] * 4 + ['00 00FE'] * 3 + ['01 00FE']
            + ['00 00FE'] * 2 + ['01 01FE'] * 2 + ['00 01FC'] * 3),

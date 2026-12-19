@@ -829,7 +829,7 @@ end
 //
 // HARDWARE VERIFIED 6128 Plus, P6.CPR, 19 Dec 2026, both runs:
 // HS16 (R0=15, R2=0, R3l=0) gave 00 FFFF over 480 IRQ polling iterations.
-// HS15 and HS17 gave 01 00C2 and 01 0079. See plus_p6_hardware_test.py
+// HS15 and HS17 gave 01 00C2 and 01 0079. See plus_session_hardware_test.py
 // and local/captures/hardware-session-2026-12-19/6128-plus/phone/
 // IMG_4512.HEIC and IMG_4539.HEIC.
 // MODEL LIMIT: apply the same collision rule at the nibble wrap (R3l=0).

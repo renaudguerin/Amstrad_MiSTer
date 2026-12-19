@@ -63,6 +63,17 @@ def timing_page(page):
                 'ld bc,0xbd3f : out (c),c', 'sample 0xbe00',
                 'delay 64', 'sample 0xbe01', 'ld bc,0xbc02 : out (c),c',
                 'ld b,0xbf : in a,(c) : ld (0xbe02),a', 'call capture']))
+    elif page == 'P6':
+        title = "P6   IRQ COUNT / 9 US TICK    OR    VS AT LINES 7 8 10"
+        for period in (15, 16, 17):
+            trials.append((f"HS {period}", [
+                "call sync", "delay 82*64", "crtc 2,0", "crtc 3,0x80",
+                f"crtc 0,{period-1}", "reset_irq", "call observe"]))
+        for line in (0, 1, 4, 7):
+            trials.append((f"VS {line}", [
+                "call sync", f"delay {line}*64+4", "crtc 3,0xce" if line else "crtc 3,0x8e",
+                f"delay {(7-line)*64+10}", "sample 0xbe00", "delay 64-13",
+                "sample 0xbe01", "delay 128-13", "sample 0xbe02", "call capture"]))
     code = []
     labels = []
     for i, (label, body) in enumerate(trials):
