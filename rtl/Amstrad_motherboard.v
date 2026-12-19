@@ -30,8 +30,6 @@ module Amstrad_motherboard #(
 	// Plus Gate Array register file to split the 101xxxxx MRER alias from
 	// unlocked RMR2 writes.
 	input         plus_unlocked,
-	input         plus_ram_128k,
-	input         plus_has_fdc,
 	input         plus_has_tape,
 
 	// Active-high extra WAIT for Plus cartridge-window memory reads. The
@@ -978,7 +976,6 @@ asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 // The GA colour shadows feed the asic_video fallback path AND the one-shot
 // reset import only; they are not runtime write provenance (B8-3).
 wire [7:0] asic_regs_dout;
-wire       asic_regs_rd;
 wire [7:0] asic_pri;
 wire [7:0] asic_splt;
 wire [7:0] asic_sscr;

@@ -58,8 +58,6 @@ module b8_field_bench_top (
 
 		.plus_mode(plus_mode_i),
 		.plus_unlocked(1'b0),
-		.plus_ram_128k(1'b0),
-		.plus_has_fdc(1'b0),
 		.plus_has_tape(1'b0),
 		.plus_mem_wait(1'b0),
 		.plus_aspage_on(asic_page_on),

@@ -96,10 +96,10 @@ module b18_snapshot_top #(
         else if (owner_reset) active_model <= model;
     end
     assign mem_bank = PLUS_SAVE ? 2'd0 : (sna_load ? sna_hdr_model : active_model);
-    wire plus_ram128, plus_has_fdc, plus_has_tape;
+    wire plus_ram128, plus_has_tape;
     plus_model_select capabilities (
         .plus_model(PLUS_SAVE ? model : 2'd0),
-        .plus_mode(), .ram_128k(plus_ram128), .has_fdc(plus_has_fdc), .has_tape(plus_has_tape)
+        .plus_mode(), .ram_128k(plus_ram128), .has_fdc(), .has_tape(plus_has_tape)
     );
     wire save_ram128 = PLUS_SAVE ? plus_ram128 : (active_model == 2'd0);
     wire spr_rd;
@@ -313,7 +313,7 @@ sna_cpu_header sna_cpu_header
             .clk(clk), .reset(owner_reset), .plus_mode(PLUS_MODE), .gx4000(model == 2'd1),
             .io_rd(cpu_rd && asic_iorq), .io_wr(cpu_wr && asic_iorq),
             .mem_rd(mem_rd), .A(cpu_addr),
-            .D((cpu_rd && asic_iorq) ? plus_io_bus_byte : mem_dout), .rom_en(romen), .exp_n(1'b0),
+            .D((cpu_rd && asic_iorq) ? plus_io_bus_byte : mem_dout), .exp_n(1'b0),
             .board_present(1'b0), .board_read(),
             .cart_valid(valid), .cart_page(page), .cart_offset(offset),
             .cart_ready(ready), .cart_granted(granted), .cart_data(data), .cart_busy(cart_service_busy),
@@ -383,8 +383,6 @@ sna_cpu_header sna_cpu_header
         .ce_16(ce_16),
         .plus_mode(PLUS_MODE),
         .plus_unlocked(plus_unlocked),
-        .plus_ram_128k(plus_ram128),
-        .plus_has_fdc(plus_has_fdc),
         .plus_has_tape(plus_has_tape),
         .plus_mem_wait(plus_cart_stall),
         .plus_aspage_on(plus_aspage_on),

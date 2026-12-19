@@ -11,16 +11,11 @@
 //     value == 0 (reset ROM select) -> /EXP low: page 1, high: page 3
 //     remaining 1..127 -> page 1 (BASIC)                        (§11, §12)
 //
-//   Low window position/page from RMR2 (Gate Array port pattern 101xxxxx).
-//   While the ASIC is locked the write is left to the Gate Array's MRER
-//   handling, exactly as the reference describes. Position code 11 means
-//   "low ROM at &0000 with ASIC page at &4000-&7FFF"; the ASIC-page-enable
-//   flag is captured here but consuming it (backing the ASIC page) is P2
-//   scope.                                                    (§1, §2, §11)
-//
-//   Both cartridge windows are gated by the same Gate Array ROM-enable term
-//   the classic MMU applies to its ROM windows, so MRER ROM-disable lets
-//   RAM show through, as upstream.
+//   RMR2 selects the low cartridge page and its position. Position 11
+//   places low ROM at &0000 and maps the ASIC page at &4000-&7FFF.
+//   While locked, 101xxxxx writes are MRER aliases. The local MRER
+//   shadows gate each window independently, including relocated low ROM.
+//   See low_hit and high_hit below.                            (§1, §2, §11)
 //
 // exp_n is sampled live whenever ROM-select 0 resolves through its rule.
 // Low selects BASIC page 1 and high selects disc page 3. Amstrad.sv ties
@@ -81,11 +76,6 @@ module plus_mmu
 	input             mem_rd,
 	input      [15:0] A,
 	input      [7:0]  D,
-
-	// Gate Array ROM enable, active high (the top-level `romen`)
-	/* verilator lint_off UNUSEDSIGNAL */
-	input             rom_en,
-	/* verilator lint_on UNUSEDSIGNAL */
 
 	// expansion-port /EXP level: low = BASIC, high = disc at ROM 0
 	input             exp_n,
