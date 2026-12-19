@@ -1196,11 +1196,15 @@ wire s2_bit3 = frame16_toggle;
 // R8=3, live R5/R0 writes, and decoder topology remain unmeasured.
 wire s2_bit4 = (R5_v_total_adj == 5'd0) ||
                  ((adj_frame_wrap || interlace_frame_wrap) && hcc_equal);
-// Original Plus STAT2B57.CPR shows both bits low throughout the extra
-// line at R5=7 and R5=8. The last-raster pulse of bit 7 belongs to the
-// ordinary raster counter. Bit 5 still compares C9 and R9 in adjustment.
-wire s2_bit5 = !interlace_line && (raster != R9_v_max_line);
-wire s2_bit7 = !interlace_line &&
+// HARDWARE VERIFIED 6128 Plus, P1V3.CPR, IMG_4544.HEIC (2026-12-19).
+// In both R8=1 and 3, R5=0 gives the C9=0 pattern on the extra line
+// (FR §19.6.4 p.218, §21.3.4.2 p.249). After R5=8 both bits stay low,
+// as also measured at R5=7 in STAT2B57 (R8=1, t07j).
+// MODEL LIMIT: static R5 cannot distinguish a live test from remembered
+// adjustment entry. Leave the ordinary and adjustment comparators intact.
+wire s2_extra_mask = interlace_line && (R5_v_total_adj != 5'd0);
+wire s2_bit5 = !s2_extra_mask && (raster != R9_v_max_line);
+wire s2_bit7 = !s2_extra_mask &&
                ((!in_adj && (raster == R9_v_max_line) && hcc_equal) ||
                 ((raster == 5'd0) && !hcc_stored_match));
 

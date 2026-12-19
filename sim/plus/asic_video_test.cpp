@@ -3118,26 +3118,48 @@ void t07j_status2_bits5_and7_adjustment_and_extra(TestBench& test) {
 // past R9 (ACCC FR v1.11 §19.8.4 pp.235–236, §21.3.4.2 p.249).
 void t07k_status2_field_pair(TestBench& test) {
     constexpr unsigned line = 64;
-    for (unsigned r5 : {0u, 8u}) {
+    // B7/B5/B0 measured together at C0=0..62, C0=63 and next field.
+    struct Case {
+        unsigned r8, r5, short_lines;
+        std::uint8_t extra, last, next;
+    };
+    constexpr Case cases[] = {
+        {1, 0, 64, 0xA1, 0x21, 0xA1}, {1, 8, 72, 0x01, 0x01, 0xA1},
+        {3, 0, 36, 0xA1, 0x21, 0x21}, {3, 8, 44, 0x01, 0x01, 0x21},
+    };
+    for (const auto& c : cases) {
         test.reset();
-        const std::array<unsigned, 10> registers = {63, 40, 46, 0x8e, 7, r5, 3, 4, 3, 7};
+        const std::array<unsigned, 10> registers = {63, 40, 46, 0x8e, 7, c.r5, 3, 4, c.r8, 7};
         for (unsigned reg = 0; reg < registers.size(); ++reg)
             test.write_register(reg, registers[reg]);
         test.select_register(3);
-        const unsigned short_span = (36 + r5) * line;
+        const std::string label = "R8=" + std::to_string(c.r8) + " R5=" + std::to_string(c.r5);
+        const unsigned short_span = c.short_lines * line;
         const unsigned long_span = short_span + line;
         test.run_to_frame_start(2 * long_span);
         seek_status2_body_end(test, 2 * long_span);
         unsigned long_fields = 0;
         for (unsigned field = 0; field < 2; ++field) {
-            const unsigned span = seek_status2_body_end(test, 2 * long_span);
-            if (span != short_span && span != long_span)
-                throw TestFailure("R5=" + std::to_string(r5) +
-                                  " unexpected B0 spacing " + std::to_string(span));
-            long_fields += span == long_span;
+            // Capture first, then use the next B0 low to identify the long field.
+            std::array<std::uint8_t, line + 1> samples{};
+            test.run_characters(c.r5 * line);
+            for (auto& sample : samples) {
+                test.run_characters(1);
+                sample = test.sample_selected();
+            }
+            const unsigned span = c.r5 * line + samples.size() +
+                                  seek_status2_body_end(test, 2 * long_span);
+            if (span == short_span) continue;
+            if (span != long_span)
+                throw TestFailure(label + " unexpected B0 spacing " + std::to_string(span));
+            ++long_fields;
+            for (unsigned i = 0; i < line; ++i)
+                expect_mask(label + " extra C0=" + std::to_string(i), samples[i],
+                            0xA1, i == line - 1 ? c.last : c.extra);
+            expect_mask(label + " NXT", samples[line], 0xA1, c.next);
         }
         if (long_fields != 1)
-            throw TestFailure("expected one long field in STATUS2 pair");
+            throw TestFailure(label + " expected one long field in STATUS2 pair");
     }
 }
 
