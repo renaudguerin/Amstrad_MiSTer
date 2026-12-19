@@ -165,9 +165,9 @@ def build(out, name):
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work = Path(tmp)
-        if name == 'P5':
+        if name in ('P5', 'P8'):
             import plus_openitems_probe
-            (work / 'plus_openitems.inc').write_text(plus_openitems_probe.generate(5, session=True))
+            (work / 'plus_openitems.inc').write_text(plus_openitems_probe.generate(5 if name == 'P5' else 3, session=True))
             rom = assemble(HERE / 'plus_openitems_probe.asm', work, 'EQUAL_RATE')
         else:
             if name == 'P4TAG':

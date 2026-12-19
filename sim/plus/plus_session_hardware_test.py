@@ -16,6 +16,7 @@ from plus_session_probe import build
 
 # Kit standalones. See plus_session_probe for WALK and cold entry conditions.
 CPR_SHA256 = {
+    'P8': 'ce2ea6beaa42a41830ccf3855f1ce22bc8cb30a5f5df61c0037066c6ec929dc9',
     'P2': '59d62731bacd167e9e3e2b0a49778bb47f8b3b06ce1c71fe6b0993a579a5c65c',
     'P4': 'ac6aa9501d95f7796e77a0fd2e562bfd872e30d56ba9da6c19660676808c6b4b',
     'P5': 'd3088784a4306c6a6e4603230ec2c88fde1a1b0114bf90fcd7cab0af3069b48e',
@@ -110,7 +111,19 @@ def replay(binary, out, name):
     if sha256(cart.read_bytes()).hexdigest() != CPR_SHA256[name]:
         raise ValueError(f'{name}: differs from the session kit')
     prefix = out / name
-    if name in TABLES:
+    if name == 'P8':
+        # HARDWARE VERIFIED 6128 Plus, RT4K snap 5, 19 Dec 2026
+        # (local/dev/docs/plus/rt4k-2026-12-19.md). At the first seam of
+        # band 33, olive survives before black in 0->3 and follows black
+        # in 3->0. Compare pen order, not filtered RGB or shifter rate.
+        subprocess.run([binary, cart, prefix, '28'], check=True)
+        pixels = Path(f'{prefix}.ppm').read_bytes().split(b'\n', 3)[3]
+        for y, pair in ((112, '888800000000'), (248, '000000888800')):
+            x = 3 * (1024*y + 368)
+            if pixels[x:x+6].hex() != pair:
+                raise ValueError(f'P8 band 33 at y={y}: expected {pair}, got {pixels[x:x+6].hex()}')
+        print('P8: both mode transitions OK', flush=True)
+    elif name in TABLES:
         subprocess.run([binary, cart, prefix, '450', '--vram'], check=True)
         check_table(name, Path(f'{prefix}-vram.bin').read_bytes())
         print(f'{name}: {len(TABLES[name])} rows OK', flush=True)
