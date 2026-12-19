@@ -444,8 +444,8 @@ module asic_ga_timing
 	// This is the classic syncgen_sync rule. A restore late in
 	// VSYNC therefore skips that frame's shaped VSYNC; B3 already carries
 	// the post-resync interrupt count.
-	// hcnt_next is seeded with hcnt's successor because it is a registered
-	// lookup: a stale value would jump the chain on the next HSYNC.
+	// Compute the registered successor from the restored count on this
+	// same edge. A stale value would jump the chain on the next HSYNC.
 	//------------------------------------------------------------------
 	wire [4:0] sna_hcnt_seed = (SNA_VSDELAY == 2'd2) ? 5'h00 :
 	                           (SNA_VSDELAY == 2'd1) ? 5'h01 : 5'h1E;
