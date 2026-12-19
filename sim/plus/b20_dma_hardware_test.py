@@ -123,10 +123,15 @@ def check(name, ram, *, strict=False):
 # HARDWARE VERIFIED GXREAD.CPR, 19 Dec 2026. Both machines return the
 # instruction bytes on undriven reads and 80/C1/F7 at all 16 DCSR aliases.
 # local/captures/hardware-session-2026-12-19/6128-plus/phone/IMG_4513.HEIC
-# local/captures/hardware-session-2026-12-19/gx4000/phone/IMG_4549.jpg
-# The first DCSR byte at 8100 is sampled after ASIC unlock. IMG_4549
-# shows 80 after a C4CPC menu launch. The fixed COLD label cannot
-# establish power-on state. The later trials clear bit 7 with a DMA ACK.
+# local/captures/hardware-session-2026-12-19/gx4000/phone/
+# Both GX4000 starts read 80 after ASIC unlock. A DMA ACK clears bit 7
+# before each raster trial. Only the ADC7 frame samples differ.
+GX4000_ADC7 = {
+    'IMG_4549.jpg': bytes.fromhex('01 00 00 00 00 00 00 00'),  # C4CPC menu
+    'IMG_4550.jpg': bytes.fromhex('00 00 01 00 00 01 00 00'),  # direct boot
+}
+
+
 def gxread(binary, work, *, gx4000, strict):
     work.mkdir(parents=True, exist_ok=True)
     image = work / 'GXREAD.CPR'
@@ -150,7 +155,6 @@ def check_gxread(ram, *, gx4000, strict):
     rows = {
         0x00: bytes.fromhex('80 06'),
         0x50: bytes.fromhex('3F 3F 3F 3F 3F 00 3F 00'),
-        0x60: bytes.fromhex('01 00 00 00 00 00 00 00') if gx4000 else bytes(8),
         0x70: bytes([0x80]) * 16,
         0x80: bytes([0xC1]) * 16,
         0x90: bytes([0xF7]) * 16,
@@ -164,15 +168,23 @@ def check_gxread(ram, *, gx4000, strict):
     errors = 0
     for offset, expected in rows.items():
         actual = ram[0x100 + offset:0x100 + offset + len(expected)]
-        # MODEL LIMIT: IMG_4549 was launched from the C4CPC menu with no
-        # analogue input. ADC7 read 01 once, then 00 on seven more frames
-        # and the later channel sweep. The direct replay uses fixed 00.
-        if gx4000 and offset == 0x60 and not strict and actual == bytes(8):
-            print('XFAIL GXREAD GX4000 8160: first ADC7 sample hardware=01 rtl=00')
-            continue
         if actual != expected:
             print(f'FAIL GXREAD {model} 81{offset:02X} hardware={expected.hex(" ")} rtl={actual.hex(" ")}')
             errors += 1
+    # MODEL LIMIT: the disconnected GX4000 varied by one count. Compare
+    # both traces literally, allowing only the fixed 00 model in normal
+    # mode. The later ADC0-7 sweep at 8150 stays exact on both machines.
+    samples = ram[0x160:0x168]
+    traces = GX4000_ADC7 if gx4000 else {'IMG_4513.HEIC': bytes(8)}
+    for photo, trace in traces.items():
+        for i, (want, got) in enumerate(zip(trace, samples)):
+            if want == got:
+                continue
+            known = not strict and gx4000 and want == 1 and got == 0
+            status = 'XFAIL' if known else 'FAIL'
+            print(f'{status} GXREAD {model} {photo} ADC7 {0x8160+i:04X}: hardware={want:02X} rtl={got:02X}')
+            if not known:
+                errors += 1
     print(f'GXREAD {model}: {errors} failures', flush=True)
     return errors
 
