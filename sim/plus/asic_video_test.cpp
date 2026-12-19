@@ -3112,6 +3112,62 @@ void t07j_status2_bits5_and7_adjustment_and_extra(TestBench& test) {
     }
 }
 
+// HARDWARE VERIFIED 6128 Plus, P1V3.CPR (IMG_4544.HEIC, 2026-12-19).
+// Each run sees two STATUS2 B0 lows. At R8=3 the gaps span 36/37
+// lines for R5=0 and 44/45 for R5=8, including the field that steps
+// past R9 (ACCC FR v1.11 §19.8.4 pp.235–236, §21.3.4.2 p.249).
+void t07k_status2_field_pair(TestBench& test) {
+    constexpr unsigned line = 64;
+    // B7/B5/B0 measured together at C0=0..62, C0=63 and next field.
+    // HARDWARE VERIFIED 6128 Plus, P1R96.CPR, IMG_4546.HEIC
+    // (2026-12-19). Even R9 also has two lows. R5=1 keeps B5 high.
+    struct Case {
+        unsigned r9, r8, r5, short_lines;
+        std::uint8_t extra, last, next;
+    };
+    constexpr Case cases[] = {
+        {7, 1, 0, 64, 0xA1, 0x21, 0xA1}, {7, 1, 8, 72, 0x01, 0x01, 0xA1},
+        {7, 3, 0, 36, 0xA1, 0x21, 0x21}, {7, 3, 8, 44, 0x01, 0x01, 0x21},
+        {6, 1, 0, 56, 0xA1, 0x21, 0xA1}, {6, 1, 1, 57, 0x21, 0x21, 0xA1},
+        {6, 3, 0, 32, 0xA1, 0x21, 0x21}, {6, 3, 1, 33, 0x21, 0x21, 0x21},
+    };
+    for (const auto& c : cases) {
+        test.reset();
+        const std::array<unsigned, 10> registers = {63, 40, 46, 0x8e, 7, c.r5, 3, 4, c.r8, c.r9};
+        for (unsigned reg = 0; reg < registers.size(); ++reg)
+            test.write_register(reg, registers[reg]);
+        test.select_register(3);
+        const std::string label = "R9=" + std::to_string(c.r9) + " R8=" +
+            std::to_string(c.r8) + " R5=" + std::to_string(c.r5);
+        const unsigned short_span = c.short_lines * line;
+        const unsigned long_span = short_span + line;
+        test.run_to_frame_start(2 * long_span);
+        seek_status2_body_end(test, 2 * long_span);
+        unsigned long_fields = 0;
+        for (unsigned field = 0; field < 2; ++field) {
+            // Capture first, then use the next B0 low to identify the long field.
+            std::array<std::uint8_t, line + 1> samples{};
+            test.run_characters(c.r5 * line);
+            for (auto& sample : samples) {
+                test.run_characters(1);
+                sample = test.sample_selected();
+            }
+            const unsigned span = c.r5 * line + samples.size() +
+                                  seek_status2_body_end(test, 2 * long_span);
+            if (span == short_span) continue;
+            if (span != long_span)
+                throw TestFailure(label + " unexpected B0 spacing " + std::to_string(span));
+            ++long_fields;
+            for (unsigned i = 0; i < line; ++i)
+                expect_mask(label + " extra C0=" + std::to_string(i), samples[i],
+                            0xA1, i == line - 1 ? c.last : c.extra);
+            expect_mask(label + " NXT", samples[line], 0xA1, c.next);
+        }
+        if (long_fields != 1)
+            throw TestFailure(label + " expected one long field in STATUS2 pair");
+    }
+}
+
 // ACCC §21.3.4.2 p.250 (FR p.249): bit 3 is stable for a whole frame and toggles
 // every 16 frame origins. With R9=7, R4=0, and R0=1, each frame has eight
 // scanlines and 16 characters. Two 16-frame intervals catch a frame-origin
@@ -3839,7 +3895,7 @@ void test_display_skew_sampling(TestBench& test) {
     test.expect_pen("reset clears display sampling history", true, 0);
 }
 
-constexpr std::array<TestCase, 94> kTests = {{
+constexpr std::array<TestCase, 95> kTests = {{
     {"t01a reset and R0=0 acceptance", t01a_reset_and_r0_zero},
     {"t01b R0=64-character line period", t01b_r63_period},
     {"t01c five-bit register select alias", t01c_register_select_alias},
@@ -3942,6 +3998,7 @@ constexpr std::array<TestCase, 94> kTests = {{
     {"t07i STATUS2 bit 4 in short and long fields", t07i_status2_interlaced_bit4},
     {"t07j STATUS2 bits 5 and 7 in adjustment and extra line",
      t07j_status2_bits5_and7_adjustment_and_extra},
+    {"t07k STATUS2 interlace field pair", t07k_status2_field_pair},
     {"t07g read-only slots, dual read ports and neutral cycles", t07g_readonly_and_neutral_cycles},
     {"t08a screen split capture and advance", t08a_split_screen_capture_and_advance},
     {"t08b screen split disabled when zero", t08b_split_screen_disabled_when_zero},

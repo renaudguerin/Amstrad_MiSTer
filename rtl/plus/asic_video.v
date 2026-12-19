@@ -1174,15 +1174,14 @@ wire s1_bit7 = ~((!hcc_stored_match && (vma[7:0] == 8'hFF)) ||
                  (hcc_stored_match && (vma_latch[7:0] == 8'h00)));
 
 // STATUS 2 (ACCC FR §21.3.4.2 p.249): vertical-event group.
-// MODEL LIMIT (B26): canonical physical CRTC3 DU03C0 OK, bound to unchanged
-// SHAKER26/27 predicates, establishes the normal39*8 and adjusted38*8+8 pair:
-// bit0 pulses at the body end, not again in adjustment. FR §11.2.6 pp.85–86
-// gives C9 to R5 there. Qualifying this strict comparator by !in_adj matches
-// that observable; comparator topology, live writes, interlace and other
-// status bits remain unproved. Ordinary extra-interlace-line behavior is
-// unchanged. See hardware observations.
-wire s2_bit0 = ~(!in_adj && (charline == R4_v_total) &&
-                 (raster == R9_v_max_line) && hcc_equal);
+// CRTC3 DU03C0 (t07h) places bit 0 at body end, never in adjustment
+// (FR §11.2.6 pp.85–86). HARDWARE VERIFIED 6128 Plus, P1V3.CPR,
+// IMG_4544.HEIC (2026-12-19): R8=3 R9=7 has two lows per field pair,
+// 36/37 lines apart at R5=0 and 44/45 at R5=8 (t07k, plus-status2-hardware).
+// MODEL LIMIT: use the IVM row terminal (FR §19.8.4 pp.235–236) when
+// C9 steps past R9. Live R9 writes and other bits remain unmeasured.
+wire s2_last_raster = ivm_active ? c9_done : (raster == R9_v_max_line);
+wire s2_bit0 = ~(!in_adj && last_charline && s2_last_raster && hcc_equal);
 wire s2_bit1 = ~((charline == (R6_v_displayed - 7'd1)) &&
                  (raster == R9_v_max_line) && hcc_equal);
 wire s2_bit2 = ~((charline == (R7_v_sync_pos - 7'd1)) &&
@@ -1197,11 +1196,17 @@ wire s2_bit3 = frame16_toggle;
 // R8=3, live R5/R0 writes, and decoder topology remain unmeasured.
 wire s2_bit4 = (R5_v_total_adj == 5'd0) ||
                  ((adj_frame_wrap || interlace_frame_wrap) && hcc_equal);
-// Original Plus STAT2B57.CPR shows both bits low throughout the extra
-// line at R5=7 and R5=8. The last-raster pulse of bit 7 belongs to the
-// ordinary raster counter. Bit 5 still compares C9 and R9 in adjustment.
-wire s2_bit5 = !interlace_line && (raster != R9_v_max_line);
-wire s2_bit7 = !interlace_line &&
+// HARDWARE VERIFIED 6128 Plus, P1V3 and P1R96 (IMG_4544/4546.HEIC,
+// 2026-12-19, plus-status2-hardware). Both modes give the C9=0 pattern
+// without adjustment (FR §19.6.4 p.218, §21.3.4.2 p.249). R5=1 R9=6
+// keeps B5 high but clears B7. R5=7/8 R9=7 clears both (STAT2B57,
+// IMG_4257.HEIC, 2026-11-22, t07j). P1SWEEP (IMG_4547.HEIC, 2026-12-19)
+// places the B5 transition at R5=R9 for R8=1 with R9=3, 6 and 7.
+// MODEL LIMIT: use the live registers. Static settings cannot distinguish
+// a live comparison from state retained during adjustment.
+wire s2_bit5 = interlace_line ? (R5_v_total_adj < R9_v_max_line) :
+                                (raster != R9_v_max_line);
+wire s2_bit7 = !(interlace_line && R5_v_total_adj != 5'd0) &&
                ((!in_adj && (raster == R9_v_max_line) && hcc_equal) ||
                 ((raster == 5'd0) && !hcc_stored_match));
 
