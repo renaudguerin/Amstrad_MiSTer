@@ -10,13 +10,13 @@
 int main(int argc, char **argv) {
 	try {
 		Verilated::commandArgs(argc, argv);
-		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--b20 | --vram | --overlap [--contend] [--records=N] [tap_frame | --tap=FRAME:HEX]...]");
+		require(argc >= 4, "usage: probe image.cpr out_prefix frames [--rgb-lines=N | --b20 | --vram | --overlap [--contend] [--records=N] [tap_frame | --tap=FRAME:HEX]...]");
 		const unsigned frames = std::stoul(argv[3]);
 		const bool overlap = argc > 4 && std::string(argv[4]) == "--overlap";
 		const bool b20 = argc > 4 && std::string(argv[4]) == "--b20";
 		const bool vram = argc > 4 && std::string(argv[4]) == "--vram";
 		bool contend = false;
-		unsigned records = 20;
+		unsigned records = 20, rgb_lines = 0;
 		struct Tap { unsigned frame, scan; };
 		std::vector<Tap> taps;
 		auto number = [](const std::string &text, int base) {
@@ -29,7 +29,10 @@ int main(int argc, char **argv) {
 		for (int i = overlap || b20 || vram ? 5 : 4; i < argc; ++i) {
 			const std::string arg(argv[i]);
 			if (arg == "--contend") contend = true;
-			else if (arg.rfind("--records=", 0) == 0) {
+			else if (arg.rfind("--rgb-lines=", 0) == 0) {
+				rgb_lines = number(arg.substr(12), 10);
+				require(rgb_lines >= 1 && rgb_lines <= 400, "RGB line count outside 1..400");
+			} else if (arg.rfind("--records=", 0) == 0) {
 				records = std::stoul(arg.substr(10));
 				require(overlap && records >= 1 && records <= 64, "--records requires --overlap and a count in 1..64");
 			} else if (arg.rfind("--tap=", 0) == 0) {
@@ -61,6 +64,10 @@ int main(int argc, char **argv) {
 		bool old_present_hs = false;
 #endif
 		std::ostringstream ev_cur, ev_last, acquisition, navigation;
+		// Moving probes: first N scanlines of every complete CRTC-origin
+		// frame, 1024 native uint16_t RGB444 samples per line.
+		std::ofstream rgb;
+		if (rgb_lines) rgb.open(std::string(argv[2]) + "-rgb.bin", std::ios::binary);
 		std::ofstream overlap_events;
 		if (overlap) overlap_events.open(std::string(argv[2]) + "-overlap-events.txt");
 		unsigned done_frame = 0, old_state = 0xffff, old_vector = 255, old_dma_set = 0;
@@ -100,6 +107,8 @@ int main(int argc, char **argv) {
 				++line;
 				if (d.g_vc == 0 && d.g_rc == 0 && !d.g_adj) {
 					last.swap(cur);
+					if (rgb_lines && origin)
+						rgb.write(reinterpret_cast<const char *>(last.data()), rgb_lines * 1024 * sizeof(uint16_t));
 					std::fill(cur.begin(), cur.end(), 0);
 #ifdef PLUS_HW_PRESENT
 					present_last.swap(present_cur);

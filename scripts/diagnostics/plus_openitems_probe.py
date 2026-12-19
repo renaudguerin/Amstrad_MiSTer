@@ -87,11 +87,6 @@ LISTS = {
     'CMB1':  [REPEAT(3), NOP, 0x6001, LOOP, INT_STOP],
     'CMB2':  [REPEAT(3), NOP, 0x6003, INT_STOP],
 }
-LIST_ADDR = {name: LIST_BASE + i * LIST_STRIDE for i, name in enumerate(LISTS)}
-
-
-def la(name):
-    return LIST_ADDR[name]
 
 
 # --------------------------------------------------------------------------
@@ -255,7 +250,28 @@ def p6_text():
     return page_text(rows)
 
 
-def generate(start: int) -> str:
+def session_loops(lists):
+    # LOOP is bit 0, so a combined instruction can only encode odd N.
+    # Vary the initial count independently to detect retention of old state.
+    # After W2, redirect SAR to WL. Its LOOP now targets W3 (NOP, LOOP,
+    # INT+STOP), so the number of visits exposes the actual remaining count.
+    cases = []
+    for ch in range(3):
+        for initial, count in ((2, 3), (3, 3), (4, 3), (2, 5), (2, 9), (0, 3)):
+            key = f'L{initial}{count}'
+            start = REPEAT(initial) if initial else NOP
+            combined = REPEAT(count) | (LOOP if initial else 0)
+            lists[key] = [start, NOP, combined, NOP, LOOP, INT_STOP]
+            title = f'R{initial} THEN 600{count}' if initial else 'CONTROL R3'
+            cases.append((f'CH{ch} {title}', key, ch, 'WL'))
+    return cases
+
+
+def generate(start: int, *, session=False) -> str:
+    lists = LISTS.copy()
+    cases = session_loops(lists) if session else P6_CASES
+    addresses = {name: LIST_BASE + i * LIST_STRIDE for i, name in enumerate(lists)}
+
     page_texts = [
         onset_text(),
         split_text(2, '0->1', '1->2', PENS_M13 + ' (M0 ' + PENS_M0[4:24] + ')'),
@@ -264,6 +280,26 @@ def generate(start: int) -> str:
         p5_text(),
         p6_text(),
     ]
+    if session:
+        # The standalone P5 is the session's six-page image starting
+        # on the LOOP page. Keep its P9/P8 text for the same ROM layout.
+        page_texts[0] = page_text([
+            (0, 2, 'P9 RELEASE - FIRST COLOURS AFTER THE BLACK BAND'),
+            (2, 2, 'C0 62 63 00   ' + ONSET_CODE + '   W WHITE R RED G GREEN K GREY'),
+            (3, 2, 'KEEP THE LAST BLACK LINE AND FIRST FULL COLOUR LINE'),
+            (5, 2, 'REFERENCE STRIPES ALTERNATE RED AND GREEN'),
+        ])
+        page_texts[3] = page_text([
+            (0, 2, 'P8 MODE 0 TO 3 ABOVE / 3 TO 0 BELOW'),
+            (1, 2, '55 AA F6 28 CE 33 CC FF - EACH BAND 8 LINES'),
+            (2, 2, 'CAPTURE BOTH SEAMS WITH THE FIRST VISIBLE DOT'),
+        ])
+        page_texts[5] = page_text([
+            (0, 2, 'P5 POST BRANCH COUNT - LN FROM SAR REDIRECT TO STOP'),
+            (1, 2, 'CONTROL = PLAIN REPEAT. DF = REPEAT MISMATCHES'),
+            (2, 5, 'CASE'), (2, 32, 'LN'), (2, 38, 'DCSR'), (2, 43, 'DF'),
+            *[(3+i, 2, label) for i, (label, *_) in enumerate(cases)],
+        ])
     lines = [
         f'START_PAGE equ {start}',
         f'PAGE_COUNT equ {PAGE_COUNT}',
@@ -281,21 +317,21 @@ def generate(start: int) -> str:
     lines += [f'P5_COUNT equ {len(P5_CASES)}', 'p5_cases:']
     for i, (_label, lname, mask, extra) in enumerate(P5_CASES):
         scr = 0xC000 + (P5_FIRST_ROW + i) * 80 + 29
-        lines.append(f'    dw 0x{la(lname):04X} : db {mask}, {1 + extra} : dw 0x{scr:04X}')
+        lines.append(f'    dw 0x{addresses[lname]:04X} : db {mask}, {1 + extra} : dw 0x{scr:04X}')
 
     # P6 cases: dw list : db mask : dw sar_reg : dw redirect (0 = none) : dw screen
-    lines += [f'P6_COUNT equ {len(P6_CASES)}', 'p6_cases:']
-    for i, (_label, lname, ch, redir) in enumerate(P6_CASES):
+    lines += [f'P6_COUNT equ {len(cases)}', 'p6_cases:']
+    for i, (_label, lname, ch, redir) in enumerate(cases):
         scr = 0xC000 + (P6_FIRST_ROW + i) * 80 + 32
-        rd = la(redir) if redir else 0
-        lines.append(f'    dw 0x{la(lname):04X} : db {1 << ch} : dw 0x{0x6C00 + 4 * ch:04X}'
+        rd = addresses[redir] if redir else 0
+        lines.append(f'    dw 0x{addresses[lname]:04X} : db {1 << ch} : dw 0x{0x6C00 + 4 * ch:04X}'
                      f' : dw 0x{rd:04X} : dw 0x{scr:04X}')
 
     lines += ['dma_lists:']
-    for name, words in LISTS.items():
+    for name, words in lists.items():
         assert len(words) <= 8, name
         padded = list(words) + [STOP] * (8 - len(words))
-        lines.append(f'    dw ' + ','.join(f'0x{w:04X}' for w in padded) + f' ; {name} @0x{la(name):04X}')
+        lines.append(f'    dw ' + ','.join(f'0x{w:04X}' for w in padded) + f' ; {name} @0x{addresses[name]:04X}')
     lines += ['dma_lists_end:']
 
     lines += ['onset_lines:']
