@@ -31,23 +31,14 @@
 //  cite their ACCC section at the point of implementation.
 //============================================================================
 //
-//  Wrapper around the two per-type counter engines
-//  (crtc_type0_engine / crtc_type1_engine). Visible pins retain their level
-//  semantics; HSYNC_RESTART carries type 1's invisible GA restart separately.
-//  The wrapper is named for the component, not
-//  one variant: the socket takes a type-0 HD6845S/UM6845 or a type-1
-//  UM6845R depending on model (the file was rtl/UM6845R.v before the
-//  per-type split; the old name survives only in history).
+//  This wrapper owns the CPU register file, counter state and pin timing.
+//  CRTC_TYPE can change during snapshot restore. Both engines must continue
+//  from the same counters across a switch (t02j/t06d/t09f/t16l).
 //
-//  Why one set of shared flops rather than two stateful engines: CRTC_TYPE is
-//  a live input (snapshot model selection), and the required vectors pin the
-//  round-trip contract that a type switch continues counting from the very
-//  state the previous type left behind (t02j/t06d/t09f/t16l). A physical
-//  CRTC's counters exist once regardless of which variant is emulated, so the
-//  wrapper owns the register file, the shared counters, and the sequencing,
-//  while each engine module owns everything type-specific: its rule
-//  expressions, its private latches (arbitration cluster, partial-VSYNC
-//  holdoff, status bit 5), and its shares of the sync/display outputs.
+//  The Type 0 and Type 1 engines receive decoded writes and the current
+//  counter values. They keep their private latches and return updates for
+//  the shared state. HSYNC_RESTART carries a Type 1 restart to the Gate
+//  Array even when the HSYNC pin stays asserted.
 
 module CRTC
 (
@@ -196,8 +187,34 @@ always @(*) begin
 	end
 end
 
-wire       reg_data_write = ENABLE & ~nCS & ~R_nW & RS;
-wire       r6_write = nCLKEN && reg_data_write && (addr == 5'd6);
+// Decode CPU writes once, independently of the selected type. Each engine
+// decides when a write affects its counters and comparators.
+wire       write_selected = ~nCS & ~R_nW;
+wire       bus_write = ENABLE & write_selected;
+wire       reg_data_write = bus_write & RS;
+wire       r0_write = reg_data_write && (addr == 5'd0);
+wire       r1_write = reg_data_write && (addr == 5'd1);
+wire       r4_write = reg_data_write && (addr == 5'd4);
+wire       r5_write = reg_data_write && (addr == 5'd5);
+wire       r6_write = reg_data_write && (addr == 5'd6);
+wire       r7_write = reg_data_write && (addr == 5'd7);
+wire       r8_write = reg_data_write && (addr == 5'd8);
+wire       r9_write = reg_data_write && (addr == 5'd9);
+wire       r12_write = reg_data_write && (addr == 5'd12);
+wire       r13_write = reg_data_write && (addr == 5'd13);
+
+// One OUT can span several system clocks. R2 and R3 use the leading
+// edge of the enabled write. A held R2 store can precede ENABLE.
+reg        register_write_d;
+wire       reg_write_start = reg_data_write && !register_write_d;
+wire       r2_write_start = reg_write_start && (addr == 5'd2);
+wire       r3_write_start = reg_write_start && (addr == 5'd3);
+wire       r2_held_write = CLKEN && WRITE_HELD && write_selected && RS && (addr == 5'd2);
+
+// Type 0 can sample R4 before storage. The R6 display latch samples
+// at nCLKEN, while the frozen-origin comparator sees the whole write.
+wire       r4_data_pending = R4_PENDING && (addr == 5'd4);
+wire       r6_latch_write = nCLKEN && r6_write;
 
 // Register storage is intentionally system-clocked, including sub-character
 // R2/R3/R6/R8 behavior. The type engines capture qualified old-value R5/R0
@@ -223,7 +240,7 @@ always @(posedge CLOCK) begin
 		R14_cursor_h     <= SNA_REGS[112 +: 6];
 		R15_cursor_l     <= SNA_REGS[120 +: 8];
 	end
-	else if (ENABLE & ~nCS & ~R_nW) begin
+	else if (bus_write) begin
 		if (~RS) addr <= DI[4:0];
 		else begin
 			case (addr)
@@ -251,7 +268,7 @@ always @(posedge CLOCK) begin
 	// before CLKEN and is held off ENABLE (WRITE_HELD), so store R2 on this
 	// edge: every comparison of the new character then reads the new value.
 	// The ENABLE write on the next clock stores the same data.
-	else if (CLKEN & WRITE_HELD & RS & ~nCS & ~R_nW & (addr == 5'd02)) begin
+	else if (r2_held_write) begin
 		R2_h_sync_pos <= DI;
 	end
 end
@@ -325,28 +342,45 @@ wire [3:0] e0_vsc_load;
 
 crtc_type0_engine crtc_type0_engine
 (
-	CLOCK, CLKEN, nCLKEN, nRESET, CRTC_TYPE, SNA_LOAD,
-	ENABLE, nCS, R_nW, RS, DI, addr, R4_PENDING,
-	R0_h_total, R1_h_displayed, R3_h_sync_width, R3_v_sync_width,
-	R4_v_total, R5_v_total_adj, R6_v_displayed, R7_v_sync_pos,
-	R8_skew, R8_interlace, R9_v_max_line,
-	hcc, hcc_next, hcc_last, line, row, in_adj, vsync_tick_mid,
-	line_last_r, row_last_r, frame_adj_r, row_r6_landing,
-	VSYNC_r, vsync_allow, hsc,
-	parity_frame, parity_c9, parity_r6,
-	e0_r0_frozen, e0_hcc_terminal, e0_line_new, e0_line_next, e0_c5_next,
-	e0_row_frame_last, e0_row_next, e0_row_new, e0_frame_adj,
-	e0_c0_line_last, e0_c0_row_last, e0_c1_last_line_validate,
-	e0_in_adj_route, e0_frozen_row_advance, e0_hcc2_adj_keep,
-	e0_r0_widen_hold, e0_r0_widen_step,
-	e0_reload, e0_row_addr_save,
-	e0_field_count_tick, e0_hsync_off, e0_de_index, e0_spurious_border_off,
-	e0_vsync_line_fire, e0_vsync_c0_2_qualified, e0_vsync_line_blocked,
-	e0_vsync_delay_suppress, e0_vsync_delay_half,
-	e0_vsc_load, e0_r7_write_fire, e0_vsync_holdoff, e0_vde_toggle,
-	e0_r6_vder_write, e0_r6_vder_value,
-	e0_pf_write, e0_pf_value, e0_pc9_write, e0_pc9_value,
-	e0_pr6_write, e0_pr6_value, e0_ivm_disp, e0_address_ra
+	.CLOCK(CLOCK), .CLKEN(CLKEN), .nCLKEN(nCLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE),
+	.SNA_LOAD(SNA_LOAD),
+	.DI(DI), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
+	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
+	.r4_data_pending(r4_data_pending),
+	.R0_h_total(R0_h_total), .R1_h_displayed(R1_h_displayed),
+	.R3_h_sync_width(R3_h_sync_width), .R3_v_sync_width(R3_v_sync_width),
+	.R4_v_total(R4_v_total), .R5_v_total_adj(R5_v_total_adj),
+	.R6_v_displayed(R6_v_displayed), .R7_v_sync_pos(R7_v_sync_pos),
+	.R8_skew(R8_skew), .R8_interlace(R8_interlace), .R9_v_max_line(R9_v_max_line),
+	.hcc(hcc), .hcc_next(hcc_next), .hcc_last(hcc_last), .line(line), .row(row),
+	.in_adj(in_adj), .vsync_mid_phase(vsync_tick_mid),
+	.line_last_r(line_last_r), .row_last_r(row_last_r), .frame_adj_r(frame_adj_r),
+	.row_r6_landing(row_r6_landing),
+	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow), .hsc(hsc),
+	.parity_frame(parity_frame), .parity_c9(parity_c9), .parity_r6(parity_r6),
+
+	.r0_frozen(e0_r0_frozen), .hcc_terminal(e0_hcc_terminal), .line_new(e0_line_new),
+	.line_next(e0_line_next), .c5_next(e0_c5_next),
+	.row_frame_last(e0_row_frame_last), .row_next(e0_row_next), .row_new(e0_row_new),
+	.frame_adj(e0_frame_adj),
+	.c0_line_last(e0_c0_line_last), .c0_row_last(e0_c0_row_last),
+	.c1_last_line_validate(e0_c1_last_line_validate),
+	.in_adj_route(e0_in_adj_route), .frozen_row_advance(e0_frozen_row_advance),
+	.hcc2_adj_keep(e0_hcc2_adj_keep),
+	.r0_widen_hold(e0_r0_widen_hold), .r0_widen_step(e0_r0_widen_step),
+	.reload(e0_reload), .row_addr_save(e0_row_addr_save),
+	.field_count_tick(e0_field_count_tick), .hsync_off(e0_hsync_off), .de_index(e0_de_index),
+	.spurious_border_off(e0_spurious_border_off),
+	.vsync_line_fire(e0_vsync_line_fire), .vsync_c0_2_qualified(e0_vsync_c0_2_qualified),
+	.vsync_line_blocked(e0_vsync_line_blocked),
+	.vsync_delay_suppress(e0_vsync_delay_suppress), .vsync_delay_half(e0_vsync_delay_half),
+	.vsc_load(e0_vsc_load), .r7_write_fire(e0_r7_write_fire),
+	.vsync_holdoff(e0_vsync_holdoff), .vde_toggle(e0_vde_toggle),
+	.r6_vder_write(e0_r6_vder_write), .r6_vder_value(e0_r6_vder_value),
+	.pf_write(e0_pf_write), .pf_value(e0_pf_value), .pc9_write(e0_pc9_write),
+	.pc9_value(e0_pc9_value),
+	.pr6_write(e0_pr6_write), .pr6_value(e0_pr6_value), .ivm_disp(e0_ivm_disp),
+	.address_ra(e0_address_ra)
 );
 
 wire       e1_line_last, e1_line_new, e1_row_last, e1_row_frame_last, e1_row_new, e1_frame_adj;
@@ -369,26 +403,38 @@ assign S_TRACE_STATE = {vsync_allow, parity_frame, parity_c9, s_trace_type1};
 `endif
 crtc_type1_engine crtc_type1_engine
 (
-	CLOCK, CLKEN, r6_write, nRESET, CRTC_TYPE, SNA_LOAD,
-	ENABLE, nCS, R_nW, RS, DI, addr,
-	R0_h_total, R1_h_displayed, R3_h_sync_width, R4_v_total,
-	R5_v_total_adj, R6_v_displayed, R7_v_sync_pos, R8_interlace, R9_v_max_line,
-	hcc, hcc_next, hcc_last, hcc_end, line, row, c5, in_adj, crtc1_adj_from_row0,
-	VSYNC_r, vsync_allow, hsc, vde_r,
-	parity_frame, parity_c9, vsync_mid,
-	e1_line_last, e1_line_new, e1_line_next, e1_c5_next,
-	e1_row_last, e1_row_frame_last, e1_row_next, e1_row_new, e1_frame_adj,
-	e1_adj_from_row0,
-	e1_reload, e1_row0_reload, e1_row_addr_save,
-	e1_field_count_tick, e1_hsync_off, e1_de_index, e1_vsync_line_fire,
-	e1_vsc_load, e1_r7_write_fire, e1_r7_write_defer, e1_r7_mid_fire,
-	e1_r6_vde_value, e1_r6_write_match,
-	e1_rfd_r0_extend,
-	e1_pf_write, e1_pf_value, e1_pc9_write, e1_pc9_value,
-	e1_line_poke, e1_line_poke_bit,
-	e1_status_bit5, e1_r6_origin
+	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE), .SNA_LOAD(SNA_LOAD),
+	.DI(DI), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
+	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
+	.r6_latch_write(r6_latch_write),
+	.R0_h_total(R0_h_total), .R1_h_displayed(R1_h_displayed),
+	.R3_h_sync_width(R3_h_sync_width), .R4_v_total(R4_v_total),
+	.R5_v_total_adj(R5_v_total_adj), .R6_v_displayed(R6_v_displayed),
+	.R7_v_sync_pos(R7_v_sync_pos), .R8_interlace(R8_interlace),
+	.R9_v_max_line(R9_v_max_line),
+	.hcc(hcc), .hcc_next(hcc_next), .hcc_last(hcc_last), .hcc_end(hcc_end), .line(line),
+	.row(row), .c5(c5), .in_adj(in_adj), .crtc1_adj_from_row0(crtc1_adj_from_row0),
+	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow), .hsc(hsc), .vde_r(vde_r),
+	.parity_frame(parity_frame), .parity_c9(parity_c9), .vsync_mid(vsync_mid),
+
+	.line_last(e1_line_last), .line_new(e1_line_new), .line_next(e1_line_next),
+	.c5_next(e1_c5_next),
+	.row_last(e1_row_last), .row_frame_last(e1_row_frame_last), .row_next(e1_row_next),
+	.row_new(e1_row_new), .frame_adj(e1_frame_adj),
+	.adj_from_row0(e1_adj_from_row0),
+	.reload(e1_reload), .row0_reload(e1_row0_reload), .row_addr_save(e1_row_addr_save),
+	.field_count_tick(e1_field_count_tick), .hsync_off(e1_hsync_off), .de_index(e1_de_index),
+	.vsync_line_fire(e1_vsync_line_fire),
+	.vsc_load(e1_vsc_load), .r7_write_fire(e1_r7_write_fire),
+	.r7_write_defer(e1_r7_write_defer), .r7_mid_fire(e1_r7_mid_fire),
+	.r6_vde_value(e1_r6_vde_value), .r6_write_match(e1_r6_write_match),
+	.rfd_r0_extend(e1_rfd_r0_extend),
+	.pf_write(e1_pf_write), .pf_value(e1_pf_value), .pc9_write(e1_pc9_write),
+	.pc9_value(e1_pc9_value),
+	.line_poke(e1_line_poke), .line_poke_bit(e1_line_poke_bit),
+	.status_bit5(e1_status_bit5), .r6_origin(e1_r6_origin)
 `ifdef SSM_S_PASSIVE_TRACE
- , s_trace_type1
+	, .S_TRACE_STATE(s_trace_type1)
 `endif
 );
 
@@ -405,6 +451,12 @@ wire       row_frame_last = CRTC_TYPE ? e1_row_frame_last : e0_row_frame_last;
 wire [6:0] row_next       = CRTC_TYPE ? e1_row_next   : e0_row_next;
 wire       row_new        = CRTC_TYPE ? e1_row_new    : e0_row_new;
 wire       frame_adj      = CRTC_TYPE ? e1_frame_adj  : e0_frame_adj;
+wire       line_last_at_c0 = CRTC_TYPE ? e1_line_last : e0_c0_line_last;
+wire       row_last_at_c0  = CRTC_TYPE ? e1_row_last  : e0_c0_row_last;
+wire       pf_write       = CRTC_TYPE ? e1_pf_write   : e0_pf_write;
+wire       pf_value       = CRTC_TYPE ? e1_pf_value   : e0_pf_value;
+wire       pc9_write      = CRTC_TYPE ? e1_pc9_write  : e0_pc9_write;
+wire       pc9_value      = CRTC_TYPE ? e1_pc9_value  : e0_pc9_value;
 wire       frame_new      = row_new & row_frame_last;
 // French ACCC v1.11 §11.2.4 p.85. On Type 1 a terminal R9 write can delay C4
 // without delaying adjustment. Ordinary Type 0 entry requires a row.
@@ -459,10 +511,9 @@ always @(posedge CLOCK) begin
 		c5 <= c5_next;
 		if(row_commit) row <= row_commit_value;
 		if(hcc == 0 && !r0_frozen) begin
-			line_last_r <= CRTC_TYPE ? e1_line_last : e0_c0_line_last;
-			row_last_r <= CRTC_TYPE ? e1_row_last : e0_c0_row_last;
-			frame_adj_r <= (CRTC_TYPE ? (e1_line_last & e1_row_last) :
-									 (e0_c0_line_last & e0_c0_row_last)) & ~in_adj;
+			line_last_r <= line_last_at_c0;
+			row_last_r  <= row_last_at_c0;
+			frame_adj_r <= line_last_at_c0 & row_last_at_c0 & ~in_adj;
 		end
 		else if(e0_c1_last_line_validate) begin
 			// French ACCC v1.11 section 12.2 pp.94-95: the engine
@@ -513,18 +564,11 @@ always @(posedge CLOCK) begin
 			crtc1_adj_from_row0 <= 0;
 		end
 
-		// F10 parity updates: each engine decides for its type (type 1:
-		// section 19.5.3; type 0: section 19.5.2); the shared flops live
-		// here so a live CRTC_TYPE switch continues from the same state.
-		if(CRTC_TYPE) begin
-			if(e1_pf_write)  parity_frame <= e1_pf_value;
-			if(e1_pc9_write) parity_c9    <= e1_pc9_value;
-		end
-		else begin
-			if(e0_pf_write)  parity_frame <= e0_pf_value;
-			if(e0_pc9_write) parity_c9    <= e0_pc9_value;
-			if(e0_pr6_write) parity_r6    <= e0_pr6_value;
-		end
+		// Shared parity continues across type changes (sections 19.5.2 and
+		// 19.5.3). Only Type 0 takes a parity sample at R6.
+		if(pf_write)  parity_frame <= pf_value;
+		if(pc9_write) parity_c9    <= pc9_value;
+		if(!CRTC_TYPE && e0_pr6_write) parity_r6 <= e0_pr6_value;
 		if(sna_seed) begin
 			hcc    <= SNA_HCC;
 			line   <= SNA_LINE;
@@ -553,12 +597,10 @@ reg  [13:0] row_addr_r; // current pointer
 // caught (OFFSET=#30xx from C0=0) where the paired CRTC-0 chronogram
 // (section 20.3.1) leaves the old offset.  Mirror the register block's
 // snapshot/write priority so a same-edge write or SNA load participates.
-wire [5:0] r12_effective  = SNA_LOAD ? SNA_REGS[96 +: 6] :
-                             (reg_data_write & (addr == 5'd12)) ? DI[5:0]
-                                                                : R12_start_addr_h;
-wire [7:0] r13_effective  = SNA_LOAD ? SNA_REGS[104 +: 8] :
-                             (reg_data_write & (addr == 5'd13)) ? DI
-                                                                : R13_start_addr_l;
+wire [5:0] r12_effective = SNA_LOAD ? SNA_REGS[96 +: 6] :
+                           r12_write ? DI[5:0] : R12_start_addr_h;
+wire [7:0] r13_effective = SNA_LOAD ? SNA_REGS[104 +: 8] :
+                           r13_write ? DI : R13_start_addr_l;
 always @(posedge CLOCK) begin
 	if(CLKEN) begin
 		if(row_addr_save) row_addr <= row_addr_r; // save current pointer
@@ -601,7 +643,6 @@ reg        r2_jit_pending;
 reg        jit_on_pending;
 reg  [3:0] jit_on_count;
 reg        hsync_type_d;
-reg        register_write_d;
 reg        type0_short_r3_jit;
 
 // FR ACCC v1.11 §14.7.1 p.143: an R2 update by OUTI (in its 5th us) that
@@ -668,25 +709,24 @@ always @(posedge CLOCK) begin
 		end
 	end
 end
-wire register_write = ENABLE & RS & ~nCS & ~R_nW;
+
 // French ACCC v1.11 §14.5.4.1 p.141: with the later OUT(C),r8
 // write at C3=0 or 1, GA40010 keeps blanking for 4 or 20 Mode 2 dots.
 // MODEL LIMIT (B26): qualify the production OUT phase and release at the
 // nominal quarter-character point. The optical evidence has dot precision.
 // Widths >=2 also drive the GA's mode-update and C-HSYNC sequence.
-wire type0_short_r3_jit_write = register_write && !register_write_d &&
-                               !CRTC_TYPE && HSYNC && !hsync_phaseful &&
-                               (addr == 5'd03) && (hsync_char_phase == 7'd8) &&
+wire type0_r3_write_start = !CRTC_TYPE && r3_write_start;
+wire type0_short_r3_jit_write = type0_r3_write_start &&
+                               HSYNC && !hsync_phaseful && (hsync_char_phase == 7'd8) &&
                                (DI[3:0] == hsc) && (hsc < 4'd2) &&
                                (R3_h_sync_width > DI[3:0]);
 
-wire r1_write_border = register_write && addr == 5'd01 && hcc == DI;
+wire r1_write_border = r1_write && hcc == DI;
 // ACCC v1.11 section 14.7.1 p.142 (FR §14.7.1 p.143): an OUT(C),r8 update which makes
 // R2 equal to the current C0 is the R2.JIT event.  The bus write is a level
 // for several master clocks in the integrated machine, so recognize only its
 // first edge and let the updated comparator fire on the following edge.
-wire r2_jit_write = register_write & ~register_write_d & ~write_held_d &
-					(addr == 5'd02) & (hcc == DI) &
+wire r2_jit_write = r2_write_start & ~write_held_d & (hcc == DI) &
 					(R2_h_sync_pos != DI) & (R3_h_sync_width != 0);
 // ACCC v1.11 sections 15.3.2-15.3.3 pp.150-151: on type 0, changing
 // R3l at the old terminal count while C0 is again equal to a relocated R2
@@ -703,8 +743,7 @@ wire type0_hsync_terminal_live = (type0_hsync_terminal_age != 0) &&
 wire type0_hsync_late_write = !HSYNC && !CLKEN && type0_hsync_terminal_live;
 wire type0_late_restart_pending = type0_hsync_restart_pending &&
                                  type0_hsync_restart_late && !CRTC_TYPE && !SNA_LOAD;
-wire type0_r3_terminal_write = register_write & ~register_write_d &
-					!CRTC_TYPE & (addr == 5'd03) & (HSYNC | type0_hsync_late_write) &
+wire type0_r3_terminal_write = type0_r3_write_start & (HSYNC | type0_hsync_late_write) &
 					(hcc == R2_h_sync_pos) & (hsc == R3_h_sync_width) &
 					(DI[3:0] != 0) & (DI[3:0] != R3_h_sync_width);
 
@@ -733,7 +772,7 @@ always @(posedge CLOCK) begin
 		type0_short_r3_jit       <= 0;
 	end
 	else begin
-		register_write_d <= register_write;
+		register_write_d <= reg_data_write;
 		write_held_d <= WRITE_HELD;
 		hsync_type_d <= CRTC_TYPE;
 		if (CLKEN) hsync_char_phase <= 0;
@@ -902,9 +941,7 @@ reg vsync_allow;
 // French ACCC v1.11 section 19.7.2 p.219: parity management precedes
 // the C4/R7 comparison, including R7=0. Use the selected engine's canonical
 // transition (type 0 snapshots ParityR6; type 1 also owns R8 transitions).
-wire vsync_parity = CRTC_TYPE ?
-    ((CLKEN && e1_pf_write) ? e1_pf_value : parity_frame) :
-    ((CLKEN && e0_pf_write) ? e0_pf_value : parity_frame);
+wire vsync_parity = (CLKEN && pf_write) ? pf_value : parity_frame;
 // French ACCC v1.11 §19.7.2 p.219: resolve the incoming field before
 // the Type 0 origin comparison. An off-strobe R7 write can still start
 // a pulse in the departing field, and an active pulse owns its phase.
@@ -914,7 +951,7 @@ wire vsync_mid = R8_interlace[0] ? !vsync_parity : (field && !type0_progressive_
 // On the origin edge, the register write and parity transition both precede
 // the new C4/R7 comparison. Type 0's additional line can end the frame
 // without the ordinary line-last term, so use the canonical origin event.
-wire vsync_origin_match = (r7_write_hit ? DI[6:0] : R7_v_sync_pos) == 0;
+wire vsync_origin_match = (r7_write ? DI[6:0] : R7_v_sync_pos) == 0;
 wire vsync_line_fire = frame_new ?
     (vsync_origin_match && (CRTC_TYPE || e0_vsync_c0_2_qualified)) :
     (CRTC_TYPE ? e1_vsync_line_fire : e0_vsync_line_fire);
@@ -958,7 +995,7 @@ wire vsync_type0_mid_fire = ((row == R7_v_sync_pos && !line &&
 wire type0_vsync_row_entry_rearm = !CRTC_TYPE && !VSYNC_r &&
     (R8_interlace == 2'b00) && !e0_ivm_disp && !vsync_mid && !frame_new &&
     !in_adj && !frame_adj && !e0_in_adj_route &&
-    row_new && (line_next == 0) && (row_increment == R7_v_sync_pos) && !r7_write_hit;
+    row_new && (line_next == 0) && (row_increment == R7_v_sync_pos) && !r7_write;
 wire vsync_compare_allowed = vsync_allow || type0_vsync_row_entry_rearm;
 // An old pulse may count at a different phase from the next comparison.
 // Do not consume a seam predicate on that pulse's midpoint tick (or vice versa).
@@ -978,7 +1015,6 @@ always @(posedge CLOCK) begin
     end
 end
 wire [3:0] vsc_load = CRTC_TYPE ? e1_vsc_load : e0_vsc_load;
-wire r7_write_hit = ENABLE & RS & ~nCS & ~R_nW & addr == 5'd07;
 wire r7_write_fire = CRTC_TYPE ? e1_r7_write_fire : e0_r7_write_fire;
 
 // MODEL LIMIT (B26): original BU 021B needs a vertical border after a
@@ -993,8 +1029,8 @@ reg [1:0] type0_r6_border;
 reg de_second_half;
 reg type0_r6_border_pending;
 wire type0_frozen_origin = e0_r0_frozen && (row == 0) && (line == 0);
-wire type0_frozen_r6_zero_write = type0_frozen_origin && reg_data_write &&
-    (addr == 5'd6) && (DI[6:0] == 0) && (R6_v_displayed != 0);
+wire type0_frozen_r6_zero_write = type0_frozen_origin && r6_write &&
+    (DI[6:0] == 0) && (R6_v_displayed != 0);
 wire type0_r6_display_half = hde && vde && vde_r && !de_second_half && (R8_skew == 0);
 
 // MODEL LIMIT (B26): SHAKER BU 021B leaves the open, unskewed half
@@ -1047,7 +1083,7 @@ reg vsync_publication_type;
 wire type0_r7_jit_start = !CRTC_TYPE && !CLKEN && !nCLKEN &&
     (R8_interlace == 0) && !e0_ivm_disp && !vsync_mid && !in_adj && !frame_adj &&
     !r0_frozen && ({1'b0, hcc} + 9'd1 < {1'b0, R0_h_total}) &&
-    r7_write_hit && r7_write_fire && (row == DI[6:0]) &&
+    r7_write && r7_write_fire && (row == DI[6:0]) &&
     (R7_v_sync_pos != row);
 reg type0_r7_jit_pending;
 wire type0_vsync_publish = VSYNC_r && !type0_r7_jit_pending;
@@ -1101,7 +1137,7 @@ always @(posedge CLOCK) begin
 		// row/frame rearming below and active-pulse writes keep their owner.
 		if(!CRTC_TYPE && !VSYNC_r && line_new && line_next == 0 &&
 				((row_new ? row_next : row) !=
-				 (r7_write_hit ? DI[6:0] : R7_v_sync_pos)))
+				 (r7_write ? DI[6:0] : R7_v_sync_pos)))
 			vsync_allow <= 1;
 		if(row_new) begin
 			if((frame_new & row !=0) | row_next != row) vsync_allow <= 1;
@@ -1164,7 +1200,7 @@ always @(posedge CLOCK) begin
 		end
 	end
 
-	if (r7_write_hit) begin
+	if (r7_write) begin
 		if(row != DI[6:0]) begin
 			// French §16.3 p169: comparison changes during active VSYNC
 			// retain immediate rearming; Type1 keeps its existing policy.
@@ -1188,7 +1224,7 @@ always @(posedge CLOCK) begin
 		end
 	end
 
-	if (r6_write) begin
+	if (r6_latch_write) begin
 		if (CRTC_TYPE) begin
 			if (e1_r6_write_match) vde_r <= 0;
 			vde <= e1_r6_vde_value;

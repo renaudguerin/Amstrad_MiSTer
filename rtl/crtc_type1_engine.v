@@ -14,33 +14,30 @@
 //
 //  Type-1 CRTC engine (UM6845R-type behaviour selected by CRTC_TYPE=1).
 //
-//  This module holds every type-1-specific rule of this core: the C5
-//  vertical-adjustment counter behaviour, the C4/C9 rollover rules, the
-//  row-0/row-1 VMA reloads, the fixed 16-line VSYNC, the zero-width HSYNC
-//  cut, the R6 bus-write display handling, and the type-1 status register
-//  (bit 5), whose flops are private state cleared while another type is
-//  selected. All shared counters stay in the CRTC wrapper so a live
-//  CRTC_TYPE change continues counting from the same state, exactly as one
-//  physical chip would.
+//  The Type 1 engine handles C5 adjustment, C4/C9 rollover, row 0 and 1
+//  address reloads, fixed 16-line VSYNC, zero-width HSYNC, R6 display
+//  writes and status bit 5. CRTC_TYPE is high when this engine is selected.
 //
-//  CRTC_TYPE is an input here in its "this type is selected" sense: outputs
-//  that the original shared machine gated on it stay gated on it.
+//  The wrapper decodes the CPU bus and owns the shared counters so a live
+//  type change preserves their values. The engine qualifies writes for
+//  its own timing and keeps its private state here.
 
 module crtc_type1_engine
 (
 	input            CLOCK,
 	input            CLKEN,
-	input            r6_write,
 	input            nRESET,
 	input            CRTC_TYPE,
 	input            SNA_LOAD,
 
-	input            ENABLE,
-	input            nCS,
-	input            R_nW,
-	input            RS,
 	input      [7:0] DI,
-	input      [4:0] addr,
+	input            r0_write,
+	input            r4_write,
+	input            r5_write,
+	input            r7_write,
+	input            r8_write,
+	input            r9_write,
+	input            r6_latch_write,
 
 	input      [7:0] R0_h_total,
 	input      [7:0] R1_h_displayed,
@@ -159,7 +156,7 @@ reg [1:0] tog_stage;   // 0 idle, 1 stage A pending, 2 stage B pending
 reg       tog_enter;
 reg       ivm;
 
-wire r8_write_hit = CRTC_TYPE & ENABLE & RS & ~nCS & ~R_nW & (addr == 5'd08);
+wire r8_write_hit = CRTC_TYPE & r8_write;
 wire r8_toggle_write = r8_write_hit & ((DI[1:0] == 2'b11) != ivm);
 
 wire stage_a_edge = CLKEN && tog_stage == 2'd1;
@@ -179,8 +176,9 @@ wire count_ivm = stage_a_edge ? tog_enter : ivm;
 // ParityFrame = ParityC9; the four X=1 panels (4(D), 2(B), 12(L), 1(A))
 // draw C9.0 changing in the leaving write's 3rd-us column, one character
 // before the off cell.  (Review finding B-1, 2026-08-25.)
-wire stage_a_x = row[0] & ~R9_v_max_line[0];
-wire stage_a_pc9 = line[0] ^ stage_a_x;
+// Each stage samples X from the live row and R9 on its own edge.
+wire ivm_row_parity = row[0] & ~R9_v_max_line[0];
+wire stage_a_pc9 = line[0] ^ ivm_row_parity;
 
 // Stage B (4th us, p.210).  Entering IVM: an even ParityFrame re-points
 // ParityC9 at C4.0-and-not-R9.0, then ParityFrame := ParityFrame and
@@ -188,9 +186,8 @@ wire stage_a_pc9 = line[0] ^ stage_a_x;
 // C9.0 -- the documented "changes to even, except when ParityFrame and
 // ParityC9 were odd" clause.  Leaving IVM: ParityFrame := ParityC9 and
 // C9.0 := ParityC9 (the "deactivation modifies C9" clause).
-wire stage_b_x = row[0] & ~R9_v_max_line[0];
-wire stage_b_pc9_value = parity_frame ? parity_c9 : stage_b_x;
-wire stage_b_pf_value = parity_frame & (stage_b_pc9_value ^ stage_b_x);
+wire stage_b_pc9_value = parity_frame ? parity_c9 : ivm_row_parity;
+wire stage_b_pf_value = parity_frame & (stage_b_pc9_value ^ ivm_row_parity);
 
 always @(posedge CLOCK) begin
 	if(~nRESET | SNA_LOAD) begin
@@ -253,7 +250,7 @@ wire [4:0] crtc1_line_max = R9_v_max_line;
 // immediately. Retain the qualified event until the character decision,
 // with a bypass for a write accepted on CLKEN itself. A held write cannot
 // recapture the transition because the stored R5 already has the new value.
-wire r5_write_hit = CRTC_TYPE & ENABLE & RS & ~nCS & ~R_nW & (addr == 5'd05);
+wire r5_write_hit = CRTC_TYPE & r5_write;
 wire rfd_r5_accept = nRESET && !SNA_LOAD && hcc_last && r5_write_hit &&
                      (R5_v_total_adj == 0) && (|DI[4:0]);
 reg rfd_r5_write_pending;
@@ -328,10 +325,9 @@ wire       crtc1_adj_end_eff = crtc1_adj_end || adj_retired_origin ||
 wire adj_terminal_write_accept = nRESET && !SNA_LOAD && CRTC_TYPE &&
                                 hcc_last && !in_adj && !type1_add_line_active &&
                                 ordinary_frame_match &&
-                                (|R5_v_total_adj) && ENABLE && RS && !nCS && !R_nW &&
-                                ((addr == 5'd04) || (addr == 5'd09));
+                                (|R5_v_total_adj) && (r4_write || r9_write);
 wire adj_terminal_positive_r4 = adj_terminal_write_accept &&
-                                (addr == 5'd04) && (|DI[6:0]);
+                                r4_write && (|DI[6:0]);
 reg adj_terminal_write_pending;
 reg adj_terminal_positive_r4_pending;
 always @(posedge CLOCK) begin
@@ -396,7 +392,7 @@ end
 //
 // Every term below requires CRTC_TYPE, so type 0 and ordinary type-1 R0
 // writes keep their existing registered-comparator behaviour.
-wire r0_write_hit = CRTC_TYPE & ENABLE & RS & ~nCS & ~R_nW & (addr == 5'd00);
+wire r0_write_hit = CRTC_TYPE & r0_write;
 wire rfd_r0_write_accept = nRESET & ~SNA_LOAD & hcc_last & r0_write_hit &
                                  ({1'b0, DI} > {1'b0, R0_h_total}) &
                                  (line == crtc1_line_max) &
@@ -631,8 +627,7 @@ wire rfd_r1_gt_r0_disarm = rfd_vma_flag &
 // while C4==1 in adjustment.  A positive R4 rewrite on the exact C0=R0
 // entry edge suppresses that reload; an R9 rewrite on the same edge does not.
 wire r4_positive_write_at_adj_entry = CRTC_TYPE & CLKEN & hcc_last &
-									 ENABLE & RS & ~nCS & ~R_nW &
-									 (addr == 5'd04) & (|DI[6:0]);
+									 r4_write & (|DI[6:0]);
 wire crtc1_adj_entry_from_row0 = CRTC_TYPE & frame_adj_CRTC1 & (row == 0) &
                                     ~r4_positive_write_at_adj_entry &
                                     ~(adj_terminal_entry & adj_terminal_positive_r4_pending);
@@ -757,7 +752,6 @@ end
 // consumes vsync_allow now; this ticket carries that accepted comparison
 // to the ordinary midpoint consumer without re-admitting a held write.
 reg type1_r7_mid_pending;
-wire r7_write_hit = ENABLE && RS && !nCS && !R_nW && addr == 5'd7;
 wire type1_r7_mid_now = CLKEN && field_count_tick;
 assign r7_write_defer = CRTC_TYPE && R8_interlace[0] && vsync_mid &&
     (hcc < {1'b0, R0_h_total[7:1]}) && !type1_r7_mid_now;
@@ -770,7 +764,7 @@ always @(posedge CLOCK) begin
         // R7 write re-arms comparisons; it does not revoke an accepted one.
         if (CLKEN && (line_new || (vsync_mid && field_count_tick)))
             type1_r7_mid_pending <= 0;
-        if (r7_write_hit && row == DI[6:0] && r7_write_fire &&
+        if (r7_write && row == DI[6:0] && r7_write_fire &&
             r7_write_defer) type1_r7_mid_pending <= 1;
     end
 end
@@ -810,7 +804,7 @@ always @(posedge CLOCK) begin
 			else if(row_next == R6_v_displayed) r6_border_condition <= 1;
 		end
 
-		if(r6_write && r6_write_match) r6_border_condition <= 1;
+		if(r6_latch_write && r6_write_match) r6_border_condition <= 1;
 
 		if(CLKEN && hcc_end) begin
 			// A row transition can assert or clear the condition on this
