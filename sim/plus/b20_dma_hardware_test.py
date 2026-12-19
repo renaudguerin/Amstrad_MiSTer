@@ -124,6 +124,9 @@ def check(name, ram, *, strict=False):
 # instruction bytes on undriven reads and 80/C1/F7 at all 16 DCSR aliases.
 # local/captures/hardware-session-2026-12-19/6128-plus/phone/IMG_4513.HEIC
 # local/captures/hardware-session-2026-12-19/gx4000/phone/IMG_4549.jpg
+# The first DCSR byte at 8100 is sampled after ASIC unlock. IMG_4549
+# shows 80 after a C4CPC menu launch. The fixed COLD label cannot
+# establish power-on state. The later trials clear bit 7 with a DMA ACK.
 def gxread(binary, work, *, gx4000, strict):
     work.mkdir(parents=True, exist_ok=True)
     image = work / 'GXREAD.CPR'
