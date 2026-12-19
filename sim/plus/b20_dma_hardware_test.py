@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Replay the five photographed B20 cartridges on production T80."""
+"""Replay the photographed B20 and GXREAD cartridges on production T80."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts/diagnostics'))
-from b20_dma_probe import IMAGES, build
+from b20_dma_probe import IMAGES, SOURCE, build
 from plus_hw_probes_sim import build_model
 
 # HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-06, B20 cartridges.
@@ -119,9 +120,51 @@ def check(name, ram, *, strict=False):
     return errors
 
 
+# HARDWARE VERIFIED 6128 Plus, GXREAD.CPR, 19 Dec 2026.
+# local/captures/hardware-session-2026-12-19/6128-plus/phone/IMG_4513.HEIC
+# Same B20 completion flag and buffer, but this cartridge boots directly.
+def gxread(binary, work):
+    work.mkdir(parents=True, exist_ok=True)
+    image = work / 'GXREAD.CPR'
+    subprocess.run(['sjasmplus', '--nologo', '--msg=war', f'--inc={SOURCE}',
+                    f'--raw={image}', SOURCE / 'gxread.asm'], check=True)
+    if sha256(image.read_bytes()).hexdigest() != 'd485a48f851b956d24620bb3d7191747450d86e6ddc711cd6bff4ceab14d56de':
+        raise ValueError('GXREAD differs from the photographed cartridge')
+    subprocess.run([binary, image, work / 'gxread', '35', '--b20'], check=True)
+    ram = (work / 'gxread-b20-results.bin').read_bytes()
+    if len(ram) != 0x200 or ram[0x30] != 0xa5:
+        raise RuntimeError('GXREAD did not finish')
+    # Offsets in the results page at &8100. A pending raster under DI
+    # leaves bit 7 low after DMA ACK until the raster is acknowledged.
+    ack = bytes.fromhex('C0 04 00 EE 00 06 80')
+    rows = {
+        0x00: bytes.fromhex('80 06'),
+        0x50: bytes.fromhex('3F 3F 3F 3F 3F 00 3F 00'),
+        0x60: bytes(8),
+        0x70: bytes([0x80]) * 16,
+        0x80: bytes([0xC1]) * 16,
+        0x90: bytes([0xF7]) * 16,
+        0xA0: ack, 0xB0: ack,
+    }
+    for base in (0x10, 0xC0):  # RAM and ROM instruction streams
+        rows[base] = bytes.fromhex('50 68 7E 7E A5 5A 0B 5A')
+        rows[base + 0x10] = bytes.fromhex('00 5A')
+        rows[base + 0x20] = bytes([0xB0]) * 8
+        rows[base + 0x30] = bytes([0x1A]) * 6
+    errors = 0
+    for offset, expected in rows.items():
+        actual = ram[0x100 + offset:0x100 + offset + len(expected)]
+        if actual != expected:
+            print(f'FAIL GXREAD 81{offset:02X} hardware={expected.hex(" ")} rtl={actual.hex(" ")}')
+            errors += 1
+    print(f'GXREAD: {errors} failures', flush=True)
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--case', choices=IMAGES, nargs='+', default=tuple(IMAGES))
+    cases = (*IMAGES, 'gxread')
+    parser.add_argument('--case', choices=cases, nargs='+', default=cases)
     parser.add_argument('--strict', action='store_true',
                         help='compare every photographed poll and STOP bit literally, including known phase differences')
     parser.add_argument('--binary', type=Path)
@@ -131,6 +174,8 @@ def main():
 
     def run(name):
         work = args.out / name
+        if name == 'gxread':
+            return gxread(binary, work)
         cpr = build(work, name)
         prefix = work / name
         subprocess.run([str(binary), str(cpr), str(prefix), '120', '--b20'], check=True)
