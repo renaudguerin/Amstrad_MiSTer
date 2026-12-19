@@ -202,12 +202,18 @@ CaseResult run_case(const TestCase& c) {
             ++rmr_edges;
         }
 
-        if (active && d.dbg_write && !d.dbg_write_d) {
+        if (active && d.crtc_data_write && !d.crtc_data_write_d) {
             if (relative != 840 || d.c0 != 22 || d.dbg_char_phase != 8 || d.cpu_addr != 0xbd03 ||
                 d.crtc_reg != (c.ordinary ? 2 : 3) || d.r2_value != c.r2 || d.r3_value != c.width)
                 fail_setup("CRTC accepted write phase/selection/old registers");
             if (!c.ordinary && !c.fixed && (!d.raw_hs || d.hsc != c.value))
                 fail_setup("genuine R3.JIT requires active HS at the written C3");
+            if (!store_tick) {
+                store_tick = relative;
+                store_c0 = d.c0;
+                store_phase = d.dbg_char_phase;
+                jit_write_flag = d.dbg_jit_write;
+            }
         }
 
         const unsigned first_load = c.ordinary ? 819 : 691;
@@ -227,13 +233,6 @@ CaseResult run_case(const TestCase& c) {
                 }
             }
             oldins = d.cpu_insn_start;
-
-            if (d.dbg_write && !d.dbg_write_d && d.crtc_reg == (c.ordinary ? 2 : 3) && !store_tick) {
-                store_tick = relative;
-                store_c0 = d.c0;
-                store_phase = d.dbg_char_phase;
-                jit_write_flag = d.dbg_jit_write;
-            }
 
             if (d.cpu_iorq && d.cpu_wr && !d.ready) wait_samples++;
         }

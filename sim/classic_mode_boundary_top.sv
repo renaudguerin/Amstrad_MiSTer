@@ -42,7 +42,8 @@ module classic_mode_boundary_top (
     output [5:0] classic_rgb,
     output [5:0] public_rgb,
     output [7:0] r0_value, r1_value, crtc_data, byte_out,
-    output crtc_data_write, raw_vs, raw_de, outgoing_de, force_blank,
+    output crtc_data_write, crtc_data_write_d,
+    output raw_vs, raw_de, outgoing_de, force_blank,
     output ce4, fetch, bs, shift, filtered_hs, filtered_vs, hblank, vblank,
     output selected_hs, selected_hb, selected_vb, filter_nohs, filter_commit,
     output border_accept, ink_accept, end_gen,
@@ -57,8 +58,6 @@ module classic_mode_boundary_top (
     output [7:0] seq,
     output raw_hs,
     output [6:0] dbg_char_phase,
-    output dbg_write,
-    output dbg_write_d,
     output dbg_jit_write,
     output [4:0] crtc_reg,
     output [7:0] r2_value,
@@ -155,6 +154,7 @@ module classic_mode_boundary_top (
     assign r1_value = machine.motherboard.crtc.R1_h_displayed;
     assign crtc_data = machine.motherboard.D;
     assign crtc_data_write = machine.motherboard.crtc.reg_data_write;
+    assign crtc_data_write_d = machine.motherboard.crtc.register_write_d;
     assign byte_out = machine.motherboard.vram_d;
     assign raw_vs = machine.motherboard.crtc_vs;
     assign raw_de = machine.motherboard.crtc_de;
@@ -195,8 +195,6 @@ module classic_mode_boundary_top (
     assign hsc = machine.motherboard.crtc.hsc;
     assign raw_hs = machine.motherboard.crtc_hs;
     assign dbg_char_phase = machine.motherboard.crtc.hsync_char_phase;
-    assign dbg_write = crtc_data_write;
-    assign dbg_write_d = machine.motherboard.crtc.register_write_d;
     assign dbg_jit_write = machine.motherboard.crtc.r2_jit_write;
     assign crtc_reg = machine.motherboard.crtc.addr;
     assign r2_value = machine.motherboard.crtc.R2_h_sync_pos;

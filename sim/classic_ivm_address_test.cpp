@@ -104,7 +104,7 @@ struct Bench {
         top.eval();
         if (top.cpu_insn_start && !old_insn) pc = top.cpu_addr;
         old_insn = top.cpu_insn_start;
-        if (top.dbg_write && !old_write && (pc == program.enter_pc || pc == program.leave_pc)) {
+        if (top.crtc_data_write && !old_write && (pc == program.enter_pc || pc == program.leave_pc)) {
             const unsigned reg = writes == 1 && program.freeze_late ? 0 : 8;
             require(writes < write_index.size() && top.crtc_reg == reg &&
                     top.crtc_data == (writes == 0 ? 3 : 0), "missing accepted R8 sequence");
@@ -120,7 +120,7 @@ struct Bench {
             }
             write_index[writes++] = rasters.size();
         }
-        old_write = top.dbg_write;
+        old_write = top.crtc_data_write;
         const bool first_phase = top.fetch && !top.bs;
         const bool second_phase = top.fetch && top.bs;
         if (!top.owner_reset && first_phase && !old_cycle && top.c0 == 0) {
