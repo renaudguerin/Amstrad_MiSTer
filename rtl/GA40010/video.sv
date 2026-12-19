@@ -84,21 +84,20 @@ wire mode_is_2 = colour_mode == 2;
 // shifter and blank pipeline discard the pre-restore byte.
 reg load = 0, u1005 = 0, u1007 = 0, u1013 = 0;
 reg colour_keep = 0, ink_sel = 0, border_sel = 0, shift = 0, keep = 0;
-wire u1008 = load ? DISPEN_BUF : u1005;
-wire display_tag = SNA_SEED ? u1005 : u1008;
+wire u1008 = load && !SNA_SEED ? DISPEN_BUF : u1005;
 wire u1017 = mode_is_2 | (u1007 & u1013) | (mode_is_1 & u1013);
 wire next_load = S[5] ^ S[6];
 wire refresh = u1013 | mode_is_2;
 
 always @(posedge clk) begin
-    if (cen_16 && !SNA_SEED) u1005 <= u1008;
     if (cen_16) begin
         load <= next_load;
         u1007 <= ~PHI_N;
+        u1005 <= u1008;
         u1013 <= load | ~u1013;
         colour_keep <= ~refresh;
-        ink_sel <= refresh & display_tag;
-        border_sel <= refresh & ~display_tag;
+        ink_sel <= refresh & u1008;
+        border_sel <= refresh & ~u1008;
         shift <= u1017 & ~next_load;
         keep <= ~u1017;
     end
@@ -125,7 +124,9 @@ reg [4:0] colour = 0;
 wire full_pen = pen_mode == 0;
 wire mono_pen = pen_mode == 2;
 wire [3:0] cidx = {shift_reg[1], shift_reg[5], shift_reg[3], shift_reg[7]};
-wire [3:0] pen = full_pen ? cidx : mono_pen ? {3'd0, cidx[0]} : {2'd0, cidx[1:0]};
+// Upstream colour mux: U1301 and the bank select use Mode 0,
+// U1303 passes bit 1 outside Mode 2, and bit 0 always selects the ink.
+wire [3:0] pen = {cidx[3:2] & {2{full_pen}}, cidx[1] & ~mono_pen, cidx[0]};
 wire [4:0] display_ink = mono_pen ? (pen[0] ? mode2_ink1 : mode2_ink0) : INKR[pen];
 wire [4:0] display_border = mono_pen ? mode2_border : BORDER;
 always @(posedge clk) begin

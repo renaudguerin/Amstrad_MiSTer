@@ -46,8 +46,6 @@ module ssm_provider_top #(parameter CRTC_KIND=0) (
  .ce_16(ce_16),
  .plus_mode(plus_mode),
  .plus_unlocked('0),
- .plus_ram_128k('0),
- .plus_has_fdc('0),
  .plus_has_tape('0),
  .plus_mem_wait(extra_wait),
  .plus_aspage_on('0),

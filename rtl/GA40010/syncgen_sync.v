@@ -76,7 +76,6 @@ wire       irqack_rst;
 // but intcnt still counts the raw HSYNC fall.
 wire [4:0] sna_hcnt = SNA_VSDELAY == 2'd2 ? 5'h00 :
                       SNA_VSDELAY == 2'd1 ? 5'h01 : 5'h1E;
-wire [4:0] sna_hcnt_next = sna_hcnt == 5'h00 ? 5'h01 : sna_hcnt == 5'h01 ? 5'h06 : sna_hcnt;
 
 // edge detectors
 always @(posedge clk) begin
@@ -108,10 +107,11 @@ always @(*) begin
 	if (hcnt_res1) hcnt[4:1] = 0;
 end
 
+// The current state and its registered successor must agree on restore.
+wire [4:0] hcnt_in = sna_seed ? sna_hcnt : hcnt;
 always @(posedge clk) begin
-	hcnt_reg <= sna_seed ? sna_hcnt : hcnt;
-	if (sna_seed) hcnt_next <= sna_hcnt_next;
-	else case (hcnt)
+	hcnt_reg <= hcnt_in;
+	case (hcnt_in)
 	5'h00: hcnt_next <= 5'h01;
 	5'h01: hcnt_next <= 5'h06;
 	5'h06: hcnt_next <= 5'h07;
@@ -137,10 +137,9 @@ always @(posedge clk) begin
 	5'h1A: hcnt_next <= 5'h1B;
 	5'h1B: hcnt_next <= 5'h18;
 	5'h18: hcnt_next <= 5'h19;
-	5'h19: hcnt_next <= 5'h1E;
+	5'h19, 5'h1E: hcnt_next <= 5'h1E;
 	default: ;
 	endcase
-	//hcnt_next <= hcnt + 1'd1;
 end
 
 // hsync gen
@@ -188,10 +187,9 @@ assign SYNC_N = ~(VSYNC_O ^ HSYNC_O);
 // interrupt counter
 wire intcntclr_52; // set when intcnt=52, reset when hsync=1
 wire intcnt52 = hcnt_cnt & intcnt_next[2] & intcnt_next[4] & intcnt_next[5];
-// rslatch #(0) (reset priority), inlined so a snapshot can seed it.
-reg intcntclr_52_r;
-assign intcntclr_52 = ~hsync_n ? 1'b0 : intcnt52 ? 1'b1 : intcntclr_52_r;
-always @(posedge clk) intcntclr_52_r <= sna_seed ? 1'b0 : intcntclr_52;
+// Restore clears both IRQ latches on the clock edge. Preserve the
+// upstream set/reset priorities and combinational outputs on that edge.
+rslatch #(0) intcntclr_52_l(clk, sna_seed, intcnt52, ~hsync_n, intcntclr_52);
 
 wire intcntclr_4  = VSYNC_O & ~vsync_o_d; // u817
 wire intcnt_res0 = intcntclr_52 | intcntclr_4 | irq_reset; // u831
@@ -204,22 +202,19 @@ always @(*) begin
 	if (intcnt_res1) intcnt[5] = 0;
 end
 
+wire [5:0] intcnt_in = sna_seed ? SNA_INTCNT : intcnt;
 always @(posedge clk) begin
-	intcnt_reg <= sna_seed ? SNA_INTCNT : intcnt;
-	intcnt_next <= sna_seed ? SNA_INTCNT + 1'd1 : intcnt + 1'd1;
+	intcnt_reg <= intcnt_in;
+	intcnt_next <= intcnt_in + 1'd1;
 end
 
 // interrupt ack/reset
-// rslatch (set priority), inlined so a snapshot can seed it.
-reg irqack_rst_r;
-wire irqack_set = ~(INT_N | IORQ_N | M1_N);
-assign irqack_rst = irqack_set ? 1'b1 : M1_N ? 1'b0 : irqack_rst_r;
-always @(posedge clk) irqack_rst_r <= sna_seed ? 1'b0 : irqack_rst;
+rslatch irqack_rst_l(clk, sna_seed, ~(INT_N | IORQ_N | M1_N), M1_N, irqack_rst);
 wire int_reset = irq_reset | irqack_rst;
 
 reg cnt5;
 always @(posedge clk)  begin
-	cnt5 <= sna_seed ? SNA_INTCNT[5] : intcnt[5];
+	cnt5 <= intcnt_in[5];
 	// instead of async tricks, register INT_N in the main clk domain
 	if (sna_seed) INT_N <= ~SNA_INT_PENDING;
 	else if (int_reset) INT_N <= 1; else if (~intcnt[5] & cnt5) INT_N <= 0; // u836

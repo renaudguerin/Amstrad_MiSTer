@@ -184,7 +184,7 @@ def hex_lines(data):
     return ['    db ' + ','.join(f'0x{b:02X}' for b in data[k:k + 32]) for k in range(0, len(data), 32)]
 
 
-def generate(start: int) -> str:
+def generate(start: int, *, cyan=False) -> str:
     lines = [
         f'START_PAGE equ {start}',
         f'PAGE_COUNT equ {PAGE_COUNT}',
@@ -206,7 +206,7 @@ def generate(start: int) -> str:
     lines += [
         'unlock_seq: db 0xFF,0x00,0xFF,0x77,0xB3,0x51,0xA8,0xD4,0x62,0x39,0x9C,0x46,0x2B,0x15,0x8A,0xCD,0xEE',
         # pen 0 black, pen 1 white; border black
-        'pal_m2: db 0x00,0x00, 0xFF,0x0F',
+        f'pal_m2: db 0x00,0x00, {0x0F if cyan else 0xFF},0x0F',
         f'crtc_p1: db 0,63, 1,40, 2,{P1_R2}, 3,0x8E, 4,38, 5,0, 6,25, 7,30, 8,0, 9,7, 12,0x30, 13,0, 0xFF',
         f'crtc_p2: db 0,63, 1,40, 2,{P2_R2}, 3,0x1E, 4,38, 5,0, 6,25, 7,{P2_ONSET_ROW}, 8,0, 9,7, 12,0x30, 13,0, 0xFF',
         'font:', *font(),
@@ -225,12 +225,12 @@ def check_glyphs():
     assert not missing, f'missing glyphs: {sorted(missing)}'
 
 
-def build(out_dir: Path, start: int = 0) -> Path:
+def build(out_dir: Path, start: int = 0, *, cyan=False) -> Path:
     check_glyphs()
     out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = STEM if start == 0 else f'{STEM}-start{start:02d}'
-    (out_dir / 'plus_window.inc').write_text(generate(start))
+    (out_dir / 'plus_window.inc').write_text(generate(start, cyan=cyan))
     sjasm = shutil.which('sjasmplus') or '/opt/homebrew/bin/sjasmplus'
     raw = out_dir / f'{stem}.bin'
     subprocess.run([

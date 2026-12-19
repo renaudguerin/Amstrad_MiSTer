@@ -102,7 +102,6 @@ plus_mmu mmu
 	.mem_rd(mmu_mem_rd),
 	.A(mmu_A),
 	.D(8'h00),
-	.rom_en(1'b1),
 	.exp_n(1'b1),
 	.board_present(1'b0), .board_read(),
 	.cart_valid(mmu_cart_valid),

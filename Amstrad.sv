@@ -1405,7 +1405,6 @@ plus_mmu plus_mmu
 	.mem_rd(mem_rd),
 	.A(cpu_addr),
 	.D((rd & asic_iorq) ? plus_io_bus_byte : cpu_dout),
-	.rom_en(romen),
 	.exp_n(plus_exp_n),
 	.board_present(board_present),
 	.board_read(board_read),
@@ -1587,8 +1586,6 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	// explicit prevents the classic CPC model path from changing at P-2.
 	.plus_mode(plus_mode),
 	.plus_unlocked(plus_asic_unlocked),
-	.plus_ram_128k(plus_ram_128k),
-	.plus_has_fdc(plus_has_fdc),
 	.plus_has_tape(plus_has_tape),
 
 	// Plus cartridge-window reads hold the Z80 in WAIT while the cartridge

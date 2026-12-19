@@ -35,7 +35,6 @@ public:
         dut_.mem_rd = 0;
         dut_.A = 0;
         dut_.D = 0;
-        dut_.rom_en = 1;
         dut_.exp_n = 1;
         dut_.cart_ready = 0;
         dut_.cart_data = 0;

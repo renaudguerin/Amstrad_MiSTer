@@ -64,7 +64,7 @@ end
 wire U710 = ~U708 | MREQ_N | ~S[4] | S[5];
 
 wire U712;
-rslatch #(0) u712_l(clk, S_d1_a, ~(S[2] & U710), U712); // CPU cycle
+rslatch #(0) u712_l(clk, 1'b0, S_d1_a, ~(S[2] & U710), U712); // CPU cycle
 
 assign CAS_N = U712 | S_d1_a | S_d2_a;
 

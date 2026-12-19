@@ -643,6 +643,8 @@ void t04a_hsync_position_and_width(TestBench& test) {
 // 16-character HSYNC (full nibble), unlike types 0/1 which produce none.
 void t04b_r3_zero_means_sixteen(TestBench& test) {
     program_display_frame(test);
+    // The default 8-character lines would collide on every second start.
+    test.write_register(0, 23);  // leave 8 characters idle after the pulse
     test.write_register(2, 255);
     test.write_register(3, 0x60);  // H width 0 -> 16
     test.run_until_hsync_idle(); // exclude the reset-programming pulse
@@ -655,7 +657,6 @@ void t04b_r3_zero_means_sixteen(TestBench& test) {
     test.expect_hcc("fresh R3l=0 pulse starts at R2", 6);
     // Anchor to the actual rise, not an arbitrary reset-history phase at
     // frame origin. Preserve the full 16-on/8-off pattern and next start.
-    // The separate t04i caveat about width-zero end/start collision remains.
     for (unsigned k = 0; k <= 24; ++k) {
         if (k > 0) {
             test.run_characters(1);
@@ -731,14 +732,11 @@ void t04h_live_r2_end_start_collision(TestBench& test) {
     test.expect_hsync("continued pulse ends at second R3 equality", false);
 }
 
-// ACCC §14.6 p.142 (FR p.143) establishes that type 3's R3l=0 encoding produces a
-// 16-character HSYNC, but does not state whether the §15.3 end/start
-// collision extends that pulse when its natural end lands on C0=R2. The
-// current P1 model deliberately lets it end, then permits a fresh pulse at
-// the following line start. This is an explicitly unverified model
-// assumption, not an ACCC-derived expectation; keep it visible until a
-// direct rule, Logon observation, or hardware capture settles the boundary.
-void t04i_r3_zero_collision_stays_bounded(TestBench& test) {
+// P6.CPR on the 6128 Plus (IMG_4512/4539, 19 Dec 2026) saw no IRQ
+// during HS16. plus_session_hardware_test.py checks the measured window.
+// MODEL LIMIT: exercise the inferred raw pulse through repeated collisions
+// and its release when the next R2 is one character later (HS17).
+void t04i_r3_zero_collision_extends(TestBench& test) {
     program_display_frame(test);
     test.write_register(2, 255);   // park starts while programming
     test.write_register(3, 0x60);  // R3l=0 -> 16-character pulse
@@ -751,30 +749,22 @@ void t04i_r3_zero_collision_stays_bounded(TestBench& test) {
         if (++guard > 64) throw TestFailure("t04i did not find a fresh HSYNC rise");
     }
     test.expect_hcc("width-zero collision pulse starts at live R2", 0);
-    for (unsigned c0 = 1; c0 <= 15; ++c0) {
+    for (unsigned k = 1; k <= 32; ++k) {
         test.run_characters(1);
-        test.expect_hcc("first bounded collision pulse advances C0", c0);
-        test.expect_hsync("first zero-width pulse remains high for 16 characters", true);
+        test.expect_hcc("16-character line advances C0", k % 16);
+        test.expect_hsync("R3l=0 end/start collision keeps HSYNC high", true);
     }
+
+    test.write_register(0, 16);
+    test.run_characters(14);
+    test.expect_hcc("one character before width expiry", 15);
+    test.expect_hsync("extended pulse still active", true);
     test.run_characters(1);
-    test.expect_hcc("natural width-zero end meets the next start", 0);
-    // Keep the same explicit model assumption and full gap/next-pulse
-    // checks, anchored to that observed pulse rather than reset history.
-    test.expect_hsync("unverified model assumption lets collision end", false);
-    for (unsigned c0 = 1; c0 <= 15; ++c0) {
-        test.run_characters(1);
-        test.expect_hsync("ended pulse stays low until the next start", false);
-    }
+    test.expect_hcc("width expires before next start", 16);
+    test.expect_hsync("first non-colliding equality ends HSYNC", false);
     test.run_characters(1);
-    test.expect_hcc("following line reaches the next start", 0);
-    test.expect_hsync("fresh R3l=0 pulse starts after bounded gap", true);
-    for (unsigned c0 = 1; c0 <= 15; ++c0) {
-        test.run_characters(1);
-        test.expect_hsync("R3l=0 pulse remains high for 16 characters", true);
-    }
-    test.run_characters(1);
-    test.expect_hcc("R3l=0 natural end coincides with live start", 0);
-    test.expect_hsync("zero-width collision remains bounded again", false);
+    test.expect_hcc("next line reaches R2", 0);
+    test.expect_hsync("fresh pulse starts after one-character gap", true);
 }
 
 // ACCC §16.4.4 p.171 (FR p.172): VSYNC needs C4==R7 AND C9==0 AND C0==0 at a line
@@ -2132,7 +2122,7 @@ void t02j_ivm_exit_returns_to_plain_counting(TestBench& test) {
 // after align_to_character_start(); RGB is registered once per dot, so the
 // value sampled during dot d reflects the pixel decoded at dot d-1. That
 // one-dot presentation latency is part of the documented unverified
-// phase-alignment assumption in asic_video.v (t04i discipline).
+// phase-alignment assumption in asic_video.v.
 // ------------------------------------------------------------------
 
 // Frame used by the pixel vectors: 64-character lines with display on
@@ -2432,8 +2422,8 @@ void t05g_mode3_two_bit_pixels(TestBench& test) {
 // boundary. Layout source is the same Grimware mode-2 row (MSB first, one
 // dot per pen); palette from [KT] (ink0 = hw20 black, ink1 = hw11 white).
 //
-// What is source-backed and what is not (t04i discipline, and the same
-// deferral the module header carries). Sourced: two video bytes per CRTC
+// As in the module header, distinguish the phase assumption from the
+// sourced cadence. Sourced: two video bytes per CRTC
 // character, even half first, because ga40010 latches VIDEO_BUF twice per
 // character; the mode-2 bit order (Grimware); the colours ([KT]). NOT
 // sourced: the dot index at which the odd half takes over, i.e. the
@@ -3946,8 +3936,8 @@ constexpr std::array<TestCase, 95> kTests = {{
     {"t04c R3l rewrite wraps the nibble", t04c_r3l_rewrite_wraps_nibble},
     {"t04d infinite-HSYNC bug", t04d_infinite_hsync},
     {"t04h live-R2 HSYNC end/start collision", t04h_live_r2_end_start_collision},
-    {"t04i R3l=0 collision stays bounded (unverified model assumption)",
-     t04i_r3_zero_collision_stays_bounded},
+    {"t04i R3l=0 collision extends until first unopposed end",
+     t04i_r3_zero_collision_extends},
     {"t04e VSYNC gate and mid-row R7 write", t04e_vsync_gate_and_r7_write},
     {"t04f VSYNC width incl. legacy 16", t04f_vsync_width},
     {"t04g VSYNC refire without protection", t04g_no_reentrancy_continuous_refire},

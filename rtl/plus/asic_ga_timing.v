@@ -148,8 +148,6 @@ module asic_ga_timing
 	// ADDR is canonical 0..15 pens / 16 border; DATA is the 5-bit HW
 	// colour. inksel cannot change on the same cycle (ink_en vs
 	// inkr/border are mutually exclusive on D[7:6]), so ADDR is coherent.
-	// A future snapshot restore of the GA shadows must NOT drive WR, so a
-	// restored 12-bit palette survives (B8-5 boundary).
 	output        LEGACY_PAL_WR,
 	output [4:0]  LEGACY_PAL_ADDR,
 	output [4:0]  LEGACY_PAL_DATA,
@@ -446,13 +444,11 @@ module asic_ga_timing
 	// This is the classic syncgen_sync rule. A restore late in
 	// VSYNC therefore skips that frame's shaped VSYNC; B3 already carries
 	// the post-resync interrupt count.
-	// hcnt_next is seeded with hcnt's successor because it is a registered
-	// lookup: a stale value would jump the chain on the next HSYNC.
+	// Compute the registered successor from the restored count on this
+	// same edge. A stale value would jump the chain on the next HSYNC.
 	//------------------------------------------------------------------
 	wire [4:0] sna_hcnt_seed = (SNA_VSDELAY == 2'd2) ? 5'h00 :
 	                           (SNA_VSDELAY == 2'd1) ? 5'h01 : 5'h1E;
-	wire [4:0] sna_hcnt_next_seed = (SNA_VSDELAY == 2'd2) ? 5'h01 :
-	                                (SNA_VSDELAY == 2'd1) ? 5'h06 : 5'h1E;
 
 	// Edge detectors. On the apply edge the sync histories take the
 	// SETTLED header levels; while pri_valid is low after reset/import,
@@ -517,43 +513,16 @@ module asic_ga_timing
 	wire VSYNC_O_int = hcnt_comb[2] & ~hcnt_comb[3] & ~hcnt_comb[4] & VSYNC_I;
 	wire VBLANK_comb = ~(hcnt_comb[2] & hcnt_comb[3] & hcnt_comb[4]);
 
+	// V26. In the 40010 ripple chain bit 2 clocks on the RISE of bit 1
+	// (GA40010/syncgen.v, U805/U810). Complement bit 1 to count in
+	// binary, then return to the pin encoding for the reset and sync taps.
+	// Thus 00,01,06,07,...,1E count from 2 to 28, parking after 26 falls.
+	// Keep the registered successor on both normal and snapshot edges.
+	wire [4:0] hcnt_in = SNA_LOAD ? sna_hcnt_seed : hcnt_comb;
+	wire [4:0] binary_count = hcnt_in ^ 5'd2;
 	always @(posedge clk) begin
-		if (SNA_LOAD) begin
-			hcnt_reg  <= sna_hcnt_seed;
-			hcnt_next <= sna_hcnt_next_seed;
-		end
-		else begin
-		hcnt_reg <= hcnt_comb;
-		case (hcnt_comb)
-		5'h00: hcnt_next <= 5'h01;
-		5'h01: hcnt_next <= 5'h06;
-		5'h06: hcnt_next <= 5'h07;
-		5'h07: hcnt_next <= 5'h04;
-		5'h04: hcnt_next <= 5'h05;
-		5'h05: hcnt_next <= 5'h0A;
-		5'h0A: hcnt_next <= 5'h0B;
-		5'h0B: hcnt_next <= 5'h08;
-		5'h08: hcnt_next <= 5'h09;
-		5'h09: hcnt_next <= 5'h0E;
-		5'h0E: hcnt_next <= 5'h0F;
-		5'h0F: hcnt_next <= 5'h0C;
-		5'h0C: hcnt_next <= 5'h0D;
-		5'h0D: hcnt_next <= 5'h12;
-		5'h12: hcnt_next <= 5'h13;
-		5'h13: hcnt_next <= 5'h10;
-		5'h10: hcnt_next <= 5'h11;
-		5'h11: hcnt_next <= 5'h16;
-		5'h16: hcnt_next <= 5'h17;
-		5'h17: hcnt_next <= 5'h14;
-		5'h14: hcnt_next <= 5'h15;
-		5'h15: hcnt_next <= 5'h1A;
-		5'h1A: hcnt_next <= 5'h1B;
-		5'h1B: hcnt_next <= 5'h18;
-		5'h18: hcnt_next <= 5'h19;
-		5'h19: hcnt_next <= 5'h1E;
-		default: ;
-		endcase
-		end
+		hcnt_reg  <= hcnt_in;
+		hcnt_next <= (hcnt_in == 5'h1E) ? hcnt_in : ((binary_count + 5'd1) ^ 5'd2);
 	end
 
 	// Monitor HSYNC microsequence (ACCC v1.11 FR §9.3.1 p.52, §9.3.3 p.53,
@@ -692,19 +661,12 @@ module asic_ga_timing
 		if (intcnt_res1) intcnt_comb[5] = 1'b0;
 	end
 
+	// B3 restores the current count. Derive the 52nd-line comparator's
+	// successor and the overflow detector's history from that same count.
+	wire [5:0] intcnt_in = SNA_LOAD ? SNA_INTCNT : intcnt_comb;
 	always @(posedge clk) begin
-		if (SNA_LOAD) begin
-			// Header B3, the GA interrupt scanline counter (0..51). intcnt_next
-			// is a registered successor, so it is seeded too: the 52nd-line
-			// comparator reads it directly and a stale value would either lose
-			// or duplicate the next interrupt.
-			intcnt_reg  <= SNA_INTCNT;
-			intcnt_next <= SNA_INTCNT + 6'd1;
-		end
-		else begin
-			intcnt_reg  <= intcnt_comb;
-			intcnt_next <= intcnt_comb + 6'd1;
-		end
+		intcnt_reg  <= intcnt_in;
+		intcnt_next <= intcnt_in + 6'd1;
 	end
 
 	// Only an ACK selected as raster may arm the held counter clear. A DMA
@@ -891,11 +853,8 @@ module asic_ga_timing
 	assign int_last_raster = last_raster;
 
 	always @(posedge clk) begin
+		cnt5 <= intcnt_in[5];
 		if (SNA_LOAD) begin
-		// cnt5 is the delayed top counter bit and the classic overflow is
-		// its FALLING edge: seeding it from the restored counter is what
-		// stops the apply from manufacturing an interrupt on the next clock.
-			cnt5  <= SNA_INTCNT[5];
 			// Header B4. It is an aggregate "an interrupt is pending" flag and
 			// cannot say whether the GA or the ASIC DMA raised it; the caller
 			// resolves that (see Amstrad_motherboard) and passes the part this
@@ -908,7 +867,6 @@ module asic_ga_timing
 			raster_fire_pending <= 1'b0;
 		end
 		else begin
-			cnt5 <= intcnt_comb[5];
 			if (reset) begin
 				raster_fire_pending <= 1'b0;
 			end

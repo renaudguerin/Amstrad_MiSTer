@@ -204,6 +204,16 @@ def main():
 
     with ThreadPoolExecutor(max_workers=len(args.page)) as pool:
         errors = sum(pool.map(run, args.page))
+    # HARDWARE VERIFIED 6128 Plus, RT4K snap 6, 19 Dec 2026
+    # (local/dev/docs/plus/rt4k-2026-12-19.md). P9EDGE used cyan to
+    # separate the reference marks from the OSD. Same two edges as P1.
+    if 1 in args.page:
+        work = args.out / 'P9EDGE'
+        cart = probe.build(work, cyan=True)
+        if hashlib.sha256(cart.read_bytes()).hexdigest() != 'ecb1ed7d259a9ca6a2ee07217208fb40bf87700db9ffc62d3bf9bc2807da6d7c':
+            raise RuntimeError('P9EDGE differs from the session kit')
+        subprocess.run([binary, cart, work / 'edge', '30'], check=True)
+        errors += check_p1(work / 'edge-present.txt')
     return bool(errors)
 
 
