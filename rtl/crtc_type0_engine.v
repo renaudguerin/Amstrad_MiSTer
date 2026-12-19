@@ -38,7 +38,7 @@ module crtc_type0_engine
 	input            r7_write,
 	input            r8_write,
 	input            r9_write,
-	input            r4_pending,
+	input            r4_data_pending,
 
 	input      [7:0] R0_h_total,
 	input      [7:0] R1_h_displayed,
@@ -369,7 +369,7 @@ wire       type0_r9_compare_active = (type0_r9_live_compare | type0_r9_compare_w
 // also set the switch at C0=2. Its overlap with a terminal R9 write
 // and the physical write edge are unmeasured.
 wire       type0_r4_at_c0_write = hcc < 2 &&
-                                  (r4_write || (CLKEN && r4_pending && !CRTC_TYPE && !in_adj));
+                                  (r4_write || (CLKEN && r4_data_pending && !CRTC_TYPE && !in_adj));
 wire       type0_c0_1_window = !CRTC_TYPE && hcc == 1 && frame_adj_r && !in_adj;
 wire       type0_c0_1_r4_break = type0_c0_1_window && type0_r4_at_c0_write && DI[6:0] != row;
 wire       type0_c0_1_r9_change = type0_c0_1_window && r9_write && DI[4:0] != line;

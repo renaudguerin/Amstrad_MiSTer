@@ -31,23 +31,14 @@
 //  cite their ACCC section at the point of implementation.
 //============================================================================
 //
-//  Wrapper around the two per-type counter engines
-//  (crtc_type0_engine / crtc_type1_engine). Visible pins retain their level
-//  semantics; HSYNC_RESTART carries type 1's invisible GA restart separately.
-//  The wrapper is named for the component, not
-//  one variant: the socket takes a type-0 HD6845S/UM6845 or a type-1
-//  UM6845R depending on model (the file was rtl/UM6845R.v before the
-//  per-type split; the old name survives only in history).
+//  This wrapper owns the CPU register file, counter state and pin timing.
+//  CRTC_TYPE can change during snapshot restore. Both engines must continue
+//  from the same counters across a switch (t02j/t06d/t09f/t16l).
 //
-//  Why one set of shared flops rather than two stateful engines: CRTC_TYPE is
-//  a live input (snapshot model selection), and the required vectors pin the
-//  round-trip contract that a type switch continues counting from the very
-//  state the previous type left behind (t02j/t06d/t09f/t16l). A physical
-//  CRTC's counters exist once regardless of which variant is emulated, so the
-//  wrapper owns the register file, the shared counters, and the sequencing,
-//  while each engine module owns everything type-specific: its rule
-//  expressions, its private latches (arbitration cluster, partial-VSYNC
-//  holdoff, status bit 5), and its shares of the sync/display outputs.
+//  The Type 0 and Type 1 engines receive decoded writes and the current
+//  counter values. They keep their private latches and return updates for
+//  the shared state. HSYNC_RESTART carries a Type 1 restart to the Gate
+//  Array even when the HSYNC pin stays asserted.
 
 module CRTC
 (
@@ -210,7 +201,7 @@ wire       r9_write = reg_data_write && (addr == 5'd9);
 
 // Type 0 can sample R4 before storage. The R6 display latch samples
 // at nCLKEN, while the frozen-origin comparator sees the whole write.
-wire       r4_pending = R4_PENDING && (addr == 5'd4);
+wire       r4_data_pending = R4_PENDING && (addr == 5'd4);
 wire       r6_latch_write = nCLKEN && r6_write;
 
 // Register storage is intentionally system-clocked, including sub-character
@@ -343,7 +334,7 @@ crtc_type0_engine crtc_type0_engine
 	.SNA_LOAD(SNA_LOAD),
 	.DI(DI), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
-	.r4_pending(r4_pending),
+	.r4_data_pending(r4_data_pending),
 	.R0_h_total(R0_h_total), .R1_h_displayed(R1_h_displayed),
 	.R3_h_sync_width(R3_h_sync_width), .R3_v_sync_width(R3_v_sync_width),
 	.R4_v_total(R4_v_total), .R5_v_total_adj(R5_v_total_adj),
