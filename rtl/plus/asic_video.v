@@ -1177,7 +1177,7 @@ wire s1_bit7 = ~((!hcc_stored_match && (vma[7:0] == 8'hFF)) ||
 // CRTC3 DU03C0 (t07h) places bit 0 at body end, never in adjustment
 // (FR §11.2.6 pp.85–86). HARDWARE VERIFIED 6128 Plus, P1V3.CPR,
 // IMG_4544.HEIC (2026-12-19): R8=3 R9=7 has two lows per field pair,
-// 36/37 lines apart at R5=0 and 44/45 at R5=8 (t07k).
+// 36/37 lines apart at R5=0 and 44/45 at R5=8 (t07k, plus-status2-hardware).
 // MODEL LIMIT: use the IVM row terminal (FR §19.8.4 pp.235–236) when
 // C9 steps past R9. Live R9 writes and other bits remain unmeasured.
 wire s2_last_raster = ivm_active ? c9_done : (raster == R9_v_max_line);
@@ -1196,15 +1196,17 @@ wire s2_bit3 = frame16_toggle;
 // R8=3, live R5/R0 writes, and decoder topology remain unmeasured.
 wire s2_bit4 = (R5_v_total_adj == 5'd0) ||
                  ((adj_frame_wrap || interlace_frame_wrap) && hcc_equal);
-// HARDWARE VERIFIED 6128 Plus, P1V3.CPR, IMG_4544.HEIC (2026-12-19).
-// In both R8=1 and 3, R5=0 gives the C9=0 pattern on the extra line
-// (FR §19.6.4 p.218, §21.3.4.2 p.249). After R5=8 both bits stay low,
-// as also measured at R5=7 in STAT2B57 (R8=1, t07j).
-// MODEL LIMIT: static R5 cannot distinguish a live test from remembered
-// adjustment entry. Leave the ordinary and adjustment comparators intact.
-wire s2_extra_mask = interlace_line && (R5_v_total_adj != 5'd0);
-wire s2_bit5 = !s2_extra_mask && (raster != R9_v_max_line);
-wire s2_bit7 = !s2_extra_mask &&
+// HARDWARE VERIFIED 6128 Plus, P1V3 and P1R96 (IMG_4544/4546.HEIC,
+// 2026-12-19, plus-status2-hardware). Both modes give the C9=0 pattern
+// without adjustment (FR §19.6.4 p.218, §21.3.4.2 p.249). R5=1 R9=6
+// keeps B5 high but clears B7. R5=7/8 R9=7 clears both (STAT2B57,
+// IMG_4257.HEIC, 2026-11-22, t07j). P1SWEEP (IMG_4547.HEIC, 2026-12-19)
+// places the B5 transition at R5=R9 for R8=1 with R9=3, 6 and 7.
+// MODEL LIMIT: use the live registers. Static settings cannot distinguish
+// a live comparison from state retained during adjustment.
+wire s2_bit5 = interlace_line ? (R5_v_total_adj < R9_v_max_line) :
+                                (raster != R9_v_max_line);
+wire s2_bit7 = !(interlace_line && R5_v_total_adj != 5'd0) &&
                ((!in_adj && (raster == R9_v_max_line) && hcc_equal) ||
                 ((raster == 5'd0) && !hcc_stored_match));
 

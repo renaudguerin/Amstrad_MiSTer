@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the P1V3 production T80 screen with the 6128 Plus photograph."""
+"""Replay the photographed 6128 Plus STATUS2 cartridges on production T80."""
 
 import argparse
 from hashlib import sha256
@@ -12,14 +12,17 @@ DIAGNOSTICS = ROOT / "scripts/diagnostics"
 sys.path.insert(0, str(DIAGNOSTICS))
 from plus_hw_probes_sim import build_model
 
-CPR_SHA256 = "f73290a97ec25dcb5c881af4a4275e7bb75dbe078305d5671a355474781d11b0"
+CPR_SHA256 = {
+    "P1V3": "f73290a97ec25dcb5c881af4a4275e7bb75dbe078305d5671a355474781d11b0",
+    "P1R96": "edd093262c7c326bd2b22651a7f1515d589aa2bb2a6c58c18abecd856c5d131d",
+}
 
 # HARDWARE VERIFIED 6128 Plus, R9=7, 19 Dec 2026, P1V3.CPR.
 # local/captures/hardware-session-2026-12-19/6128-plus/phone/IMG_4544.HEIC
 # R8, R5, N, possible sample gaps, S1 count, EXTRA followed by NXT.
 # The initial field and absolute phases depend on launch timing. Each pass
-# must give two anchors with one of the two photographed spacings.
-CASES = (
+# must give two anchors at one of the two possible spacings.
+V3 = (
     ("1", "0", "2040", ("1B80", "04C0"), "0081", "7" * 63 + "37"),
     ("1", "8", "2440", ("1440", "1000"), "0091", "1" * 64 + "7"),
     ("3", "0", "1240", ("03C0", "0E80"), "0049", "7" * 63 + "33"),
@@ -27,13 +30,24 @@ CASES = (
 )
 
 
-def assemble(out):
+# HARDWARE VERIFIED 6128 Plus, R9=6, 19 Dec 2026, P1R96.CPR.
+# local/captures/hardware-session-2026-12-19/6128-plus/phone/IMG_4546.HEIC
+# The two R8=3 runs saw the same gap. The complementary gap is N - GAP.
+R96 = (
+    ("1", "0", "1C40", ("19C0", "0280"), "0071", "7" * 63 + "37"),
+    ("1", "1", "1CC0", ("0B00", "11C0"), "0073", "3" * 64 + "7"),
+    ("3", "0", "1040", ("0540", "0B00"), "0041", "7" * 63 + "33"),
+    ("3", "1", "10C0", ("0080", "1040"), "0043", "3" * 65),
+)
+
+
+def assemble(out, name):
     out.mkdir(parents=True, exist_ok=True)
-    cart = out / "P1V3.CPR"
-    subprocess.run(["sjasmplus", "--nologo", "--msg=war", f"--raw={cart}",
+    cart = out / f"{name}.CPR"
+    subprocess.run(["sjasmplus", "--nologo", "--msg=war", f"-D{name}", f"--raw={cart}",
                     DIAGNOSTICS / "plus_status2_probe.asm"], check=True)
-    if sha256(cart.read_bytes()).hexdigest() != CPR_SHA256:
-        raise ValueError("P1V3 cartridge differs from the photographed build")
+    if sha256(cart.read_bytes()).hexdigest() != CPR_SHA256[name]:
+        raise ValueError(f"{name} cartridge differs from the photographed build")
     return cart
 
 
@@ -53,11 +67,12 @@ def screen(vram, cart):
             for y in range(0, 25 * 80, 80)]
 
 
-def check(rows):
-    if not rows[0].startswith("P1 V3 ") or not rows[22].startswith("DONE "):
-        raise ValueError("missing P1 V3 or DONE")
+def check(rows, name):
+    title, cases = ("P1 V3 ", V3) if name == "P1V3" else ("P1 R9 6 ", R96)
+    if not rows[0].startswith(title) or not rows[22].startswith("DONE "):
+        raise ValueError(f"missing {title}or DONE")
     errors = []
-    for i, (r8, r5, n, gaps, count, expected) in enumerate(CASES):
+    for i, (r8, r5, n, gaps, count, expected) in enumerate(cases):
         label = f"R8={r8} R5={r5}"
         start = 2 + 5 * i
         a, b, s1, window = rows[start:start + 4]
@@ -80,17 +95,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--binary", type=Path, help="built plus_hw_probes_sim")
-    source.add_argument("--vram", type=Path, help="existing P1V3 -vram.bin")
+    source.add_argument("--vram", type=Path, help="decode an existing --case screen")
+    parser.add_argument("--case", choices=CPR_SHA256, help="run a single photographed cartridge")
     parser.add_argument("--out", type=Path, default=ROOT / "output_files/plus-status2-hardware")
     args = parser.parse_args()
-    cart = assemble(args.out)
+    if args.vram and not args.case:
+        parser.error("--vram needs --case")
     if not args.vram:
         binary = args.binary or build_model(ROOT / "sim/plus/obj_dir/plus_status2_hardware", None)
-        subprocess.run([binary, cart, args.out / "rtl", "2500", "--vram"], check=True)
-        args.vram = args.out / "rtl-vram.bin"
-    rows = screen(args.vram, cart)
-    print("\n".join(rows).rstrip())
-    errors = check(rows)
+    errors = []
+    for name in [args.case] if args.case else CPR_SHA256:
+        cart = assemble(args.out, name)
+        prefix = args.out / name
+        if not args.vram:
+            subprocess.run([binary, cart, prefix, "2500", "--vram"], check=True)
+        rows = screen(args.vram or Path(f"{prefix}-vram.bin"), cart)
+        print("\n".join(rows).rstrip())
+        errors.extend(f"{name} {err}" for err in check(rows, name))
     for error in errors:
         print("FAIL", error)
     return bool(errors)

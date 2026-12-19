@@ -1,4 +1,5 @@
-; P1V3.CPR, 6128 Plus STATUS2, 19 December 2026 (IMG_4544.HEIC).
+; 6128 Plus STATUS2, 19 December 2026. P1V3 (IMG_4544.HEIC) or
+; -DP1R96 for the even-R9 and one-line adjustment control (IMG_4546.HEIC).
 ; Assemble with sjasmplus --raw=P1V3.CPR plus_status2_probe.asm
 ; Preserve the exact program and read cadence for the T80 regression.
         org 0
@@ -249,6 +250,14 @@ glyph:
         pop de : pop bc : ret
 
 normal_crtc: db 63,40,46,0x8e,38,0,25,30,0,7,0,0,0x30,0
+        ifdef P1R96
+test_crtc:   db 63,40,46,0x8e,7,0,3,4,0,6,0,0,0x30,0
+cases:
+        geometry 1,0,7232,5105,3648,3584,1
+        geometry 1,1,7360,433,3712,3648,1
+        geometry 3,0,4160,1713,2112,2048,1
+        geometry 3,1,4288,1009,2176,2112,1
+        else
 test_crtc:   db 63,40,46,0x8e,7,8,3,4,0,7,0,0,0x30,0
 
 cases:
@@ -256,6 +265,7 @@ cases:
         geometry 1,8,9280,4913,4672,4608,1
         geometry 3,0,4672,1649,2368,2304,1
         geometry 3,8,5696,5361,2880,2816,1
+        endif
 results: defs 4*WINDOW,0
 repeated: defs 3*WINDOW,0
 anchor_a: dw 0
@@ -529,7 +539,11 @@ new_line:
         ld bc,80 : add hl,bc : ld (rowptr),hl : ret
 
 header:
+        ifdef P1R96
+        db "P1 R9 6"
+        else
         db "P1 V3"
+        endif
         db "  PLUS STATUS2  HEX   SAMPLES FROM ZERO   FFFF ABSENT",0
 legend: db "R8 R5 N    RUN LOW  POS1 POS2 POS3 GAP  ANCHORS",0
 pass_a: db " A  ",0

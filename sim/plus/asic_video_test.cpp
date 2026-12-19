@@ -3119,21 +3119,26 @@ void t07j_status2_bits5_and7_adjustment_and_extra(TestBench& test) {
 void t07k_status2_field_pair(TestBench& test) {
     constexpr unsigned line = 64;
     // B7/B5/B0 measured together at C0=0..62, C0=63 and next field.
+    // HARDWARE VERIFIED 6128 Plus, P1R96.CPR, IMG_4546.HEIC
+    // (2026-12-19). Even R9 also has two lows. R5=1 keeps B5 high.
     struct Case {
-        unsigned r8, r5, short_lines;
+        unsigned r9, r8, r5, short_lines;
         std::uint8_t extra, last, next;
     };
     constexpr Case cases[] = {
-        {1, 0, 64, 0xA1, 0x21, 0xA1}, {1, 8, 72, 0x01, 0x01, 0xA1},
-        {3, 0, 36, 0xA1, 0x21, 0x21}, {3, 8, 44, 0x01, 0x01, 0x21},
+        {7, 1, 0, 64, 0xA1, 0x21, 0xA1}, {7, 1, 8, 72, 0x01, 0x01, 0xA1},
+        {7, 3, 0, 36, 0xA1, 0x21, 0x21}, {7, 3, 8, 44, 0x01, 0x01, 0x21},
+        {6, 1, 0, 56, 0xA1, 0x21, 0xA1}, {6, 1, 1, 57, 0x21, 0x21, 0xA1},
+        {6, 3, 0, 32, 0xA1, 0x21, 0x21}, {6, 3, 1, 33, 0x21, 0x21, 0x21},
     };
     for (const auto& c : cases) {
         test.reset();
-        const std::array<unsigned, 10> registers = {63, 40, 46, 0x8e, 7, c.r5, 3, 4, c.r8, 7};
+        const std::array<unsigned, 10> registers = {63, 40, 46, 0x8e, 7, c.r5, 3, 4, c.r8, c.r9};
         for (unsigned reg = 0; reg < registers.size(); ++reg)
             test.write_register(reg, registers[reg]);
         test.select_register(3);
-        const std::string label = "R8=" + std::to_string(c.r8) + " R5=" + std::to_string(c.r5);
+        const std::string label = "R9=" + std::to_string(c.r9) + " R8=" +
+            std::to_string(c.r8) + " R5=" + std::to_string(c.r5);
         const unsigned short_span = c.short_lines * line;
         const unsigned long_span = short_span + line;
         test.run_to_frame_start(2 * long_span);
