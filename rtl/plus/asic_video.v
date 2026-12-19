@@ -825,11 +825,15 @@ end
 // CRTC3 R2 rewrite from 11 to 21 creating the collision at the natural
 // end of an already-active pulse. The R0=0, R2=0, R3l=1 extreme makes
 // every end edge collide and therefore produces infinite HSYNC
-// (§15.3.2). ACCC §14.6 establishes that R3l=0 produces a 16-character
-// pulse, but does not say whether the §15.3 collision applies when that
-// pulse's natural end meets a live start. This model assumes it does not,
-// leaving R3l=0 bounded; that is an unverified P1 model assumption, pinned
-// by t04i pending a direct rule, Logon observation, or hardware capture.
+// (§15.3.2).
+//
+// HARDWARE VERIFIED 6128 Plus, P6.CPR, 19 Dec 2026, both runs:
+// HS16 (R0=15, R2=0, R3l=0) gave 00 FFFF over 480 IRQ polling iterations.
+// HS15 and HS17 gave 01 00C2 and 01 0079. See plus_p6_hardware_test.py
+// and local/captures/hardware-session-2026-12-19/6128-plus/phone/
+// IMG_4512.HEIC and IMG_4539.HEIC.
+// MODEL LIMIT: apply the same collision rule at the nibble wrap (R3l=0).
+// The IRQ window does not measure raw HSYNC or prove indefinite extension.
 //----------------------------------------------------------------------
 
 reg [3:0] hsc;
@@ -854,10 +858,6 @@ wire [3:0] hsc_next                  = hsc + 4'd1;
 // unmeasured. Keep the register's strobe-end store for other consumers.
 wire [3:0] hsync_width               = r3_write_pending ? wr_d_q[3:0] : R3_h_sync_width;
 wire       hsync_end_hit             = (hsc_next == hsync_width);
-// See the unverified R3l=0 boundary assumption above: collision extension
-// is enabled only for explicit nonzero widths.
-wire       hsync_end_start_collision = (hsync_width != 4'd0) &&
-                                        hsync_start;
 
 wire [8:0] hsync_end_char = {1'b0, R2_h_sync_pos} + {5'd0, R3_h_sync_width};
 
@@ -876,7 +876,7 @@ always @(posedge CLOCK) begin
 	else if (CLKEN) begin
 		if (HSYNC) begin
 			hsc <= hsc_next;
-			if (hsync_end_hit && !hsync_end_start_collision) begin
+			if (hsync_end_hit && !hsync_start) begin
 				HSYNC <= 1'b0;
 			end
 			// else: bug path — keep the pulse asserted and let hsc roll on
