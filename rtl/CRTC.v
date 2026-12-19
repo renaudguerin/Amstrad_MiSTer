@@ -448,6 +448,12 @@ wire       row_frame_last = CRTC_TYPE ? e1_row_frame_last : e0_row_frame_last;
 wire [6:0] row_next       = CRTC_TYPE ? e1_row_next   : e0_row_next;
 wire       row_new        = CRTC_TYPE ? e1_row_new    : e0_row_new;
 wire       frame_adj      = CRTC_TYPE ? e1_frame_adj  : e0_frame_adj;
+wire       line_last_at_c0 = CRTC_TYPE ? e1_line_last : e0_c0_line_last;
+wire       row_last_at_c0  = CRTC_TYPE ? e1_row_last  : e0_c0_row_last;
+wire       pf_write       = CRTC_TYPE ? e1_pf_write   : e0_pf_write;
+wire       pf_value       = CRTC_TYPE ? e1_pf_value   : e0_pf_value;
+wire       pc9_write      = CRTC_TYPE ? e1_pc9_write  : e0_pc9_write;
+wire       pc9_value      = CRTC_TYPE ? e1_pc9_value  : e0_pc9_value;
 wire       frame_new      = row_new & row_frame_last;
 // French ACCC v1.11 §11.2.4 p.85. On Type 1 a terminal R9 write can delay C4
 // without delaying adjustment. Ordinary Type 0 entry requires a row.
@@ -502,10 +508,9 @@ always @(posedge CLOCK) begin
 		c5 <= c5_next;
 		if(row_commit) row <= row_commit_value;
 		if(hcc == 0 && !r0_frozen) begin
-			line_last_r <= CRTC_TYPE ? e1_line_last : e0_c0_line_last;
-			row_last_r <= CRTC_TYPE ? e1_row_last : e0_c0_row_last;
-			frame_adj_r <= (CRTC_TYPE ? (e1_line_last & e1_row_last) :
-									 (e0_c0_line_last & e0_c0_row_last)) & ~in_adj;
+			line_last_r <= line_last_at_c0;
+			row_last_r  <= row_last_at_c0;
+			frame_adj_r <= line_last_at_c0 & row_last_at_c0 & ~in_adj;
 		end
 		else if(e0_c1_last_line_validate) begin
 			// French ACCC v1.11 section 12.2 pp.94-95: the engine
@@ -556,18 +561,11 @@ always @(posedge CLOCK) begin
 			crtc1_adj_from_row0 <= 0;
 		end
 
-		// F10 parity updates: each engine decides for its type (type 1:
-		// section 19.5.3; type 0: section 19.5.2); the shared flops live
-		// here so a live CRTC_TYPE switch continues from the same state.
-		if(CRTC_TYPE) begin
-			if(e1_pf_write)  parity_frame <= e1_pf_value;
-			if(e1_pc9_write) parity_c9    <= e1_pc9_value;
-		end
-		else begin
-			if(e0_pf_write)  parity_frame <= e0_pf_value;
-			if(e0_pc9_write) parity_c9    <= e0_pc9_value;
-			if(e0_pr6_write) parity_r6    <= e0_pr6_value;
-		end
+		// Shared parity continues across type changes (sections 19.5.2 and
+		// 19.5.3). Only Type 0 takes a parity sample at R6.
+		if(pf_write)  parity_frame <= pf_value;
+		if(pc9_write) parity_c9    <= pc9_value;
+		if(!CRTC_TYPE && e0_pr6_write) parity_r6 <= e0_pr6_value;
 		if(sna_seed) begin
 			hcc    <= SNA_HCC;
 			line   <= SNA_LINE;
@@ -948,9 +946,7 @@ reg vsync_allow;
 // French ACCC v1.11 section 19.7.2 p.219: parity management precedes
 // the C4/R7 comparison, including R7=0. Use the selected engine's canonical
 // transition (type 0 snapshots ParityR6; type 1 also owns R8 transitions).
-wire vsync_parity = CRTC_TYPE ?
-    ((CLKEN && e1_pf_write) ? e1_pf_value : parity_frame) :
-    ((CLKEN && e0_pf_write) ? e0_pf_value : parity_frame);
+wire vsync_parity = (CLKEN && pf_write) ? pf_value : parity_frame;
 // French ACCC v1.11 §19.7.2 p.219: resolve the incoming field before
 // the Type 0 origin comparison. An off-strobe R7 write can still start
 // a pulse in the departing field, and an active pulse owns its phase.

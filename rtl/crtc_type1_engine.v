@@ -176,8 +176,9 @@ wire count_ivm = stage_a_edge ? tog_enter : ivm;
 // ParityFrame = ParityC9; the four X=1 panels (4(D), 2(B), 12(L), 1(A))
 // draw C9.0 changing in the leaving write's 3rd-us column, one character
 // before the off cell.  (Review finding B-1, 2026-08-25.)
-wire stage_a_x = row[0] & ~R9_v_max_line[0];
-wire stage_a_pc9 = line[0] ^ stage_a_x;
+// Each stage samples X from the live row and R9 on its own edge.
+wire ivm_row_parity = row[0] & ~R9_v_max_line[0];
+wire stage_a_pc9 = line[0] ^ ivm_row_parity;
 
 // Stage B (4th us, p.210).  Entering IVM: an even ParityFrame re-points
 // ParityC9 at C4.0-and-not-R9.0, then ParityFrame := ParityFrame and
@@ -185,9 +186,8 @@ wire stage_a_pc9 = line[0] ^ stage_a_x;
 // C9.0 -- the documented "changes to even, except when ParityFrame and
 // ParityC9 were odd" clause.  Leaving IVM: ParityFrame := ParityC9 and
 // C9.0 := ParityC9 (the "deactivation modifies C9" clause).
-wire stage_b_x = row[0] & ~R9_v_max_line[0];
-wire stage_b_pc9_value = parity_frame ? parity_c9 : stage_b_x;
-wire stage_b_pf_value = parity_frame & (stage_b_pc9_value ^ stage_b_x);
+wire stage_b_pc9_value = parity_frame ? parity_c9 : ivm_row_parity;
+wire stage_b_pf_value = parity_frame & (stage_b_pc9_value ^ ivm_row_parity);
 
 always @(posedge CLOCK) begin
 	if(~nRESET | SNA_LOAD) begin
