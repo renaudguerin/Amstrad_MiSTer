@@ -1,5 +1,6 @@
-; 6128 Plus STATUS2, 19 December 2026. P1V3 (IMG_4544.HEIC) or
-; -DP1R96 for the even-R9 and one-line adjustment control (IMG_4546.HEIC).
+; 6128 Plus STATUS2, 19 December 2026. Default P1V3 (IMG_4544.HEIC).
+; -DP1R96 for even R9 and one adjustment line (IMG_4546.HEIC).
+; -DP1SWEEP for the R8=1 adjustment sweep across row heights (IMG_4547.HEIC).
 ; Assemble with sjasmplus --raw=P1V3.CPR plus_status2_probe.asm
 ; Preserve the exact program and read cadence for the T80 regression.
         org 0
@@ -46,16 +47,16 @@ short_delta: word
 adjustment_offset: word
 extra_offset: word
 lines:  word
-window_bytes: byte
+window_bytes: byte  ; P1SWEEP reuses the original P1 window length for R9.
         ends
 
-        macro geometry interlace, adjustment, total, inverse, longer, shorter, windows
+        macro geometry interlace, adjustment, total, inverse, longer, shorter, extra_byte
         assert (STRIDE*inverse)%total == 1
         db interlace,adjustment
         dw total,inverse,(longer*inverse)%total,(shorter*inverse)%total
         dw (((adjustment-1)*LINE+1)*inverse)%total,((adjustment*LINE+1)*inverse)%total
         dw total/LINE
-        db windows*WINDOW
+        db extra_byte
         endm
 
 entry:
@@ -250,21 +251,50 @@ glyph:
         pop de : pop bc : ret
 
 normal_crtc: db 63,40,46,0x8e,38,0,25,30,0,7,0,0,0x30,0
+        ifdef P1SWEEP
+test_crtc:   db 63,40,46,0x8e,7,0,3,4,1,7,0,0,0x30,0
+cases:
+        ; R9=6 R5=3 gives 119 lines, incompatible with stride 17.
+        ; R9=7 uses the same R5 list for comparison.
+        geometry 1,2,4416,3377,2240,2176,3
+        geometry 1,3,4544,2673,2304,2240,3
+        geometry 1,4,4672,1649,2368,2304,3
+        geometry 1,5,4800,3953,2432,2368,3
+        geometry 1,0,7232,5105,3648,3584,6
+        geometry 1,1,7360,433,3712,3648,6
+        geometry 1,2,7488,881,3776,3712,6
+        geometry 1,4,7744,6833,3904,3840,6
+        geometry 1,5,7872,7409,3968,3904,6
+        geometry 1,6,8000,2353,4032,3968,6
+        geometry 1,7,8128,3825,4096,4032,6
+        geometry 1,8,8256,1457,4160,4096,6
+        geometry 1,9,8384,5425,4224,4160,6
+        geometry 1,0,8256,1457,4160,4096,7
+        geometry 1,1,8384,5425,4224,4160,7
+        geometry 1,2,8512,3505,4288,4224,7
+        geometry 1,4,8768,6705,4416,4352,7
+        geometry 1,5,8896,5233,4480,4416,7
+        geometry 1,6,9024,3185,4544,4480,7
+        geometry 1,7,9152,7537,4608,4544,7
+        geometry 1,8,9280,4913,4672,4608,7
+        geometry 1,9,9408,6641,4736,4672,7
+        else
         ifdef P1R96
 test_crtc:   db 63,40,46,0x8e,7,0,3,4,0,6,0,0,0x30,0
 cases:
-        geometry 1,0,7232,5105,3648,3584,1
-        geometry 1,1,7360,433,3712,3648,1
-        geometry 3,0,4160,1713,2112,2048,1
-        geometry 3,1,4288,1009,2176,2112,1
+        geometry 1,0,7232,5105,3648,3584,WINDOW
+        geometry 1,1,7360,433,3712,3648,WINDOW
+        geometry 3,0,4160,1713,2112,2048,WINDOW
+        geometry 3,1,4288,1009,2176,2112,WINDOW
         else
 test_crtc:   db 63,40,46,0x8e,7,8,3,4,0,7,0,0,0x30,0
 
 cases:
-        geometry 1,0,8256,1457,4160,4096,1
-        geometry 1,8,9280,4913,4672,4608,1
-        geometry 3,0,4672,1649,2368,2304,1
-        geometry 3,8,5696,5361,2880,2816,1
+        geometry 1,0,8256,1457,4160,4096,WINDOW
+        geometry 1,8,9280,4913,4672,4608,WINDOW
+        geometry 3,0,4672,1649,2368,2304,WINDOW
+        geometry 3,8,5696,5361,2880,2816,WINDOW
+        endif
         endif
 results: defs 4*WINDOW,0
 repeated: defs 3*WINDOW,0
@@ -391,8 +421,12 @@ diagnose:
         ld hl,0xc000 : ld (rowptr),hl
         ld hl,header : call label_line
         ld hl,legend : call label_line
-        ld a,4 : ld (remaining),a
+        ld a,(results-cases)/Case : ld (remaining),a
 .case:
+        ifdef P1SWEEP
+        ld bc,0xbc09 : out (c),c
+        ld b,0xbd : ld a,(ix+Case.window_bytes) : out (c),a
+        endif
         ld bc,0xbc05 : out (c),c
         ld b,0xbd : ld a,(ix+Case.r5) : out (c),a
         ld bc,0xbc08 : out (c),c
@@ -415,6 +449,13 @@ diagnose:
         inc iy
 .same:  inc hl : inc de : dec bc : ld a,b : or c : jr nz,.period
         ld (period_bad),iy
+        ifdef P1SWEEP
+        ; One line per case. Latch either anchor failure until report_window.
+        xor a : ld (control_failed),a
+        ld iy,results : call extract
+        ld c,3 : call capture
+        ld iy,results+WINDOW : call extract
+        else
         call lead
         ld hl,pass_a : call print_string
         ld iy,results : call report_pass
@@ -423,10 +464,13 @@ diagnose:
         call lead
         ld hl,pass_b : call print_string
         ld iy,results+WINDOW : call report_pass
+        endif
         ld c,2 : call capture
         call report_s1
         call report_window
+        ifndef P1SWEEP
         call new_line
+        endif
         ld de,Case : add ix,de
         ld hl,remaining : dec (hl) : jp nz,.case
         ld hl,footer : call label_line
@@ -440,6 +484,7 @@ diagnose:
         jr $
 length_n:
         ld l,(ix+Case.count) : ld h,(ix+Case.count+1) : ret
+        ifndef P1SWEEP
 lead:
         call new_line
         ld a,(ix+Case.r8) : call nibble : inc de : inc de
@@ -483,6 +528,7 @@ word_space:
         ld a,h : call byte_hex : ld a,l : call byte_hex : inc de : ret
 byte_hex:
         push af : rrca : rrca : rrca : rrca : call nibble : pop af
+        endif
 nibble:
         and 15 : add a,48 : cp 58 : jr c,.emit
         add a,7
@@ -502,6 +548,11 @@ report_s1:
 .advance:
         inc hl : dec bc : ld a,b : or c : jr nz,.scan
         ld (s1_count),de : ld (s1_bad),iy
+        ifdef P1SWEEP
+        ret
+report_window:
+        ld a,(control_failed) : or a : jr nz,.invalid
+        else
         ld hl,s1_label : call label_line
         ld hl,(s1_count) : call word_space
         ld l,(ix+Case.lines) : ld h,(ix+Case.lines+1) : call word_space
@@ -514,6 +565,7 @@ report_s1:
 
 report_window:
         ld a,(bad_a) : ld b,a : ld a,(control_failed) : or b : jr nz,.invalid
+        endif
         ld hl,(period_bad) : ld de,(s1_bad) : ld a,h : or l : or d : or e : jr nz,.invalid
         ld hl,(s1_count) : ld e,(ix+Case.lines) : ld d,(ix+Case.lines+1)
         or a : sbc hl,de : jr nz,.invalid
@@ -521,7 +573,7 @@ report_window:
 .compare:
         ld a,(de) : xor (hl) : and 0xa1 : jr nz,.mismatch
         inc de : inc hl : djnz .compare
-        ld hl,valid : call label_line
+        ld hl,valid : call case_line
         ld hl,results : ld b,WINDOW
 .loop:  ld a,(hl) : and 0x80 : rlca : rlca : rlca : ld c,a
         ld a,(hl) : and 0x20 : rrca : rrca : rrca : rrca : or c : ld c,a
@@ -529,15 +581,31 @@ report_window:
         inc hl : djnz .loop
         ret
 .mismatch:
-        ld hl,different : jr label_line
+        ld hl,different : jr case_line
 .invalid:
         ld hl,invalid
+case_line:
+        ifdef P1SWEEP
+        push hl : call new_line
+        ld a,(ix+Case.window_bytes) : call nibble : inc de : inc de
+        ld a,(ix+Case.r5) : call nibble : inc de : inc de
+        pop hl : jp print_string
+        endif
 label_line:
         push hl : call new_line : pop hl : jp print_string
 new_line:
         ld hl,(rowptr) : ld d,h : ld e,l
         ld bc,80 : add hl,bc : ld (rowptr),hl : ret
 
+        ifdef P1SWEEP
+header: db "P1 SWEEP   R8 1   PLUS STATUS2   LAST DIGIT IS NXT",0
+legend: db "R9 R5    EXTRA C0 TO C63 THEN NXT",0
+valid: db "OK ",0
+invalid: db "INVALID",0
+different: db "REPEAT DIFF",0
+footer: db "DONE   EXTRA DIGIT 4XB7 2XB5 1XB0   PHOTO FULL SCREEN",0
+rowptr: dw 0
+        else
 header:
         ifdef P1R96
         db "P1 R9 6"
@@ -561,11 +629,14 @@ rowptr: dw 0
 hit1: dw 0
 hit2: dw 0
 hit3: dw 0
+        endif
 period_bad: dw 0
 s1_count: dw 0
 s1_bad: dw 0
 remaining: db 0
+        ifndef P1SWEEP
 bad_a: db 0
+        endif
         assert $ < STAGE
         ent
 image_end:

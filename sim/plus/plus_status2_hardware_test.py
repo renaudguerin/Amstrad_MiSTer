@@ -15,6 +15,7 @@ from plus_hw_probes_sim import build_model
 CPR_SHA256 = {
     "P1V3": "f73290a97ec25dcb5c881af4a4275e7bb75dbe078305d5671a355474781d11b0",
     "P1R96": "edd093262c7c326bd2b22651a7f1515d589aa2bb2a6c58c18abecd856c5d131d",
+    "P1SWEEP": "44c54bc07458bc604a2733c7c40d559f8887e89dc8802cefdefa51b7d9b0f692",
 }
 
 # HARDWARE VERIFIED 6128 Plus, R9=7, 19 Dec 2026, P1V3.CPR.
@@ -40,6 +41,16 @@ R96 = (
     ("3", "1", "10C0", ("0080", "1040"), "0043", "3" * 65),
 )
 
+# HARDWARE VERIFIED 6128 Plus, R8=1, 19 Dec 2026, P1SWEEP.CPR.
+# local/captures/hardware-session-2026-12-19/6128-plus/phone/IMG_4547.HEIC
+# R9, R5 labels in screen order, digit at C0=0..62 for each row.
+# Only the two 7 rows change at C0=63. Every NXT reads 7.
+SWEEP = (
+    ("3", "2345",      "3111"),
+    ("6", "012456789", "733331111"),
+    ("7", "012456789", "733333111"),
+)
+
 
 def assemble(out, name):
     out.mkdir(parents=True, exist_ok=True)
@@ -53,8 +64,9 @@ def assemble(out, name):
 
 def screen(vram, cart):
     # Pinned CPR layout: 20-byte header, probe at bank offset 002F,
-    # loaded at 1000 with the 8-byte glyphs for ASCII 32..90 at 1637.
-    font = 20 + 0x2F + (0x1637 - 0x1000)
+    # loaded at 1000. The longer case table moves the ASCII 32..90 font.
+    font_address = 0x1769 if cart.stem == "P1SWEEP" else 0x1637
+    font = 20 + 0x2F + (font_address - 0x1000)
     image = cart.read_bytes()
     glyphs = {bytes(8): " "}
     for index in range(59):
@@ -67,7 +79,24 @@ def screen(vram, cart):
             for y in range(0, 25 * 80, 80)]
 
 
+def check_sweep(rows):
+    if not rows[0].startswith("P1 SWEEP   R8 1 ") or not rows[24].startswith("DONE "):
+        raise ValueError("missing P1 SWEEP or DONE")
+    errors = []
+    lines = iter(rows[2:24])
+    for r9, labels, digits in SWEEP:
+        for r5, digit in zip(labels, digits, strict=True):
+            window = "7" * 63 + "37" if digit == "7" else digit * 64 + "7"
+            expected = f"{r9}  {r5}  OK {window}"
+            actual = next(lines)
+            if actual != expected:
+                errors.append(f"expected {expected}\n         observed {actual}")
+    return errors
+
+
 def check(rows, name):
+    if name == "P1SWEEP":
+        return check_sweep(rows)
     title, cases = ("P1 V3 ", V3) if name == "P1V3" else ("P1 R9 6 ", R96)
     if not rows[0].startswith(title) or not rows[22].startswith("DONE "):
         raise ValueError(f"missing {title}or DONE")
@@ -108,7 +137,8 @@ def main():
         cart = assemble(args.out, name)
         prefix = args.out / name
         if not args.vram:
-            subprocess.run([binary, cart, prefix, "2500", "--vram"], check=True)
+            frames = "15000" if name == "P1SWEEP" else "2500"
+            subprocess.run([binary, cart, prefix, frames, "--vram"], check=True)
         rows = screen(args.vram or Path(f"{prefix}-vram.bin"), cart)
         print("\n".join(rows).rstrip())
         errors.extend(f"{name} {err}" for err in check(rows, name))
