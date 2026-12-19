@@ -189,15 +189,27 @@ end
 
 // Decode CPU writes once, independently of the selected type. Each engine
 // decides when a write affects its counters and comparators.
-wire       bus_write = ENABLE & ~nCS & ~R_nW;
+wire       write_selected = ~nCS & ~R_nW;
+wire       bus_write = ENABLE & write_selected;
 wire       reg_data_write = bus_write & RS;
 wire       r0_write = reg_data_write && (addr == 5'd0);
+wire       r1_write = reg_data_write && (addr == 5'd1);
 wire       r4_write = reg_data_write && (addr == 5'd4);
 wire       r5_write = reg_data_write && (addr == 5'd5);
 wire       r6_write = reg_data_write && (addr == 5'd6);
 wire       r7_write = reg_data_write && (addr == 5'd7);
 wire       r8_write = reg_data_write && (addr == 5'd8);
 wire       r9_write = reg_data_write && (addr == 5'd9);
+wire       r12_write = reg_data_write && (addr == 5'd12);
+wire       r13_write = reg_data_write && (addr == 5'd13);
+
+// One OUT can span several system clocks. R2 and R3 use the leading
+// edge of the enabled write. A held R2 store can precede ENABLE.
+reg        register_write_d;
+wire       reg_write_start = reg_data_write && !register_write_d;
+wire       r2_write_start = reg_write_start && (addr == 5'd2);
+wire       r3_write_start = reg_write_start && (addr == 5'd3);
+wire       r2_held_write = CLKEN && WRITE_HELD && write_selected && RS && (addr == 5'd2);
 
 // Type 0 can sample R4 before storage. The R6 display latch samples
 // at nCLKEN, while the frozen-origin comparator sees the whole write.
@@ -256,7 +268,7 @@ always @(posedge CLOCK) begin
 	// before CLKEN and is held off ENABLE (WRITE_HELD), so store R2 on this
 	// edge: every comparison of the new character then reads the new value.
 	// The ENABLE write on the next clock stores the same data.
-	else if (CLKEN & WRITE_HELD & RS & ~nCS & ~R_nW & (addr == 5'd02)) begin
+	else if (r2_held_write) begin
 		R2_h_sync_pos <= DI;
 	end
 end
@@ -585,12 +597,10 @@ reg  [13:0] row_addr_r; // current pointer
 // caught (OFFSET=#30xx from C0=0) where the paired CRTC-0 chronogram
 // (section 20.3.1) leaves the old offset.  Mirror the register block's
 // snapshot/write priority so a same-edge write or SNA load participates.
-wire [5:0] r12_effective  = SNA_LOAD ? SNA_REGS[96 +: 6] :
-                             (reg_data_write & (addr == 5'd12)) ? DI[5:0]
-                                                                : R12_start_addr_h;
-wire [7:0] r13_effective  = SNA_LOAD ? SNA_REGS[104 +: 8] :
-                             (reg_data_write & (addr == 5'd13)) ? DI
-                                                                : R13_start_addr_l;
+wire [5:0] r12_effective = SNA_LOAD ? SNA_REGS[96 +: 6] :
+                           r12_write ? DI[5:0] : R12_start_addr_h;
+wire [7:0] r13_effective = SNA_LOAD ? SNA_REGS[104 +: 8] :
+                           r13_write ? DI : R13_start_addr_l;
 always @(posedge CLOCK) begin
 	if(CLKEN) begin
 		if(row_addr_save) row_addr <= row_addr_r; // save current pointer
@@ -633,7 +643,6 @@ reg        r2_jit_pending;
 reg        jit_on_pending;
 reg  [3:0] jit_on_count;
 reg        hsync_type_d;
-reg        register_write_d;
 reg        type0_short_r3_jit;
 
 // FR ACCC v1.11 §14.7.1 p.143: an R2 update by OUTI (in its 5th us) that
@@ -701,28 +710,23 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// One OUT can span several system clocks. Only the leading edge can
-// trigger a horizontal sync update through R2 or R3.
-wire reg_write_start = reg_data_write && !register_write_d;
-wire type0_r3_write_start = !CRTC_TYPE && reg_write_start && (addr == 5'd3);
-
 // French ACCC v1.11 §14.5.4.1 p.141: with the later OUT(C),r8
 // write at C3=0 or 1, GA40010 keeps blanking for 4 or 20 Mode 2 dots.
 // MODEL LIMIT (B26): qualify the production OUT phase and release at the
 // nominal quarter-character point. The optical evidence has dot precision.
 // Widths >=2 also drive the GA's mode-update and C-HSYNC sequence.
+wire type0_r3_write_start = !CRTC_TYPE && r3_write_start;
 wire type0_short_r3_jit_write = type0_r3_write_start &&
                                HSYNC && !hsync_phaseful && (hsync_char_phase == 7'd8) &&
                                (DI[3:0] == hsc) && (hsc < 4'd2) &&
                                (R3_h_sync_width > DI[3:0]);
 
-wire r1_write_border = reg_data_write && addr == 5'd01 && hcc == DI;
+wire r1_write_border = r1_write && hcc == DI;
 // ACCC v1.11 section 14.7.1 p.142 (FR §14.7.1 p.143): an OUT(C),r8 update which makes
 // R2 equal to the current C0 is the R2.JIT event.  The bus write is a level
 // for several master clocks in the integrated machine, so recognize only its
 // first edge and let the updated comparator fire on the following edge.
-wire r2_jit_write = reg_write_start & ~write_held_d &
-					(addr == 5'd02) & (hcc == DI) &
+wire r2_jit_write = r2_write_start & ~write_held_d & (hcc == DI) &
 					(R2_h_sync_pos != DI) & (R3_h_sync_width != 0);
 // ACCC v1.11 sections 15.3.2-15.3.3 pp.150-151: on type 0, changing
 // R3l at the old terminal count while C0 is again equal to a relocated R2
