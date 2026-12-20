@@ -327,7 +327,7 @@ public:
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_adjust_override);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_adjust_target);
         // Track the pending odd-R9/IVM pair and its deferred live compare.
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_late_odd_r9);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_changed_odd_r9);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_paired_entry);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_extra_raw_compare);
         // The first VRAM fetch can still own the current C0 address.
@@ -11996,9 +11996,16 @@ int main(int argc, char** argv) {
          [](TestBench& t) { test_type0_b1_r9_ivm_entry(t,2,6,21,35,280); }},
         {"b1_type0_unchanged_target_entry_control", "Exact 7-entry caller and unchanged-target boundary",
          [](TestBench& t) { test_type0_b1_r9_ivm_entry(t,5,7,21,35,318); }},
-        {"b1_type0_early_or_reversed_entry_controls", "Preserve pre-C0=2 and reversed-write cases",
+        {"b1_type0_early_or_reversed_entry_controls", "664 Z9 early R9, B1 0186 and reversed-write control",
          [](TestBench& t) {
-             test_type0_b1_r9_ivm_entry(t,5,5,1,35,278);
+             // Exercise the first character on either side of the mode
+             // latch. Z9 measures the field split at C9=4, while the B1
+             // caller below measures the interval to the next VSYNC.
+             test_type0_b1_r9_ivm_entry(t,4,5,0,14,278);
+             test_type0_b1_r9_ivm_entry(t,4,5,1,15,278);
+             // MODEL LIMIT: C9=5 is an extrapolation from the later
+             // 0186 write. Z9 does not measure an early matching C9.
+             test_type0_b1_r9_ivm_entry(t,5,5,1,35,310);
              test_type0_b1_r9_ivm_entry(t,5,5,35,21,278);
          }},
         {"b1_type0_progressive_origin_after_ivm", "SHAKER B1 0186 and French §19.7.2 p.219",

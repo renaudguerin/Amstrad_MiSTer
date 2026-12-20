@@ -239,16 +239,19 @@ end
 
 // French ACCC v1.11 §19.8.1 pp. 220–221 uses raw C9 on the IVM
 // switch raster and C9.VMA thereafter. The worked cases use even R9.
-// MODEL LIMIT (B26): the B1 R9E57 caller writes a changed odd R9 at
-// C0=21 before switching R8 at C0=35. Stock Odd 012B/0133 and Even
-// 0181/0185/0187 constrain which raster admits raw C9 equality.
-// The C0=2 lower bound and behavior at a frame boundary are unmeasured.
-reg type0_late_odd_r9;
+// HARDWARE VERIFIED: CPC 664 CRTC0, Z9 and Z9V. R9=5 at C0=0..3
+// followed by R8=3 gives 0001/7F80 across fields, with one row-6 hold
+// and one advance. See classic-parity-ivm-test and
+// local/captures/hardware-session-2026-12-19/664/phone/IMG_4558.HEIC
+// and IMG_4574.MOV. Stock B1 R9E57 covers the later C0=21 write.
+// MODEL LIMIT (B26): infer a changed odd R9 followed by IVM entry on
+// the same raster. Z9 does not settle writes on separate rasters or
+// the exact comparison used on the first doubled line.
+reg type0_changed_odd_r9;
 reg type0_ivm_paired_entry;
 reg type0_ivm_extra_raw_compare;
-wire type0_late_r9_change = !CRTC_TYPE && r9_write &&
-                            !ivm_disp_r && (R8_interlace == 2'b00) &&
-                            (hcc >= 8'd2) && (DI[4:0] != R9_v_max_line);
+wire type0_progressive_r9_change = !CRTC_TYPE && r9_write && !ivm_disp_r &&
+                                   (R8_interlace == 2'b00) && (DI[4:0] != R9_v_max_line);
 // Once C0 reaches zero the raster has already advanced, even before
 // the CLKEN mode latch. An R8 write there cannot consume its predecessor's R9.
 wire type0_ivm_real_entry = r8_toggle_write_t0 && (hcc != 0) &&
@@ -256,19 +259,21 @@ wire type0_ivm_real_entry = r8_toggle_write_t0 && (hcc != 0) &&
 wire type0_ivm_extra_raw = type0_ivm_extra_raw_compare && !tog_line;
 always @(posedge CLOCK) begin
     if (!nRESET || SNA_LOAD || CRTC_TYPE) begin
-        type0_late_odd_r9 <= 0;
+        type0_changed_odd_r9 <= 0;
         type0_ivm_paired_entry <= 0;
         type0_ivm_extra_raw_compare <= 0;
     end else begin
+        // The raster changes on entry to C0=0. Waiting for the mode
+        // latch at the end of C0=0 would erase a new raster's R9 write.
+        if (CLKEN && line_new) type0_changed_odd_r9 <= 0;
         if (type0_seam) begin
-            type0_late_odd_r9 <= 0;
             type0_ivm_paired_entry <= 0;
             type0_ivm_extra_raw_compare <= type0_ivm_paired_entry &&
                                            !parity_frame &&
                                            (R8_interlace == 2'b11);
         end
-        if (type0_late_r9_change) type0_late_odd_r9 <= DI[0];
-        if (type0_ivm_real_entry) type0_ivm_paired_entry <= type0_late_odd_r9;
+        if (type0_progressive_r9_change) type0_changed_odd_r9 <= DI[0];
+        if (type0_ivm_real_entry) type0_ivm_paired_entry <= type0_changed_odd_r9;
         else if (r8_write_hit_t0 && (DI[1:0] != 2'b11)) type0_ivm_paired_entry <= 0;
     end
 end
