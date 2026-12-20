@@ -598,14 +598,16 @@ wire       type0_r9_zero_adjust_end = (in_adj | type0_c0_1_r9_match) &&
 // local/captures/hardware-session-2026-12-19/664/phone/IMG_4577.jpg).
 // MODEL LIMIT (B26): character sampling is inferred. Forced entry and
 // switched R4/R9 comparisons retain their own calculated C9 rules.
-wire       type0_entry_zero_end = !in_adj && frame_adj_r && hcc > 2 &&
-                                  type0_last_line_armed && !(|type0_effective_r5) &&
-                                  !type0_c0_1_adjust_active && !type0_r4_switch_active &&
-                                  !type0_r9_compare_active && !type0_r9_at_r0_active;
-assign frame_adj_keep = (hcc == 2) ? |type0_effective_r5 : !type0_entry_zero_end;
+wire       type0_ordinary_entry = hcc > 2 && frame_adj_r && !in_adj &&
+                                  type0_last_line_armed && !type0_c0_1_adjust_active &&
+                                  !type0_r4_switch_active && !type0_r9_compare_active &&
+                                  !type0_r9_at_r0_active;
+assign frame_adj_keep = !(hcc == 2 || type0_ordinary_entry) || |type0_effective_r5;
 
-wire       type0_adjust_end = type0_r9_zero_adjust_end | type0_c0_1_r5_end |
-                              type0_entry_zero_end;
+// Consume the same decision on a coincident rollover, before frame_adj_r
+// updates. A forced C0=1 entry has its own comparator even with R5=0.
+wire       type0_adjustment_selected = type0_c0_1_adjust || (frame_adj_r && frame_adj_keep);
+wire       type0_forced_adjust_end = type0_r9_zero_adjust_end | type0_c0_1_r5_end;
 // French ACCC v1.11 §11.2.2 p83: an unequal R4 selects C9/R5.
 // MODEL LIMIT (B26): SHAKER 03FC agrees with holding C4 on a terminal
 // R9 write while R4 remains unequal. The paired progressive-mode probe
@@ -628,7 +630,7 @@ assign line_new = hcc_terminal && !r0_frozen_w && !type0_r0_widen_accept;
 // R9-derived end calculates C9=0 (§11.2.2 p82). A retained zero target
 // from C0<=2 can coexist with a later positive value in stored R5.
 wire       type0_add_line_write_zero = type0_r5_write && !(|DI[4:0]) &&
-                                      (type0_entry_zero_end || type0_r9_zero_adjust_end ||
+                                      (type0_ordinary_entry || type0_r9_zero_adjust_end ||
                                        type0_adj_r9_zero_end);
 wire [4:0] type0_add_line_c9 = type0_add_line_write_zero ?
                               5'd0 : R5_v_total_adj;
@@ -640,9 +642,9 @@ assign c5_next = 5'd0;
 // French ACCC v1.11 §11.2.2 pp.82–83 and §13.2.4 p.108.
 // Adjustment blocks frame reset even when an R4 rematch advances the row.
 // While R9 owns the comparison, only type0_r9_zero_adjust_end can end
-// adjustment. All other type0_adjust_end terms must exclude that state.
+// adjustment. A forced R5 endpoint requires R5 to own the comparison.
 wire       type0_adjust_blocks_origin = (type0_adjustment_selected | type0_r9_compare_active) &
-                                        ~type0_adjust_end;
+                                        ~type0_forced_adjust_end;
 
 // French ACCC v1.11 sections 10.3.1.2 p.77 and 12.2 pp.94-95:
 // a frame reset consumes the combined Last Line decision. C4==R4 alone
@@ -753,15 +755,11 @@ assign     c1_last_line_validate = !CRTC_TYPE && (hcc == 1) && !in_adj &&
                                   !type0_c0_1_adjust_active &&
                                   type0_c1_line_last && type0_c0_row_last;
 
-// The live break strobe requires C0=1 and frame_adj_r, which already
-// selects this route. Keep that strobe out of the rollover selection.
-// R4 and R9 writes cannot also write R5. Classify them from stored R5
-// so their comparator selection need not wait for the write bypass.
-// type0_adjustment_r4r9 is valid only for R4/R9 decodes; an R5-address
-// consumer must use type0_adjustment_selected (same-edge bypass).
-wire       type0_adjustment_armed = type0_c0_1_adjust || (frame_adj_r && hcc != 2);
-wire       type0_adjustment_selected = type0_adjustment_armed || (frame_adj_r && |type0_effective_r5);
-wire       type0_adjustment_r4r9 = type0_adjustment_armed || (frame_adj_r && |R5_v_total_adj);
+// R4/R9 writes select the comparator before the rollover decision above.
+// Only at C0=2 is admission still undecided. Neither write can change R5,
+// so classify them from stored R5 without feeding back frame_adj_keep.
+wire       type0_adjustment_r4r9 = type0_c0_1_adjust ||
+                                   (frame_adj_r && (hcc != 2 || |R5_v_total_adj));
 assign type0_r4_window_write = !CRTC_TYPE && r4_write &&
 								  hcc >= 2 && hcc <= R0_h_total &&
 								  type0_adjustment_r4r9 && !in_adj;
@@ -797,7 +795,7 @@ assign type0_r9_row_step_write = nRESET && !SNA_LOAD && type0_r9_terminal_write 
 wire type0_forced_adjust_line_end = line_new && (type0_r4_switch_active |
                                                 type0_r9_compare_active |
                                                 type0_c0_1_adjust_active);
-assign in_adj_route = !CRTC_TYPE && !type0_adjust_end && type0_forced_adjust_line_end;
+assign in_adj_route = !CRTC_TYPE && !type0_forced_adjust_end && type0_forced_adjust_line_end;
 
 // ACCC v1.10 sections 11.2.2 and 13.2.1/13.2.6: on the first repeated C0=0,
 // C9 freezes but a matching C9/R9 consumes the already-armed C4 increment
