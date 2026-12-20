@@ -6,6 +6,15 @@ Run the relevant target through `python3 sim/select_tests.py --run` or consult [
 
 Keep exploratory probes in the private development checkout. Add their sources here when a public regression needs them.
 
+## CPC 664 R4 rematch during vertical adjustment
+
+`make -C sim classic-r4-rematch-test` assembles Z1 and Z1L from
+[classic_r4_rematch.asm](classic_r4_rematch.asm) with sjasmplus and checks
+both binaries against the programs extracted from PACK.DSK. The production
+T80 starts each at &1000 and reads VSYNC through the PPI. Z1 tests when a
+write to R4 can still advance the row. Z1L checks that restoring R4 after
+C9 has passed R9 leaves the R5 endpoint intact.
+
 ## PA8 DMA enable aperture and IC116 acknowledge probe
 
 ```sh

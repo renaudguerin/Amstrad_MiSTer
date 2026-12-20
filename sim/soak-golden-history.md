@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0x85cba2e812d01333` | 2026-12-20 | CPC 664 Z1 allows a same-line R4 rematch during CRTC0 adjustment. Removing only the `type0_adj_r4_broken` sample on `8457336c` gives the same hash. The fixed seed misses this transition, covered by t16n2 and classic-r4-rematch-test. |
 | `0x5a2081114074b022` | 2026-12-14 | Projection only: `type0_r6_zero_origin_border` was removed as dead state and left the sampled set. `0x3a4ec71094c8bb51`'s RTL with that one `mix` line dropped gives this hash, so DE behaviour is unchanged. |
 | `0x3a4ec71094c8bb51` | 2026-12-14 | CRTC0 R6=0 first-line conflict masks DE on the first half of each character (`!de_second_half`) and leaves `vde`/`vde_r` high until `C0=R1` closes display (French ACCC v1.11 §18.3.2 p.191; SHAKER AP `009C` 40 dashes, B7 `01BC`, AP `009D`/`009F`). Replaces the `vde`/`vde_r` half-character toggle (so unmeasured off-seam `C4=C9=0` landings keep their prior vertical gate) and removes the Gate Array `DISPEN_SAMPLE_NEXT` override. With R8 skew 1 or 2 the skewed taps sample the unmasked second half, so the conflict line now displays up to `C0=R1` (previously border; both unmeasured). |
 | `0xc43d0355e0489d2f` | 2026-12-12 | Type 1 cancels an unissued HSYNC start when R3 width is zero (SHAKER BI `01E2`, French ACCC v1.11 §14.5.4.3 p.142). The pending bit first clears at zero-based sample 223,750. At 224,374 restoring width 8 with C0=5 and R2=195 no longer starts a pulse. Across 2,845,088 samples only 20 HSYNC pin values change, including a pulse realigned to a fresh R2 match at 716,830. Other pins and the projection are unchanged. |
@@ -32,4 +33,4 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 | `0x6bb49f9262b5c886` | 2026-11-13 | CRTC1 active VSYNC width held at R0=0; bounded B26 candidate for original SHAKER AI/008D high samples, with C4/C9 still advancing (French ACCC 13.3 p115) |
 | `0x974e5c048eb7f877` | 2026-11-06 | Current type 0 and type 1 behaviour |
 
-Run `make -C sim soak SOAK_EXPECT=0x5a2081114074b022` to compare a change. If a behaviour preserving refactor changes the hash, investigate the difference. For an intentional behaviour change, add a new top row with the source or hardware basis and affected behaviour.
+Run `make -C sim soak SOAK_EXPECT=0x85cba2e812d01333` to compare a change. If a behaviour preserving refactor changes the hash, investigate the difference. For an intentional behaviour change, add a new top row with the source or hardware basis and affected behaviour.

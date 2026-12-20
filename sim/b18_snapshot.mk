@@ -86,6 +86,18 @@ classic-r4-aperture-test: $(CLASSIC_R4_APERTURE_BIN)
 
 $(eval $(call classic_boundary_bench,$(CLASSIC_R4_APERTURE_BIN),classic_r4_aperture_test.cpp))
 
+# Replay both disk bodies from the CPC 664 with their original timing.
+R4_PROBE := ../scripts/diagnostics/classic_r4_rematch
+R4_REMATCH := $(OBJ_DIR)/classic_r4_rematch
+R4_REMATCH_BIN := $(R4_REMATCH)/classic_r4_rematch_tests
+$(eval $(call classic_boundary_bench,$(R4_REMATCH_BIN),classic_r4_rematch_test.cpp))
+.PHONY: classic-r4-rematch-test
+classic-r4-rematch-test: $(R4_REMATCH_BIN) $(R4_PROBE).asm
+	sjasmplus --nologo --msg=war --raw=$(R4_REMATCH)/Z1.bin $(R4_PROBE).asm
+	sjasmplus --nologo --msg=war -DLATE --raw=$(R4_REMATCH)/Z1L.bin $(R4_PROBE).asm
+	cd $(R4_REMATCH) && shasum -a 256 -c $(abspath $(R4_PROBE).sha256)
+	$< $(R4_REMATCH)/Z1.bin $(R4_REMATCH)/Z1L.bin
+
 # Three CRTC2/4 benches share the same VIDEO_RAM model tuple.
 B18_VIDEO_RAM_MDIR := $(OBJ_DIR)/b18_video_ram_model
 B18_VIDEO_RAM_MODEL := $(B18_VIDEO_RAM_MDIR)/Vb18_snapshot_top__ALL.a

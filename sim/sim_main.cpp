@@ -326,7 +326,6 @@ public:
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_zero_adj_entry);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_adjust_override);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_adjust_target);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_adj_r4_broken);
         // Track the pending odd-R9/IVM pair and its deferred live compare.
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_late_odd_r9);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_paired_entry);
@@ -3960,32 +3959,23 @@ void check_type0_adjustment_r4_rematch(TestBench& test, std::uint8_t new_r9,
     else test.run_clock_ticks(2);  // Same phase; R4 still 38 != C4.
     test.run_characters(14);
     test.write_register(9, new_r9);
-    test.run_characters(6);  // Sample each following line at C0=32.
+    test.run_characters(2);  // C0=29, the E6C0 same-line write position.
 
-    if (timing == R4RematchTiming::MatchLine) {
-        // E6C0's discriminator restores R4 at C0=28 of the C9==R9
-        // line. AmSpirit leaves VSYNC low at the seam, unlike a rewrite
-        // in an earlier line. Applying the held equality from French
-        // §13.2.1 p106 to this rematch provisionally reproduces that result.
-        test.run_characters(new_r9 * 64u + 28u - test.c0());
-        test.expect_ra("current-line R4 write starts at C9==R9", new_r9);
-        test.expect_byte("current-line R4 write starts at C0=28", 28, test.c0());
-        test.write_register(4, 39);
-        test.run_characters(68);
-        test.expect_vsync_low("current-line R4 rematch does not reach R7=40");
-        test.expect_c4("current-line R4 rematch holds C4=39", 39);
-        test.expect_ra("current-line R4 rematch keeps counting to R5", new_r9 + 1u);
-        return;
-    }
-
-    // Without the R4 rewrite C4 != R4, so C9==R9 cannot reset C9 again.
-    const bool r9_first = timing == R4RematchTiming::EarlierLine && new_r9 < 21;
+    // HARDWARE VERIFIED: CPC 664 CRTC0, Z1, IMG_4551.HEIC in
+    // local/captures/hardware-session-2026-12-19/664/phone/. Both
+    // previous- and current-line matches give 111. Check the inferred
+    // counter path here and the actual PPI reads in classic-r4-rematch-test.
+    const bool r9_first = timing != R4RematchTiming::NoRematch && new_r9 < 21;
     const unsigned c4_39_lines = r9_first ? new_r9 + 1u : 22u;
     for (unsigned c9 = 0; c9 < c4_39_lines; ++c9) {
         test.expect_c4("R4 rematch holds C4=39 until C9==R9", 39);
         test.expect_ra("R4 rematch counts C9 at C4=39", c9);
         test.expect_adjustment_active("R4 rematch stays in additional management");
         test.expect_vsync_low("C4 has not reached R7=40");
+        if (timing == R4RematchTiming::MatchLine && c9 == new_r9) {
+            test.expect_byte("R4 write on the matching line", 29, test.c0());
+            test.write_register(4, 39);
+        }
         test.run_characters(64);
     }
     if (r9_first) {
@@ -4058,7 +4048,7 @@ void check_type0_adjustment_r4_rematch_exact_r0_owner(TestBench& test) {
     test.write_selected_register_at_clken(8);
     test.expect_c4("exact-R0 straddle leaves C4=39", 39);
     test.expect_ra("exact-R0 straddle leaves C9=8", 8);
-    test.write_register(4, 39);  // Still at C0=0, before held R4 is sampled.
+    test.write_register(4, 39);  // Restore R4 at C0=0 of the exact-R0 owner line.
     test.run_characters(32);
     test.expect_c4("exact-R0 owner line keeps C4=39", 39);
     test.expect_ra("exact-R0 owner line keeps C9=8", 8);
@@ -4087,7 +4077,7 @@ void check_type0_adjustment_r4_rematch_ivm_excluded(TestBench& test) {
         }
     }
     test.expect_byte("IVM rematch starts at C0=0", 0, test.c0());
-    test.write_register(4, 39);  // R4 is equal before the C0=1 CLKEN sample.
+    test.write_register(4, 39);
     test.run_characters(26);
     test.write_register(9, 3);
     test.run_characters(6);

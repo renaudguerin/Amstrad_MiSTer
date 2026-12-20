@@ -543,24 +543,16 @@ wire       type0_selected_rollover_line_last = type0_c0_1_adjust_active ?
                                      (in_adj | type0_last_line_armed) ?
                                          (line_last_r | type0_frozen_r5_match) :
                                          type0_live_line_last;
-// Dual comparator during ordinary additional management. French ACCC v1.11
-// §11.2.2 p82: "En gestion additionnelle, C9 est ainsi comparé avec R9 et
-// R5"; p83 example 1: later additional lines no longer compare C9 with R9
-// to increment C4 "car C4<>R4". §13.2.4 p108: "l'incrémentation de C4 n'a
-// lieu que lorsque C4==R4 et C9==R9 en gestion additionnelle". An R4
-// rewrite to the current C4 (R4+1 at entry) therefore re-enables the C9/R9
-// comparator: C9==R9 resets C9 and increments C4 while management
-// continues. The R5 comparison above keeps priority and remains the only
-// exit, except that an R9-generated C9=0 equal to an R5=0 target ends
-// management (§11.2.2 p82: it ends when the calculated C9 equals R5; same
-// rule as type0_r9_zero_adjust_end). The forced C0=1 line, a pending R9
-// phase and an R4 cancellation keep their own comparators above.
-// MODEL LIMIT (B26): require R4 to match C4 at each character sample from
-// C0=1 and at the rollover. This extends the adjustment-entry rule
-// (§13.2.1 p106) to a later adjustment rematch. AmSpirit Lite 1.18.3
-// reproduces the E6C0 probe's previous-line rematch and rejects its
-// current-line rematch. SHAKER E6 0409 cases 27/28 accept either sampling
-// rule. The E6C0 disk on an original CRTC0 remains the discriminator.
+// During ordinary adjustment, C4==R4 enables C9==R9 to advance C4
+// and reset C9 again. R5 still owns completion, including a calculated
+// C9 of zero when R5=0. French ACCC v1.11 §11.2.2 pp82–83, §13.2.4 p108.
+// HARDWARE VERIFIED: CPC 664 CRTC0, classic-r4-rematch-test, Z1/Z1L,
+// local/captures/hardware-session-2026-12-19/664/phone/IMG_4551.HEIC
+// and IMG_4552.HEIC. Restoring R4 on the previous or matching line
+// gives VSYNC 111. Restoring it after C9 passed R9 leaves exit at 100.
+// MODEL LIMIT (B26): use live equality at rollover. Z1 rules out holding
+// equality from C0=1 as for adjustment entry (§13.2.1 p106), but cannot
+// distinguish rollover from a sample after its write earlier in the line.
 // MODEL LIMIT (B26): the rematch is also excluded (a) on a line whose
 // comparator an exact-R0 R9 write selected (type0_r9_at_r0_active): its C4
 // step uses latched Last Line unless an earlier R4 switch still sees
@@ -570,13 +562,11 @@ wire       type0_selected_rollover_line_last = type0_c0_1_adjust_active ?
 // (§19.8.1 p220) is defined for ordinary row ends, not this re-entered
 // comparator. Both are unmeasured coverage limits, not chip rules; E6
 // exercises neither. Review of 0c929ce, 2026-11-24.
-reg        type0_adj_r4_broken;
 wire       type0_adj_r9_rollover = in_adj && !type0_c0_1_adjust_active &&
                                   !type0_r9_at_r0_active &&
                                   !ivm_disp_r && !tog_line &&
                                   !type0_r4_switch_active &&
                                   !type0_r9_compare_active &&
-                                  !type0_adj_r4_broken &&
                                   (row == R4_v_total) && type0_live_line_last &&
                                   !type0_selected_rollover_line_last;
 wire       type0_adj_r9_zero_end = type0_adj_r9_rollover && type0_r5_zero;
@@ -825,7 +815,6 @@ end
 always @(posedge CLOCK) begin
 	if(~nRESET | SNA_LOAD | CRTC_TYPE) begin
 		type0_r4_adjust_switch <= 0;
-		type0_adj_r4_broken <= 0;
 		type0_r9_live_compare <= 0;
 		type0_r9_at_r0_pending <= 0;
 		type0_r9_early_write_held <= 0;
@@ -839,9 +828,6 @@ always @(posedge CLOCK) begin
 		type0_r5_adjust_target <= 0;
 	end
 	else begin
-		if(CLKEN && line_new) type0_adj_r4_broken <= 0;
-		else if(CLKEN && hcc >= 1 && R4_v_total != row) type0_adj_r4_broken <= 1;
-
 		// French ACCC v1.11 section 13.2.1 p.106: vertical adjustment with
 		// ordinary C4=R4+1 progression requires R4 to have remained equal to
 		// C4 throughout the line. Any unequal R4 write within C0 in [2, R0]

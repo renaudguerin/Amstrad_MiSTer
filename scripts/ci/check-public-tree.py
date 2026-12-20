@@ -41,6 +41,8 @@ PUBLIC_SCRIPTS = {
     "scripts/diagnostics/classic_b25.asm",
     "scripts/diagnostics/classic_b25.py",
     "scripts/diagnostics/classic_b25_sim.py",
+    "scripts/diagnostics/classic_r4_rematch.asm",
+    "scripts/diagnostics/classic_r4_rematch.sha256",
     "scripts/diagnostics/d5_tape_dma.asm",
     "scripts/diagnostics/d6read.asm",
     "scripts/diagnostics/pa7_dma_overlap.asm",
