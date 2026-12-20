@@ -98,6 +98,20 @@ classic-r4-rematch-test: $(R4_REMATCH_BIN) $(R4_PROBE).asm
 	cd $(R4_REMATCH) && shasum -a 256 -c $(abspath $(R4_PROBE).sha256)
 	$< $(R4_REMATCH)/Z1.bin $(R4_REMATCH)/Z1L.bin
 
+# CPC 664 Z8, Z9 and Z9V from PACK.DSK, rebuilt byte for byte.
+PARITY_IVM_SRC := ../scripts/diagnostics
+PARITY_IVM := $(OBJ_DIR)/classic_parity_ivm
+PARITY_IVM_BIN := $(PARITY_IVM)/classic_parity_ivm_tests
+$(eval $(call classic_boundary_bench,$(PARITY_IVM_BIN),classic_parity_ivm_test.cpp))
+.PHONY: classic-parity-ivm-test
+classic-parity-ivm-test: $(PARITY_IVM_BIN)
+	PYTHONPATH=$(PARITY_IVM_SRC) python3 $(PARITY_IVM_SRC)/session_parity_ivm.py $(PARITY_IVM)
+	sjasmplus --nologo --msg=war --inc=$(PARITY_IVM) --raw=$(PARITY_IVM)/Z8.bin $(PARITY_IVM_SRC)/session_parity.asm
+	sjasmplus --nologo --msg=war --inc=$(PARITY_IVM) --raw=$(PARITY_IVM)/Z9.bin $(PARITY_IVM_SRC)/session_ivm.asm
+	sjasmplus --nologo --msg=war --inc=$(PARITY_IVM) -DVIEW --raw=$(PARITY_IVM)/Z9V.bin $(PARITY_IVM_SRC)/session_ivm.asm
+	cd $(PARITY_IVM) && shasum -a 256 -c $(abspath $(PARITY_IVM_SRC)/session_parity_ivm.sha256)
+	$< $(PARITY_IVM)/Z8.bin $(PARITY_IVM)/Z9.bin $(PARITY_IVM)/Z9V.bin
+
 # Three CRTC2/4 benches share the same VIDEO_RAM model tuple.
 B18_VIDEO_RAM_MDIR := $(OBJ_DIR)/b18_video_ram_model
 B18_VIDEO_RAM_MODEL := $(B18_VIDEO_RAM_MDIR)/Vb18_snapshot_top__ALL.a
