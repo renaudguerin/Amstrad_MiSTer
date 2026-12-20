@@ -424,7 +424,7 @@ crtc-t80-old-test: $(CRTC_T80_OLD_BIN)
 # default gate still builds without GHDL. crtc-t80-old-test stays on demand
 # only: it proves the retired pre-B8 engine fails, not that current RTL passes.
 .PHONY: production-t80-test
-production-t80-test: emu-powerup-test t80-trace-test crtc-t80-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
+production-t80-test: emu-powerup-test t80-trace-test crtc-t80-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r4-rematch-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
 
 # Build the netlist in the parent graph before entering Plus, so parallel
 # production/full runs share it with the classic CPU fixtures. Keep both D5

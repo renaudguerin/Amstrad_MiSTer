@@ -11,8 +11,12 @@ make -C sim crtc-test               # classic CRTC pin suite
 make -C sim                         # all fast benches
 make -C sim lint                    # Verilator lint
 make -C sim full                    # all fast benches plus the Plus slow suite
-make -C sim production-t80-test     # dedicated production CPU suite (GHDL)
+make -C sim production-t80-test     # production CPU suite (GHDL and sjasmplus)
 ```
+
+The production CPU suite uses sjasmplus 1.24.0 for the CPC 664
+[Z1 and Z1L disk replays](../scripts/diagnostics/README.md#cpc-664-r4-rematch-during-vertical-adjustment).
+CI builds it with `USE_LUA=0`. For a local run, put `sjasmplus` on PATH.
 
 Behaviour changes require a deterministic test that fails before the fix and passes after it. Derive expected results from hardware or a cited primary source, not simulator output. The French Amstrad CPC CRTC Compendium is the written reference for classic CRTC rules; hardware observations outrank it.
 
