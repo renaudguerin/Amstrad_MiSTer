@@ -471,13 +471,16 @@ wire       type0_widen_row_step = e0_r0_widen_step &&
 wire       row_commit = row_new || e0_frozen_row_advance || type0_widen_row_step;
 wire [6:0] row_increment = row + 7'd1;
 wire [6:0] row_commit_value = row_new ? row_next : row_increment;
-// MODEL LIMIT (B26): a row-only C4 wrap from 127 to 0 at C9=0 is
-// unmeasured. Preserve both vertical gates and ParityR6 on that step, so the
-// display keeps solid border if an earlier R6 landing closed them, otherwise
-// the Type 0 first-half mask.
-// Ordinary origins and the Type 0 first-half DE mask have separate rules.
-assign     row_r6_landing = row_commit && (row_commit_value == R6_v_displayed) &&
-                            (row_new || !(row_commit_value == 0 && line == 0));
+// HARDWARE VERIFIED: CPC 664 CRTC0 Z8 WRAP changes period from 313 to
+// 312 lines (two each). See t35i and
+// local/captures/hardware-session-2026-12-19/664/phone/IMG_4557.HEIC.
+// French ACCC v1.11 §19.5.2 p206: reaching R6 counts for parity even
+// on a C4 carry. The Type 0 engine excludes actual frame starts.
+assign     row_r6_landing = row_commit && (row_commit_value == R6_v_displayed);
+// MODEL LIMIT (B26): Z8 measures parity only. Preserve the vertical
+// display gates on a row-only carry to C4=C9=0 pending a DE measurement.
+wire       r6_border_landing = row_r6_landing &&
+                               (row_new || !(row_commit_value == 0 && line == 0));
 
 wire       crtc0_reload     = e0_reload;
 wire       crtc1_reload     = e1_reload;
@@ -1150,7 +1153,7 @@ always @(posedge CLOCK) begin
 		// French §§18.1/18.2.2 p189: reaching stored R6 closes display,
 		// including the row-only C4 writers. Keep ordinary Type0 origin
 		// opening separate from the §18.3.2 p.191 first-half mask below.
-		if(row_r6_landing && !(frame_new && !CRTC_TYPE)) begin
+		if(r6_border_landing && !(frame_new && !CRTC_TYPE)) begin
 			vde <= 0;
 			// FR §18.2.3 p.190: C4=R6=0 was already evaluated
 			// on the outgoing last character. Keep the new frame's

@@ -8511,6 +8511,39 @@ void t35_type0_last_r6_updates_next_frame_parity(TestBench& test) {
     }
 }
 
+// HARDWARE VERIFIED: CPC 664 CRTC0, Z8 WRAP in
+// local/captures/hardware-session-2026-12-19/664/phone/IMG_4557.HEIC.
+// Two 313-line periods become two 312-line periods. Exercise the
+// complementary starting parity here, with R8 off during the carry.
+// French ACCC v1.11 §13.7.2.2 p128, §19.5.2 p206 and §19.6.1 p217.
+void t35_type0_r6_wrap_parity(TestBench& test) {
+    const RegisterProgram registers = {{
+        {0, 63}, {1, 40}, {2, 46}, {3, 0x8e}, {4, 127},
+        {5, 0}, {6, 0}, {7, 126}, {8, 0}, {9, 0},
+    }};
+    test.set_crtc_type(0);
+    program_registers(test, registers);
+    test.select_register(0);
+    test.reset();
+    test.run_characters(124 * 64);
+    test.write_selected_register_now(1);
+    test.run_characters(6);
+    test.expect_c4("Z8 short rows reach the terminal row", 127);
+    test.expect_byte("Z8 widen at C0=1", 1, test.c0());
+    test.write_selected_register_at_nclken(63);
+    test.run_characters(1);
+    test.expect_c4("Z8 C4 wraps without a frame origin", 0);
+    test.expect_ra("Z8 C9 is retained", 0);
+    test.expect_adjustment_active("Z8 widening enters adjustment");
+    test.expect_parity_frame("Z8 row carry leaves frame parity alone", false);
+    test.write_register(6, 127);
+    test.write_register(4, 38);
+    test.write_register(9, 7);
+    test.run_characters(32 * 64);
+    test.expect_adjustment_inactive("Z8 adjustment ends");
+    test.expect_parity_frame("Z8 wrapped R6 capture reaches the next origin", true);
+}
+
 // ---------------------------------------------------------------------------
 // t21: F10 type-1 IVM toggle parity table (ACCC v1.11 section 19.5.3 p.209
 // and its R8-toggle setup p.210, and the 16 SHAKER 22C/3 truth-table panels on
@@ -12155,6 +12188,9 @@ int main(int argc, char** argv) {
         {"t35h_type0_last_r6_updates_next_frame_parity",
          "ACCC v1.11 FR §19.5.2 p206; true-last R6 capture transferred after adjustment",
          t35_type0_last_r6_updates_next_frame_parity},
+        {"t35i_type0_r6_wrap_parity",
+         "CPC 664 Z8 WRAP, French ACCC v1.11 §13.7.2.2 p128 and §19.5.2 p206",
+         t35_type0_r6_wrap_parity},
     };
 
     unsigned passed = 0;
