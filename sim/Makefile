@@ -387,14 +387,16 @@ $(CRTC_OLD_ENGINES_DIR)/CRTC.v: ../rtl/CRTC.v Makefile
 	sed -e '/^[[:space:]]*\.CLOCK(CLOCK)/,/^[[:space:]]*\.parity_frame(parity_frame)/d' \
 	    -e 's/\.hcc_terminal(e0_hcc_terminal),/.*,/' \
 	    -e '/\.c1_last_line_validate(e0_c1_last_line_validate)/d' \
+	    -e 's/\.frame_adj_keep(e0_frame_adj_keep)/.hcc2_adj_keep(old_keep)/' \
 	    -e 's/\.address_ra(e0_address_ra)/.line_vma(old_line_vma)/' \
 	    -e '/\.r7_write_defer(e1_r7_write_defer)/d' \
 	    -e 's/\.r6_write_match(e1_r6_write_match)/.r6_vder_write(e1_r6_write_match), .r6_vde_write(), .r6_vder_value()/' \
 	    -e 's/\.r6_origin(e1_r6_origin)/.*/' \
-	    -e 's/^crtc_type0_engine crtc_type0_engine/wire [4:0] old_line_vma; &/' \
+	    -e 's/^crtc_type0_engine crtc_type0_engine/wire old_keep; wire [4:0] old_line_vma; &/' \
 	    -e '/^endmodule/d' $< > $@.tmp
 	printf '%s\n' 'assign e0_hcc_terminal = hcc_last;' \
 	    'assign e0_c1_last_line_validate = 0;' \
+	    'assign e0_frame_adj_keep = (hcc != 2) || old_keep;' \
 	    'assign e0_address_ra = e0_ivm_disp ? old_line_vma : line;' \
 	    'assign e1_r6_origin = 0;' \
 	    'assign e1_r7_write_defer = 0;' \

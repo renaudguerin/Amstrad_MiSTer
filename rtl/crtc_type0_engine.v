@@ -97,8 +97,8 @@ module crtc_type0_engine
 	output           in_adj_route,
 	// Deferred single C4 increment while frozen at R0=0 (ACCC v1.10 13.2.6).
 	output           frozen_row_advance,
-	// |effective R5| term for the wrapper's hcc==2 adjustment-schedule update.
-	output           hcc2_adj_keep,
+	// Retain the pending adjustment until entry or cancellation.
+	output           frame_adj_keep,
 	// Section 13.7.2.2 R0=1 widening: hold C0=1 on the accepting edge,
 	// then consume the programmed C4/adjustment transition at the next CLKEN.
 	output           r0_widen_hold,
@@ -589,16 +589,21 @@ wire       type0_rollover_line_last = type0_selected_rollover_line_last |
 wire       type0_r9_zero_adjust_end = (in_adj | type0_c0_1_r9_match) &&
                                      type0_r9_compare_active &&
                                      type0_rollover_line_last && type0_r5_zero;
-// French ACCC v1.11 §11.2.2 pp82–83: on ordinary entry R9 resets
-// C9, and adjustment ends when the calculated C9 reaches R5. R5 can
-// have become zero since the C0=2 admission sample (§13.2.1 pp105–106).
-// MODEL LIMIT (B26): SHAKER 03FA and AmSpirit agree on this ordinary
-// entry endpoint. A stock trace is outstanding. Forced entry (including
-// R0<2) and switched comparators retain their separate rollover rules.
+// French ACCC v1.11 §13.2.1 p106: R5 can enable adjustment through
+// C0=2. Later, zero cancels ordinary entry and a positive rewrite cannot
+// rearm it. Use the same decision at rollover (§11.2.2 pp82–83, C9→0)
+// and to clear the pending adjustment on earlier character clocks.
+// HARDWARE VERIFIED: CPC 664 CRTC0 E 03FA, Z3 and Z3S, short counts
+// even with R5 restored nine characters later (classic-r4-aperture-test,
+// local/captures/hardware-session-2026-12-19/664/phone/IMG_4577.jpg).
+// MODEL LIMIT (B26): character sampling is inferred. Forced entry and
+// switched R4/R9 comparisons retain their own calculated C9 rules.
 wire       type0_entry_zero_end = !in_adj && frame_adj_r && hcc > 2 &&
                                   type0_last_line_armed && !(|type0_effective_r5) &&
                                   !type0_c0_1_adjust_active && !type0_r4_switch_active &&
                                   !type0_r9_compare_active && !type0_r9_at_r0_active;
+assign frame_adj_keep = (hcc == 2) ? |type0_effective_r5 : !type0_entry_zero_end;
+
 wire       type0_adjust_end = type0_r9_zero_adjust_end | type0_c0_1_r5_end |
                               type0_entry_zero_end;
 // French ACCC v1.11 §11.2.2 p83: an unequal R4 selects C9/R5.
@@ -800,8 +805,6 @@ assign in_adj_route = !CRTC_TYPE && !type0_adjust_end && type0_forced_adjust_lin
 // adjustment route.
 assign frozen_row_advance = !CRTC_TYPE && r0_frozen && !in_adj &&
 	!type0_r0_zero_entry_consumed && line == R9_v_max_line;
-
-assign hcc2_adj_keep = |type0_effective_r5;
 
 assign reload = ~CRTC_TYPE & frame_new_w;
 assign row_addr_save = hcc == R1_h_displayed && type0_live_line_last;
