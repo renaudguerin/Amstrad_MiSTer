@@ -272,8 +272,8 @@ jobs:
     # publishes no arm64 Linux build for the Quartus VM, and that runner is
     # reserved for synthesis.
     runs-on: ubuntu-24.04
-    # About 29 min on hosted runners before the Z1 and Z1L replays.
-    timeout-minutes: 45
+    # Allow for the CPC 664 disk replays, including both Z9V sweeps.
+    timeout-minutes: 60
     env:
       GHDL_VERSION: 6.0.0
       GHDL_ASSET: ghdl-llvm-6.0.0-ubuntu24.04-x86_64.tar.gz

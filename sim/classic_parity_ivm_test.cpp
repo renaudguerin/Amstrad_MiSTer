@@ -168,7 +168,7 @@ Report z9v(const char* path) {
         if (in_burst && d.c0 == 20 && c0 != 20) {
             const unsigned ma = d.video_addr & 0x3ff;
             const unsigned tag = m.ram[base + 2 * ((d.video_addr & ~0x3ffu) | (ma / 40 * 40))];
-            rows += tag & 0x80 ? "0123456789AB"[tag & 15] : '.';
+            rows += tag >= 0x86 && tag <= 0x8b ? "6789AB"[tag - 0x86] : '.';
         }
         c0 = d.c0;
     }
@@ -177,19 +177,24 @@ Report z9v(const char* path) {
         return r;
     }
     // A 16-line burst either holds row 6 for at least 14 lines or leaves
-    // it within two. Split at half the burst.
-    auto held = [&](unsigned i) { return std::count(bursts[i].begin(), bursts[i].end(), '6') >= 8; };
-    auto shown = [&](unsigned i) { return std::string(held(i) ? "hold" : "advance"); };
+    // it within two. Require the observed progression through rows 7–10
+    // as well, so blank or corrupt fetches cannot count as an advance.
+    auto movement = [](std::string tags) {
+        if (std::count(tags.begin(), tags.end(), '6') >= 8) return 'H';
+        tags.erase(std::unique(tags.begin(), tags.end()), tags.end());
+        return tags.find("789A") != std::string::npos ? 'A' : '?';
+    };
+    std::string a, b;
     for (unsigned i = 0; i < 11; ++i) {
         if (i == 5 || i == 6) continue;  // No video observation for the steady controls.
-        r.line(std::string("Z9V ") + trial_names[i], held(i) != held(11 + i),
-               shown(i) + "/" + shown(11 + i) + " expected one hold and one advance  A " +
-               bursts[i] + " B " + bursts[11 + i]);
-    }
-    std::string a, b;
-    for (unsigned i = 7; i < 11; ++i) {
-        a += held(i) ? 'H' : 'A';
-        b += held(11 + i) ? 'H' : 'A';
+        char first = movement(bursts[i]), second = movement(bursts[11 + i]);
+        bool split = (first == 'H' && second == 'A') || (first == 'A' && second == 'H');
+        r.line(std::string("Z9V ") + trial_names[i], split,
+               "expected one hold and one advance  A " + bursts[i] + " B " + bursts[11 + i]);
+        if (i >= 7) {
+            a += first;
+            b += second;
+        }
     }
     r.line("Z9V C0 0-3 per sweep", a.find_first_not_of(a[0]) == std::string::npos &&
            b.find_first_not_of(b[0]) == std::string::npos, a + "/" + b + " expected uniform");
