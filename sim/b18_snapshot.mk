@@ -103,6 +103,7 @@ PARITY_IVM_SRC := ../scripts/diagnostics
 PARITY_IVM := $(OBJ_DIR)/classic_parity_ivm
 PARITY_IVM_BIN := $(PARITY_IVM)/classic_parity_ivm_tests
 $(eval $(call classic_boundary_bench,$(PARITY_IVM_BIN),classic_parity_ivm_test.cpp))
+$(R4_REMATCH_BIN) $(PARITY_IVM_BIN): classic_disk_machine.h
 .PHONY: classic-parity-ivm-test
 classic-parity-ivm-test: $(PARITY_IVM_BIN)
 	PYTHONPATH=$(PARITY_IVM_SRC) python3 $(PARITY_IVM_SRC)/session_parity_ivm.py $(PARITY_IVM)

@@ -4,70 +4,16 @@
 // Replay the complete programs through the production T80, CRTC and PPI.
 // French ACCC v1.11 §13.7.2.2 p128, §19.5.2 pp206–208, §19.6.1 p217 and
 // §19.8.1 pp220–225.
-#include "Vclassic_mode_boundary_top.h"
+#include "classic_disk_machine.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
-#include <fstream>
 #include <future>
 #include <string>
 #include <vector>
 
 namespace {
-
-constexpr unsigned base = 0x20000;
-
-struct Machine {
-    std::vector<uint8_t> ram = std::vector<uint8_t>(1 << 23, 0xff);
-    VerilatedContext context;  // One per model: the replays run in parallel.
-    Vclassic_mode_boundary_top d{&context};
-    bool halted = false;
-    long tick = -1024;
-
-    explicit Machine(const char* path) {
-        std::fill_n(ram.begin() + base, 65536, 0);
-        std::ifstream program(path, std::ios::binary);
-        program.read(reinterpret_cast<char*>(&ram[base + 0x4000]), 0x4000);
-        // Enter at the AMSDOS load and execution address &4000 with ROMs
-        // off. Each trial synchronizes itself to VSYNC (FR §7.2 pp39–41).
-        const uint8_t boot[] = {
-            0xf3, 0x31, 0xf0, 0xbf,          // DI / LD SP,BFF0
-            1, 0x82, 0xf7, 0xed, 0x49,       // PPI B input
-            1, 0x8e, 0x7f, 0xed, 0x49,       // mode 2, disable ROMs
-            0xc3, 0x00, 0x40                 // JP 4000
-        };
-        std::copy_n(boot, sizeof boot, ram.begin());
-        std::copy_n(boot, sizeof boot, ram.begin() + base);
-        d.crtc_type = d.pause = d.filter_request = d.save_req = d.cart_ack = 0;
-        d.sna_download = d.load_wr = d.load_addr = d.load_data = 0;
-        d.cart_dout = 255;
-    }
-
-    uint8_t byte(unsigned address) const { return ram[base + address]; }
-    unsigned word(unsigned address) const { return byte(address) | byte(address + 1) << 8; }
-
-    void step() {
-        d.reset_btn = tick < 0;
-        d.clk = 0;
-        d.eval();
-        const unsigned video = base + 2 * d.video_addr;
-        d.video_word = ram[video] | (ram[video + 1] << 8);
-        d.mem_din = ram[d.mem_addr];
-        d.eval();
-        if (d.mem_wr && !d.owner_reset) ram[d.mem_addr] = d.mem_dout;
-        if (d.cpu_insn_start && !d.owner_reset) halted = byte(d.cpu_addr) == 0x76;
-        d.clk = 1;
-        d.eval();
-        ++tick;
-    }
-
-    // Both table programs end in HALT, with interrupts off, after printing.
-    bool run_to_halt(long limit) {
-        while (tick < limit && !halted) step();
-        return halted;
-    }
-};
 
 // Each replay collects its lines so parallel output stays in order.
 struct Report {
@@ -93,7 +39,7 @@ std::string hex(unsigned value) {
 // matches when every period belongs to the other field (625 - n).
 Report z8(const char* path) {
     Report r;
-    Machine m(path);
+    ClassicDiskMachine m(path, 0x4000);
     if (!m.run_to_halt(200'000'000)) {
         r.line("Z8", false, "timed out");
         return r;
@@ -123,7 +69,7 @@ const char* trial_names[] = {"PAD 0", "PAD 1", "PAD 2", "PAD 3", "PAD 4", "IVM 7
 // columns may be exchanged as a whole, never row by row.
 Report z9(const char* path) {
     Report r;
-    Machine m(path);
+    ClassicDiskMachine m(path, 0x4000);
     if (!m.run_to_halt(400'000'000)) {
         r.line("Z9", false, "timed out");
         return r;
@@ -146,7 +92,7 @@ Report z9(const char* path) {
 // markers establish row movement only, not the raster of each transition.
 Report z9v(const char* path) {
     Report r;
-    Machine m(path);
+    ClassicDiskMachine m(path, 0x4000);
     std::vector<std::string> bursts;
     std::string rows;
     bool in_burst = false, wrote = false;
@@ -167,7 +113,7 @@ Report z9v(const char* path) {
         // Once per line, read the tag at the start of the fetched row.
         if (in_burst && d.c0 == 20 && c0 != 20) {
             const unsigned ma = d.video_addr & 0x3ff;
-            const unsigned tag = m.ram[base + 2 * ((d.video_addr & ~0x3ffu) | (ma / 40 * 40))];
+            const unsigned tag = m.byte(2 * ((d.video_addr & ~0x3ffu) | (ma / 40 * 40)));
             rows += tag >= 0x86 && tag <= 0x8b ? "6789AB"[tag - 0x86] : '.';
         }
         c0 = d.c0;
