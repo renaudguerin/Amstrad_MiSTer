@@ -86,6 +86,33 @@ classic-r4-aperture-test: $(CLASSIC_R4_APERTURE_BIN)
 
 $(eval $(call classic_boundary_bench,$(CLASSIC_R4_APERTURE_BIN),classic_r4_aperture_test.cpp))
 
+# Replay both disk bodies from the CPC 664 with their original timing.
+R4_PROBE := ../scripts/diagnostics/classic_r4_rematch
+R4_REMATCH := $(OBJ_DIR)/classic_r4_rematch
+R4_REMATCH_BIN := $(R4_REMATCH)/classic_r4_rematch_tests
+$(eval $(call classic_boundary_bench,$(R4_REMATCH_BIN),classic_r4_rematch_test.cpp))
+.PHONY: classic-r4-rematch-test
+classic-r4-rematch-test: $(R4_REMATCH_BIN) $(R4_PROBE).asm
+	sjasmplus --nologo --msg=war --raw=$(R4_REMATCH)/Z1.bin $(R4_PROBE).asm
+	sjasmplus --nologo --msg=war -DLATE --raw=$(R4_REMATCH)/Z1L.bin $(R4_PROBE).asm
+	cd $(R4_REMATCH) && shasum -a 256 -c $(abspath $(R4_PROBE).sha256)
+	$< $(R4_REMATCH)/Z1.bin $(R4_REMATCH)/Z1L.bin
+
+# CPC 664 Z8, Z9 and Z9V from PACK.DSK, rebuilt byte for byte.
+PARITY_IVM_SRC := ../scripts/diagnostics
+PARITY_IVM := $(OBJ_DIR)/classic_parity_ivm
+PARITY_IVM_BIN := $(PARITY_IVM)/classic_parity_ivm_tests
+$(eval $(call classic_boundary_bench,$(PARITY_IVM_BIN),classic_parity_ivm_test.cpp))
+$(R4_REMATCH_BIN) $(PARITY_IVM_BIN): classic_disk_machine.h
+.PHONY: classic-parity-ivm-test
+classic-parity-ivm-test: $(PARITY_IVM_BIN)
+	PYTHONPATH=$(PARITY_IVM_SRC) python3 $(PARITY_IVM_SRC)/session_parity_ivm.py $(PARITY_IVM)
+	sjasmplus --nologo --msg=war --inc=$(PARITY_IVM) --raw=$(PARITY_IVM)/Z8.bin $(PARITY_IVM_SRC)/session_parity.asm
+	sjasmplus --nologo --msg=war --inc=$(PARITY_IVM) --raw=$(PARITY_IVM)/Z9.bin $(PARITY_IVM_SRC)/session_ivm.asm
+	sjasmplus --nologo --msg=war --inc=$(PARITY_IVM) -DVIEW --raw=$(PARITY_IVM)/Z9V.bin $(PARITY_IVM_SRC)/session_ivm.asm
+	cd $(PARITY_IVM) && shasum -a 256 -c $(abspath $(PARITY_IVM_SRC)/session_parity_ivm.sha256)
+	$< $(PARITY_IVM)/Z8.bin $(PARITY_IVM)/Z9.bin $(PARITY_IVM)/Z9V.bin
+
 # Three CRTC2/4 benches share the same VIDEO_RAM model tuple.
 B18_VIDEO_RAM_MDIR := $(OBJ_DIR)/b18_video_ram_model
 B18_VIDEO_RAM_MODEL := $(B18_VIDEO_RAM_MDIR)/Vb18_snapshot_top__ALL.a

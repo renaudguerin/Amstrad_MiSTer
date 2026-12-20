@@ -272,8 +272,8 @@ jobs:
     # publishes no arm64 Linux build for the Quartus VM, and that runner is
     # reserved for synthesis.
     runs-on: ubuntu-24.04
-    # About 26 min on hosted runners since the Plus snapshot bench joined.
-    timeout-minutes: 45
+    # Allow for the CPC 664 disk replays, including both Z9V sweeps.
+    timeout-minutes: 60
     env:
       GHDL_VERSION: 6.0.0
       GHDL_ASSET: ghdl-llvm-6.0.0-ubuntu24.04-x86_64.tar.gz
@@ -324,6 +324,23 @@ jobs:
           fi
           "$GHDL_PREFIX/bin/ghdl" --version
           printf 'GHDL=%s/bin/ghdl\n' "$GHDL_PREFIX" >> "$GITHUB_ENV"
+
+      - name: Build pinned sjasmplus for the CPC 664 disk replays
+        if: needs.production-t80-policy.outputs.scope == 'full'
+        shell: bash
+        env:
+          SJASMPLUS_VERSION: 1.24.0
+          SJASMPLUS_SHA256: 88a94cc4586c391306201e572352e1f6c391a74fef2c9e1ae7cd55d5bfb8839b
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o sjasmplus.tar.gz \
+            "https://github.com/z00m128/sjasmplus/archive/refs/tags/v$SJASMPLUS_VERSION.tar.gz"
+          printf '%s  sjasmplus.tar.gz\n' "$SJASMPLUS_SHA256" | sha256sum --check
+          tar -xzf sjasmplus.tar.gz
+          # These probes use standard Z80 macros and need no Lua submodules.
+          make -C "sjasmplus-$SJASMPLUS_VERSION" -j"$(nproc)" USE_LUA=0 PREFIX="$RUNNER_TEMP/sjasmplus" install
+          echo "$RUNNER_TEMP/sjasmplus/bin" >> "$GITHUB_PATH"
 
       - name: Run production-T80 tests
         if: needs.production-t80-policy.outputs.scope == 'full'

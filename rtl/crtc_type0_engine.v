@@ -64,7 +64,7 @@ module crtc_type0_engine
 	input            line_last_r,
 	input            row_last_r,
 	input            frame_adj_r,
-	input            row_r6_landing, // wrapper-qualified C4 commit reaches stored R6
+	input            row_r6_landing, // any C4 commit reaching stored R6
 
 	// Wrapper-owned VSYNC state read by type-0 rules.
 	input            VSYNC_r,
@@ -97,8 +97,8 @@ module crtc_type0_engine
 	output           in_adj_route,
 	// Deferred single C4 increment while frozen at R0=0 (ACCC v1.10 13.2.6).
 	output           frozen_row_advance,
-	// |effective R5| term for the wrapper's hcc==2 adjustment-schedule update.
-	output           hcc2_adj_keep,
+	// Retain the pending adjustment until entry or cancellation.
+	output           frame_adj_keep,
 	// Section 13.7.2.2 R0=1 widening: hold C0=1 on the accepting edge,
 	// then consume the programmed C4/adjustment transition at the next CLKEN.
 	output           r0_widen_hold,
@@ -239,16 +239,19 @@ end
 
 // French ACCC v1.11 §19.8.1 pp. 220–221 uses raw C9 on the IVM
 // switch raster and C9.VMA thereafter. The worked cases use even R9.
-// MODEL LIMIT (B26): the B1 R9E57 caller writes a changed odd R9 at
-// C0=21 before switching R8 at C0=35. Stock Odd 012B/0133 and Even
-// 0181/0185/0187 constrain which raster admits raw C9 equality.
-// The C0=2 lower bound and behavior at a frame boundary are unmeasured.
-reg type0_late_odd_r9;
+// HARDWARE VERIFIED: CPC 664 CRTC0, Z9 and Z9V. R9=5 at C0=0..3
+// followed by R8=3 gives 0001/7F80 across fields, with one row-6 hold
+// and one advance. See classic-parity-ivm-test and
+// local/captures/hardware-session-2026-12-19/664/phone/IMG_4558.HEIC
+// and IMG_4574.MOV. Stock B1 R9E57 covers the later C0=21 write.
+// MODEL LIMIT (B26): infer a changed odd R9 followed by IVM entry on
+// the same raster. Z9 does not settle writes on separate rasters or
+// the exact comparison used on the first doubled line.
+reg type0_changed_odd_r9;
 reg type0_ivm_paired_entry;
 reg type0_ivm_extra_raw_compare;
-wire type0_late_r9_change = !CRTC_TYPE && r9_write &&
-                            !ivm_disp_r && (R8_interlace == 2'b00) &&
-                            (hcc >= 8'd2) && (DI[4:0] != R9_v_max_line);
+wire type0_progressive_r9_change = !CRTC_TYPE && r9_write && !ivm_disp_r &&
+                                   (R8_interlace == 2'b00) && (DI[4:0] != R9_v_max_line);
 // Once C0 reaches zero the raster has already advanced, even before
 // the CLKEN mode latch. An R8 write there cannot consume its predecessor's R9.
 wire type0_ivm_real_entry = r8_toggle_write_t0 && (hcc != 0) &&
@@ -256,19 +259,21 @@ wire type0_ivm_real_entry = r8_toggle_write_t0 && (hcc != 0) &&
 wire type0_ivm_extra_raw = type0_ivm_extra_raw_compare && !tog_line;
 always @(posedge CLOCK) begin
     if (!nRESET || SNA_LOAD || CRTC_TYPE) begin
-        type0_late_odd_r9 <= 0;
+        type0_changed_odd_r9 <= 0;
         type0_ivm_paired_entry <= 0;
         type0_ivm_extra_raw_compare <= 0;
     end else begin
+        // The raster changes on entry to C0=0. Waiting for the mode
+        // latch at the end of C0=0 would erase a new raster's R9 write.
+        if (CLKEN && line_new) type0_changed_odd_r9 <= 0;
         if (type0_seam) begin
-            type0_late_odd_r9 <= 0;
             type0_ivm_paired_entry <= 0;
             type0_ivm_extra_raw_compare <= type0_ivm_paired_entry &&
                                            !parity_frame &&
                                            (R8_interlace == 2'b11);
         end
-        if (type0_late_r9_change) type0_late_odd_r9 <= DI[0];
-        if (type0_ivm_real_entry) type0_ivm_paired_entry <= type0_late_odd_r9;
+        if (type0_progressive_r9_change) type0_changed_odd_r9 <= DI[0];
+        if (type0_ivm_real_entry) type0_ivm_paired_entry <= type0_changed_odd_r9;
         else if (r8_write_hit_t0 && (DI[1:0] != 2'b11)) type0_ivm_paired_entry <= 0;
     end
 end
@@ -543,24 +548,16 @@ wire       type0_selected_rollover_line_last = type0_c0_1_adjust_active ?
                                      (in_adj | type0_last_line_armed) ?
                                          (line_last_r | type0_frozen_r5_match) :
                                          type0_live_line_last;
-// Dual comparator during ordinary additional management. French ACCC v1.11
-// §11.2.2 p82: "En gestion additionnelle, C9 est ainsi comparé avec R9 et
-// R5"; p83 example 1: later additional lines no longer compare C9 with R9
-// to increment C4 "car C4<>R4". §13.2.4 p108: "l'incrémentation de C4 n'a
-// lieu que lorsque C4==R4 et C9==R9 en gestion additionnelle". An R4
-// rewrite to the current C4 (R4+1 at entry) therefore re-enables the C9/R9
-// comparator: C9==R9 resets C9 and increments C4 while management
-// continues. The R5 comparison above keeps priority and remains the only
-// exit, except that an R9-generated C9=0 equal to an R5=0 target ends
-// management (§11.2.2 p82: it ends when the calculated C9 equals R5; same
-// rule as type0_r9_zero_adjust_end). The forced C0=1 line, a pending R9
-// phase and an R4 cancellation keep their own comparators above.
-// MODEL LIMIT (B26): require R4 to match C4 at each character sample from
-// C0=1 and at the rollover. This extends the adjustment-entry rule
-// (§13.2.1 p106) to a later adjustment rematch. AmSpirit Lite 1.18.3
-// reproduces the E6C0 probe's previous-line rematch and rejects its
-// current-line rematch. SHAKER E6 0409 cases 27/28 accept either sampling
-// rule. The E6C0 disk on an original CRTC0 remains the discriminator.
+// During ordinary adjustment, C4==R4 enables C9==R9 to advance C4
+// and reset C9 again. R5 still owns completion, including a calculated
+// C9 of zero when R5=0. French ACCC v1.11 §11.2.2 pp82–83, §13.2.4 p108.
+// HARDWARE VERIFIED: CPC 664 CRTC0, classic-r4-rematch-test, Z1/Z1L,
+// local/captures/hardware-session-2026-12-19/664/phone/IMG_4551.HEIC
+// and IMG_4552.HEIC. Restoring R4 on the previous or matching line
+// gives VSYNC 111. Restoring it after C9 passed R9 leaves exit at 100.
+// MODEL LIMIT (B26): use live equality at rollover. Z1 rules out holding
+// equality from C0=1 as for adjustment entry (§13.2.1 p106), but cannot
+// distinguish rollover from a sample after its write earlier in the line.
 // MODEL LIMIT (B26): the rematch is also excluded (a) on a line whose
 // comparator an exact-R0 R9 write selected (type0_r9_at_r0_active): its C4
 // step uses latched Last Line unless an earlier R4 switch still sees
@@ -570,13 +567,11 @@ wire       type0_selected_rollover_line_last = type0_c0_1_adjust_active ?
 // (§19.8.1 p220) is defined for ordinary row ends, not this re-entered
 // comparator. Both are unmeasured coverage limits, not chip rules; E6
 // exercises neither. Review of 0c929ce, 2026-11-24.
-reg        type0_adj_r4_broken;
 wire       type0_adj_r9_rollover = in_adj && !type0_c0_1_adjust_active &&
                                   !type0_r9_at_r0_active &&
                                   !ivm_disp_r && !tog_line &&
                                   !type0_r4_switch_active &&
                                   !type0_r9_compare_active &&
-                                  !type0_adj_r4_broken &&
                                   (row == R4_v_total) && type0_live_line_last &&
                                   !type0_selected_rollover_line_last;
 wire       type0_adj_r9_zero_end = type0_adj_r9_rollover && type0_r5_zero;
@@ -589,18 +584,25 @@ wire       type0_rollover_line_last = type0_selected_rollover_line_last |
 wire       type0_r9_zero_adjust_end = (in_adj | type0_c0_1_r9_match) &&
                                      type0_r9_compare_active &&
                                      type0_rollover_line_last && type0_r5_zero;
-// French ACCC v1.11 §11.2.2 pp82–83: on ordinary entry R9 resets
-// C9, and adjustment ends when the calculated C9 reaches R5. R5 can
-// have become zero since the C0=2 admission sample (§13.2.1 pp105–106).
-// MODEL LIMIT (B26): SHAKER 03FA and AmSpirit agree on this ordinary
-// entry endpoint. A stock trace is outstanding. Forced entry (including
-// R0<2) and switched comparators retain their separate rollover rules.
-wire       type0_entry_zero_end = !in_adj && frame_adj_r && hcc > 2 &&
-                                  type0_last_line_armed && !(|type0_effective_r5) &&
-                                  !type0_c0_1_adjust_active && !type0_r4_switch_active &&
-                                  !type0_r9_compare_active && !type0_r9_at_r0_active;
-wire       type0_adjust_end = type0_r9_zero_adjust_end | type0_c0_1_r5_end |
-                              type0_entry_zero_end;
+// French ACCC v1.11 §13.2.1 p106: R5 can enable adjustment through
+// C0=2. Later, zero cancels ordinary entry and a positive rewrite cannot
+// rearm it. Use the same decision at rollover (§11.2.2 pp82–83, C9→0)
+// and to clear the pending adjustment on earlier character clocks.
+// HARDWARE VERIFIED: CPC 664 CRTC0 E 03FA, Z3 and Z3S, short counts
+// even with R5 restored nine characters later (classic-r4-aperture-test,
+// local/captures/hardware-session-2026-12-19/664/phone/IMG_4577.jpg).
+// MODEL LIMIT (B26): character sampling is inferred. Forced entry and
+// switched R4/R9 comparisons retain their own calculated C9 rules.
+wire       type0_ordinary_entry = hcc > 2 && frame_adj_r && !in_adj &&
+                                  type0_last_line_armed && !type0_c0_1_adjust_active &&
+                                  !type0_r4_switch_active && !type0_r9_compare_active &&
+                                  !type0_r9_at_r0_active;
+assign frame_adj_keep = !(hcc == 2 || type0_ordinary_entry) || |type0_effective_r5;
+
+// Consume the same decision on a coincident rollover, before frame_adj_r
+// updates. A forced C0=1 entry has its own comparator even with R5=0.
+wire       type0_adjustment_selected = type0_c0_1_adjust || (frame_adj_r && frame_adj_keep);
+wire       type0_forced_adjust_end = type0_r9_zero_adjust_end | type0_c0_1_r5_end;
 // French ACCC v1.11 §11.2.2 p83: an unequal R4 selects C9/R5.
 // MODEL LIMIT (B26): SHAKER 03FC agrees with holding C4 on a terminal
 // R9 write while R4 remains unequal. The paired progressive-mode probe
@@ -623,7 +625,7 @@ assign line_new = hcc_terminal && !r0_frozen_w && !type0_r0_widen_accept;
 // R9-derived end calculates C9=0 (§11.2.2 p82). A retained zero target
 // from C0<=2 can coexist with a later positive value in stored R5.
 wire       type0_add_line_write_zero = type0_r5_write && !(|DI[4:0]) &&
-                                      (type0_entry_zero_end || type0_r9_zero_adjust_end ||
+                                      (type0_ordinary_entry || type0_r9_zero_adjust_end ||
                                        type0_adj_r9_zero_end);
 wire [4:0] type0_add_line_c9 = type0_add_line_write_zero ?
                               5'd0 : R5_v_total_adj;
@@ -635,9 +637,9 @@ assign c5_next = 5'd0;
 // French ACCC v1.11 §11.2.2 pp.82–83 and §13.2.4 p.108.
 // Adjustment blocks frame reset even when an R4 rematch advances the row.
 // While R9 owns the comparison, only type0_r9_zero_adjust_end can end
-// adjustment. All other type0_adjust_end terms must exclude that state.
+// adjustment. A forced R5 endpoint requires R5 to own the comparison.
 wire       type0_adjust_blocks_origin = (type0_adjustment_selected | type0_r9_compare_active) &
-                                        ~type0_adjust_end;
+                                        ~type0_forced_adjust_end;
 
 // French ACCC v1.11 sections 10.3.1.2 p.77 and 12.2 pp.94-95:
 // a frame reset consumes the combined Last Line decision. C4==R4 alone
@@ -679,9 +681,9 @@ wire       frame_new_w = row_new & row_frame_last;
 // Type-0 parity rules (section 19.5.2 p.206): ParityFrame snapshots
 // ParityR6 at the frame origin (C4=C9=C0=0); ParityR6 captures
 // ParityFrame xor 1 when C4 reaches R6 -- independent of R8, frozen when
-// C4 cannot reach R6 (ordinary R6>R4 geometry). The frame origin is excluded
-// from the R6 capture (same convention as the R6-border-condition
-// exclusion at C4=C9=C0=0).  The p.220 pseudocode's alternative frame-end
+// C4 cannot reach R6 (ordinary R6>R4 geometry). Exclude the frame origin
+// from R6 capture. A row-only carry still counts for parity even where
+// the wrapper preserves DE (Z8, B26). The p.220 pseudocode's frame-end
 // toggle (ParityFrame ^= ParityR6 when C4==R4) is equivalent to this
 // snapshot at the origin and is not duplicated here.
 assign pf_write  = frame_new_w;
@@ -748,15 +750,11 @@ assign     c1_last_line_validate = !CRTC_TYPE && (hcc == 1) && !in_adj &&
                                   !type0_c0_1_adjust_active &&
                                   type0_c1_line_last && type0_c0_row_last;
 
-// The live break strobe requires C0=1 and frame_adj_r, which already
-// selects this route. Keep that strobe out of the rollover selection.
-// R4 and R9 writes cannot also write R5. Classify them from stored R5
-// so their comparator selection need not wait for the write bypass.
-// type0_adjustment_r4r9 is valid only for R4/R9 decodes; an R5-address
-// consumer must use type0_adjustment_selected (same-edge bypass).
-wire       type0_adjustment_armed = type0_c0_1_adjust || (frame_adj_r && hcc != 2);
-wire       type0_adjustment_selected = type0_adjustment_armed || (frame_adj_r && |type0_effective_r5);
-wire       type0_adjustment_r4r9 = type0_adjustment_armed || (frame_adj_r && |R5_v_total_adj);
+// R4/R9 writes select the comparator before the rollover decision above.
+// Only at C0=2 is admission still undecided. Neither write can change R5,
+// so classify them from stored R5 without feeding back frame_adj_keep.
+wire       type0_adjustment_r4r9 = type0_c0_1_adjust ||
+                                   (frame_adj_r && (hcc != 2 || |R5_v_total_adj));
 assign type0_r4_window_write = !CRTC_TYPE && r4_write &&
 								  hcc >= 2 && hcc <= R0_h_total &&
 								  type0_adjustment_r4r9 && !in_adj;
@@ -792,7 +790,7 @@ assign type0_r9_row_step_write = nRESET && !SNA_LOAD && type0_r9_terminal_write 
 wire type0_forced_adjust_line_end = line_new && (type0_r4_switch_active |
                                                 type0_r9_compare_active |
                                                 type0_c0_1_adjust_active);
-assign in_adj_route = !CRTC_TYPE && !type0_adjust_end && type0_forced_adjust_line_end;
+assign in_adj_route = !CRTC_TYPE && !type0_forced_adjust_end && type0_forced_adjust_line_end;
 
 // ACCC v1.10 sections 11.2.2 and 13.2.1/13.2.6: on the first repeated C0=0,
 // C9 freezes but a matching C9/R9 consumes the already-armed C4 increment
@@ -800,8 +798,6 @@ assign in_adj_route = !CRTC_TYPE && !type0_adjust_end && type0_forced_adjust_lin
 // adjustment route.
 assign frozen_row_advance = !CRTC_TYPE && r0_frozen && !in_adj &&
 	!type0_r0_zero_entry_consumed && line == R9_v_max_line;
-
-assign hcc2_adj_keep = |type0_effective_r5;
 
 assign reload = ~CRTC_TYPE & frame_new_w;
 assign row_addr_save = hcc == R1_h_displayed && type0_live_line_last;
@@ -824,7 +820,6 @@ end
 always @(posedge CLOCK) begin
 	if(~nRESET | SNA_LOAD | CRTC_TYPE) begin
 		type0_r4_adjust_switch <= 0;
-		type0_adj_r4_broken <= 0;
 		type0_r9_live_compare <= 0;
 		type0_r9_at_r0_pending <= 0;
 		type0_r9_early_write_held <= 0;
@@ -838,9 +833,6 @@ always @(posedge CLOCK) begin
 		type0_r5_adjust_target <= 0;
 	end
 	else begin
-		if(CLKEN && line_new) type0_adj_r4_broken <= 0;
-		else if(CLKEN && hcc >= 1 && R4_v_total != row) type0_adj_r4_broken <= 1;
-
 		// French ACCC v1.11 section 13.2.1 p.106: vertical adjustment with
 		// ordinary C4=R4+1 progression requires R4 to have remained equal to
 		// C4 throughout the line. Any unequal R4 write within C0 in [2, R0]

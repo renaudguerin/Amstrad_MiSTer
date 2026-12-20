@@ -325,7 +325,7 @@ wire       e0_r0_frozen, e0_line_new, e0_row_frame_last, e0_row_new, e0_frame_ad
 wire       e0_c0_line_last, e0_c0_row_last, e0_c1_last_line_validate;
 wire       e0_in_adj_route, e0_frozen_row_advance;
 wire       e0_r0_widen_hold, e0_r0_widen_step;
-wire       e0_hcc2_adj_keep, e0_reload, e0_row_addr_save, e0_field_count_tick;
+wire       e0_frame_adj_keep, e0_reload, e0_row_addr_save, e0_field_count_tick;
 wire       e0_hsync_off, e0_vsync_line_fire, e0_r7_write_fire, e0_vsync_holdoff;
 wire       e0_vsync_c0_2_qualified, e0_vsync_line_blocked;
 wire       e0_vsync_delay_suppress, e0_vsync_delay_half;
@@ -366,7 +366,7 @@ crtc_type0_engine crtc_type0_engine
 	.c0_line_last(e0_c0_line_last), .c0_row_last(e0_c0_row_last),
 	.c1_last_line_validate(e0_c1_last_line_validate),
 	.in_adj_route(e0_in_adj_route), .frozen_row_advance(e0_frozen_row_advance),
-	.hcc2_adj_keep(e0_hcc2_adj_keep),
+	.frame_adj_keep(e0_frame_adj_keep),
 	.r0_widen_hold(e0_r0_widen_hold), .r0_widen_step(e0_r0_widen_step),
 	.reload(e0_reload), .row_addr_save(e0_row_addr_save),
 	.field_count_tick(e0_field_count_tick), .hsync_off(e0_hsync_off), .de_index(e0_de_index),
@@ -471,13 +471,17 @@ wire       type0_widen_row_step = e0_r0_widen_step &&
 wire       row_commit = row_new || e0_frozen_row_advance || type0_widen_row_step;
 wire [6:0] row_increment = row + 7'd1;
 wire [6:0] row_commit_value = row_new ? row_next : row_increment;
-// MODEL LIMIT (B26): a row-only C4 wrap from 127 to 0 at C9=0 is
-// unmeasured. Preserve both vertical gates and ParityR6 on that step, so the
-// display keeps solid border if an earlier R6 landing closed them, otherwise
-// the Type 0 first-half mask.
-// Ordinary origins and the Type 0 first-half DE mask have separate rules.
-assign     row_r6_landing = row_commit && (row_commit_value == R6_v_displayed) &&
-                            (row_new || !(row_commit_value == 0 && line == 0));
+// HARDWARE VERIFIED: CPC 664 CRTC0 Z8 WRAP changes period from 313 to
+// 312 lines (two each). See t35i and
+// local/captures/hardware-session-2026-12-19/664/phone/IMG_4557.HEIC.
+// MODEL LIMIT: apply the R6 match (French ACCC v1.11 §19.5.2 p206)
+// to every C4 writer. Z8 supports this on the widening carry.
+// The Type 0 engine excludes actual frame starts.
+assign     row_r6_landing = row_commit && (row_commit_value == R6_v_displayed);
+// MODEL LIMIT (B26): Z8 measures parity only. Preserve the vertical
+// display gates on a row-only carry to C4=C9=0 pending a DE measurement.
+wire       r6_border_landing = row_r6_landing &&
+                               (row_new || !(row_commit_value == 0 && line == 0));
 
 wire       crtc0_reload     = e0_reload;
 wire       crtc1_reload     = e1_reload;
@@ -522,9 +526,8 @@ always @(posedge CLOCK) begin
 			row_last_r <= 1;
 			frame_adj_r <= 1;
 		end
-		// CRTC0 always schedule the adjustment run at HCC=0,
-		// then at HCC=2 it decides that it really has to run
-		if(hcc == 2) frame_adj_r <= frame_adj_r & e0_hcc2_adj_keep;
+		// Only the opening Last Line samples above can arm adjustment.
+		else if(!e0_frame_adj_keep) frame_adj_r <= 0;
 		if(e0_in_adj_route)
 			in_adj <= 1;
 		// ACCC v1.10 sections 11.2.2 and 13.2.1/13.2.6: on the first
@@ -1151,7 +1154,7 @@ always @(posedge CLOCK) begin
 		// French §§18.1/18.2.2 p189: reaching stored R6 closes display,
 		// including the row-only C4 writers. Keep ordinary Type0 origin
 		// opening separate from the §18.3.2 p.191 first-half mask below.
-		if(row_r6_landing && !(frame_new && !CRTC_TYPE)) begin
+		if(r6_border_landing && !(frame_new && !CRTC_TYPE)) begin
 			vde <= 0;
 			// FR §18.2.3 p.190: C4=R6=0 was already evaluated
 			// on the outgoing last character. Keep the new frame's

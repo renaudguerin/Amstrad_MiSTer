@@ -64,7 +64,7 @@ test full:
 	@"$(MAKE)" --no-print-directory $(PARALLEL) $@-run
 
 list-tests:
-	@echo $(SIM_TESTS) emu-powerup-test plus-rom-board-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ssm-s-trace-provider-test ascal-field-test crtc-t80-test
+	@echo $(SIM_TESTS) emu-powerup-test plus-rom-board-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r4-rematch-test classic-parity-ivm-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ssm-s-trace-provider-test ascal-field-test crtc-t80-test
 
 # One sub-make per directory: plus-test and plus-full never run together.
 test-run: $(SIM_TESTS) plus-test
@@ -369,36 +369,39 @@ $(CLASSIC_IRQ_PHASE_BIN): $(CLASSIC_IRQ_PHASE_RTL) classic_irq_phase_test.cpp Ma
 		-o classic_irq_phase_tests $(CLASSIC_IRQ_PHASE_RTL) classic_irq_phase_test.cpp
 
 
-# Negative discriminator on old pre-B8 engines (commit d46609d066aafb6b182fd6fa504a91719500cd91)
+# Negative control: keep the production wrapper and both unmodified pre-B8
+# engines. Adapt only their connections in a generated copy of the wrapper.
+CRTC_OLD_REF := d46609d066aafb6b182fd6fa504a91719500cd91
 CRTC_OLD_ENGINES_DIR := $(OBJ_DIR)/old_engines
-CRTC_T80_OLD_RTL := crtc_t80_top.sv $(T80_NETLIST) ../rtl/CRTC.v $(CRTC_OLD_ENGINES_DIR)/crtc_type0_engine.v $(CRTC_OLD_ENGINES_DIR)/crtc_type1_engine.v $(addprefix ../rtl/GA40010/,ga40010.sv syncgen.v syncgen_sync.v casgen.v casgen_sync.v video.sv rslatch.v)
+CRTC_T80_OLD_RTL := crtc_t80_top.sv $(T80_NETLIST) $(addprefix $(CRTC_OLD_ENGINES_DIR)/,$(notdir $(RTL))) $(addprefix ../rtl/GA40010/,ga40010.sv syncgen.v syncgen_sync.v casgen.v casgen_sync.v video.sv rslatch.v)
 CRTC_T80_OLD_BIN := $(OBJ_DIR)/crtc_t80_old/crtc_t80_old_tests
 
-# Match the current wrapper's clock, terminal, row-landing and validation ports.
-# The added row_r6_landing input is unused by the frozen engine; keep the
-# validation event inert without changing any pre-B8 engine rules.
-$(CRTC_OLD_ENGINES_DIR)/crtc_type0_engine.v: Makefile
-	mkdir -p $(CRTC_OLD_ENGINES_DIR)
-	git show d46609d066aafb6b182fd6fa504a91719500cd91:rtl/crtc_type0_engine.v | \
-		sed -e 's/input            CLKEN,/input            CLKEN, input nCLKEN,/' \
-		    -e 's/input      \[4:0\] addr,/input      [4:0] addr, input R4_PENDING,/' \
-		    -e 's/input            frame_adj_r,/input            frame_adj_r, input row_r6_landing,/' \
-		    -e 's/output           r0_frozen,/output           r0_frozen, output hcc_terminal,/' \
-		    -e 's/output           c0_row_last,/output           c0_row_last, output c1_last_line_validate,/' \
-		    -e "s/^endmodule/assign hcc_terminal = hcc_last; assign c1_last_line_validate = 1'b0; endmodule/" > $@.tmp && mv $@.tmp $@
+$(CRTC_OLD_ENGINES_DIR)/crtc_type%_engine.v: Makefile
+	mkdir -p $(@D)
+	git show $(CRTC_OLD_REF):rtl/$(@F) > $@.tmp && mv $@.tmp $@
 
-# Match the current interface in this historical negative control: the MID
-# input is unused and the live-R7 defer/fire and R6-origin outputs stay inert.
-# Drop the two constant R6 outputs. The old nCLKEN input only qualifies
-# R6 writes, so feeding it the decoded strobe preserves that condition.
-$(CRTC_OLD_ENGINES_DIR)/crtc_type1_engine.v: Makefile
-	mkdir -p $(CRTC_OLD_ENGINES_DIR)
-	git show d46609d066aafb6b182fd6fa504a91719500cd91:rtl/crtc_type1_engine.v | \
-		sed -e '/r6_vde_write/d' -e '/r6_vder_value/d' \
-		    -e 's/input            parity_c9,/input            parity_c9, input vsync_mid,/' \
-		    -e 's/output           r7_write_fire,/output           r7_write_fire, output r7_write_defer, output r7_mid_fire,/' \
-		    -e 's/output           status_bit5/output           status_bit5, output r6_origin/' \
-		    -e "s/^endmodule/assign r6_origin = 1'b0; assign r7_write_defer = 1'b0; assign r7_mid_fire = 1'b0; endmodule/" > $@.tmp && mv $@.tmp $@
+# Both engines decoded the CPU bus internally. Connect their original inputs
+# by name, retain the e0/e1 output bindings and tie off later features.
+$(CRTC_OLD_ENGINES_DIR)/CRTC.v: ../rtl/CRTC.v Makefile
+	mkdir -p $(@D)
+	sed -e '/^[[:space:]]*\.CLOCK(CLOCK)/,/^[[:space:]]*\.parity_frame(parity_frame)/d' \
+	    -e 's/\.hcc_terminal(e0_hcc_terminal),/.*,/' \
+	    -e '/\.c1_last_line_validate(e0_c1_last_line_validate)/d' \
+	    -e 's/\.frame_adj_keep(e0_frame_adj_keep)/.hcc2_adj_keep(old_keep)/' \
+	    -e 's/\.address_ra(e0_address_ra)/.line_vma(old_line_vma)/' \
+	    -e '/\.r7_write_defer(e1_r7_write_defer)/d' \
+	    -e 's/\.r6_write_match(e1_r6_write_match)/.r6_vder_write(e1_r6_write_match), .r6_vde_write(), .r6_vder_value()/' \
+	    -e 's/\.r6_origin(e1_r6_origin)/.*/' \
+	    -e 's/^crtc_type0_engine crtc_type0_engine/wire old_keep; wire [4:0] old_line_vma; &/' \
+	    -e '/^endmodule/d' $< > $@.tmp
+	printf '%s\n' 'assign e0_hcc_terminal = hcc_last;' \
+	    'assign e0_c1_last_line_validate = 0;' \
+	    'assign e0_frame_adj_keep = (hcc != 2) || old_keep;' \
+	    'assign e0_address_ra = e0_ivm_disp ? old_line_vma : line;' \
+	    'assign e1_r6_origin = 0;' \
+	    'assign e1_r7_write_defer = 0;' \
+	    'assign e1_r7_mid_fire = 0;' 'endmodule' >> $@.tmp
+	mv $@.tmp $@
 
 .PHONY: crtc-t80-old-test
 crtc-t80-old-test: $(CRTC_T80_OLD_BIN)
@@ -421,7 +424,7 @@ crtc-t80-old-test: $(CRTC_T80_OLD_BIN)
 # default gate still builds without GHDL. crtc-t80-old-test stays on demand
 # only: it proves the retired pre-B8 engine fails, not that current RTL passes.
 .PHONY: production-t80-test
-production-t80-test: emu-powerup-test t80-trace-test crtc-t80-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
+production-t80-test: emu-powerup-test t80-trace-test crtc-t80-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r4-rematch-test classic-parity-ivm-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
 
 # Build the netlist in the parent graph before entering Plus, so parallel
 # production/full runs share it with the classic CPU fixtures. Keep both D5

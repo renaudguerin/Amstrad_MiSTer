@@ -326,9 +326,8 @@ public:
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_zero_adj_entry);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_adjust_override);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_adjust_target);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_adj_r4_broken);
         // Track the pending odd-R9/IVM pair and its deferred live compare.
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_late_odd_r9);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_changed_odd_r9);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_paired_entry);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_extra_raw_compare);
         // The first VRAM fetch can still own the current C0 address.
@@ -3960,32 +3959,23 @@ void check_type0_adjustment_r4_rematch(TestBench& test, std::uint8_t new_r9,
     else test.run_clock_ticks(2);  // Same phase; R4 still 38 != C4.
     test.run_characters(14);
     test.write_register(9, new_r9);
-    test.run_characters(6);  // Sample each following line at C0=32.
+    test.run_characters(2);  // C0=29, the E6C0 same-line write position.
 
-    if (timing == R4RematchTiming::MatchLine) {
-        // E6C0's discriminator restores R4 at C0=28 of the C9==R9
-        // line. AmSpirit leaves VSYNC low at the seam, unlike a rewrite
-        // in an earlier line. Applying the held equality from French
-        // §13.2.1 p106 to this rematch provisionally reproduces that result.
-        test.run_characters(new_r9 * 64u + 28u - test.c0());
-        test.expect_ra("current-line R4 write starts at C9==R9", new_r9);
-        test.expect_byte("current-line R4 write starts at C0=28", 28, test.c0());
-        test.write_register(4, 39);
-        test.run_characters(68);
-        test.expect_vsync_low("current-line R4 rematch does not reach R7=40");
-        test.expect_c4("current-line R4 rematch holds C4=39", 39);
-        test.expect_ra("current-line R4 rematch keeps counting to R5", new_r9 + 1u);
-        return;
-    }
-
-    // Without the R4 rewrite C4 != R4, so C9==R9 cannot reset C9 again.
-    const bool r9_first = timing == R4RematchTiming::EarlierLine && new_r9 < 21;
+    // HARDWARE VERIFIED: CPC 664 CRTC0, Z1, IMG_4551.HEIC in
+    // local/captures/hardware-session-2026-12-19/664/phone/. Both
+    // previous- and current-line matches give 111. Check the inferred
+    // counter path here and the actual PPI reads in classic-r4-rematch-test.
+    const bool r9_first = timing != R4RematchTiming::NoRematch && new_r9 < 21;
     const unsigned c4_39_lines = r9_first ? new_r9 + 1u : 22u;
     for (unsigned c9 = 0; c9 < c4_39_lines; ++c9) {
         test.expect_c4("R4 rematch holds C4=39 until C9==R9", 39);
         test.expect_ra("R4 rematch counts C9 at C4=39", c9);
         test.expect_adjustment_active("R4 rematch stays in additional management");
         test.expect_vsync_low("C4 has not reached R7=40");
+        if (timing == R4RematchTiming::MatchLine && c9 == new_r9) {
+            test.expect_byte("R4 write on the matching line", 29, test.c0());
+            test.write_register(4, 39);
+        }
         test.run_characters(64);
     }
     if (r9_first) {
@@ -4058,7 +4048,7 @@ void check_type0_adjustment_r4_rematch_exact_r0_owner(TestBench& test) {
     test.write_selected_register_at_clken(8);
     test.expect_c4("exact-R0 straddle leaves C4=39", 39);
     test.expect_ra("exact-R0 straddle leaves C9=8", 8);
-    test.write_register(4, 39);  // Still at C0=0, before held R4 is sampled.
+    test.write_register(4, 39);  // Restore R4 at C0=0 of the exact-R0 owner line.
     test.run_characters(32);
     test.expect_c4("exact-R0 owner line keeps C4=39", 39);
     test.expect_ra("exact-R0 owner line keeps C9=8", 8);
@@ -4087,7 +4077,7 @@ void check_type0_adjustment_r4_rematch_ivm_excluded(TestBench& test) {
         }
     }
     test.expect_byte("IVM rematch starts at C0=0", 0, test.c0());
-    test.write_register(4, 39);  // R4 is equal before the C0=1 CLKEN sample.
+    test.write_register(4, 39);
     test.run_characters(26);
     test.write_register(9, 3);
     test.run_characters(6);
@@ -8521,6 +8511,39 @@ void t35_type0_last_r6_updates_next_frame_parity(TestBench& test) {
     }
 }
 
+// HARDWARE VERIFIED: CPC 664 CRTC0, Z8 WRAP in
+// local/captures/hardware-session-2026-12-19/664/phone/IMG_4557.HEIC.
+// Two 313-line periods become two 312-line periods. Exercise the
+// complementary starting parity here, with R8 off during the carry.
+// French ACCC v1.11 §13.7.2.2 p128, §19.5.2 p206 and §19.6.1 p217.
+void t35_type0_r6_wrap_parity(TestBench& test) {
+    const RegisterProgram registers = {{
+        {0, 63}, {1, 40}, {2, 46}, {3, 0x8e}, {4, 127},
+        {5, 0}, {6, 0}, {7, 126}, {8, 0}, {9, 0},
+    }};
+    test.set_crtc_type(0);
+    program_registers(test, registers);
+    test.select_register(0);
+    test.reset();
+    test.run_characters(124 * 64);
+    test.write_selected_register_now(1);
+    test.run_characters(6);
+    test.expect_c4("Z8 short rows reach the terminal row", 127);
+    test.expect_byte("Z8 widen at C0=1", 1, test.c0());
+    test.write_selected_register_at_nclken(63);
+    test.run_characters(1);
+    test.expect_c4("Z8 C4 wraps without a frame origin", 0);
+    test.expect_ra("Z8 C9 is retained", 0);
+    test.expect_adjustment_active("Z8 widening enters adjustment");
+    test.expect_parity_frame("Z8 row carry leaves frame parity alone", false);
+    test.write_register(6, 127);
+    test.write_register(4, 38);
+    test.write_register(9, 7);
+    test.run_characters(32 * 64);
+    test.expect_adjustment_inactive("Z8 adjustment ends");
+    test.expect_parity_frame("Z8 wrapped R6 capture reaches the next origin", true);
+}
+
 // ---------------------------------------------------------------------------
 // t21: F10 type-1 IVM toggle parity table (ACCC v1.11 section 19.5.3 p.209
 // and its R8-toggle setup p.210, and the 16 SHAKER 22C/3 truth-table panels on
@@ -11973,9 +11996,16 @@ int main(int argc, char** argv) {
          [](TestBench& t) { test_type0_b1_r9_ivm_entry(t,2,6,21,35,280); }},
         {"b1_type0_unchanged_target_entry_control", "Exact 7-entry caller and unchanged-target boundary",
          [](TestBench& t) { test_type0_b1_r9_ivm_entry(t,5,7,21,35,318); }},
-        {"b1_type0_early_or_reversed_entry_controls", "Preserve pre-C0=2 and reversed-write cases",
+        {"b1_type0_early_or_reversed_entry_controls", "664 Z9 early R9, B1 0186 and reversed-write control",
          [](TestBench& t) {
-             test_type0_b1_r9_ivm_entry(t,5,5,1,35,278);
+             // Exercise the first character on either side of the mode
+             // latch. Z9 measures the field split at C9=4, while the B1
+             // caller below measures the interval to the next VSYNC.
+             test_type0_b1_r9_ivm_entry(t,4,5,0,14,278);
+             test_type0_b1_r9_ivm_entry(t,4,5,1,15,278);
+             // MODEL LIMIT: C9=5 is an extrapolation from the later
+             // 0186 write. Z9 does not measure an early matching C9.
+             test_type0_b1_r9_ivm_entry(t,5,5,1,35,310);
              test_type0_b1_r9_ivm_entry(t,5,5,35,21,278);
          }},
         {"b1_type0_progressive_origin_after_ivm", "SHAKER B1 0186 and French §19.7.2 p.219",
@@ -12165,6 +12195,9 @@ int main(int argc, char** argv) {
         {"t35h_type0_last_r6_updates_next_frame_parity",
          "ACCC v1.11 FR §19.5.2 p206; true-last R6 capture transferred after adjustment",
          t35_type0_last_r6_updates_next_frame_parity},
+        {"t35i_type0_r6_wrap_parity",
+         "CPC 664 Z8 WRAP, French ACCC v1.11 §13.7.2.2 p128 and §19.5.2 p206",
+         t35_type0_r6_wrap_parity},
     };
 
     unsigned passed = 0;

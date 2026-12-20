@@ -6,6 +6,28 @@ Run the relevant target through `python3 sim/select_tests.py --run` or consult [
 
 Keep exploratory probes in the private development checkout. Add their sources here when a public regression needs them.
 
+## CPC 664 R4 rematch during vertical adjustment
+
+`make -C sim classic-r4-rematch-test` assembles Z1 and Z1L from
+[classic_r4_rematch.asm](classic_r4_rematch.asm) with sjasmplus and checks
+both binaries against the programs extracted from PACK.DSK. The production
+T80 starts each at &1000 and reads VSYNC through the PPI. Z1 tests when a
+write to R4 can still advance the row. Z1L checks that restoring R4 after
+C9 has passed R9 leaves the R5 endpoint intact.
+
+## CPC 664 interlace parity and IVM entry
+
+`make -C sim classic-parity-ivm-test` assembles Z8 from
+[session_parity.asm](session_parity.asm), and Z9 and its tagged video
+variant Z9V from [session_ivm.asm](session_ivm.asm), with sjasmplus.
+[session_parity_ivm.py](session_parity_ivm.py) writes the shared font and
+the Z9V row tags. All three binaries must match the programs extracted from
+PACK.DSK. Each loads and starts at &4000. Z8 measures the frame period
+before and after a row-only R6 change, including one reached through a
+C4 wrap. Z9 samples VSYNC through the PPI after an R8 write that enters
+interlace video mode at several C0 phases. Z9V shows which row each field
+displays during that burst.
+
 ## PA8 DMA enable aperture and IC116 acknowledge probe
 
 ```sh

@@ -1,4 +1,4 @@
-// Stock CRTC0 SHAKER 03AD opening comparison and CPC 664 03FB rollover.
+// Stock CRTC0 SHAKER 03AD opening comparison and CPC 664 03FA/03FB adjustment.
 // SHAKER 2.7 0408 also distinguishes cancellation from forced adjustment.
 // The CPU-visible PPI bit distinguishes the two next-raster paths.
 // French ACCC v1.11 §11.2.2 pp.82–83 describes the CRTC R4 window.
@@ -10,14 +10,16 @@
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
-enum class Probe { rollover, opening, adjustment, outi };
+enum class Probe { rollover, opening, adjustment, outi, r5_clear, r5_restore };
 
 struct Program {
     std::vector<uint8_t> rom = std::vector<uint8_t>(16'384, 0xff);
     unsigned write_pc = 0;
+    unsigned restore_pc = 0;
 
     Program(unsigned delay, Probe probe) {
         unsigned pos = 0x100;
@@ -26,6 +28,10 @@ struct Program {
             byte(0x01); byte(port); byte(port >> 8); // LD BC,nn
             byte(0x3e); byte(value);                // LD A,n
             byte(0xed); byte(0x79);                 // OUT (C),A
+        };
+        auto out_c = [&](unsigned bc) {
+            byte(0x01); byte(bc); byte(bc >> 8); // LD BC,nn
+            byte(0xed); byte(0x49);              // OUT (C),C
         };
         auto crtc = [&](unsigned reg, unsigned value) {
             out(0xbc00, reg);
@@ -49,13 +55,40 @@ struct Program {
         byte(0x38); byte(0xfb); // wait for VS low
         byte(0xed); byte(0x78); byte(0x1f);
         byte(0x30); byte(0xfb); // wait for VS rise
+        if (probe == Probe::r5_clear || probe == Probe::r5_restore) {
+            // E 03FA. As in the original caller, move VS to row 0 and
+            // set R5=20 on row 30. Replace the delay routine with NOPs.
+            out_c(0xbc07); out_c(0xbd00);
+            out_c(0xbc05); out_c(0xbd14);
+            for (unsigned i = 0; i < delay; ++i) byte(0);
+            byte(0x01); byte(0); byte(0xbd);
+            write_pc = pos;
+            byte(0xed); byte(0x49); // 7B06 OUT (C),C clears R5
+            auto jump_next = [&] {
+                unsigned next = pos + 3;
+                byte(0xc3); byte(next); byte(next >> 8);
+            };
+            if (probe == Probe::r5_restore) {
+                jump_next(); // JP to Z3 trampoline
+                byte(0x3e); byte(20);
+                restore_pc = pos;
+                byte(0xed); byte(0x79); // 7C65 OUT (C),A
+            }
+            byte(0x21); byte(0); byte(0); // LD HL,0
+            if (restore_pc) jump_next(); // JP back to 7B0B
+            // Original 16 us PPI loop, counting until VS or HL wraps.
+            byte(6); byte(0xf5);                  // LD B,F5
+            byte(0x23); byte(0x7c); byte(0xb5);    // INC HL / LD A,H / OR L
+            byte(0x28); byte(8);                   // JR Z,timeout
+            byte(0xed); byte(0x78); byte(0x1f);    // IN A,(C) / RRA
+            byte(0x30); byte(0xf4);                // JR NC,loop
+            byte(0x22); byte(0xff); byte(0x7f);
+            byte(0x76);
+            return;
+        }
         if (probe == Probe::adjustment) {
             // Module E 0408 cases 17/18. R9=0 at C0=12, R4=8 at C0=26,
             // then set R4=10 at C4=8. The original PPI loop counts to VS.
-            auto out_c = [&](unsigned bc) {
-                byte(0x01); byte(bc); byte(bc >> 8); // LD BC,nn
-                byte(0xed); byte(0x49);              // OUT (C),C
-            };
             for (unsigned i = 0; i < 4602; ++i) byte(0);
             out_c(0xbc09); out_c(0xbd00);
             out_c(0xbc04); out_c(0xbd08);
@@ -122,7 +155,11 @@ bool run(const Case& test) {
     top.load_addr = top.load_data = top.video_word = 0;
     top.cart_dout = 255;
     const bool adjustment = test.probe == Probe::adjustment;
-    const unsigned port = adjustment ? 0xbd0a : test.probe == Probe::rollover ? 0xbd00 : 0xbd01;
+    const bool r5 = test.probe == Probe::r5_clear || test.probe == Probe::r5_restore;
+    const bool count = adjustment || r5;
+    bool restored = false;
+    const unsigned port = (r5 || test.probe == Probe::rollover) ? 0xbd00 :
+                          adjustment ? 0xbd0a : 0xbd01;
     unsigned pc = 0, low = 0;
     bool old_insn = false, saw_write = false, saw_result = false, match = false;
     for (unsigned now = 0; now < 3'000'000; ++now) {
@@ -137,18 +174,26 @@ bool run(const Case& test) {
             top.cpu_addr == port) {
             saw_write = true;
             if (top.c0 != test.c0 || top.c4 != test.c4 || top.c9 != test.c9)
-                throw std::runtime_error("R4 OUT missed its target raster and character");
-            std::cout << (test.probe == Probe::outi ? "R4 OUTI" : "R4 OUT")
+                throw std::runtime_error("OUT missed target, got " + std::to_string(top.c0) +
+                    "/" + std::to_string(top.c4) + "/" + std::to_string(top.c9));
+            std::cout << (r5 ? "R5" : "R4") << (test.probe == Probe::outi ? " OUTI" : " OUT")
+                      << (program.restore_pc ? "+restore" : "")
                       << " C0/C4/C9 " << test.c0 << "/" << test.c4
                       << "/" << test.c9;
+        }
+        if (saw_write && !restored && program.restore_pc && pc == program.restore_pc &&
+            top.cpu_iorq && top.cpu_wr && top.cpu_addr == port) {
+            restored = true;
+            if (top.c0 != (test.c0 + 9) % 64)
+                throw std::runtime_error("Z3 restore missed its character");
         }
         if (top.mem_wr && !top.owner_reset && !top.reset_btn) {
             ram.at(top.mem_addr) = top.mem_dout;
             if (top.cpu_addr == 0x7fff) low = top.mem_dout;
             if (top.cpu_addr == 0x8000) {
                 saw_result = true;
-                unsigned result = adjustment ? (top.mem_dout << 8) | low : top.mem_dout;
-                std::cout << (adjustment ? " polls=" : " PPI=") << result
+                unsigned result = count ? (top.mem_dout << 8) | low : top.mem_dout;
+                std::cout << (count ? " polls=" : " PPI=") << result
                           << " expected " << test.expected << '\n';
                 match = result == test.expected;
             }
@@ -157,7 +202,8 @@ bool run(const Case& test) {
         top.eval();
         if (saw_result) break;
     }
-    if (!saw_write || !saw_result) throw std::runtime_error("R4/PPI probe timed out");
+    if (!saw_write || !saw_result || (program.restore_pc && !restored))
+        throw std::runtime_error("CRTC/PPI probe timed out");
     return match;
 }
 }
@@ -196,10 +242,26 @@ int main(int argc, char** argv) {
         // take effect at 1 (forced adjustment) and 2 (frame reset).
         pass &= run({4520, 0, 38, 7, 0, Probe::outi});
         pass &= run({4521, 1, 38, 7, 1, Probe::outi});
-        if (!pass) throw std::runtime_error("CPU read the wrong VSYNC after the R4 OUT");
+        // HARDWARE VERIFIED CPC 664 CRTC0, E 03FA, 2026-12-19.
+        // local/captures/hardware-session-2026-12-19/664/phone/
+        // IMG_4565 (stock), IMG_4569 (Z3) and IMG_4577 (Z3S).
+        // French ACCC v1.11 §13.2.1 p106. From the VS wait above,
+        // 4505 NOPs put the first OUT at C0=0 on the last raster.
+        auto check_r5 = [&](Probe probe, unsigned phase, unsigned polls) {
+            pass &= run({4505 + phase, phase, 38, 7, polls, probe});
+        };
+        for (auto probe : {Probe::r5_clear, Probe::r5_restore}) {
+            for (unsigned phase : {0, 1, 2, 3}) check_r5(probe, phase, 4);
+            for (unsigned phase : {61, 62, 63}) check_r5(probe, phase, 1);
+        }
+        // Z3S repeats Z3 phases 02/03 and adds these five pairs.
+        for (unsigned phase : {4, 5, 0x10}) check_r5(Probe::r5_restore, phase, 3);
+        check_r5(Probe::r5_restore, 0x20, 2);
+        check_r5(Probe::r5_restore, 0x35, 1);
+        if (!pass) throw std::runtime_error("CPU read the wrong VSYNC after the CRTC OUT");
         return 0;
     } catch (const std::exception& error) {
-        std::cerr << "FAIL classic R4 aperture: " << error.what() << '\n';
+        std::cerr << "FAIL classic CRTC write aperture: " << error.what() << '\n';
         return 1;
     }
 }
