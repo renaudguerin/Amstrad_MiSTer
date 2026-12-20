@@ -50,7 +50,7 @@ Report z8(const char* path) {
     for (unsigned trial = 0; trial < 3; ++trial) {
         std::array<unsigned, 4> period{};
         for (unsigned i = 0; i < 4; ++i) period[i] = m.word(0x7000 + 8 * trial + 2 * i);
-        if (period[0] != observed[trial][0])
+        if (period[0] == 625 - observed[trial][0])
             for (unsigned& n : period) n = 625 - n;
         std::string actual, expected;
         for (unsigned i = 0; i < 4; ++i) {
@@ -110,11 +110,11 @@ Report z9v(const char* path) {
             }
         }
         wrote = d.crtc_data_write;
-        // Once per line, read the tag at the start of the fetched row.
+        // Read the row tag once per line, in the middle of active display.
         if (in_burst && d.c0 == 20 && c0 != 20) {
             const unsigned ma = d.video_addr & 0x3ff;
             const unsigned tag = m.byte(2 * ((d.video_addr & ~0x3ffu) | (ma / 40 * 40)));
-            rows += tag >= 0x86 && tag <= 0x8b ? "6789AB"[tag - 0x86] : '.';
+            rows += d.raw_de && tag >= 0x86 && tag <= 0x8b ? "6789AB"[tag - 0x86] : '.';
         }
         c0 = d.c0;
     }
@@ -136,14 +136,15 @@ Report z9v(const char* path) {
         char first = movement(bursts[i]), second = movement(bursts[11 + i]);
         bool split = (first == 'H' && second == 'A') || (first == 'A' && second == 'H');
         r.line(std::string("Z9V ") + trial_names[i], split,
-               "expected one hold and one advance  A " + bursts[i] + " B " + bursts[11 + i]);
+               "A " + bursts[i] + " B " + bursts[11 + i] +
+               (split ? "" : " expected one hold and one advance"));
         if (i >= 7) {
             a += first;
             b += second;
         }
     }
-    r.line("Z9V C0 0-3 per sweep", a.find_first_not_of(a[0]) == std::string::npos &&
-           b.find_first_not_of(b[0]) == std::string::npos, a + "/" + b + " expected uniform");
+    r.line("Z9V C0 0-3 per sweep", (a == "AAAA" && b == "HHHH") || (a == "HHHH" && b == "AAAA"),
+           a + "/" + b + " expected opposite uniform sweeps");
     return r;
 }
 
