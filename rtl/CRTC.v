@@ -474,8 +474,9 @@ wire [6:0] row_commit_value = row_new ? row_next : row_increment;
 // HARDWARE VERIFIED: CPC 664 CRTC0 Z8 WRAP changes period from 313 to
 // 312 lines (two each). See t35i and
 // local/captures/hardware-session-2026-12-19/664/phone/IMG_4557.HEIC.
-// French ACCC v1.11 §19.5.2 p206: reaching R6 counts for parity even
-// on a C4 carry. The Type 0 engine excludes actual frame starts.
+// MODEL LIMIT: apply the R6 match (French ACCC v1.11 §19.5.2 p206)
+// to every C4 writer. Z8 supports this on the widening carry.
+// The Type 0 engine excludes actual frame starts.
 assign     row_r6_landing = row_commit && (row_commit_value == R6_v_displayed);
 // MODEL LIMIT (B26): Z8 measures parity only. Preserve the vertical
 // display gates on a row-only carry to C4=C9=0 pending a DE measurement.

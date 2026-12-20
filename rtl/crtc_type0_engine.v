@@ -64,7 +64,7 @@ module crtc_type0_engine
 	input            line_last_r,
 	input            row_last_r,
 	input            frame_adj_r,
-	input            row_r6_landing, // wrapper-qualified C4 commit reaches stored R6
+	input            row_r6_landing, // any C4 commit reaching stored R6
 
 	// Wrapper-owned VSYNC state read by type-0 rules.
 	input            VSYNC_r,
@@ -676,9 +676,9 @@ wire       frame_new_w = row_new & row_frame_last;
 // Type-0 parity rules (section 19.5.2 p.206): ParityFrame snapshots
 // ParityR6 at the frame origin (C4=C9=C0=0); ParityR6 captures
 // ParityFrame xor 1 when C4 reaches R6 -- independent of R8, frozen when
-// C4 cannot reach R6 (ordinary R6>R4 geometry). The frame origin is excluded
-// from the R6 capture (same convention as the R6-border-condition
-// exclusion at C4=C9=C0=0).  The p.220 pseudocode's alternative frame-end
+// C4 cannot reach R6 (ordinary R6>R4 geometry). Exclude the frame origin
+// from R6 capture. A row-only carry still counts for parity even where
+// the wrapper preserves DE (Z8, B26). The p.220 pseudocode's frame-end
 // toggle (ParityFrame ^= ParityR6 when C4==R4) is equivalent to this
 // snapshot at the origin and is not duplicated here.
 assign pf_write  = frame_new_w;
