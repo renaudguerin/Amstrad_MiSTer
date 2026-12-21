@@ -1,13 +1,18 @@
 // Observable boundary proof. No receiver recurrence supplies expectations.
 #include "Vcrt_response.h"
 #include "verilated.h"
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <climits>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstdint>
 #include <fstream>
 #include <set>
+#include <string>
+#include <thread>
 #include <vector>
 
 // Fixed full-clock transport: the tuple sampled at edge t appears after edge
@@ -323,8 +328,12 @@ static void receiver_controls() {
         Case c; c.extra=kind; auto z=observable_case(c);
         for(int r=20;r<100;r++) require(z[r]==400,"glitch/overlong/VS tip rejection with low rearm",r*4096);
     }
+    // HARDWARE VERIFIED (D8, see ctm644_missing_hsync): a line without any
+    // GA HS outside VS drifts left by 0.95 +/- 0.05 dots; 22 lines here.
     Case no_tip; no_tip.width=133; no_tip.extra=6; auto held=observable_case(no_tip);
-    require(held[25]>400 && held[40]==held[25] && held[47]==held[25],"missing observations hold absolute sweep phase",47*4096);
+    require(held[25]>400 && held[47]-held[25]>=-23 && held[47]-held[25]<=-19,
+            "missing GA HS outside VS drifts at the free-running rate",47*4096);
+    require(held[100]==415,"missing-HS drift relocks to the primary",100*4096);
     Case ruler; ruler.shift=128; auto fixed=observable_case(ruler);
     require(fixed[25]==432 && fixed[88]==432,"stationary absolute sweep keeps cumulative ruler correction",88*4096);
     ruler.move_ga=true; auto translated=observable_case(ruler);
@@ -379,6 +388,265 @@ static void line_offset_clear_boundary() {
     }
     std::puts("PASS receiver clear: off-native absence/watchdog hold line offset until own HS, exact-HS clear commits fallback");
 }
+
+// ---------------------------------------------------------------- CTM644
+// Monitor-pin fixtures on a 4096-clock line: acquisition HS at x<32, GA HS
+// painted from absolute rises, GA VS per whole line. The displayed
+// displacement of every line is read from a ramp sample at mid-line.
+// A line shows the response to the GA pulses of the window before it; a
+// window holds the rises within half a line of its nominal primary at 512.
+struct Pulse { long rise; int width; };
+struct Monitor {
+    int lines=0;
+    std::vector<Pulse> ga;
+    std::vector<uint8_t> vs;
+};
+static std::vector<int> displayed(const Monitor& m,int phase=0,VerilatedContext* ctx=nullptr) {
+    constexpr int L=4096;
+    const long total=long(m.lines)*L;
+    std::vector<uint8_t> pin(total,0);
+    for(const Pulse& p:m.ga)
+        for(long t=std::max(0L,p.rise);t<std::min(total,p.rise+p.width);t++) pin[t]=1;
+    Vcrt_response d(ctx ? ctx : Verilated::threadContextp());
+    std::vector<int> disp(m.lines,INT_MIN);
+    for(long t=0;t<total;t++) {
+        int x=t%L, n=t/L;
+        d.clk=0; d.ce_16=t%4==phase; d.reset=t<16; d.context_clear=0; d.owner=0;
+        d.source_missing=0; d.hs=x<32; d.vs=0; d.hblank=x<384; d.vblank=0;
+        d.field=0; d.frame_field=0; d.rgb12=(t/4)&4095; d.raw_vblank=0;
+        d.ga_hs=pin[t]; d.ga_vs=!m.vs.empty() && m.vs[n];
+        d.eval(); d.clk=1; d.eval();
+        long src=t-kDelay;
+        if(src>=0 && src%L==2048+phase && d.available)
+            disp[src/L]=ramp_displacement(int(src),d.rgb12_out);
+    }
+    return disp;
+}
+static void primary_lines(Monitor& m,int width,int from,int to) {
+    for(int n=from;n<to;n++) m.ga.push_back({long(n)*4096+512,width});
+}
+// SHAKER 2.6 D3 page: 312-line fields, GA VS on lines 0..3, the second GA
+// HS of the page on lines 156..219 at R2+2 characters (paper lines 84..147
+// of a standard frame), primary at 4 us and the second at the GA width of
+// the page's R3. MODEL LIMIT: the four VS-masked lines approximate the
+// monitor's VS interval.
+constexpr int kField=312, kBand=156;
+struct D3Row { int r2, r3, regime; double m1, t1, m2, t2; };
+static const D3Row kD3[]={
+#include "crt_response_d3.inc"
+};
+static int ga_width(int r3) { return r3==6 ? 256 : r3==5 ? 197 : r3==4 ? 133 : 69; }
+static int second_rise(int r2) { return ((512+64*(r2-46))%4096+4096)%4096; }
+static std::vector<int> d3_page(int r2,int r3,int fields,VerilatedContext* ctx=nullptr) {
+    Monitor m; m.lines=(fields-1)*kField+356;
+    m.vs.assign(m.lines,0);
+    for(int n=0;n<m.lines;n++) {
+        int f=n%kField;
+        m.vs[n]=f<4;
+        m.ga.push_back({long(n)*4096+512,256});
+        if(f>=kBand && f<kBand+64) m.ga.push_back({long(n)*4096+second_rise(r2),ga_width(r3)});
+    }
+    return displayed(m,0,ctx);
+}
+struct D3Metrics { double peak, steady, slope, tail; int rec, regime; };
+// CURVES.csv metrics over the 64 windows that hold the page's second HS.
+static D3Metrics d3_metrics(const std::vector<int>& disp,int field,int r2) {
+    int w0=field*kField+kBand+(second_rise(r2)>=2560);
+    auto mid=[&](int k) { return double(disp[w0+1+k]); };
+    auto post=[&](int k) { return double(disp[w0+65+k]); };
+    for(int k=0;k<64+130;k++) require(disp[w0+1+k]!=INT_MIN,"D3 page lines must be displayed",k);
+    D3Metrics r{1e9,0,0,0,130,0};
+    for(int k=0;k<64;k++) r.peak=std::min(r.peak,mid(k));
+    for(int k=23;k<59;k++) r.steady+=mid(k)/36;
+    r.slope=(mid(63)-mid(10))/53;
+    for(int k=0;k<130;k++) if(std::fabs(post(k))<=0.1*std::fabs(mid(63))) { r.rec=k+1; break; }
+    r.tail=post(43);
+    r.regime=std::fabs(r.slope)>0.25 ? 0 : (r.steady<-0.5 ? 1 : 2);
+    return r;
+}
+struct D3Score { int pages=0, regimes=0, peak_n=0, steady_n=0, rec_n=0, tail_n=0;
+                 double peak=0, steady=0, rec=0, tail=0; };
+// Fails unless the page keeps its measured regime and stays within its
+// measured residual envelope.
+static bool d3_check(const D3Row& row,const D3Metrics& m,D3Score& s,bool fatal) {
+    bool ok=m.regime==row.regime;
+    s.pages++; s.regimes+=ok;
+    if(row.regime==0) {
+        ok&=std::fabs(m.peak-row.m1)<=row.t1; s.peak+=std::fabs(m.peak-row.m1); s.peak_n++;
+        double v=row.r3==3 ? m.tail : m.rec;
+        ok&=std::fabs(v-row.m2)<=row.t2;
+        if(row.r3==3) { s.tail+=std::fabs(v-row.m2); s.tail_n++; }
+        else { s.rec+=std::fabs(v-row.m2); s.rec_n++; }
+    } else {
+        ok&=std::fabs(m.steady-row.m1)<=row.t1; s.steady+=std::fabs(m.steady-row.m1); s.steady_n++;
+    }
+    if(!ok) {
+        std::fprintf(stderr,"D3 #%02X/#%02X: regime %d (measured %d) peak %.2f steady %.2f rec %d tail %.2f vs %.2f/%.2f +/- %.2f/%.2f\n",
+                     row.r2,row.r3,m.regime,row.regime,m.peak,m.steady,m.rec,m.tail,row.m1,row.m2,row.t1,row.t2);
+        if(fatal) require(false,"D3 page leaves its measured envelope",row.r2);
+    }
+    return ok;
+}
+static const D3Row& d3_row(int r2,int r3) {
+    for(const D3Row& r:kD3) if(r.r2==r2 && r.r3==r3) return r;
+    require(false,"D3 page in table",r2);
+    return kD3[0];
+}
+// HARDWARE VERIFIED anchors (table above): both cliffs, every width,
+// Regime B scaling, and the worst Rec90 page over three repeated fields.
+static void ctm644_d3_anchors() {
+    D3Score s;
+    for(auto pg:std::vector<std::pair<int,int>>{{0x35,6},{0x35,5},{0x35,4},{0x35,3},{0x3F,6},
+            {0x0B,6},{0x0C,6},{0x0C,3},{0x0D,3},{0x10,5},{0x27,6}})
+        d3_check(d3_row(pg.first,pg.second),d3_metrics(d3_page(pg.first,pg.second,1),0,pg.first),s,true);
+    auto rep=d3_page(0x0B,4,3);
+    for(int f:{0,2}) d3_check(d3_row(0x0B,4),d3_metrics(rep,f,0x0B),s,true);
+    std::printf("PASS CTM644 D3 anchors: %d pages within measured envelopes\n",s.pages);
+}
+// Full 204-page sweep, first and third repeated field (slow).
+static int ctm644_d3_sweep() {
+    constexpr int n=sizeof(kD3)/sizeof(kD3[0]);
+    std::vector<D3Metrics> first(n), third(n);
+    std::atomic<int> next{0};
+    auto worker=[&]() {
+        VerilatedContext ctx;
+        for(int i;(i=next++)<n;) {
+            auto disp=d3_page(kD3[i].r2,kD3[i].r3,3,&ctx);
+            first[i]=d3_metrics(disp,0,kD3[i].r2); third[i]=d3_metrics(disp,2,kD3[i].r2);
+        }
+    };
+    std::vector<std::thread> pool;
+    for(unsigned k=0;k<std::max(1u,std::thread::hardware_concurrency());k++) pool.emplace_back(worker);
+    for(auto& t:pool) t.join();
+    int outside=0;
+    for(int f=0;f<2;f++) {
+        D3Score s;
+        for(int i=0;i<n;i++) outside+=!d3_check(kD3[i],f ? third[i] : first[i],s,false);
+        std::printf("D3 %s field: regimes %d/%d, ramp peak MAE %.2f (n=%d), lock steady MAE %.2f (n=%d), "
+                    "Rec90 MAE R3 #04..#06 %.2f L (n=%d), R3 #03 tail MAE %.2f (n=%d)\n",
+                    f ? "third" : "first",s.regimes,s.pages,s.peak/s.peak_n,s.peak_n,s.steady/s.steady_n,s.steady_n,
+                    s.rec/s.rec_n,s.rec_n,s.tail/s.tail_n,s.tail_n);
+    }
+    require(outside==0,"every D3 page keeps its measured regime and envelope",outside);
+    std::puts("PASS CTM644 D3 sweep: 204 pages, first and third repeated field");
+    return 0;
+}
+// HARDWARE VERIFIED: CPC 6128 + CTM644, stock SHAKER 2.6 D4 (037F, eight
+// 4 us CSYNC every 8 us for 64 lines, IMG_4597) against D4CTRL (IMG_4598),
+// 2026-12-21, captures crtc1-ctm644-20261221/d4-and-b-analysis.md: entry
+// dip -7.94 at band line +2, plateau +12.15 +/- 0.74, exit spike
+// +18.0..+18.9 at +2..+3, within 1 dot by +9, undershoot -1.0 at +10..+11.
+// MODEL LIMIT: the train starts on the band's first primary, and the
+// windowed response puts the dip and spike one line earlier; the
+// undershoot decays over ~20 lines instead of settling by +12.
+static Monitor d4_train(int n0,bool control) {
+    Monitor m; m.lines=n0+64+40;
+    primary_lines(m,256,0,m.lines);
+    if(!control) {
+        m.ga.erase(std::remove_if(m.ga.begin(),m.ga.end(),[&](const Pulse& p) {
+            return p.rise>=long(n0)*4096 && p.rise<long(n0+64)*4096+512; }),m.ga.end());
+        for(int j=0;j<512;j++) m.ga.push_back({long(n0)*4096+512+512L*j,256});
+        std::sort(m.ga.begin(),m.ga.end(),[](const Pulse& a,const Pulse& b) { return a.rise<b.rise; });
+    }
+    return m;
+}
+static void ctm644_d4() {
+    constexpr int n0=24;
+    auto control=displayed(d4_train(n0,true));
+    for(int n=12;n<n0+104;n++) require(control[n]==0,"D4CTRL single primary stays registered",n);
+    auto d=displayed(d4_train(n0,false));
+    int dip=*std::min_element(d.begin()+n0,d.begin()+n0+4);
+    require(dip>=-9 && dip<=-7,"D4 entry dip -7.94 +/- 1.5",n0);
+    double plateau=0;
+    for(int k=20;k<64;k++) plateau+=d[n0+k]/44.0;
+    require(std::fabs(plateau-12.15)<=1.24,"D4 plateau +12.15 +/- (0.74 + 0.5)",n0+20);
+    const int* post=&d[n0+64];
+    int spike=*std::max_element(post,post+4);
+    require(spike>=17 && spike<=20,"D4 exit spike +18.0..+18.9 +/- 1",n0+64);
+    for(int k=8;k<=24;k++) require(std::abs(post[k])<=1,"D4 exit within one dot by +9",n0+64+k);
+    int under=*std::min_element(post+8,post+15);
+    require(under==-1,"D4 exit undershoot -1.0",n0+72);
+    // Pulse areas count master clocks: every CE phase gives the same lines.
+    for(int phase=1;phase<4;phase++)
+        require(displayed(d4_train(n0,false),phase)==d,"CTM644 response is independent of CE phase",phase);
+    std::printf("PASS CTM644 D4/D4CTRL: dip %d, plateau %.2f, spike %d, undershoot %d, four CE phases\n",dip,plateau,spike,under);
+}
+// HARDWARE VERIFIED: CPC 6128 + CTM644, stock SHAKER 2.6 D8 (no HSYNC for
+// #08..#40 lines, IMG_4599..IMG_4604, 2026-12-21, hardware-run note
+// crtc1-ctm644-2026-12-21): linear leftward drift -0.95 +/- 0.05 dots per
+// line; gap-end displacement (left/right edge mean) below.
+// MODEL LIMIT: relock takes ~10 lines here against the measured ~2 rows.
+static void ctm644_missing_hsync() {
+    struct Gap { int lines; double measured, tolerance; };
+    // Tolerance: windowed reference residual plus the 0.5-dot display quantum.
+    for(Gap g:{Gap{8,-9.0,1.91},{16,-17.9,3.21},{24,-19.1,4.18},{32,-30.9,1.02},{48,-45.2,0.86},{64,-58.7,2.55}}) {
+        constexpr int n0=20;
+        Monitor m; m.lines=n0+g.lines+24;
+        primary_lines(m,256,0,n0); primary_lines(m,256,n0+g.lines,m.lines);
+        auto d=displayed(m);
+        require(d[n0]==0,"D8 starts registered",n0);
+        int end=d[n0+g.lines];
+        require(std::fabs(end-g.measured)<=g.tolerance,"D8 gap-end displacement",g.lines);
+        if(g.lines==64) require(end>=-65 && end<=-57,"D8 drift -0.95 +/- 0.05 dots per line",g.lines);
+        for(int n=n0+1;n<=n0+g.lines;n++) require(d[n]<=d[n-1],"D8 drift is monotonic",n);
+        require(std::abs(d[m.lines-1])<=1,"D8 relocks",g.lines);
+    }
+    std::puts("PASS CTM644 D8: six missing-HSYNC gaps, drift and relock");
+}
+// GA VS masks GA HS; the monitor's flywheel sees no missing line.
+static void ctm644_vs_hold() {
+    for(bool vs:{true,false}) {
+        Monitor m; m.lines=60; m.vs.assign(m.lines,0);
+        for(int n=0;n<m.lines;n++) {
+            if(vs) m.vs[n]=n>=40 && n<44;
+            if(vs || n<40 || n>=44) m.ga.push_back({long(n)*4096+512,133});
+        }
+        auto d=displayed(m);
+        require(d[40]==15,"VS fixture starts settled at the 133-clock primary",40);
+        if(vs) for(int n=41;n<=48;n++) require(d[n]==15,"VS-inhibited windows hold every AFC state",n);
+        else require(d[44]<=12,"the same lines without VS drift",44);
+    }
+    std::puts("PASS CTM644 VS: masked GA HS holds phase, velocity and charge");
+}
+// HARDWARE VERIFIED: CPC 6128 + CTM644, Full SHIFT P1 (R3 6->5->4->6,
+// IMG_4594..IMG_4596, 2026-12-21, hardware-run note crtc1-ctm644-2026-12-21):
+// +6.2, +8.1, -14.9 dots, smooth settling without overshoot.
+// MODEL LIMIT: narrow-primary steady displacement follows the pulse midpoint
+// (+7/+8/-15 displayed) and 5->4 settles in ~10 lines, not 5..6.
+static void ctm644_p1() {
+    Monitor m; m.lines=200;
+    primary_lines(m,256,0,60); primary_lines(m,197,60,100);
+    primary_lines(m,133,100,140); primary_lines(m,256,140,200);
+    auto d=displayed(m);
+    struct Step { int from, to; double measured, tolerance; };
+    for(Step s:{Step{59,99,6.2,1.68},{99,139,8.1,0.6},{139,199,-14.9,0.96}}) {
+        require(std::fabs(d[s.to]-d[s.from]-s.measured)<=s.tolerance,"P1 vernier step",s.to);
+        for(int n=s.from+1;n<=s.to;n++) {
+            require((d[n]-d[n-1])*(s.measured>0 ? 1 : -1)>=0,"P1 settles without reversal",n);
+            require((d[n]-d[s.to])*(s.measured>0 ? 1 : -1)<=0,"P1 settles without overshoot",n);
+        }
+    }
+    std::printf("PASS CTM644 P1: %d/%d/%d dots\n",d[99]-d[59],d[139]-d[99],d[199]-d[139]);
+}
+// Legal worst-case GA pin activity on a calibrated line: 8-clock tips every
+// 9 clocks across two windows, one rising exactly on the deadline, then a
+// 255-clock tip crossing the next deadline followed at once by tips of the
+// next window. Accumulators must not wrap and every line stays bounded.
+static void ctm644_burst_stress() {
+    Monitor m; m.lines=70;
+    primary_lines(m,256,0,m.lines);
+    for(long t=30L*4096+2560-9*195;t<31L*4096+300;t+=9) m.ga.push_back({t,8});
+    m.ga.push_back({40L*4096+2400,255});
+    for(long t=40L*4096+2656;t<41L*4096+300;t+=9) m.ga.push_back({t,8});
+    std::sort(m.ga.begin(),m.ga.end(),[](const Pulse& a,const Pulse& b) { return a.rise<b.rise; });
+    auto d=displayed(m);
+    require(d[30]==0,"burst fixture starts registered",30);
+    // Regime A floods the window: dx saturates at -7 dots, never wraps right.
+    require(d[31]<=-6 && d[31]>=-7,"dense leftward burst saturates instead of wrapping",31);
+    for(int n=12;n<m.lines;n++) require(d[n]>=-112 && d[n]<=112,"burst stays within the renderer reach",n);
+    require(std::abs(d[m.lines-1])<=1,"burst relocks",m.lines-1);
+    std::puts("PASS CTM644 burst: 9-clock tips across deadlines, bounded accumulators");
+}
 static int oracle(const char* path) {
     std::ifstream file(path,std::ios::binary);
     require(bool(file),"open oracle file",0);
@@ -410,6 +678,7 @@ static int oracle(const char* path) {
 int main(int argc,char**argv) {
     Verilated::commandArgs(argc,argv);
     if(argc==3 && std::string(argv[1])=="--oracle") return oracle(argv[2]);
+    if(argc==2 && std::string(argv[1])=="--d3-sweep") return ctm644_d3_sweep();
     for(int phase=0;phase<4;phase++) rich_transport(phase);
     line_switch_alignment();
     stale_displacement_after_refill();
@@ -420,6 +689,12 @@ int main(int argc,char**argv) {
     long_period_alias_check();
     strictly_prior_check();
     line_offset_clear_boundary();
+    ctm644_d3_anchors();
+    ctm644_d4();
+    ctm644_missing_hsync();
+    ctm644_vs_hold();
+    ctm644_p1();
+    ctm644_burst_stress();
     Vcrt_response control, band;
     constexpr int L=4096, delay=kDelay, lines=104;
     std::vector<Sample> input;
