@@ -191,7 +191,25 @@ end
 // decides when a write affects its counters and comparators.
 wire       write_selected = ~nCS & ~R_nW;
 wire       bus_write = ENABLE & write_selected;
-wire       reg_data_write = bus_write & RS;
+// CRTC 1 accepts pre-CLKEN (OUTI fifth-us) writes to its horizontal-rollover
+// registers before the CLKEN decision rather than deferring them:
+// - R0: French ACCC v1.11 §13.3 p.115, §13.6.2 p.124, §13.7.1.1 p.126
+//   (SHAKER B6 short-raster and zero-total cases).
+// - R5: HARDWARE VERIFIED on original CPC 6128 with CRTC1 running RFDTEST
+//   (5506) vs RFD1 (5505) (local/captures/crtc1-ctm644-20261221/IMG_4592.MOV
+//   and IMG_4591.MOV): 5506 (OUTI at C0=R0, 7 clocks before CLKEN) arms RFD
+//   on 24/24 trial frames while 5505 (C0=R0-1) arms on 0/162 frames;
+//   French ACCC v1.11 §11.6 pp.89-90; regressions sim classic-rfd-aperture-test
+//   and sim crtc-t80-test.
+// MODEL LIMIT (B26): hardware settles the character-level RFD outcome; the
+// exact 7-clock pre-CLKEN storage instant and applying the same early store
+// to non-RFD held R5 writes (such as R5=0 or nonzero->nonzero) are inferred.
+// Other CRTC 1 registers on OUTI retain the board deferral (R7 is verified
+// deferred on the same 6128 by B6C1 IMG_4587 and SHAKER 019D; R2 uses
+// r2_held_write at CLKEN; OUTI timing for R1/R4/R6/R8/R9 on CRTC 1 is unmeasured).
+wire       type1_held_rollover_write = CRTC_TYPE && WRITE_HELD && write_selected && RS &&
+                                       ((addr == 5'd0) || (addr == 5'd5));
+wire       reg_data_write = (bus_write & RS) | type1_held_rollover_write;
 wire       r0_write = reg_data_write && (addr == 5'd0);
 wire       r1_write = reg_data_write && (addr == 5'd1);
 wire       r4_write = reg_data_write && (addr == 5'd4);
@@ -262,6 +280,10 @@ always @(posedge CLOCK) begin
 				15: R15_cursor_l <= DI[7:0];
 			endcase
 		end
+	end
+	else if (type1_held_rollover_write) begin
+		if (addr == 5'd0) R0_h_total     <= DI;
+		else              R5_v_total_adj <= DI[4:0];
 	end
 	// FR ACCC v1.11 §14.7.1 p.143: an OUTI R2 update that makes R2 equal to
 	// C0 behaves as if R2 had been programmed before C0=R2. Its strobe began

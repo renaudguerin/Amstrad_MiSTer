@@ -15,6 +15,17 @@ T80 starts each at &1000 and reads VSYNC through the PPI. Z1 tests when a
 write to R4 can still advance the row. Z1L checks that restoring R4 after
 C9 has passed R9 leaves the R5 endpoint intact.
 
+## CPC 6128 CRTC1 RFD OUTI aperture and parity
+
+`make -C sim classic-rfd-aperture-test` assembles RFDTEST (`ARM_DELAY=5506`)
+and RFD1 (`ARM_DELAY=5505`) from
+[classic_rfd_aperture.asm](classic_rfd_aperture.asm) with sjasmplus and checks
+both binaries against the programs extracted from PACK.DSK (`V2`/`V1`). The
+production T80 runs both `CASE=0` (green control) and `CASE=1` (red even-raster
+`R8=3->0` toggle before the first save) on CRTC1, asserting that RFDTEST arms
+at `C0=63` (`MA=3000 -> 3028` for both cases) while RFD1 misses at `C0=62`
+(`MA=30a0 -> 30c8`).
+
 ## CPC 664 interlace parity and IVM entry
 
 `make -C sim classic-parity-ivm-test` assembles Z8 from

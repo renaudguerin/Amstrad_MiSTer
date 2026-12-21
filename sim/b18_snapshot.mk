@@ -98,12 +98,24 @@ classic-r4-rematch-test: $(R4_REMATCH_BIN) $(R4_PROBE).asm
 	cd $(R4_REMATCH) && shasum -a 256 -c $(abspath $(R4_PROBE).sha256)
 	$< $(R4_REMATCH)/Z1.bin $(R4_REMATCH)/Z1L.bin
 
+# CPC 6128 CRTC1 RFDTEST (5506) and RFD1 (5505) from PACK.DSK, rebuilt byte for byte.
+RFD_PROBE := ../scripts/diagnostics/classic_rfd_aperture
+RFD_APERTURE := $(OBJ_DIR)/classic_rfd_aperture
+RFD_APERTURE_BIN := $(RFD_APERTURE)/classic_rfd_aperture_tests
+$(eval $(call classic_boundary_bench,$(RFD_APERTURE_BIN),classic_rfd_aperture_test.cpp))
+.PHONY: classic-rfd-aperture-test
+classic-rfd-aperture-test: $(RFD_APERTURE_BIN) $(RFD_PROBE).asm
+	sjasmplus --nologo --msg=war -DARM_DELAY=5506 --raw=$(RFD_APERTURE)/RFDTEST.bin $(RFD_PROBE).asm
+	sjasmplus --nologo --msg=war -DARM_DELAY=5505 --raw=$(RFD_APERTURE)/RFD1.bin $(RFD_PROBE).asm
+	cd $(RFD_APERTURE) && shasum -a 256 -c $(abspath $(RFD_PROBE).sha256)
+	$< $(RFD_APERTURE)/RFDTEST.bin $(RFD_APERTURE)/RFD1.bin
+
 # CPC 664 Z8, Z9 and Z9V from PACK.DSK, rebuilt byte for byte.
 PARITY_IVM_SRC := ../scripts/diagnostics
 PARITY_IVM := $(OBJ_DIR)/classic_parity_ivm
 PARITY_IVM_BIN := $(PARITY_IVM)/classic_parity_ivm_tests
 $(eval $(call classic_boundary_bench,$(PARITY_IVM_BIN),classic_parity_ivm_test.cpp))
-$(R4_REMATCH_BIN) $(PARITY_IVM_BIN): classic_disk_machine.h
+$(R4_REMATCH_BIN) $(RFD_APERTURE_BIN) $(PARITY_IVM_BIN): classic_disk_machine.h
 .PHONY: classic-parity-ivm-test
 classic-parity-ivm-test: $(PARITY_IVM_BIN)
 	PYTHONPATH=$(PARITY_IVM_SRC) python3 $(PARITY_IVM_SRC)/session_parity_ivm.py $(PARITY_IVM)

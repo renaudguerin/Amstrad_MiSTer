@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0xa8a65bf1749f8af4` | 2026-12-21 | CPC 6128 CRTC1 hardware batch (`B6C1`, `ARM2`/`ARM3`, `RFDTEST`): removes `r7_raster_carry` nonterminal R7 inhibition (French ACCC v1.11 §16.4.2 p.171), simplifies progressive `R5=0` adjustment retirement to `(\|c5) \|\| (hcc_last && crtc1_adj_end)` (§11.3.2 p.87), and latches RFD parity save-suppression at arm time (`(rfd_arm \| rfd_r0_arm) & ~parity_frame`, §11.6.1–11.6.2 pp.90–91). |
 | `0x63ef653253c464b1` | 2026-12-20 | CPC 664 Z9/Z9V. CRTC0 tracks R9 changes from the start of the raster. Excluding only the three R9/IVM history samples gives `0x8538f0d39bf03b6f` before and after. The original programs exercise the visible difference. |
 | `0x85cba2e812d01333` | 2026-12-20 | CPC 664 Z1 allows a same-line R4 rematch during CRTC0 adjustment. Removing only the `type0_adj_r4_broken` sample on `8457336c` gives the same hash. The fixed seed misses this transition, covered by t16n2 and classic-r4-rematch-test. |
 | `0x5a2081114074b022` | 2026-12-14 | Projection only: `type0_r6_zero_origin_border` was removed as dead state and left the sampled set. `0x3a4ec71094c8bb51`'s RTL with that one `mix` line dropped gives this hash, so DE behaviour is unchanged. |

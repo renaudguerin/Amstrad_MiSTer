@@ -5879,12 +5879,13 @@ void run_type1_r5_zero_to_q20_reset(TestBench& test, std::uint8_t r7) {
     test.reset();
 
     test.run_characters(44 * 64);
-    // MODEL LIMIT (B26): use C5=4 on the second adjustment row to
-    // exercise the retained path outside the measured Q20 aperture.
-    // Keep the original R9 write phase for the row-only origin controls.
-    test.run_characters(4 * 64);
+    // Clear R5=0 on the first adjustment raster (C5=0, C0=2, matching
+    // SHAKER CE 02C9's measured clear point) to exercise the retained-
+    // adjustment row-only origin; C5>0 clears retire adjustment (6128
+    // Q20/ARM2/ARM3).
+    test.run_to_c0(2);
     test.write_register(5, 0);
-    test.run_characters(28 * 64);
+    test.run_characters(32 * 64 - 1);
     test.expect_c4("Q20 VSYNC fixture reaches C4=19", 19);
     test.expect_c5("Q20 VSYNC fixture reaches C5=0", 0);
     test.expect_ra("Q20 VSYNC fixture reaches C9=0", 0);
@@ -5951,6 +5952,109 @@ void test_type1_r5_zero_first_count_during_vsync(TestBench& test) {
 
 void test_type1_r5_zero_after_deferred_adjustment_row(TestBench& test) {
     check_type1_r5_zero_first_row_during_vsync(test, 3);
+}
+
+// HARDWARE VERIFIED: original CPC 6128 with CRTC1 running ARM2 and ARM3
+// (local/probes/hardware-session-2026-12-15/crtc1/PACK.DSK RUN"A2" and
+// RUN"A3"; evidence: local/captures/crtc1-ctm644-20261221/IMG_4585.jpeg
+// and IMG_4586.jpeg). Both ARM STD C9=3 X=8 (0011111, 062-077) and
+// ARM R4=12 C9=1 X=2 (0011111, 064-079) retire vertical adjustment at
+// the R4/R9 rematch after C4 climbs past R7=30, so reapplying R5=11 and
+// R7=1 at row 0 produces 011111 on lines 2-7 rather than 000011.
+void check_type1_r5_zero_arming_case(TestBench& test, unsigned clear_c9,
+                                     unsigned clear_c0, bool change_r4) {
+    test.set_crtc_type(1);
+    program_registers(test, kType1Q20Registers);
+    test.write_register(3, 0x81);
+    test.write_register(7, 30);
+    test.reset();
+
+    // Enter adjustment at C4=11, C9=0, C5=0 (44 lines from frame start).
+    test.run_characters(44 * 64);
+    test.expect_c4("ARM fixture enters adjustment row 11", 11);
+    test.expect_ra("ARM fixture enters adjustment C9=0", 0);
+    test.expect_c5("ARM fixture enters adjustment C5=0", 0);
+    test.expect_adjustment_active("ARM fixture adjustment active");
+
+    if (change_r4) {
+        // ARM3 writes R4=12 on C5=0 before clearing R5 on C5=1, breaking
+        // row == R4+1 at the time of the R5=0 write, then restores R4=10.
+        test.run_to_c0(52);
+        test.write_register(4, 12);
+        test.run_to_c0(clear_c0);
+    } else {
+        test.run_characters(clear_c9 * 64);
+        test.run_to_c0(clear_c0);
+    }
+    test.expect_ra("ARM clear raster", clear_c9);
+    test.expect_c5("ARM clear C5", clear_c9);
+    test.write_register(5, 0);
+    if (change_r4) {
+        test.run_to_c0(27);
+        test.write_register(4, 10);
+    }
+
+    // Wait to the same R9=2 rewrite line (C4=19, C9=0, C0=20) with a bounded
+    // guard so premature adjustment exit fails cleanly instead of hanging.
+    bool reached_r9_line = false;
+    for (unsigned n = 0; n < 4096; ++n) {
+        if (test.c4_reg() == 19 && test.line_reg() == 0) {
+            reached_r9_line = true;
+            break;
+        }
+        test.run_characters(1);
+    }
+    test.expect_high("ARM fixture reached R9=2 rewrite line", reached_r9_line);
+    test.run_to_c0(20);
+    test.expect_c4("ARM R9=2 rewrite row", 19);
+    test.expect_ra("ARM R9=2 rewrite raster", 0);
+    test.write_register(9, 2);
+
+    // Sample the 360-line wait for the measured R7=30 pulse:
+    // ARM2 (C5=3): HIGH RUNS 001, lines 062-077 (33-48 + offset 29).
+    // ARM3 (C5=1): HIGH RUNS 001, lines 064-079 (33-48 + offset 31).
+    unsigned high_runs = 0;
+    unsigned first_high = 0;
+    unsigned last_high = 0;
+    bool prev_vs = false;
+    for (unsigned line = 0; line < 360; ++line) {
+        const bool vs = test.published_vsync();
+        if (vs) {
+            const unsigned displayed = line + (32 - clear_c9);
+            if (!prev_vs) {
+                ++high_runs;
+                if (first_high == 0) first_high = displayed;
+            }
+            last_high = displayed;
+        }
+        prev_vs = vs;
+        test.run_characters(64);
+    }
+    test.expect_high("ARM wait saw one R7=30 VSYNC run", high_runs == 1);
+    test.expect_high("ARM wait first high line matches 6128",
+                     first_high == (change_r4 ? 64u : 62u));
+    test.expect_high("ARM wait last high line matches 6128",
+                     last_high == (change_r4 ? 79u : 77u));
+    test.expect_c4("ARM rematch returns to row 0", 0);
+    test.expect_ra("ARM rematch returns to raster 0", 0);
+    test.expect_adjustment_inactive("ARM rematch retires adjustment state");
+    test.expect_c5("ARM rematch resets C5", 0);
+
+    test.write_register(5, 11);
+    test.run_to_c0(34);
+    test.write_register(7, 1);
+    test.run_characters(2 * 64 - 7);
+    test.expect_vsync_low("ARM stock readout low on reapplication line 2");
+    for (unsigned line = 3; line <= 7; ++line) {
+        test.run_characters(64);
+        test.expect_vsync_high("ARM stock readout high on reapplication line " +
+                               std::to_string(line));
+    }
+}
+
+void test_type1_r5_zero_arming_c9_3_and_changed_r4(TestBench& test) {
+    check_type1_r5_zero_arming_case(test, 3, 8, false);
+    check_type1_r5_zero_arming_case(test, 1, 2, true);
 }
 
 void test_type1_r5_zero_r4_reset_fires_vsync_at_r7_zero(TestBench& test) {
@@ -6290,14 +6394,12 @@ void test_d6_rfd_ivm_on_off(TestBench& test, bool initial_odd) {
     test.expect_parity_frame("D6 initial frame parity", initial_odd);
 
     for (unsigned frame = 0; frame < 4; ++frame) {
-        // Execute the whole recipe every frame. A fresh RFD makes the
-        // VMA-source flag observable until the first parity-qualified save.
-        test.select_register(5);
-        d6_wait_position(test, 0, 0, 63);
-        test.write_selected_register_at_clken(1);
-        test.write_register(5, 0);
-        test.expect_ma("D6 RFD reloads the configured base", 0x1000);
-        d6_wait_position(test, 0, 2, 20);
+        // French ACCC v1.11 §11.6.2-11.6.3 pp.90-92 Case 1 recipe: execute
+        // IVM ON/OFF on an even raster (C9=0, odd R9) BEFORE the RFD so
+        // ParityFrame is fixed even when RFD arms at C0=R0. (The reverse
+        // order, RFD before IVM ON/OFF, is Case 2 and pinned by t13r from
+        // CPC 6128 RFDTEST IMG_4592.MOV.)
+        d6_wait_position(test, 0, 0, 20);
         test.write_register(8, 3);
         test.run_characters(2);
         test.run_to_c0(27);
@@ -6305,9 +6407,14 @@ void test_d6_rfd_ivm_on_off(TestBench& test, bool initial_odd) {
         test.run_characters(2);
         test.expect_parity_frame("D6 ON/OFF fixes current frame even", false);
         test.expect_parity_c9("D6 odd R9 gives even ParityC9 after ON/OFF", false);
+        test.select_register(5);
+        d6_wait_position(test, 0, 0, 63);
+        test.write_selected_register_at_clken(1);
+        test.write_register(5, 0);
+        test.expect_ma("D6 RFD reloads the configured base", 0x1000);
         for (unsigned row = 0; row < 2; ++row) {
-            // 11.6.2: even parity after ON/OFF suppresses every C0=R1 save,
-            // so the RFD source state survives and each row reloads R12/R13.
+            // 11.6.2: even parity at RFD arm suppresses every C0=R1 save
+            // for the rest of the frame, so each row reloads R12/R13.
             d6_wait_position(test, row + 1, 0, 0);
             test.expect_ma("D6 even case 1 reloads R12/R13 on every row", 0x1000);
         }
@@ -6647,19 +6754,23 @@ void test_type1_rfd_successful_save_retires_parity_management(
     test.expect_parity_frame("odd frame fixture", true);
 
     // Arm in row 0 of the odd frame (R5 0->1 at C0=R0, C9=0 != R9).
+    // RFDTEST (CPC 6128 CRTC1, IMG_4592.MOV) shows parity save-suppression
+    // is decided at arm time: arming in an odd frame arms VMA-source only
+    // and leaves saves enabled for the rest of the frame.
     test.select_register(5);
     d6_wait_position(test, 0, 0, 63);
     test.write_selected_register_at_clken(1);
     test.write_register(5, 0);
-    test.expect_type1_rfd_state("armed in odd frame", true, true);
+    test.expect_type1_rfd_state("armed in odd frame", true, false);
 
     // 11.6.2: odd frame is case 2, so row 0's C9=R9, C0=R1 save succeeds:
-    // VMA' = 0x1000 + R1(40) = 0x1028.  The successful save retires both
-    // flags (p.91, as in CPCSyntaxError).
+    // VMA' = 0x1000 + R1(40) = 0x1028.  The successful save retires the
+    // VMA-source flag (even-frame parity suppression was never armed).
     d6_wait_position(test, 0, 3, 41);
     test.expect_saved_address("odd-frame save succeeds", 0x1000 + 40);
     test.expect_type1_rfd_state(
-        "successful save retires source and parity flags", false, false);
+        "successful save retires VMA-source flag; parity flag stays clear",
+        false, false);
     test.write_register(12, 0x30);
     test.write_register(13, 0x70);
     d6_wait_position(test, 1, 0, 0);
@@ -6683,6 +6794,64 @@ void test_type1_rfd_successful_save_retires_parity_management(
     test.expect_saved_address("save after ON/OFF still happens", 0x1050);
     d6_wait_position(test, 2, 0, 0);
     test.expect_ma("row 2 consumes the saved VMA'", 0x1050);
+}
+
+// HARDWARE VERIFIED: original CPC 6128 with CRTC1 running RFDTEST
+// (local/probes/hardware-session-2026-12-15/crtc1/PACK.DSK RUN"V2" /
+// rfdtest.dsk; evidence: local/captures/crtc1-ctm644-20261221/IMG_4592.MOV,
+// green control frames f_0100/f_0119 and red test frames
+// f_0038/f_0086/f_0134/f_0153). Both control (R8=0->0) and test (R8=3->0
+// on row 4 raster 2) show the immediate MA=0x3000 reload on row 4 followed
+// by two bars (MA=0x3028) on row 5, proving that RFD parity suppression is
+// decided at arm time rather than from live ParityFrame at the later save.
+void check_type1_rfd_rfdtest_trial(TestBench& test, bool toggle_ivm) {
+    test.set_crtc_type(1);
+    RegisterProgram registers = {{
+        {0, 63}, {1, 40}, {2, 46}, {3, 0x8E}, {4, 38},
+        {5, 0},  {6, 25}, {7, 30}, {8, 0},    {9, 7},
+    }};
+    program_registers(test, registers);
+    test.write_register(12, 0x30);
+    test.write_register(13, 0x00);
+    test.reset();
+
+    // Seed even parity on row 32 raster 2 (as rfdtest.asm does), then cross
+    // the frame boundary so row 4 of the next frame runs with odd ParityFrame.
+    d6_wait_position(test, 32, 2, 28);
+    test.write_register(8, 3);
+    test.run_characters(7);
+    test.write_register(8, 0);
+    test.run_characters(2);
+    test.expect_parity_frame("RFDTEST seed sets even frame parity", false);
+
+    d6_wait_position(test, 4, 0, 63);
+    test.expect_parity_frame("RFDTEST arms in odd frame", true);
+    test.select_register(5);
+    test.write_selected_register_at_clken(1);
+    test.expect_ma("RFDTEST immediate RFD reload to 0x3000 on row 4 raster 1", 0x3000);
+    test.run_to_c0(6);
+    test.write_register(5, 0);
+
+    // Control writes R8=0->0 (green border); test writes R8=3->0 (red border)
+    // on even raster 2 of row 4 before the raster-7 save.
+    d6_wait_position(test, 4, 2, 26);
+    test.write_register(8, toggle_ivm ? 3 : 0);
+    test.run_characters(4);
+    test.write_register(8, 0);
+    test.run_characters(2);
+    test.expect_parity_frame("RFDTEST live ParityFrame after mid-row write", !toggle_ivm);
+
+    // Hardware saves VMA'=0x3028 at row 4 raster 7 C0=40 and starts row 5 there
+    // on both control and test trials.
+    d6_wait_position(test, 4, 7, 41);
+    test.expect_saved_address("RFDTEST first save succeeds", 0x3028);
+    d6_wait_position(test, 5, 0, 0);
+    test.expect_ma("RFDTEST row 5 starts at 0x3028 (two bars)", 0x3028);
+}
+
+void test_type1_rfd_arm_parity_survives_mid_frame_ivm_toggle(TestBench& test) {
+    check_type1_rfd_rfdtest_trial(test, false);
+    check_type1_rfd_rfdtest_trial(test, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -11705,6 +11874,9 @@ int main(int argc, char** argv) {
         {"t08w_type1_r5_zero_after_deferred_adjustment_row",
          "French §11.2.4 p85. SHAKER 03FC delayed row advance before a VSYNC-active R5 clear",
          test_type1_r5_zero_after_deferred_adjustment_row},
+        {"t08y_type1_r5_zero_arming_c9_3_and_changed_r4",
+         "French §11.3.2 p87. Stock 6128 ARM2 (C9=3 X=8) and ARM3 (R4=12 C9=1 X=2) retire adjustment",
+         test_type1_r5_zero_arming_c9_3_and_changed_r4},
         {"t13a_type1_rfd_write_away_from_r0_stays_unarmed",
          "ACCC v1.11 section 11.6 p.88; F7 never-triggered control",
          test_type1_rfd_write_away_from_r0_stays_unarmed},
@@ -11756,6 +11928,9 @@ int main(int argc, char** argv) {
         {"t13q_type1_rfd_successful_save_retires_parity_management",
          "French ACCC v1.11 sections 11.6.1-11.6.2 pp.90-91",
          test_type1_rfd_successful_save_retires_parity_management},
+        {"t13r_type1_rfd_arm_parity_survives_mid_frame_ivm_toggle",
+         "French ACCC v1.11 §11.6.1-11.6.2 pp.90-91; stock 6128 RFDTEST (IMG_4592.MOV)",
+         test_type1_rfd_arm_parity_survives_mid_frame_ivm_toggle},
         {"t20a_type0_normal_frame_reloads_at_frame_start_only",
          "ACCC v1.10 sections 17.4.1 and 20.3.1; F11h",
          test_type0_normal_frame_reloads_at_frame_start_only},

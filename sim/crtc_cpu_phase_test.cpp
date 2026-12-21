@@ -82,6 +82,10 @@ struct Bench {
     d.reset = 0;
     until([&] { return d.row == 2; });
     until([&] { return d.row == 0; });
+    // Advance one more frame so RFD cases start on an even ParityFrame (0),
+    // where even-frame RFD parity suppression arms alongside VMA-source.
+    until([&] { return d.row == 2; });
+    until([&] { return d.row == 0; });
   }
   void pos(unsigned row, unsigned line, unsigned c0) {
     until([&] { return d.row == row && d.line == line && d.c0 == c0; });
