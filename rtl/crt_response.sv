@@ -10,7 +10,8 @@
 //  - the FRONT keeps the same-edge event order of the reviewed single-edge
 //    receiver (tips, windows, coordinate, priming) but holds every interval
 //    as an age register (tick - stamp, modulo 2^16) that increments each
-//    clock, so no decision waits for a timestamp subtraction;
+//    clock, so no decision waits for a timestamp subtraction. Its next state
+//    is one combinational pass over the registered state, in event order;
 //  - the BACK owns the phase estimate and the line displacement. It consumes
 //    one event record per clock through four register stages. Nothing in the
 //    front reads back state, so the back is the front's view delayed by a
@@ -32,13 +33,13 @@ module crt_response (
     assign {hs_out,vs_out,hblank_out,vblank_out,field_out,frame_field_out} = timing_delay[256];
     // line_offset is the displacement sampled four clocks ago; offset_delay[j]
     // is the one sampled 5+j clocks ago.
-    logic signed [6:0] line_offset = 0;
+    logic signed [6:0] line_offset;
     logic signed [6:0] offset_delay [0:250];
     logic [12:0] history [0:127];
-    logic [6:0] write_ptr = 0;
-    logic [7:0] fill = 0;
-    logic old_owner=0, old_hs=0, old_ga=0, old_vs=0, old_missing=0;
-    logic [15:0] tick=0;
+    logic [6:0] write_ptr;
+    logic [7:0] fill;
+    logic old_owner, old_hs, old_ga, old_vs, old_missing;
+    logic [15:0] tick;
 
     function automatic logic [16:0] mag16(input logic signed [15:0] v);
         logic signed [16:0] e;
@@ -46,33 +47,39 @@ module crt_response (
     endfunction
 
     // ---------------------------------------------------------------- front
-    logic primed=0, have_hs=0, pulse_open=0, wait_low=1, pulse_bad=0;
+    // Registered front state carries a _q suffix. The combinational pass
+    // below works on same-named copies, so the event tasks read as the
+    // original single-edge receiver.
+    logic primed_q, have_hs_q, pulse_open_q, wait_low_q, pulse_bad_q;
+    logic primed, have_hs, pulse_open, wait_low, pulse_bad;
     // Ages valid for the current edge: tick-last_hs, tick-rise_tick and, per
     // window, tick-base, tick-centre, tick-deadline. All modulo 2^16: every
     // admitted live interval fits signed 16-bit subtraction.
-    logic signed [15:0] a_hs_q=0, a_rise_q=0;
+    logic signed [15:0] a_hs_q, a_rise_q;
     // Keep the two windows in packed registers rather than inferred RAM.
     // Quartus 17 mapped the unpacked task-written accumulators into loops;
     // packed selection preserves same-edge updates without RAM inference.
-    logic [1:0][15:0] d_base_q=0, d_ctr_q=0, d_dl_q=0;
+    logic [1:0][15:0] d_base_q, d_ctr_q, d_dl_q;
     logic signed [15:0] a_hs, a_hs_n, a_rise, a_rise_n;
     logic [1:0][15:0] d_base, d_ctr, d_dl, d_base_n, d_ctr_n, d_dl_n;
 
-    logic signed [15:0] period_nominal=0, half_up=0;
-    logic signed [9:0] coordinate=0;
-    logic [3:0] healthy=0;
-    logic [1:0] line_count=0;           // saturating: only ==1 is observed
-    logic signed [15:0] candidate_period=0, candidate_tip=0, line_rise=0;
-    logic [9:0] candidate_width=0, line_width=0;
+    logic signed [15:0] period_nominal_q, half_up_q, period_nominal, half_up;
+    logic signed [9:0] coordinate_q, coordinate;
+    logic [3:0] healthy_q, healthy;
+    logic [1:0] line_count_q, line_count; // saturating: only ==1 is observed
+    logic signed [15:0] candidate_period_q, candidate_tip_q, line_rise_q;
+    logic signed [15:0] candidate_period, candidate_tip, line_rise;
+    logic [9:0] candidate_width_q, line_width_q, candidate_width, line_width;
 
     // Two physical-coordinate records. Rise ownership never changes when
     // acquisition moves, including an old high spanning the newer deadline.
-    logic [1:0] win_valid=0, win_closed=0, win_has=0;
-    logic [1:0][9:0] win_coordinate=0, win_best_width=0;
-    logic [1:0][24:0] win_pulls=0;
-    logic [1:0][15:0] win_best_error=0;
-    logic [1:0][13:0] win_best_pull=0;
-    logic active_window=0, oldest_window=0, pulse_owner=0, pulse_owned=0;
+    logic [1:0] win_valid_q, win_closed_q, win_has_q, win_valid, win_closed, win_has;
+    logic [1:0][9:0] win_coordinate_q, win_best_width_q, win_coordinate, win_best_width;
+    logic [1:0][24:0] win_pulls_q, win_pulls;
+    logic [1:0][15:0] win_best_error_q, win_best_error;
+    logic [1:0][13:0] win_best_pull_q, win_best_pull;
+    logic active_window_q, oldest_window_q, pulse_owner_q, pulse_owned_q;
+    logic active_window, oldest_window, pulse_owner, pulse_owned;
 
     // Event record handed to the back at the end of the edge.
     logic f_pending, f_has, did_clear, did_prime;
@@ -157,59 +164,32 @@ module crt_response (
         end
     endtask
 
-    integer i;
     logic invalidate_pixels, hs_rise, tip_late;
     logic signed [15:0] db_next, p, q;
     logic signed [16:0] step;
     logic signed [17:0] moved;
-    integer age;
 
-    // ----------------------------------------------------------------- back
-    // r0: the front's record for edge t. Stage 1 sums the target, stage 2
-    // clips it, stage 3 owns the phase state, stage 4 the displacement.
-    logic r0_clr=0, r0_prime=0, r0_fin=0, r0_has=0, r0_hs=0, r0_primed=0;
-    logic signed [9:0] r0_coord=0, r0_fcoord=0, r0_clipc=0;
-    logic signed [15:0] r0_err=0;
-    logic [9:0] r0_width=0;
-    logic signed [24:0] r0_pulls=0;
-    logic signed [13:0] r0_bpull=0;
-    logic [15:0] r0_tick=0;
-    logic r1_clr=0, r1_prime=0, r1_fin=0, r1_has=0, r1_hs=0, r1_primed=0;
-    logic signed [9:0] r1_coord=0;
-    logic signed [27:0] r1_sum=0;
-    logic signed [16:0] r1_lo=0, r1_hi=0;
-    logic [15:0] r1_tick=0;
-    logic r2_clr=0, r2_prime=0, r2_fin=0, r2_has=0, r2_hs=0, r2_primed=0;
-    logic signed [9:0] r2_coord=0;
-    logic signed [15:0] r2_target=0;
-    logic [15:0] r2_tick=0;
-    logic r3_hs=0, r3_primed=0;
-    logic signed [9:0] r3_coord=0;
-    // The estimate moves toward a target clipped to coordinate*64 +/- 12288
-    // with |coordinate|<=192, so it and every published phase fit 16 bits.
-    logic signed [15:0] absolute_phase=0, line_phase=0, latest_phase=0, previous_phase=0;
-    // Strict-prior eligibility is explicit: retain the previous completed
-    // result when another window finalizes on this acquisition HS edge.
-    logic latest_valid=0, previous_valid=0;
-    logic [15:0] latest_tick=0, previous_tick=0;
-    logic signed [16:0] b_delta;
-    logic signed [15:0] b_abs;
-    logic b_latest_ok, b_previous_ok;
-    logic signed [17:0] b_shift;
-    logic signed [9:0] b_off;
-
-    always @(posedge clk) begin
+    always_comb begin
+        primed=primed_q; have_hs=have_hs_q; pulse_open=pulse_open_q;
+        wait_low=wait_low_q; pulse_bad=pulse_bad_q;
+        period_nominal=period_nominal_q; half_up=half_up_q; coordinate=coordinate_q;
+        healthy=healthy_q; line_count=line_count_q;
+        candidate_period=candidate_period_q; candidate_tip=candidate_tip_q;
+        candidate_width=candidate_width_q; line_rise=line_rise_q; line_width=line_width_q;
+        win_valid=win_valid_q; win_closed=win_closed_q; win_has=win_has_q;
+        win_coordinate=win_coordinate_q; win_best_width=win_best_width_q;
+        win_pulls=win_pulls_q; win_best_error=win_best_error_q; win_best_pull=win_best_pull_q;
+        active_window=active_window_q; oldest_window=oldest_window_q;
+        pulse_owner=pulse_owner_q; pulse_owned=pulse_owned_q;
         f_pending=0; f_has=0; did_clear=0; did_prime=0;
         f_coord=0; f_clipc=0; f_err=0; f_width=0; f_pulls=0; f_bpull=0;
+        tip_late=0; db_next=0; p=0; q=0; step=0; moved=0;
         a_hs=a_hs_q; a_hs_n=a_hs_q+16'sd1; a_rise=a_rise_q; a_rise_n=a_rise_q+16'sd1;
-        for(i=0;i<2;i=i+1) begin
-            d_base[i]=d_base_q[i]; d_base_n[i]=d_base_q[i]+16'sd1;
-            d_ctr[i]=d_ctr_q[i];   d_ctr_n[i]=d_ctr_q[i]+16'sd1;
-            d_dl[i]=d_dl_q[i];     d_dl_n[i]=d_dl_q[i]+16'sd1;
+        for(int k=0;k<2;k++) begin
+            d_base[k]=d_base_q[k]; d_base_n[k]=d_base_q[k]+16'sd1;
+            d_ctr[k]=d_ctr_q[k];   d_ctr_n[k]=d_ctr_q[k]+16'sd1;
+            d_dl[k]=d_dl_q[k];     d_dl_n[k]=d_dl_q[k]+16'sd1;
         end
-        tick <= tick+16'd1;
-        timing_delay[0] <= {hs,vs,hblank,vblank,field,frame_field};
-        for(i=1;i<257;i=i+1) timing_delay[i] <= timing_delay[i-1];
         hs_rise=hs && !old_hs;
         invalidate_pixels=reset || context_clear || owner!=old_owner;
         if(invalidate_pixels) clear_receiver();
@@ -285,11 +265,74 @@ module crt_response (
         if(!invalidate_pixels && !primed && hs_rise) begin
             a_hs=0; a_hs_n=16'sd1; have_hs=1; line_count=0;
         end
+    end
+
+    always_ff @(posedge clk) begin
+        primed_q<=primed; have_hs_q<=have_hs; pulse_open_q<=pulse_open;
+        wait_low_q<=wait_low; pulse_bad_q<=pulse_bad;
+        period_nominal_q<=period_nominal; half_up_q<=half_up; coordinate_q<=coordinate;
+        healthy_q<=healthy; line_count_q<=line_count;
+        candidate_period_q<=candidate_period; candidate_tip_q<=candidate_tip;
+        candidate_width_q<=candidate_width; line_rise_q<=line_rise; line_width_q<=line_width;
+        win_valid_q<=win_valid; win_closed_q<=win_closed; win_has_q<=win_has;
+        win_coordinate_q<=win_coordinate; win_best_width_q<=win_best_width;
+        win_pulls_q<=win_pulls; win_best_error_q<=win_best_error; win_best_pull_q<=win_best_pull;
+        active_window_q<=active_window; oldest_window_q<=oldest_window;
+        pulse_owner_q<=pulse_owner; pulse_owned_q<=pulse_owned;
         a_hs_q<=a_hs_n; a_rise_q<=a_rise_n;
-        for(i=0;i<2;i=i+1) begin
-            d_base_q[i]<=d_base_n[i]; d_ctr_q[i]<=d_ctr_n[i]; d_dl_q[i]<=d_dl_n[i];
-        end
+        d_base_q<=d_base_n; d_ctr_q<=d_ctr_n; d_dl_q<=d_dl_n;
         old_owner<=owner; old_hs<=hs; old_ga<=ga_hs; old_vs<=ga_vs; old_missing<=source_missing;
+        tick<=tick+16'd1;
+    end
+
+    // ----------------------------------------------------------------- back
+    // r0: the front's record for edge t. Stage 1 sums the target, stage 2
+    // clips it, stage 3 owns the phase state, stage 4 the displacement.
+    logic r0_clr, r0_prime, r0_fin, r0_has, r0_hs, r0_primed;
+    logic signed [9:0] r0_coord, r0_fcoord, r0_clipc;
+    logic signed [15:0] r0_err;
+    logic [9:0] r0_width;
+    logic signed [24:0] r0_pulls;
+    logic signed [13:0] r0_bpull;
+    logic [15:0] r0_tick;
+    logic r1_clr, r1_prime, r1_fin, r1_has, r1_hs, r1_primed;
+    logic signed [9:0] r1_coord;
+    logic signed [27:0] r1_sum;
+    logic signed [16:0] r1_lo, r1_hi;
+    logic [15:0] r1_tick;
+    logic r2_clr, r2_prime, r2_fin, r2_has, r2_hs, r2_primed;
+    logic signed [9:0] r2_coord;
+    logic signed [15:0] r2_target;
+    logic [15:0] r2_tick;
+    logic r3_hs, r3_primed;
+    logic signed [9:0] r3_coord;
+    // The estimate moves toward a target clipped to coordinate*64 +/- 12288
+    // with |coordinate|<=192, so it and every published phase fit 16 bits.
+    logic signed [15:0] absolute_phase, line_phase, latest_phase, previous_phase;
+    // Strict-prior eligibility is explicit: retain the previous completed
+    // result when another window finalizes on this acquisition HS edge.
+    logic latest_valid, previous_valid;
+    logic [15:0] latest_tick, previous_tick;
+    logic signed [16:0] b_delta;
+    logic signed [15:0] b_abs;
+    logic b_latest_ok, b_previous_ok;
+    logic signed [17:0] b_shift;
+    logic signed [6:0] b_off;
+    int age;
+
+    always_comb begin
+        b_latest_ok=latest_valid && $signed(r2_tick-latest_tick)>16'sd0;
+        b_previous_ok=previous_valid && $signed(r2_tick-previous_tick)>16'sd0;
+        b_delta=17'(r2_target)-17'(absolute_phase);
+        b_abs=r2_has ? absolute_phase+16'(b_delta>>>3) : absolute_phase;
+        b_shift=(18'(line_phase)-(18'(r3_coord)<<<6)+18'sd128)>>>8;
+        b_off=b_shift<-18'sd48 ? -7'sd48 : (b_shift>18'sd48 ? 7'sd48 : b_shift[6:0]);
+        age=64-int'($signed(offset_delay[250]));
+    end
+
+    always_ff @(posedge clk) begin
+        timing_delay[0] <= {hs,vs,hblank,vblank,field,frame_field};
+        for(int k=1;k<257;k++) timing_delay[k] <= timing_delay[k-1];
 
         // Record for the back. An HS on an invalidating edge samples nothing.
         r0_clr<=did_clear; r0_prime<=did_prime; r0_fin<=f_pending; r0_has<=f_has;
@@ -311,10 +354,6 @@ module crt_response (
         // Stage 3: phase state, in the original same-edge order: clear or
         // prime, finalization bookkeeping, HS selection, then relaxation. A
         // result finalized on the HS edge itself is not eligible at that HS.
-        b_latest_ok=latest_valid && $signed(r2_tick-latest_tick)>16'sd0;
-        b_previous_ok=previous_valid && $signed(r2_tick-previous_tick)>16'sd0;
-        b_delta=17'(r2_target)-17'(absolute_phase);
-        b_abs=r2_has ? absolute_phase+16'(b_delta>>>3) : absolute_phase;
         if(r2_hs && r2_primed) begin
             if(b_latest_ok) line_phase<=latest_phase;
             else if(!r2_fin && b_previous_ok) line_phase<=previous_phase;
@@ -329,9 +368,7 @@ module crt_response (
         end
         r3_hs<=r2_hs; r3_primed<=r2_primed; r3_coord<=r2_coord;
         // Stage 4: displacement of the line whose HS this record carries.
-        b_shift=(18'(line_phase)-(18'(r3_coord)<<<6)+18'sd128)>>>8;
-        b_off=b_shift<-18'sd48 ? -10'sd48 : (b_shift>18'sd48 ? 10'sd48 : b_shift[9:0]);
-        if(r3_hs) line_offset<=r3_primed ? b_off[6:0] : 7'sd0;
+        if(r3_hs) line_offset<=r3_primed ? b_off : 7'sd0;
 
         // Each sampled line displacement travels with its own HS through an
         // entire delay pipeline. No pending-register overwrite on short lines.
@@ -339,18 +376,17 @@ module crt_response (
             // Lines sampled before the invalidation are still in the back:
             // drop their displacement with the rest of the delay.
             r1_hs<=0; r2_hs<=0; r3_hs<=0; line_offset<=0;
-            for(i=0;i<251;i=i+1) offset_delay[i] <= 0;
+            for(int k=0;k<251;k++) offset_delay[k] <= 0;
             write_ptr<=0; fill<=0; rgb12_out<=0; raw_vblank_out<=1; available<=0;
         end else begin
             offset_delay[0]<=line_offset;
-            for(i=1;i<251;i=i+1) offset_delay[i]<=offset_delay[i-1];
+            for(int k=1;k<251;k++) offset_delay[k]<=offset_delay[k-1];
             if(ce_16) begin
                 // Synchronous RAM: read address uses PRE-write pointer/fill.
                 // On edge t, emit history[t/4-age] while writing t/4. The old
                 // offset_delay[250] is the offset sampled at t-256, aligned
                 // with the tuple appearing from timing_delay[256] this edge.
                 // Ages16..112 cannot collide with the same-edge write.
-                age=64-int'($signed(offset_delay[250]));
                 history[write_ptr]<={raw_vblank,rgb12};
                 write_ptr<=write_ptr+7'd1;
                 if(fill<128) fill<=fill+8'd1;
