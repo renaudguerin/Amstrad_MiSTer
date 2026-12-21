@@ -12,10 +12,12 @@ static const D3Row kD3[]={
 //  ramp:  peak_left_dots, tolerance, and Rec90 lines (R3 #04..#06) or the
 //         displacement 44 lines after the band (R3 #03), tolerance;
 //  lock:  steady_mid_dots, tolerance, unused pair.
-// MODEL LIMIT: a tolerance is the residual of the windowed actual-GA-width
-// reference (first and third repeated 312-line field, whichever is larger)
-// plus the 0.5-dot display quantum, or 3 lines for Rec90. It bounds how far
-// the receiver may sit from the measurement, not where it must sit.
+// MODEL LIMIT: a tolerance is the residual of the windowed reference model
+// (first and third repeated 312-line field, whichever is larger) plus the
+// 0.5-dot display quantum, or 3 lines for Rec90. That reference ran the
+// synthetic bench stimulus (fixed 256-clock primary, extra pulse at the
+// page's R3 width), not the SHAKER program, which drives both pulses at that
+// width. A tolerance is a property of that fit, not a hardware uncertainty.
     {0x35,6,0,-78.49,4.39,17.00,7.00},
     {0x36,6,0,-78.54,2.63,16.00,6.00},
     {0x37,6,0,-80.56,2.86,16.00,6.00},

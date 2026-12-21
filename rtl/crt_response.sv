@@ -284,6 +284,11 @@ module crt_response (
     // MODEL LIMIT: the equations and gains below are a fitted integer model
     // of those observations, not a pin-level circuit: the CTM644 service
     // documentation shows an LA7800, so no TDA2595 internals are claimed.
+    // The D3 terms were fitted with a synthetic stimulus, not the SHAKER
+    // program: a fixed 256-clock primary on every line and only the extra
+    // pulse at the page's R3 width. SHAKER 2.6 D3 drives both pulses at that
+    // width. Agreement with the measurements under the synthetic stimulus is
+    // a property of the fit, not hardware evidence for the mechanism.
     // Units: x is Q8.8 dots, positive rightward. Pulse phase is Q4 dots
     // (1 clock = 4) from the nominal primary start: a 256-clock primary on
     // its learned rise has start -512 and midpoint 0. Areas count whole
@@ -333,9 +338,10 @@ module crt_response (
     // gain band it selects. The band follows cd[7:6] with uniform
     // hysteresis: falling charge drops to its band at once, rising charge
     // enters the next band 8 counts above its boundary.
-    // MODEL LIMIT: the hysteresis is a fitted refinement; it cuts the D3
-    // R3 #04..#06 Rec90 error (worst #0B/#04: 48 -> 23 lines, measured 25)
-    // and leaves every measured plateau and the D8 drift unchanged.
+    // MODEL LIMIT: the hysteresis is a fitted refinement; under the
+    // synthetic fixed-primary D3 stimulus it cuts the R3 #04..#06 Rec90
+    // error (worst #0B/#04: 48 -> 23 lines, measured 25) and leaves every
+    // measured plateau and the D8 drift unchanged.
     logic signed [15:0] afc_x;
     logic signed [9:0] afc_v;
     logic [7:0] afc_cd;

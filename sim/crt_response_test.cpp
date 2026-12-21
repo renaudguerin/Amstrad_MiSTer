@@ -427,11 +427,11 @@ static std::vector<int> displayed(const Monitor& m,int phase=0,VerilatedContext*
 static void primary_lines(Monitor& m,int width,int from,int to) {
     for(int n=from;n<to;n++) m.ga.push_back({long(n)*4096+512,width});
 }
-// SHAKER 2.6 D3 page: 312-line fields, GA VS on lines 0..3, the second GA
-// HS of the page on lines 156..219 at R2+2 characters (paper lines 84..147
-// of a standard frame), primary at 4 us and the second at the GA width of
-// the page's R3. MODEL LIMIT: the four VS-masked lines approximate the
-// monitor's VS interval.
+// Synthetic D3 stimulus, not the SHAKER program: 312-line fields, GA VS on
+// lines 0..3, the second GA HS on lines 156..219 at R2+2 characters, a fixed
+// 256-clock primary at 4 us and the second at the GA width of the page's R3.
+// SHAKER 2.6 D3 drives both pulses at that width, from a different field
+// origin. MODEL LIMIT: the receiver's D3 terms were fitted to this stimulus.
 constexpr int kField=312, kBand=156;
 #include "crt_response_d3.h"
 static int ga_width(int r3) { return r3==6 ? 256 : r3==5 ? 197 : r3==4 ? 133 : 69; }
@@ -491,8 +491,10 @@ static const D3Row& d3_row(int r2,int r3) {
     require(false,"D3 page in table",r2);
     return kD3[0];
 }
-// HARDWARE VERIFIED anchors (table above): both cliffs, every width,
-// Regime B scaling, and the worst Rec90 page over three repeated fields.
+// Measured anchors (table above, HARDWARE VERIFIED) against the synthetic
+// stimulus: both cliffs, every width, Regime B scaling, and the worst Rec90
+// page over three repeated fields. MODEL LIMIT: a pass shows agreement of
+// the fit on its own stimulus, not with the SHAKER pulse train.
 static void ctm644_d3_anchors() {
     D3Score s;
     for(auto pg:std::vector<std::pair<int,int>>{{0x35,6},{0x35,5},{0x35,4},{0x35,3},{0x3F,6},
@@ -502,7 +504,8 @@ static void ctm644_d3_anchors() {
     for(int f:{0,2}) d3_check(d3_row(0x0B,4),d3_metrics(rep,f,0x0B),s,true);
     std::printf("PASS CTM644 D3 anchors: %d pages within measured envelopes\n",s.pages);
 }
-// Full 204-page sweep, first and third repeated field (slow).
+// Full 204-page sweep on the synthetic stimulus, first and third repeated
+// field (slow).
 static int ctm644_d3_sweep() {
     constexpr int n=sizeof(kD3)/sizeof(kD3[0]);
     std::vector<D3Metrics> first(n), third(n);
