@@ -574,7 +574,8 @@ static void ctm644_d4() {
 // #08..#40 lines, IMG_4599..IMG_4604, 2026-12-21, hardware-run note
 // crtc1-ctm644-2026-12-21): linear leftward drift -0.95 +/- 0.05 dots per
 // line; gap-end displacement (left/right edge mean) below.
-// MODEL LIMIT: relock takes ~10 lines here against the measured ~2 rows.
+// MODEL LIMIT: the photographs describe recovery in rows. Report simulated
+// scanlines to sustained +/-1 dot separately until the row scale is known.
 static void ctm644_missing_hsync() {
     struct Gap { int lines; double measured, tolerance; };
     // Tolerance: windowed reference residual plus the 0.5-dot display quantum.
@@ -588,7 +589,11 @@ static void ctm644_missing_hsync() {
         require(std::fabs(end-g.measured)<=g.tolerance,"D8 gap-end displacement",g.lines);
         if(g.lines==64) require(end>=-65 && end<=-57,"D8 drift -0.95 +/- 0.05 dots per line",g.lines);
         for(int n=n0+1;n<=n0+g.lines;n++) require(d[n]<=d[n-1],"D8 drift is monotonic",n);
-        require(std::abs(d[m.lines-1])<=1,"D8 relocks",g.lines);
+        int settled=m.lines;
+        while(settled>n0+g.lines && std::abs(d[settled-1])<=1) --settled;
+        require(settled<m.lines,"D8 relocks",g.lines);
+        std::printf("D8 gap %d lines: end %+d dots, sustained +/-1 dot after %d scanlines\n",
+                    g.lines,end,settled-(n0+g.lines));
     }
     std::puts("PASS CTM644 D8: six missing-HSYNC gaps, drift and relock");
 }
