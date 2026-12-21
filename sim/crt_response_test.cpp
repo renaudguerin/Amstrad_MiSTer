@@ -576,29 +576,79 @@ static void ctm644_d4() {
 // HARDWARE VERIFIED: CPC 6128 + CTM644, stock SHAKER 2.6 D8 (no HSYNC for
 // #08..#40 lines, IMG_4599..IMG_4604, 2026-12-21, hardware-run note
 // crtc1-ctm644-2026-12-21): linear leftward drift -0.95 +/- 0.05 dots per
-// line; gap-end displacement (left/right edge mean) below.
-// MODEL LIMIT: the photographs describe recovery in rows. Report simulated
-// scanlines to sustained +/-1 dot separately until the row scale is known.
-static void ctm644_missing_hsync() {
-    struct Gap { int lines; double measured, tolerance; };
-    // Tolerance: windowed reference residual plus the 0.5-dot display quantum.
-    for(Gap g:{Gap{8,-9.0,1.91},{16,-17.9,3.21},{24,-19.1,4.18},{32,-30.9,1.02},{48,-45.2,0.86},{64,-58.7,2.55}}) {
-        constexpr int n0=20;
-        Monitor m; m.lines=n0+g.lines+24;
-        primary_lines(m,256,0,n0); primary_lines(m,256,n0+g.lines,m.lines);
-        auto d=displayed(m);
-        require(d[n0]==0,"D8 starts registered",n0);
-        int end=d[n0+g.lines];
-        require(std::fabs(end-g.measured)<=g.tolerance,"D8 gap-end displacement",g.lines);
-        if(g.lines==64) require(end>=-65 && end<=-57,"D8 drift -0.95 +/- 0.05 dots per line",g.lines);
-        for(int n=n0+1;n<=n0+g.lines;n++) require(d[n]<=d[n-1],"D8 drift is monotonic",n);
-        int settled=m.lines;
-        while(settled>n0+g.lines && std::abs(d[settled-1])<=1) --settled;
-        require(settled<m.lines,"D8 relocks",g.lines);
-        std::printf("D8 gap %d lines: end %+d dots, sustained +/-1 dot after %d scanlines\n",
-                    g.lines,end,settled-(n0+g.lines));
+// line, and the return trajectory of the central ruler in crt_response_d8.h.
+// The caller: three 312-line fields from the last normal line (CRTC 79), the
+// gap's lines without GA HS, then the 256-clock primary; GA VS masks the
+// primaries of field lines 162..165 (CRTC 242..245).
+#include "crt_response_d8.h"
+constexpr int kD8Lead=24;
+static std::vector<int> d8_fields(int gap) {
+    Monitor m; m.lines=kD8Lead+3*kField+1;
+    m.vs.assign(m.lines,0);
+    for(int n=0;n<m.lines;n++) {
+        int j=(n-kD8Lead)%kField;
+        if(n>=kD8Lead && j>=162 && j<166) m.vs[n]=1;
+        if(n<kD8Lead || j>=gap) m.ga.push_back({long(n)*4096+512,256});
     }
-    std::puts("PASS CTM644 D8: six missing-HSYNC gaps, drift and relock");
+    return displayed(m);
+}
+static void ctm644_missing_hsync() {
+    // Older left/right glyph-edge estimates of the gap end, with the windowed
+    // reference residual plus the 0.5-dot display quantum as tolerance. They
+    // keep the original endpoint gates; the ruler below scores the return.
+    struct Gap { int lines; double measured, tolerance; };
+    const Gap edges[]={{8,-9.0,1.91},{16,-17.9,3.21},{24,-19.1,4.18},{32,-30.9,1.02},{48,-45.2,0.86},{64,-58.7,2.55}};
+    double absolute[2]={}, relative[2]={}, onset[2]={}, slew[2]={};
+    int points=0;
+    for(int i=0;i<6;i++) {
+        const Gap& g=edges[i];
+        const D8Ruler& r=kD8Ruler[i];
+        require(r.gap==g.lines,"D8 ruler and edge rows describe the same gap",g.lines);
+        auto disp=d8_fields(g.lines);
+        for(int k=0;k<2;k++) {
+            const int base=kD8Lead+2*k*kField;  // first missing window, field 1 or 3
+            const int* d=&disp[base+g.lines];   // d[t]: t=0 is the end of drift
+            require(disp[base]==0,"D8 starts registered",base);
+            require(std::fabs(d[0]-g.measured)<=g.tolerance,"D8 gap-end displacement",g.lines);
+            if(g.lines==64) require(d[0]>=-65 && d[0]<=-57,"D8 drift -0.95 +/- 0.05 dots per line",g.lines);
+            for(int n=base+1;n<=base+g.lines;n++) require(disp[n]<=disp[n-1],"D8 drift is monotonic",n);
+            const int end=base+kField+1;
+            int settled=end;
+            while(settled>base+g.lines && std::abs(disp[settled-1])<=1) --settled;
+            require(settled<end,"D8 relocks within the field",g.lines);
+            // Ruler return, t=1..16 where readable. Rebound above zero is
+            // measured (+1.5 at #20/#30), so no monotone or two-line settling.
+            double ea=0, er=0;
+            for(int t=1;t<=16;t++) {
+                if(std::isnan(r.dots[t])) continue;
+                double a=d[t]-r.dots[t], rel=(d[t]-d[0])-(r.dots[t]-r.dots[0]);
+                ea+=std::fabs(a); er+=std::fabs(rel);
+                if(t>=12) require(std::fabs(a)<=1.5,"D8 settled return within registration and display quanta",t);
+                if(!k) points++;
+            }
+            require(ea/14<=3.0 && er/14<=2.0,"D8 return trajectory: absolute MAE <= 3, peak-relative <= 2 dots",g.lines);
+            absolute[k]+=ea; relative[k]+=er;
+            onset[k]+=std::fabs((d[1]-d[0])-(r.dots[1]-r.dots[0]));
+            slew[k]+=(std::fabs((d[2]-d[1])-(r.dots[2]-r.dots[1]))+std::fabs((d[3]-d[2])-(r.dots[3]-r.dots[2])))/2;
+            if(g.lines==24 || g.lines==32) {
+                double model=(d[2]+d[3]+d[4])/3.0-d[0];
+                double photo=(r.dots[2]+r.dots[3]+r.dots[4])/3-r.dots[0];
+                std::printf("D8 gap %d field %d: mean t=2..4 above end %+.2f, ruler %+.2f\n",g.lines,2*k+1,model,photo);
+                require(std::fabs(model-photo)<=3.0,"D8 early return d[2..4]-d[0] within 3 dots of the ruler",g.lines);
+            }
+            if(g.lines==64)
+                std::printf("D8 gap 64 field %d: end %+d vs ruler %+.2f, absolute MAE %.3f\n",2*k+1,d[0],r.dots[0],ea/14);
+            std::printf("D8 gap %d field %d: end %+d dots, sustained +/-1 dot after %d scanlines\n",
+                        g.lines,2*k+1,d[0],settled-(base+g.lines));
+        }
+    }
+    require(points==84,"D8 scores 84 readable ruler samples",points);
+    for(int k=0;k<2;k++) {
+        std::printf("D8 field %d, %d ruler samples: MAE absolute %.3f, peak-relative %.3f; onset step %.3f, next two steps %.3f\n",
+                    2*k+1,points,absolute[k]/points,relative[k]/points,onset[k]/6,slew[k]/6);
+        require(absolute[k]/points<1.3 && relative[k]/points<1.3,"D8 ruler MAE below 1.3 dots, absolute and peak-relative",k);
+    }
+    std::puts("PASS CTM644 D8: six missing-HSYNC gaps over three fields, drift, ruler return and relock");
 }
 // GA VS masks GA HS; the monitor's flywheel sees no missing line.
 static void ctm644_vs_hold() {

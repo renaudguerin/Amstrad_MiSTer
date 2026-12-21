@@ -554,7 +554,7 @@ crt-response-test: $(CRT_RESPONSE_BIN)
 .PHONY: crt-response-d3-sweep
 crt-response-d3-sweep: $(CRT_RESPONSE_BIN)
 	$< --d3-sweep
-$(CRT_RESPONSE_BIN): ../rtl/crt_response.sv ../rtl/plus/asic_sprites.v crt_response_test_top.sv crt_response_test.cpp crt_response_d3.h Makefile
+$(CRT_RESPONSE_BIN): ../rtl/crt_response.sv ../rtl/plus/asic_sprites.v crt_response_test_top.sv crt_response_test.cpp crt_response_d3.h crt_response_d8.h Makefile
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --exe --build -j 1 --top-module crt_response_test_top --prefix Vcrt_response \
 		--Mdir $(OBJ_DIR)/crt_response -Wno-fatal -CFLAGS "$(CXXFLAGS)" \

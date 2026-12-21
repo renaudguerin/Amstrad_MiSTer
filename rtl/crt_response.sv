@@ -303,7 +303,17 @@ module crt_response (
     localparam int CLIFF_SPAN = 640;
     localparam int REGA_BASE = 928;    // Regime A pull: 928 + 16 per dot;
                                        // Regime B pushes 28 per dot
-    localparam int CD_EARLY = 76, CD_LATE = 52, CD_BIAS = 20, CD_MISS = 4;
+    // An empty calibrated window outside VS discharges the coincidence
+    // charge by CD_MISS, so a long missing-HSYNC gap returns in a faster band.
+    // HARDWARE VERIFIED: the D8 return of the central ruler (CPC 6128 CRTC1
+    // UM6845R + 40010 + CTM644, SHAKER 2.6 D8, IMG_4599..IMG_4604, 2026-12-21;
+    // ctm644_missing_hsync in sim/crt_response_test.cpp).
+    // MODEL LIMIT: the rate is fitted. 6 and 7 fit the six gaps equally; 6 is
+    // the smaller change. After 32 misses the charge reaches 63, one count
+    // below the band boundary. It improves the slew of the first return
+    // steps but worsens the first step. Gaps 18..22 and 28..32 photographed
+    // on every scanline would separate rates 6 and 7.
+    localparam int CD_EARLY = 76, CD_LATE = 52, CD_BIAS = 20, CD_MISS = 6;
     localparam int FREE_RUN = -243;    // D8: -0.9492 dots per missing line
     localparam int X_MAX = 28672;      // +/-112 dots
     localparam int KNEE_X = -3072, TAPER_SPAN = 1280, LO_SPAN = 2816;
