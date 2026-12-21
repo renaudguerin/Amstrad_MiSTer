@@ -413,9 +413,9 @@ module crt_response (
         else b_err = 20'(2*CORE)-b_mag>20'(sat_m(afc_mode)) ? 12'(20'(2*CORE)-b_mag) : sat_m(afc_mode);
         b_sd_end = s2_sd + 20'($signed({1'b0,s2_wd}));
         b_diff = s2_tsw-20'(FLIP);
-        b_diff = b_diff<-20'(CLIFF_SPAN) ? -20'(CLIFF_SPAN) : (b_diff>20'(CLIFF_SPAN) ? 20'(CLIFF_SPAN) : b_diff);
+        b_diff = b_diff<-(20'(CLIFF_SPAN)) ? -(20'(CLIFF_SPAN)) : (b_diff>20'(CLIFF_SPAN) ? 20'(CLIFF_SPAN) : b_diff);
         b_kind = K_NONE; b_m = 0;
-        if(s2_tc>=-20'(PRIM_EARLY) && s2_tc<=20'(PRIM_LATE)) begin
+        if(s2_tc>=-(20'(PRIM_EARLY)) && s2_tc<=20'(PRIM_LATE)) begin
             b_kind = s2_tc>=0 ? K_LATE : K_EARLY;
             b_m = s2_tc>=0 ? 12'(s2_tc) : b_err;
         end else if(calibrated) begin
@@ -424,7 +424,7 @@ module crt_response (
             else b_kind = K_B;
         end
         // Regime A: -(928 + 16w); Regime B: 28w = 32w - 4w.
-        b_const = b_kind==K_A ? -12'(REGA_BASE)-12'({s2_wd,4'b0}) : 12'({s2_wd,5'b0})-12'({s2_wd,2'b0});
+        b_const = b_kind==K_A ? -(12'(REGA_BASE))-12'({s2_wd,4'b0}) : 12'({s2_wd,5'b0})-12'({s2_wd,2'b0});
         // Stage 4: area products as two shift/add partial sums.
         b_lo_pp = 0; b_hi_pp = 0;
         for(int k=0;k<4;k++) if(s3_wd[k]) b_lo_pp = b_lo_pp + (20'(s3_m)<<<k);
@@ -448,10 +448,10 @@ module crt_response (
         b_cd = b_cd<0 ? 12'sd0 : (b_cd>12'sd255 ? 12'sd255 : b_cd);
         // F2: phase and velocity.
         b_x = 17'(afc_x) + 17'(h_dx);
-        b_x = b_x<-17'(X_MAX) ? -17'(X_MAX) : (b_x>17'(X_MAX) ? 17'(X_MAX) : b_x);
+        b_x = b_x<-(17'(X_MAX)) ? -(17'(X_MAX)) : (b_x>17'(X_MAX) ? 17'(X_MAX) : b_x);
         b_vn = h_empty ? 12'(afc_v)-12'(afc_v>>>3) :
                12'(afc_v)-12'(afc_v>>>vdec_m(h_mode))+12'(h_dx>>>ki_m(h_mode));
-        if(!h_empty) b_vn = b_vn<-12'(vmax_m(h_mode)) ? -12'(vmax_m(h_mode)) :
+        if(!h_empty) b_vn = b_vn<-(12'(vmax_m(h_mode))) ? -(12'(vmax_m(h_mode))) :
                             (b_vn>12'(vmax_m(h_mode)) ? 12'(vmax_m(h_mode)) : b_vn);
     end
 
@@ -476,7 +476,7 @@ module crt_response (
         // A primary midpoint at or after PRIM_LATE misses the gate.
         s3_gate<=b_kind==K_EARLY || (b_kind==K_LATE && s2_tc<20'(PRIM_LATE));
         s3_ext<=b_kind!=K_NONE && !(b_kind==K_EARLY || (b_kind==K_LATE && s2_tc<20'(PRIM_LATE)));
-        s3_lo<=s2_sd<-20'(CD_EARLY) ? -20'(CD_EARLY) : s2_sd;
+        s3_lo<=s2_sd<-(20'(CD_EARLY)) ? -(20'(CD_EARLY)) : s2_sd;
         s3_hi<=b_sd_end>20'(CD_LATE) ? 20'(CD_LATE) : b_sd_end;
         s3_dist<=13'(20'(CLIFF_A)-s2_tew); s3_tsa<=13'(s2_tsw);
         // Stage 4.
