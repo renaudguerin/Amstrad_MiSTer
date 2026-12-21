@@ -2,6 +2,10 @@
 
 This is an experimental MiSTer Amstrad CPC/Plus core. The FPGA project is `Amstrad.qpf`; RTL is in `rtl/` and simulation benches are in `sim/`. Keep classic CRTC and Plus ASIC behaviour changes separable for regression and bisection.
 
+## Golden rule: clean, general RTL
+
+Every RTL change must look clean, principled, and hardware-motivated to an experienced FPGA engineer. Always seek the simplest **general hardware rule** that fits all observations naturally rather than one-off hacks, page-specific guards, or cross-module snooping (such as the motherboard inspecting internal CRTC/snapshot state). When a new fix overlaps an existing workaround, proactively consolidate into the single owning hardware mechanism instead of layering another special case; if missing hardware measurements prevent a general rule, hold off and record the needed probe rather than force-fitting.
+
 Real hardware is the final authority for behaviour. For classic CRTC rules, consult the latest French Amstrad CPC CRTC Compendium and cite its section and page in source derived tests or implementation comments. The English translation is a navigation aid. Keep the Compendium PDFs untracked; they are not licensed for redistribution here. CRTC modules derived from the Compendium need its attribution in source headers; see `rtl/CRTC.v` and `CREDITS.md`.
 
 For behaviour changes, create a deterministic test that fails before the fix and passes after it. Index new benches in `sim/TESTS.md`. Run `python3 sim/select_tests.py --check` and `python3 sim/select_tests.py --run` before integrating code or test changes; pure documentation edits do not need simulation. Use `make -C sim crtc-test` for focused classic CRTC work. Review synthesis timing and test important changes on hardware.
