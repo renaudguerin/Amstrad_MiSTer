@@ -12,12 +12,13 @@
 //    as an age register (tick - stamp, modulo 2^16) that increments each
 //    clock, so no decision waits for a timestamp subtraction. Its next state
 //    is one combinational pass over the registered state, in event order;
-//  - the BACK owns the phase estimate and the line displacement. It consumes
-//    one event record per clock through four register stages. Nothing in the
-//    front reads back state, so the back is the front's view delayed by a
-//    fixed number of clocks. The displacement register therefore stands in
-//    for stage 4 of the former 256-stage displacement delay and the remaining
-//    chain is 251 stages: presentation latency is unchanged.
+//  - the BACK owns the phase estimate and publishes one displacement per
+//    acquisition HS. It consumes one event record per clock through four
+//    register stages. Nothing in the front reads back state, so the back is
+//    the front's view delayed by a fixed number of clocks;
+//  - the RENDERER transports the timing tuple through 512 clocks and reads
+//    RGB history at an age set by the displacement of the sample's line.
+//    Both histories are reset-free synchronous RAMs.
 module crt_response (
     input logic clk, ce_16, reset, context_clear, owner,
     input logic ga_hs, ga_vs, source_missing,
@@ -27,17 +28,6 @@ module crt_response (
     output logic raw_vblank_out, available,
     output wire hs_out, vs_out, hblank_out, vblank_out, field_out, frame_field_out
 );
-    // Full-clock tuple transport: the value sampled at edge t appears after
-    // edge t+256. This pipeline continues during every lifecycle invalidation.
-    logic [5:0] timing_delay [0:256];
-    assign {hs_out,vs_out,hblank_out,vblank_out,field_out,frame_field_out} = timing_delay[256];
-    // line_offset is the displacement sampled four clocks ago; offset_delay[j]
-    // is the one sampled 5+j clocks ago.
-    logic signed [6:0] line_offset;
-    logic signed [6:0] offset_delay [0:250];
-    logic [12:0] history [0:127];
-    logic [6:0] write_ptr;
-    logic [7:0] fill;
     logic old_owner, old_hs, old_ga, old_vs, old_missing;
     logic [15:0] tick;
 
@@ -318,7 +308,6 @@ module crt_response (
     logic b_latest_ok, b_previous_ok;
     logic signed [17:0] b_shift;
     logic signed [6:0] b_off;
-    int age;
 
     always_comb begin
         b_latest_ok=latest_valid && $signed(r2_tick-latest_tick)>16'sd0;
@@ -327,13 +316,13 @@ module crt_response (
         b_abs=r2_has ? absolute_phase+16'(b_delta>>>3) : absolute_phase;
         b_shift=(18'(line_phase)-(18'(r3_coord)<<<6)+18'sd128)>>>8;
         b_off=b_shift<-18'sd48 ? -7'sd48 : (b_shift>18'sd48 ? 7'sd48 : b_shift[6:0]);
-        age=64-int'($signed(offset_delay[250]));
     end
 
-    always_ff @(posedge clk) begin
-        timing_delay[0] <= {hs,vs,hblank,vblank,field,frame_field};
-        for(int k=1;k<257;k++) timing_delay[k] <= timing_delay[k-1];
+    // A primed HS publishes its line displacement here, positive to the
+    // right; the renderer applies it from that HS's own sample onward.
+    logic signed [7:0] pub_disp;
 
+    always_ff @(posedge clk) begin
         // Record for the back. An HS on an invalidating edge samples nothing.
         r0_clr<=did_clear; r0_prime<=did_prime; r0_fin<=f_pending; r0_has<=f_has;
         r0_fcoord<=f_coord; r0_clipc<=f_clipc; r0_err<=f_err; r0_width<=f_width;
@@ -367,33 +356,77 @@ module crt_response (
             absolute_phase<=0; line_phase<=0; latest_valid<=0; previous_valid<=0;
         end
         r3_hs<=r2_hs; r3_primed<=r2_primed; r3_coord<=r2_coord;
-        // Stage 4: displacement of the line whose HS this record carries.
-        if(r3_hs) line_offset<=r3_primed ? b_off : 7'sd0;
+        // Stage 4: displacement of the primed line whose HS this record
+        // carries. An unprimed HS publishes zero through its own marker.
+        if(r3_hs && r3_primed) pub_disp<=-8'(b_off);
+        // Lines sampled before an invalidation are still in the back.
+        if(invalidate_pixels) begin r1_hs<=0; r2_hs<=0; r3_hs<=0; pub_disp<=0; end
+    end
 
-        // Each sampled line displacement travels with its own HS through an
-        // entire delay pipeline. No pending-register overwrite on short lines.
+    // ------------------------------------------------------------- renderer
+    // Every displacement is ready PREP clocks after its HS sample. Delay the
+    // tuple by PREP, pack it with the displacement of its line, and keep the
+    // packed record in a 512-entry ring. The record for the sample at edge s
+    // is written at s+PREP and read at s+510; outputs register at s+512.
+    localparam int PREP = 16;
+    localparam logic [8:0] READ_AHEAD = 9'(PREP + 2);
+    // {hs,vs,hblank,vblank,field,frame_field, HS marker, primed after HS}
+    logic [7:0] prep [0:PREP-1];
+    logic [13:0] meta [0:511];
+    logic [13:0] meta_q, meta_r;
+    logic [8:0] meta_wp;
+    logic [5:0] tuple_out;
+    logic signed [7:0] line_disp, rec_disp, disp;
+    // Records written before a pixel invalidation stay readable for one
+    // full transport period; their displacement is masked to zero.
+    logic [9:0] mask_left;
+    // RGB history in native dots. Zero displacement is age 128; the
+    // receiver bounds displacement to +/-112, so ages 16..240 never reach
+    // the same-edge write address.
+    logic [12:0] history [0:255];
+    logic [12:0] hist_q;
+    logic [7:0] write_ptr, fill, age, read_addr;
+    logic avail_q;
+    assign {hs_out,vs_out,hblank_out,vblank_out,field_out,frame_field_out} = tuple_out;
+    assign {raw_vblank_out,rgb12_out} = avail_q ? hist_q : 13'h1000;
+    assign available = avail_q;
+
+    always_comb begin
+        rec_disp = !prep[PREP-1][1] ? line_disp : (prep[PREP-1][0] ? pub_disp : 8'sd0);
+        disp = mask_left!=0 ? 8'sd0 : $signed(meta_r[7:0]);
+        age = 8'd128 + 8'(disp);
+        read_addr = write_ptr - age;
+    end
+
+    // Transport and its ring pointer run through every lifecycle event.
+    always_ff @(posedge clk) begin
+        prep[0] <= {hs,vs,hblank,vblank,field,frame_field,hs_rise && !invalidate_pixels,primed};
+        for(int k=1;k<PREP;k++) prep[k] <= prep[k-1];
+        meta[meta_wp] <= {prep[PREP-1][7:2],rec_disp};
+        meta_q <= meta[meta_wp+READ_AHEAD];
+        meta_r <= meta_q;
+        meta_wp <= meta_wp+9'd1;
+        tuple_out <= meta_r[13:8];
+    end
+
+    always_ff @(posedge clk) begin
+        if(ce_16) begin
+            history[write_ptr] <= {raw_vblank,rgb12};
+            hist_q <= history[read_addr];
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if(prep[PREP-1][1]) line_disp <= rec_disp;
+        if(mask_left!=0) mask_left <= mask_left-10'd1;
         if(invalidate_pixels) begin
-            // Lines sampled before the invalidation are still in the back:
-            // drop their displacement with the rest of the delay.
-            r1_hs<=0; r2_hs<=0; r3_hs<=0; line_offset<=0;
-            for(int k=0;k<251;k++) offset_delay[k] <= 0;
-            write_ptr<=0; fill<=0; rgb12_out<=0; raw_vblank_out<=1; available<=0;
-        end else begin
-            offset_delay[0]<=line_offset;
-            for(int k=1;k<251;k++) offset_delay[k]<=offset_delay[k-1];
-            if(ce_16) begin
-                // Synchronous RAM: read address uses PRE-write pointer/fill.
-                // On edge t, emit history[t/4-age] while writing t/4. The old
-                // offset_delay[250] is the offset sampled at t-256, aligned
-                // with the tuple appearing from timing_delay[256] this edge.
-                // Ages16..112 cannot collide with the same-edge write.
-                history[write_ptr]<={raw_vblank,rgb12};
-                write_ptr<=write_ptr+7'd1;
-                if(fill<128) fill<=fill+8'd1;
-                available<=int'(fill)>=age;
-                if(int'(fill)>=age) {raw_vblank_out,rgb12_out}<=history[7'(int'(write_ptr)-age)];
-                else begin rgb12_out<=0; raw_vblank_out<=1; end
-            end
+            line_disp<=0; mask_left<=10'd512;
+            write_ptr<=0; fill<=0; avail_q<=0;
+        end else if(ce_16) begin
+            // The read address uses the pre-write pointer and fill.
+            write_ptr<=write_ptr+8'd1;
+            if(fill!=8'hff) fill<=fill+8'd1;
+            avail_q<=fill>=age;
         end
     end
 endmodule

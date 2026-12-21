@@ -308,7 +308,7 @@ wire crt_field_aligned, crt_frame_field_aligned;
 reg [5:0] crt_tuple_alignment [0:3];
 integer crt_align_i;
 // The renderer's RGB is held until the next native converter edge. Raw
-// pixels also crosses that converter, so RGB's relative lag is 260 clocks.
+// pixels also crosses that converter, so RGB's relative lag is 516 clocks.
 // Add one native dot to all six timing tags to keep the same common lag.
 // Continue transport through every reset/context/owner clear, like receiver.
 always @(posedge clk) begin

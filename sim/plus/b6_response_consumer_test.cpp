@@ -11,15 +11,16 @@
 
 namespace {
 constexpr unsigned kLineClocks = 4096;
-constexpr unsigned kTimingDelay = 260;
+constexpr unsigned kTimingDelay = 516;
 // FRAME_FIELD bypasses the pixel consumer (Amstrad.sv .frame_field(VGA_F1)).
 // Use the documented full-clock transport, including its edge convention.
-// A source output changing AFTER edge t first reaches timing_delay[0] at
-// t+1, timing_delay[256] at t+257 (crt_response.sv), and motherboard
-// crt_tuple_alignment[3] at t+261. Harness samples are post-edge values.
+// A source output changing AFTER edge t is sampled by crt_response at t+1,
+// leaves its 512-clock transport at t+513 (crt_response.sv), and reaches
+// motherboard crt_tuple_alignment[3] at t+517. Harness samples are
+// post-edge values.
 // This all-clock contract is independent of final CE_PIXEL's sample phase.
 // ASCAL's interpretation of this separate field input is a subsequent gate.
-constexpr unsigned kFrameDelay = 261;
+constexpr unsigned kFrameDelay = 517;
 constexpr unsigned kCaptureClocks = 640 * kLineClocks;
 constexpr unsigned kBridgeDelay = 3;
 constexpr unsigned kAscalCaptureClocks = 1280 * kLineClocks;
@@ -173,8 +174,8 @@ private:
 // offset = round((tip_width - 256) / 8) native dots when monitor phase and
 // acquisition origin are stationary. These are preset values, not measured
 // CTM calibration. Raw and V1 share downstream processing. The relative
-// timing delay is 64 native dots plus the held renderer dot, or260 clocks.
-// RGB delay is260 - 4*offset while final acquisition stays at260.
+// timing delay is 128 native dots plus the held renderer dot, or 516 clocks.
+// RGB delay is 516 - 4*offset while final acquisition stays at 516.
 // FRAME_FIELD is independently scored at its direct full-clock boundary.
 struct InputHistory {
     explicit InputHistory(unsigned expected_width) : width(expected_width) {}
@@ -359,7 +360,7 @@ void run_case(bool plus, unsigned width) {
         }
         if (n >= kFrameDelay) {
             if (got.frame_field != raw_trace[n - kFrameDelay].frame_field)
-                throw AuditFailure("motherboard FRAME_FIELD lost261-clock transport");
+                throw AuditFailure("motherboard FRAME_FIELD lost 517-clock transport");
             ++frame_checks;
         }
         if (native.ce) {
@@ -383,7 +384,7 @@ void run_case(bool plus, unsigned width) {
                 if (!pixel.ce || !timing.ce)
                     throw AuditFailure("expected public output sample missed native cadence");
                 if (got.timing != timing.timing)
-                    throw AuditFailure("final HS/VS/DE lost260-clock transport");
+                    throw AuditFailure("final HS/VS/DE lost 516-clock transport");
                 if (got.rgb != pixel.rgb) {
                     std::cerr << "consumer owner=" << plus << " width=" << width
                               << " clock=" << n << " offset=" << offset

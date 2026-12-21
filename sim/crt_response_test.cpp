@@ -2,6 +2,7 @@
 #include "Vcrt_response.h"
 #include "verilated.h"
 #include <array>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
@@ -9,6 +10,9 @@
 #include <set>
 #include <vector>
 
+// Fixed full-clock transport: the tuple sampled at edge t appears after edge
+// t+kDelay; a zero-displacement RGB sample needs kAge native dots of history.
+constexpr int kDelay=512, kAge=kDelay/4;
 static void require(bool ok, const char* why, int t) {
     if (!ok) { std::fprintf(stderr,"FAIL t=%d: %s\n",t,why); std::exit(1); }
 }
@@ -20,14 +24,14 @@ struct Sample { unsigned rgb, tag, timing; };
 // Rich transport uses unsupported short acquisition lines: receiver response must
 // remain naturally zero. Adjacent words and line crossings have distinct RGB12
 // and tag values, detecting address/owner errors hidden by a two-colour edge.
-static void rich_transport() {
+static void rich_transport(int phase) {
     Vcrt_response d;
     std::vector<Sample> input;
     unsigned rng=0x83126ad9, rgb=0, tag=0;
     int fill=0, checks=0;
     bool old_owner=false;
     for(int t=0;t<20000;t++) {
-        bool ce=t%4==0, owner=t>=11000;
+        bool ce=t%4==phase, owner=t>=11000;
         bool reset=t<16 || (t>=14000 && t<14016);
         bool clear=t>=6000 && t<6005;
         if(ce) { rng^=rng<<13; rng^=rng>>17; rng^=rng<<5; rgb=rng&4095; tag=(rng>>17)&1; }
@@ -47,17 +51,86 @@ static void rich_transport() {
             require(!d.available && d.raw_vblank_out && d.rgb12_out==0,
                     "held reset/context/owner must blank and invalidate RGB history",t);
         } else if(ce) {
-            require(bool(d.available)==(fill>=64),"refill uses pre-write history availability",t);
-            if(fill>=64) {
-                require(d.rgb12_out==input[t-256].rgb,"tagged PRNG RGB12 continuous/short-line transport",t);
-                require(d.raw_vblank_out==input[t-256].tag,"tagged PRNG blank coincidence",t);
+            require(bool(d.available)==(fill>=kAge),"refill uses pre-write history availability",t);
+            if(fill>=kAge) {
+                require(d.rgb12_out==input[t-kDelay].rgb,"tagged PRNG RGB12 continuous/short-line transport",t);
+                require(d.raw_vblank_out==input[t-kDelay].tag,"tagged PRNG blank coincidence",t);
                 checks++;
             } else require(d.raw_vblank_out && d.rgb12_out==0,"refill samples explicitly blank",t);
-            if(fill<128) fill++;
+            if(fill<kAge) fill++;
         }
-        if(t>=256) require(tuple(d)==input[t-256].timing,"tuple continues through lifecycle invalidation",t);
+        if(t>=kDelay) require(tuple(d)==input[t-kDelay].timing,"tuple continues through lifecycle invalidation",t);
     }
-    std::printf("PASS rich transport: %d PRNG RGB/tag samples across short lines, reset/mode and synthetic owner change\n",checks);
+    std::printf("PASS rich transport: CE phase %d, %d PRNG RGB/tag samples across short lines, reset/mode and synthetic owner change\n",phase,checks);
+}
+// Per-sample ramp RGB makes every rendered sample name its own displacement:
+// output at edge t shows the pixel written at src-4*d for src=t-kDelay.
+static int ramp_displacement(int src,unsigned rgb) {
+    int d=((src/4)-int(rgb))&4095;
+    return d>=2048 ? d-4096 : d;
+}
+// A line's displacement starts on the sample of its own acquisition HS and
+// holds until the next one, independently of where its value was computed.
+static void line_switch_alignment() {
+    Vcrt_response d;
+    constexpr int L=4096, lines=60;
+    std::array<int,lines> first{}; first.fill(INT32_MIN);
+    std::set<int> distinct;
+    int checks=0;
+    for(int t=0;t<lines*L;t++) {
+        int row=t/L, x=t%L;
+        d.clk=0; d.ce_16=t%4==0; d.reset=t<16; d.context_clear=0; d.owner=0;
+        d.source_missing=0; d.hs=x<32; d.vs=0; d.hblank=x<384; d.vblank=0;
+        d.field=0; d.frame_field=0; d.rgb12=(t/4)&4095; d.raw_vblank=0; d.ga_vs=0;
+        d.ga_hs=(x>=512 && x<645) || (row>=24 && row<40 && x>=2368 && x<2624);
+        d.eval(); d.clk=1; d.eval();
+        int src=t-kDelay;
+        if(t%4==0 && src>=0 && d.available) {
+            int r=src/L, disp=ramp_displacement(src,d.rgb12_out);
+            if(first[r]==INT32_MIN) first[r]=disp;
+            require(disp==first[r],"displacement changes only on the sample of an acquisition HS",t);
+            distinct.insert(disp);
+            checks++;
+        }
+    }
+    require(distinct.size()>=4 && checks>50000,"line-switch proof needs moving displacement",0);
+    std::printf("PASS line switch: %d ramp samples, %zu distinct line displacements, each constant from its HS sample\n",
+                checks,distinct.size());
+}
+// Lifecycle invalidation mid-line while displaced: no sample rendered after
+// it may carry displacement, including those whose line began before it.
+// Late extra tips displace leftward, so refilled RGB becomes available while
+// pre-invalidation records are still in transport. Two tips per line then
+// keep the cleared receiver unprimed.
+static void stale_displacement_after_refill() {
+    for(int kind:{1,2,3}) {
+        Vcrt_response d;
+        constexpr int L=4096, cut=48*L+1000;
+        std::vector<unsigned> input;
+        int checks=0, displaced=0;
+        for(int t=0;t<56*L;t++) {
+            int x=t%L;
+            d.clk=0; d.ce_16=t%4==0;
+            d.reset=t<16 || (kind==1 && t>=cut && t<cut+3);
+            d.context_clear=kind==2 && t==cut;
+            d.owner=kind==3 && t>=cut;
+            d.source_missing=0; d.hs=x<32; d.vs=0; d.hblank=x<384; d.vblank=0;
+            d.field=0; d.frame_field=0; d.rgb12=(t/4)&4095; d.raw_vblank=0; d.ga_vs=0;
+            d.ga_hs=(x>=512 && x<768) || (t>=24*L && x>=2048 && x<2304);
+            d.eval();
+            input.push_back(d.fixture_rgb);
+            d.clk=1; d.eval();
+            int src=t-kDelay;
+            if(t%4!=0 || !d.available || src<0) continue;
+            if(t>=40*L && t<cut && ramp_displacement(src,d.rgb12_out)<0) displaced++;
+            if(t>=cut) {
+                require(d.rgb12_out==input[src],"stale displacement must not survive lifecycle refill",t);
+                checks++;
+            }
+        }
+        require(displaced>1000 && checks>4000,"stale-displacement fixture must be displaced and refilled",kind);
+    }
+    std::puts("PASS stale displacement: reset/context/owner mid-line clear every in-flight line displacement");
 }
 static void priming_owner_check() {
     Vcrt_response control, d;
@@ -72,7 +145,7 @@ static void priming_owner_check() {
             p->ga_hs=(x>=512 && x<768) || (p==&d && t>=prime-100 && t<prime+100);
             p->eval(); p->clk=1; p->eval();
         }
-        if(t>=prime+256 && t%4==0)
+        if(t>=prime+kDelay && t%4==0)
             require(control.rgb12_out==d.rgb12_out,"open tip at priming must retain prior-window ownership",t);
     }
     std::puts("PASS priming: prior-window open tip cannot leak into first admitted window");
@@ -100,8 +173,8 @@ static void capacity_deadline_check() {
             d->ga_hs=(r!=16 && x>=68 && x<324) || (d==&b && t>=rise && t<rise+256);
             d->eval(); d->clk=1; d->eval();
         }
-        if(t%4==0 && t>=17*L+4+256 && t<18*L+4+256) {
-            require(b.rgb12_out==a.rgb12_out && b.rgb12_out==((t-256)/4)%4095,
+        if(t%4==0 && t>=17*L+4+kDelay && t<18*L+4+kDelay) {
+            require(b.rgb12_out==a.rgb12_out && b.rgb12_out==((t-kDelay)/4)%4095,
                     "two-record old-owner crossing must survive257-clock deadline spacing",t);
             checks++;
         }
@@ -134,11 +207,11 @@ static void sprite_transport() {
             fill=0;
             require(!d.available && d.raw_vblank_out,"active sprite owner switch invalidates history",t);
         } else if(d.ce_16) {
-            require(bool(d.available)==(fill>=64),"active sprite owner switch refill",t);
-            if(fill>=64) {
-                require(d.rgb12_out==input[t-256].rgb,"real sprite leaf/test compositor fixed RGB transport",t);
-                require(d.raw_vblank_out==input[t-256].tag,"sprite color carries coincident independent blank tag",t);
-                if(input[t-256].timing) transported++;
+            require(bool(d.available)==(fill>=kAge),"active sprite owner switch refill",t);
+            if(fill>=kAge) {
+                require(d.rgb12_out==input[t-kDelay].rgb,"real sprite leaf/test compositor fixed RGB transport",t);
+                require(d.raw_vblank_out==input[t-kDelay].tag,"sprite color carries coincident independent blank tag",t);
+                if(input[t-kDelay].timing) transported++;
             }
             fill++;
         }
@@ -158,8 +231,8 @@ static void long_period_alias_check() {
         d.ga_hs=x>=516 && x<649; d.ga_vs=0;
         d.rgb12=(t/4)%4095; d.raw_vblank=0;
         d.eval(); d.clk=1; d.eval();
-        if(t>272 && t%4==0)
-            require(d.available && d.rgb12_out==((t-256)/4)%4095,
+        if(t>kDelay+16 && t%4==0)
+            require(d.available && d.rgb12_out==((t-kDelay)/4)%4095,
                     "unsupported long period cannot alias healthy period across timestamp rollover",t);
     }
     std::puts("PASS long period: 65536+4096 cannot prime through modular alias");
@@ -178,12 +251,12 @@ static void strictly_prior_check() {
         d.eval(); d.clk=1; d.eval();
         // Primed at HS8, the first window closes exactly at HS9. That
         // result cannot affect HS9's pixels; HS10 must first show movement.
-        if(t%4==0 && t>=9*L+4+256 && t<10*L+4+256) {
-            require(d.rgb12_out==((t-256)/4)%4095,"same-HS completion is not a strictly prior result",t);
+        if(t%4==0 && t>=9*L+4+kDelay && t<10*L+4+kDelay) {
+            require(d.rgb12_out==((t-kDelay)/4)%4095,"same-HS completion is not a strictly prior result",t);
             same_tick++;
         }
-        if(t%4==0 && t>=10*L+4+256 && t<11*L+4+256) {
-            require(d.rgb12_out<((t-256)/4)%4095,"prior completed result reaches next eligible HS",t);
+        if(t%4==0 && t>=10*L+4+kDelay && t<11*L+4+kDelay) {
+            require(d.rgb12_out<((t-kDelay)/4)%4095,"prior completed result reaches next eligible HS",t);
             subsequent++;
         }
     }
@@ -223,7 +296,7 @@ static std::array<int,104> observable_case(const Case& c) {
         d.eval(); d.clk=1; d.eval();
         if((d.reset || d.context_clear) && t>=16)
             require(!d.available && d.raw_vblank_out,"primed lifecycle clears RGB availability/tag",t);
-        int src=t-256;
+        int src=t-kDelay;
         if(t%4==0 && src>=0) {
             int r=src/L;
             while(r>0 && src<origin(r)) r--;
@@ -286,10 +359,10 @@ static void line_offset_clear_boundary() {
             d.ga_hs=x>=512 && x<645; d.ga_vs=0;
             d.rgb12=x<1600 ? 0x123 : 0xdea; d.raw_vblank=0;
             d.eval(); d.clk=1; d.eval();
-            if(t%4==0 && t>272) {
+            if(t%4==0 && t>kDelay+16) {
                 require(d.available,"receiver-only clear must preserve populated RGB history",t);
                 require(!d.raw_vblank_out,"receiver-only clear preserves source tag history",t);
-                int src=t-256, r=src/L, dot=(src%L)/4;
+                int src=t-kDelay, r=src/L, dot=(src%L)/4;
                 if(dot>=300 && dot<500 && d.rgb12_out==0xdea && edges[r]<0) edges[r]=dot;
             }
         }
@@ -323,21 +396,23 @@ static int oracle(const char* path) {
         uint32_t actual=d.rgb12_out|(d.raw_vblank_out<<12)|(d.available<<13)|
             (d.hs_out<<14)|(d.vs_out<<15)|(d.hblank_out<<16)|(d.vblank_out<<17)|
             (d.field_out<<18)|(d.frame_field_out<<19);
-        uint32_t mask=t>=256 ? 0xfffff : 0x3fff;
+        uint32_t mask=t>=kDelay ? 0xfffff : 0x3fff;
         if((actual&mask)!=(expected&mask)) {
             std::fprintf(stderr,"FAIL oracle t=%d inputs=%08x expected=%05x actual=%05x\n",t,p,expected,actual);
             return 1;
         }
         t++;
     }
-    require(t>256 && file.eof(),"complete nonempty oracle records",t);
+    require(t>kDelay && file.eof(),"complete nonempty oracle records",t);
     std::printf("PASS oracle: %s %d master ticks, public RGB/tag/availability/tuple/fields\n",path,t);
     return 0;
 }
 int main(int argc,char**argv) {
     Verilated::commandArgs(argc,argv);
     if(argc==3 && std::string(argv[1])=="--oracle") return oracle(argv[2]);
-    rich_transport();
+    for(int phase=0;phase<4;phase++) rich_transport(phase);
+    line_switch_alignment();
+    stale_displacement_after_refill();
     receiver_controls();
     priming_owner_check();
     capacity_deadline_check();
@@ -346,7 +421,7 @@ int main(int argc,char**argv) {
     strictly_prior_check();
     line_offset_clear_boundary();
     Vcrt_response control, band;
-    constexpr int L=4096, delay=256, lines=104;
+    constexpr int L=4096, delay=kDelay, lines=104;
     std::vector<Sample> input;
     std::array<int,lines> edges{}; edges.fill(-1);
     int parity=0, tuple_checks=0;
@@ -372,7 +447,7 @@ int main(int argc,char**argv) {
                 (d==&band && disturbed && x>=2368 && x<2624);
             d->eval(); d->clk=1; d->eval();
         }
-        // At output edge t the complete tuple must equal input edge t-256.
+        // At output edge t the complete tuple must equal input edge t-kDelay.
         if(t>=delay) {
             require(tuple(control)==input[t-delay].timing,"fixed tuple+both fields transport",t);
             require(tuple(band)==tuple(control),"GA stimulus must not change acquisition tuple",t);
