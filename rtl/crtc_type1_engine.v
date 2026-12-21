@@ -480,45 +480,33 @@ assign r6_origin = row_origin;
 
 // French ACCC v1.11 section 11.3.2 p.87 separates the internal additional-
 // management state from the C5 counter: R5 becoming 0 during management
-// leaves the state armed, C5 loops, and only the ordinary C4/R4 reset
-// remains (author Q20). Section 11.2.4 p.85 latches the state's entry on
-// the C0==R0 position from the old C4/R4 and C9/R9 matches while the new
-// R4/R9 govern counting (adj_terminal_write_accept above).
+// leaves C5 looping, while the ordinary C4/R4 reset remains (author Q20).
+// Section 11.2.4 p.85 latches entry on C0==R0 from the old C4/R4 and C9/R9
+// matches while the new R4/R9 govern counting (adj_terminal_write_accept).
 //
-// MODEL LIMIT (B26): an R5=0 write can lose the old terminal C5+1==R5
-// match while retiring additional management. C5 continues counting on
-// that line. The next R4/R9 rematch starts a true frame instead of Q20's
-// row-only reset. The original E 02CA exact-R0 caller retains N then S 02D3
-// prints the photographed 4E40. The original B1 caller clears R5 at C0=8
-// on later terminal rasters with C5=2, 4 or 6. Retaining that match through
-// the line end restores the three original strips and their ordinary VSYNC
-// periods, matching AmSpirit. The physical C0 aperture is provisional.
-// Exclude C5=0 from the earlier capture. The original CE first-raster
-// clears at C0=2, 45 and 57 retain their existing 02C9 results.
-// Progressive mode only. Positive R5, interlace, reset and snapshot load
-// clear the capture. Standalone pin writes can also change R0 within an
-// accepted character. The production T80 cannot issue both register
-// transactions within that interval, so that pin sequence is unqualified.
+// HARDWARE VERIFIED: original CPC 6128 with CRTC1 running Q20-C0
+// (shaker-c1-q20-stock-20261129), Q20-WAIT (shaker-q20-wait-20261129,
+// shaker-q20-stock-readouts-20261129), Q20-R5-10 (shaker-q20-r5-10-20261129,
+// 43-raster cadence), ARM2 (C5=3/C9=3, C0=8, IMG_4585.jpeg) and ARM3
+// (R4=12, C5=1/C9=1, C0=2, IMG_4586.jpeg, local/captures/crtc1-ctm644-20261221/),
+// plus SHAKER B1 00D6/00DE (terminal C5=2/4/6, C0=8) and E 02CA -> S 02D3
+// (exact C0==R0, 4E40). Clearing a positive R5 to 0 during progressive
+// vertical adjustment on any raster after C5=0 (|c5), or on the exact
+// C0==R0 terminal rollover of C5=0, retires additional management at the
+// next ordinary R4/R9 rematch so it starts a true frame instead of Q20's
+// row-only reset. Clearing on C5=0 before C0==R0 retains adjustment
+// (SHAKER CE 02C9 0080, C0=2/45/57). Positive R5, interlace, reset and
+// snapshot load cancel retirement.
+// MODEL LIMIT (B26): generalizing (|c5) to all C0 and to non-terminal
+// clears on later adjustment rows (e.g. C5=4 on row 2), as well as
+// interlace clears and the C5=0 boundary before C0==R0 beyond CE 02C9,
+// remains unmeasured on original silicon.
 wire adj_exit_progressive = !R8_interlace[0] && !(r8_write_hit && DI[0]) &&
                             !ivm && !count_ivm && !type1_add_line_active;
-wire adj_exit_late_phase = hcc_last || (hcc >= 8'd8 && (|c5));
-// HARDWARE VERIFIED: the stock 6128 CRTC1 gives 011111 after the later
-// R5 reapplication. See Q20-C0 (shaker-c1-q20-stock-20261129) and
-// the Q20 photo and WAIT readouts (shaker-q20-stock-readouts-20261129).
-// Q20-R5-10 observes the 43-raster cadence after a positive match
-// before rematch. See t08j/t08v/t08x.
-// MODEL LIMIT (B26): arm retirement for the tested first-row clears
-// at C9=1 or 2, including VS low. Q20 clears at C0=0 or near C0=20.
-// Use C9 at live R4+1 so the E 03FC deferred row advance (t08w,
-// French §11.2.4 p85) keeps its observed result independently of C5,
-// including the C0=1 replay. Other write positions, rasters and live
-// R4 rewrites remain unqualified.
-wire adj_exit_first_row = in_adj && (line == 5'd1 || line == 5'd2) &&
-                           (row == (R4_v_total + 7'd1)) && (|R5_v_total_adj);
 wire adj_exit_write_accept = nRESET && !SNA_LOAD && r5_write_hit && !CLKEN &&
-                             adj_exit_progressive && !(|DI[4:0]) &&
-                             ((adj_exit_late_phase && crtc1_adj_end) ||
-                              adj_exit_first_row);
+                             adj_exit_progressive && in_adj &&
+                             (|R5_v_total_adj) && !(|DI[4:0]) &&
+                             ((|c5) || (hcc_last && crtc1_adj_end));
 wire adj_exit_zero_line_end = adj_exit_write_capture && CLKEN && hcc_end &&
                               in_adj && adj_exit_progressive &&
                               !(|R5_v_total_adj);
@@ -610,7 +598,18 @@ reg rfd_r0_pending;
 // VMA-source state).
 wire rfd_vma_disarm_hit = rfd_arm & (line == crtc1_line_max);
 wire rfd_vma_arm = (rfd_arm & (line != crtc1_line_max)) | rfd_r0_arm;
-wire rfd_parity_active = rfd_parity_flag | rfd_arm | rfd_r0_arm;
+// HARDWARE VERIFIED: original CPC 6128 with CRTC1 running RFDTEST
+// (local/captures/crtc1-ctm644-20261221/IMG_4592.MOV, control f_0100/0119
+// and test f_0038/0086/0134/0153). Arming RFD in an odd frame reloads
+// MA=3000 immediately and still saves VMA'=3028 at C0=R1 even when an
+// R8=3->0 toggle on row 4 raster 2 drops live ParityFrame to even before
+// the save (matching French ACCC v1.11 §11.6.2 p.91).
+// MODEL LIMIT (B26): arming in an even frame and keeping save suppression
+// if live parity later turns odd, applying arm-time parity to rfd_r0_arm,
+// and prioritizing rfd_parity_arm over a coincident frame_new_w (reachable
+// only in stuck adjustment or the interlace extra line) are inferred.
+wire rfd_parity_arm = (rfd_arm | rfd_r0_arm) & ~parity_frame;
+wire rfd_parity_active = rfd_parity_flag | rfd_parity_arm;
 wire rfd_vma_active = (rfd_vma_flag & ~rfd_vma_disarm_hit) | rfd_vma_arm;
 
 // Section 11.6 p.88: when R1>R0, C0=R1 is unreachable, so the bare
@@ -656,13 +655,10 @@ wire row_addr_save_base = hcc == R1_h_displayed && line_row_structure_last;
 // odd R9, even C9) fixes EVEN parity, and doing it before an RFD makes every
 // frame case 1 (VMA' save fails, R12/R13 stays the line source); doing it
 // after the RFD gives case 2 from the next frame, once the origin toggle has
-// made the parity odd.  So even ParityFrame suppresses the RFD save.  Section
-// 11.6.1 p.90 tests "la parité courante du frame": ParityFrame, not ParityC9,
-// which toggles per row when R9 is even (19.5.3 p.209).  Its calling case 1
-// the "odd" parity is read as the frame count, because the operational
-// recipe and the SHAKER COPY and D9 photographs all need this polarity.
-assign row_addr_save = row_addr_save_base &
-                       (~rfd_parity_active | parity_frame);
+// made the parity odd.  Section 11.6.1 p.90 tests "la parité courante du
+// frame": ParityFrame, not ParityC9 (19.5.3 p.209).  As verified by RFDTEST
+// above, rfd_parity_active records whether RFD armed during an even frame.
+assign row_addr_save = row_addr_save_base & ~rfd_parity_active;
 
 always @(posedge CLOCK) begin
 	if(~nRESET | SNA_LOAD) begin
@@ -681,14 +677,13 @@ always @(posedge CLOCK) begin
 		else if(rfd_vma_arm) begin
 			rfd_vma_flag <= 1;
 		end
-		// French p.91: once armed, parity management cannot be disabled
-		// "tant que le frame n'est pas terminé" -- it ends with the frame.
-		// It also retires on a successful save (as in CPCSyntaxError), so
-		// a later IVM ON/OFF in the same frame does not re-suppress saves.
-		if(rfd_arm | rfd_r0_arm) begin
+		// French p.91: once armed in an even frame, parity suppression
+		// cannot be disabled "tant que le frame n'est pas terminé" -- it
+		// clears only at the frame boundary.
+		if(rfd_parity_arm) begin
 			rfd_parity_flag <= 1;
 		end
-		else if(CLKEN && (frame_new_w || row_addr_save))
+		else if(CLKEN && frame_new_w)
 			rfd_parity_flag <= 0;
 
 		// Section 13.7.1.2 trigger window: opened only by the qualifying
@@ -733,19 +728,11 @@ assign vsync_line_fire = (((CRTC_TYPE && in_adj && !crtc1_adj_end &&
 								 (row + 1'd1) : row_next) == R7_v_sync_pos && line_row_structure_last);
 assign vsc_load = 4'd0 - 1'd1;
 
-// MODEL LIMIT (B26): B6C1 on AmSpirit reports no VSYNC at the fifth-us
-// OUTI on a nonterminal raster, where C4 still matches the new R7. Model
-// the first clock after this raster carry as unavailable to immediate
-// onset. The wrapper consumes the equality even if the bus write remains
-// asserted. A later strobe in the same character can still start VSYNC.
-// The original CPC 019D photo covers the terminal raster. French ACCC
-// v1.11 §16.4.2 p171 specifies immediate onset without resolving this
-// sub-character boundary. The nonterminal pin onset still needs measurement.
-reg r7_raster_carry;
-always @(posedge CLOCK) begin
-    if(!nRESET || SNA_LOAD || !CRTC_TYPE) r7_raster_carry <= 0;
-    else r7_raster_carry <= CLKEN && line_new && !row_new;
-end
+// HARDWARE VERIFIED: original CPC 6128 with CRTC1 running B6C1
+// (local/captures/crtc1-ctm644-20261221/IMG_4587.jpeg) gives C9=3: 11100011
+// and C9=7: 11011001 on both passes A and B. Matching R7 writes start VSYNC
+// immediately on nonterminal raster carries as well (French ACCC v1.11
+// §16.4.2 p.171), with no raster-carry inhibition.
 
 // French ACCC v1.11 sections 19.7.1/19.7.2 p.219: an eligible live
 // type-1 comparison before the midpoint retains its MID onset. The write
@@ -755,8 +742,7 @@ reg type1_r7_mid_pending;
 wire type1_r7_mid_now = CLKEN && field_count_tick;
 assign r7_write_defer = CRTC_TYPE && R8_interlace[0] && vsync_mid &&
     (hcc < {1'b0, R0_h_total[7:1]}) && !type1_r7_mid_now;
-// Deferred MID onset keeps its own comparison and ticket.
-assign r7_write_fire = !VSYNC_r && vsync_allow && (!r7_raster_carry || r7_write_defer);
+assign r7_write_fire = !VSYNC_r && vsync_allow;
 always @(posedge CLOCK) begin
     if (!nRESET || SNA_LOAD || !CRTC_TYPE) type1_r7_mid_pending <= 0;
     else begin

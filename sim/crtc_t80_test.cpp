@@ -112,6 +112,10 @@ void test_out_r5_rfd() {
   // 10: HALT         (1 byte: 76)
   b.load_prog(0, {0x01, 0x05, 0xBC, 0xED, 0x49, 0x01, 0x01, 0xBD, 0xED, 0x49, 0x76});
 
+  // Advance to an even frame (Bench ends its startup wait at odd frame 1) so
+  // both VMA-source and even-frame parity suppression arm on the RFD edge.
+  b.until([&] { return b.d.row == 2; });
+  b.until([&] { return b.d.row == 0; });
   b.pos(1, 0, 2);
   unsigned start_tick = b.ticks;
   b.d.cpu_reset = 0;
@@ -177,6 +181,10 @@ void test_outi_r5_rfd() {
   b.load_prog(0, {0x01, 0x05, 0xBC, 0xED, 0x49, 0x01, 0x02, 0xBE, 0x21, 0x40, 0x00, 0xED, 0xA3, 0x76});
   b.prog_byte(0x40, 0x01);
 
+  // Advance to an even frame (Bench ends its startup wait at odd frame 1) so
+  // both VMA-source and even-frame parity suppression arm on the RFD edge.
+  b.until([&] { return b.d.row == 2; });
+  b.until([&] { return b.d.row == 0; });
   b.pos(0, 3, 13);
   unsigned start_tick = b.ticks;
   b.d.cpu_reset = 0;
@@ -520,9 +528,15 @@ int main(int argc, char **argv) {
     if (!r7_boundary_vsync(7, R7WritePhase::Fourth))
       throw std::runtime_error("VSYNC low; hardware expects high");
   });
+  // HARDWARE VERIFIED: original CPC 6128 with CRTC1 running B6C1
+  // (local/probes/hardware-session-2026-12-15/crtc1/PACK.DSK RUN"O2",
+  // evidence: local/captures/crtc1-ctm644-20261221/IMG_4587.jpeg) gives
+  // C9=3: 11100011 and C9=7: 11011001 on both passes A and B. Both
+  // nonterminal fifth-us OUTI slots start VSYNC immediately, matching
+  // French ACCC v1.11 §16.4.2 p.171 with no raster-carry inhibition.
   run_case("B6C1 nonterminal fifth-us OUTI", [] {
-    if (r7_boundary_vsync(3, R7WritePhase::Fifth))
-      throw std::runtime_error("VSYNC high; AmSpirit reports low at the carry");
+    if (!r7_boundary_vsync(3, R7WritePhase::Fifth))
+      throw std::runtime_error("VSYNC low; CPC 6128 CRTC1 hardware expects high");
   });
   run_case("B6C1 nonterminal later write in the same character", [] {
     if (!r7_boundary_vsync(3, R7WritePhase::AfterCarry))
