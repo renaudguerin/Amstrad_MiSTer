@@ -740,7 +740,7 @@ static void ctm644_missing_hsync() {
             const int end=base+kField+1;
             int settled=end;
             while(settled>base+g.lines && std::abs(disp[settled-1])<=1) --settled;
-            require(settled<end,"D8 relocks within the field",g.lines);
+            require(settled<=base+g.lines+23,"D8 stays within one dot from return line 23",g.lines);
             // Ruler return, t=1..16 where readable. Rebound above zero is
             // measured (+1.5 at #20/#30), so no monotone or two-line settling.
             double ea=0, er=0;
