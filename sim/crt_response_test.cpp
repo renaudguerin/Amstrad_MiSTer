@@ -108,9 +108,11 @@ static void line_switch_alignment() {
 // pre-invalidation records are still in transport. Two tips per line then
 // keep the cleared receiver unprimed.
 static void stale_displacement_after_refill() {
-    for(int kind:{1,2,3}) {
+    // Cut both while HS publication is pending and after it has reached RAM.
+    for(int offset:{4,1000}) for(int kind:{1,2,3}) {
         Vcrt_response d;
-        constexpr int L=4096, cut=48*L+1000;
+        constexpr int L=4096;
+        const int cut=48*L+offset;
         std::vector<unsigned> input;
         int checks=0, displaced=0;
         for(int t=0;t<56*L;t++) {

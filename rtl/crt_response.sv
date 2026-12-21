@@ -602,7 +602,11 @@ module crt_response (
     // Transport and its ring pointer run through every lifecycle event.
     always_ff @(posedge clk) begin
         prep[0] <= {hs,vs,hblank,vblank,field,frame_field,hs_rise && !invalidate_pixels,primed};
-        for(int k=1;k<PREP;k++) prep[k] <= prep[k-1];
+        // Cancel in-flight line updates without interrupting tuple transport.
+        for(int k=1;k<PREP;k++) begin
+            prep[k] <= prep[k-1];
+            if(invalidate_pixels) prep[k][1] <= 1'b0;
+        end
         meta[meta_wp] <= {prep[PREP-1][7:2],rec_disp};
         meta_q <= meta[meta_wp+READ_AHEAD];
         meta_r <= meta_q;
