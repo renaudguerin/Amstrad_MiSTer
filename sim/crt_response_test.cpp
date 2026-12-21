@@ -433,10 +433,7 @@ static void primary_lines(Monitor& m,int width,int from,int to) {
 // the page's R3. MODEL LIMIT: the four VS-masked lines approximate the
 // monitor's VS interval.
 constexpr int kField=312, kBand=156;
-struct D3Row { int r2, r3, regime; double m1, t1, m2, t2; };
-static const D3Row kD3[]={
-#include "crt_response_d3.inc"
-};
+#include "crt_response_d3.h"
 static int ga_width(int r3) { return r3==6 ? 256 : r3==5 ? 197 : r3==4 ? 133 : 69; }
 static int second_rise(int r2) { return ((512+64*(r2-46))%4096+4096)%4096; }
 static std::vector<int> d3_page(int r2,int r3,int fields,VerilatedContext* ctx=nullptr) {

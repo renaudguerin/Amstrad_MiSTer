@@ -1,3 +1,7 @@
+#pragma once
+
+struct D3Row { int r2, r3, regime; double m1, t1, m2, t2; };
+static const D3Row kD3[]={
 // SHAKER 2.6 D3 measured CTM644 response, one row per page (204 pages).
 // HARDWARE VERIFIED: CPC 6128 (CRTC1 UM6845R, classic 40010 GA) driving its
 // original CTM644 monitor, SHAKER 2.6 D3 (2 CSYNC per line, R3 #06/#05/#04/#03
@@ -216,3 +220,4 @@
     {0x25,3,2,5.85,1.36,0.00,0.00},
     {0x26,3,2,6.29,1.80,0.00,0.00},
     {0x27,3,2,5.79,1.30,0.00,0.00},
+};
