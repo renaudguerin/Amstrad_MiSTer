@@ -163,12 +163,13 @@ void test_out_r5_rfd() {
   b.check(b.d.ma == 0x1234, "ma must be reloaded to 0x1234 on current engine");
 }
 
-// Case 2: Type 1 OUTI for R5 RFD (French ACCC v1.11 §11.6 pp.89-92 and §13.7.1 p.126)
-// The RFD write must be accepted at C0=R0, as in case 1. The OUTI strobe starts
-// 7 clocks before the CLKEN that enters C0=R0 and the board attributes it to
-// that character (FR §4.4.3 p26, §4.4.4 Diagram B p31), so the program starts
-// one character earlier than the OUT (C),C case.
-void test_outi_r5_rfd() {
+// Case 2: Type 1 OUTI for R5 RFD (French ACCC v1.11 §11.6 pp.89-92)
+// HARDWARE VERIFIED: original CPC 6128 with CRTC1 running RFDTEST (5506) vs
+// RFD1 (5505) (local/captures/crtc1-ctm644-20261221/IMG_4592.MOV and
+// IMG_4591.MOV): the fifth-us OUTI strobe starting 7 clocks before the C0=R0
+// rollover CLKEN (5506) arms RFD on 24/24 trial frames, whereas starting one
+// character earlier (5505, before C0=R0-1->R0) arms on 0/162 frames.
+void run_outi_r5_rfd(bool on_r0) {
   Bench b(true, 5, 15, 3);
   // Program:
   // 0: LD BC, 0xBC05 (3 bytes: 01 05 BC) - select R5
@@ -185,7 +186,7 @@ void test_outi_r5_rfd() {
   // both VMA-source and even-frame parity suppression arm on the RFD edge.
   b.until([&] { return b.d.row == 2; });
   b.until([&] { return b.d.row == 0; });
-  b.pos(0, 3, 13);
+  b.pos(0, 3, on_r0 ? 14 : 13);
   unsigned start_tick = b.ticks;
   b.d.cpu_reset = 0;
 
@@ -198,7 +199,6 @@ void test_outi_r5_rfd() {
   // Reference: French ACCC v1.11 §13.7.1 p.126 ("OUTI (I/O sur la 5 ème µsec)").
   // The 5th microsecond window corresponds to [256, 320) master ticks from the first
   // opcode fetch start (!t80_m1_n && !t80_mreq_n && !t80_rd_n && t80_a == 11).
-  // The measured interval (observed 264 ticks = 4.125 µs) is an observation from simulation.
   unsigned fetch_tick = 0;
   while (!b.d.write_active && b.ticks - start_tick < 4000) {
     if (!b.d.t80_m1_n && !b.d.t80_mreq_n && !b.d.t80_rd_n && b.d.t80_a == 11 && fetch_tick == 0) {
@@ -211,30 +211,42 @@ void test_outi_r5_rfd() {
   b.check(b.d.t80_a == 0xBD02, "OUTI write address mismatch (B decremented to 0xBD, port 0xBD02)");
   b.check(b.d.t80_dout == 1, "OUTI write data mismatch (RAM[0x40])");
   b.check(b.d.crtc_addr == 5, "OUTI write target reg mismatch");
-  b.check(b.d.row == 1 && b.d.line == 0 && b.d.c0 == 14, "OUTI strobe did not start in the character before row=1 line=0 c0=15");
+  const unsigned expect_c0 = on_r0 ? 15u : 14u;
+  b.check(b.d.row == 1 && b.d.line == 0 && b.d.c0 == expect_c0,
+          "OUTI strobe did not start in the target character");
 
   unsigned outi_interval = b.ticks - fetch_tick;
   b.check(outi_interval >= 256 && outi_interval < 320, "OUTI write not in 5th microsecond [256, 320) per FR ACCC §13.7.1 p.126");
 
-  // The straddled edge must not see the write; storage follows on the first
-  // clock of C0=R0, before that character's CLKEN decision.
-  b.check(b.d.r5 == 0, "r5 must hold old value 0 before the straddled edge");
+  // CRTC1 accepts R5 before the straddled CLKEN (matching RFDTEST 5506 vs
+  // RFD1 5505 on CPC 6128): C0=R0 arms RFD on the rollover edge, while
+  // C0=R0-1 stores R5=1 before C0 reaches R0 and misses the 0->1 transition.
+  b.check(b.d.r5 == 0, "r5 must hold old value 0 before first system edge");
   b.tick();
-  b.check(b.d.r5 == 0, "OUTI write must not store before the straddled CLKEN");
-  b.seam();
-  b.check(b.d.row == 1 && b.d.line == 0 && b.d.c0 == 15, "OUTI write not accepted at row=1 line=0 c0=15");
-  b.check(b.d.r5 == 0, "OUTI write must not store on the straddled CLKEN itself");
-  b.tick();
-  b.check(b.d.r5 == 1, "r5 must capture new value 1 on the first clock of C0=R0");
+  b.check(b.d.r5 == 1, "r5 must capture new value 1 before the straddled CLKEN");
 
   unsigned margin = b.seam();
   b.check(margin > 0, "positive margin required from first store to next CLKEN decision");
+  if (!on_r0) {
+    // Advance across C0=R0 as well to confirm RFD never arms on the next edge.
+    b.check(b.d.c0 == 15, "early OUTI must advance into C0=R0 after first CLKEN");
+    b.seam();
+  }
   std::cout << "[obs: interval=" << outi_interval << "t, margin=" << margin << "t] " << std::flush;
 
-  b.check(b.d.vma_flag == 1, "vma_flag must be armed on current engine");
-  b.check(b.d.parity_flag == 1, "parity_flag must be armed on current engine");
-  b.check(b.d.ma == 0x1234, "ma must be reloaded to 0x1234 on current engine");
+  if (on_r0) {
+    b.check(b.d.vma_flag == 1, "vma_flag must be armed on current engine");
+    b.check(b.d.parity_flag == 1, "parity_flag must be armed on current engine");
+    b.check(b.d.ma == 0x1234, "ma must be reloaded to 0x1234 on current engine");
+  } else {
+    b.check(b.d.vma_flag == 0, "early OUTI (RFD1) must not arm vma_flag");
+    b.check(b.d.parity_flag == 0, "early OUTI (RFD1) must not arm parity_flag");
+    b.check(b.d.ma != 0x1234, "early OUTI (RFD1) must not reload ma to 0x1234");
+  }
 }
+
+void test_outi_r5_rfd() { run_outi_r5_rfd(true); }
+void test_outi_r5_rfd_early_miss() { run_outi_r5_rfd(false); }
 
 // Case 3: Type 0 OUT (C), C for R0 widening (French ACCC v1.11 §13.7.2 pp.126-128)
 void test_out_r0_type0_widen() {
@@ -507,6 +519,7 @@ int main(int argc, char **argv) {
   run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", test_type1_outi_zero);
   run_case("Type 1 OUT (C), C for R5 RFD", test_out_r5_rfd);
   run_case("Type 1 OUTI for R5 RFD", test_outi_r5_rfd);
+  run_case("Type 1 OUTI for R5 RFD early miss (RFD1)", test_outi_r5_rfd_early_miss);
   run_case("Type 0 OUT (C), C for R0 widening", test_out_r0_type0_widen);
   run_case("Type 1 OUT (C), C for R0 widening", test_out_r0_type1_widen);
 

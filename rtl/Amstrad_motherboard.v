@@ -382,10 +382,15 @@ wire classic_type1 = crtc_type == 2'd1;
 // CRTC0 and CRTC1 (02E3=59, 02E6 phase 0=0759) establish the same window.
 // MODEL LIMIT (B26): Delay assertion on the classic GA-to-Z80 path by
 // eight 64 MHz clocks (two GA periods). The software probes settle the
-// acceptance window (6..21 clocks on CRTC0, 2..17 on CRTC1) but leave the
-// sub-250 ns physical split between discrete CRTC edge delay, GA40010
-// ripple propagation and Z80A /INT setup unmeasured. Keep the raw request
-// with the GA counter and acknowledge logic.
+// acceptance window (6..21 clocks on CRTC0, 2..17 on CRTC1 from Logon
+// System photos) but leave the sub-250 ns physical split between discrete
+// CRTC edge delay, GA40010 ripple propagation and Z80A /INT setup
+// unmeasured. Keep the raw request with the GA counter and acknowledge
+// logic. A second CPC 6128 CRTC1 unit running B25 V1 (local/captures/
+// crtc1-ctm644-20261221/IMG_4582.jpeg, IMG_4583.jpeg) reads ADD HL,DE
+// pad1=044C (~18 master clocks), outside Logon's 2..17 window and
+// consistent with §27.7.2 p290 unit-to-unit variation; keep shared +8
+// without an asserting regression for that single-unit reading.
 reg [7:0] classic_irq_assertion;
 reg classic_irq_crtc_type;
 wire classic_irq_clear = reset || sna_load || integrated_timing ||
@@ -1358,24 +1363,18 @@ assign cclk_en_n = integrated_timing ? plus_cclk_en_n : ga_cclk_en_n;
 // board at different phases of the microsecond: OUT(C),r8 starts after the
 // CRTC CLKEN (IORQ on T2 of its I/O cycle), while the OUTI/OUTD strobe starts
 // 7 clocks before the CLKEN and lies almost entirely in the next character.
-// For CRTC1 R0, French ACCC v1.11 §13.3 p115, §13.6.2 p124 and §13.7.1.1
-// p126 place an eligible OUTI update before the terminal comparison. Keep
-// these data writes visible so the new R0 can take part in that comparison.
-// The original SHAKER B6 short-raster and zero-total cases exercise this
-// ordering. A4 0037 still needs a version-matched original-chip trace.
 // MODEL LIMIT (B26): the ACCC fixes the microsecond, not the sub-character
-// acceptance instant. Other classic writes starting between nCLKEN and
-// CLKEN are hidden until the clock after CLKEN. The CRTCs see the held
-// strobe as WRITE_HELD: an OUTI R2 write equal to C0 then counts as an
-// early write rather than R2.JIT (French ACCC v1.11 §14.7.1 p.143).
-// OUTI/OUTD/OTIR/OTDR and OUT (n),A share this strobe phase (§4.4.4
-// Diagrams A p.30 and B p.31); OUT (C),r is held only with no_wait. The
-// ACCC states the R2 rule for OUTI only; that a held write moving R2 away
-// from the incoming C0 cancels its pulse is an inferred consequence.
+// acceptance instant. Classic writes starting between nCLKEN and CLKEN are
+// hidden off ENABLE until the clock after CLKEN and presented to the CRTC
+// as WRITE_HELD, so the CRTC itself owns every chip- and register-specific
+// pre-CLKEN acceptance rule (CRTC 0/1 R2.JIT early write in French ACCC
+// v1.11 §14.7.1 p.143; CRTC 1 R0/R5 horizontal-rollover acceptance in
+// §13.6.2 p.124 and CPC 6128 RFDTEST vs RFD1). OUTI/OUTD/OTIR/OTDR and
+// OUT (n),A share this strobe phase (§4.4.4 Diagrams A p.30 and B p.31);
+// OUT (C),r is held only with no_wait.
 // The Plus ASIC path retains its own B31 strobe-end store.
 reg  crtc_wr_late_phase, crtc_wr_d;
 wire crtc_wr = io_wr & ~A[14];
-wire crtc_type1_r0_write = classic_type1 && A[8] && !A[9] && (classic_snap_crtc_addr == 5'd0);
 always @(posedge clk) begin
 	if (cclk_en_p) crtc_wr_late_phase <= 1'b1;
 	else if (cclk_en_n) crtc_wr_late_phase <= 1'b0;
@@ -1384,8 +1383,7 @@ always @(posedge clk) begin
 	else if (!crtc_wr_d && crtc_wr_late_phase) crtc_wr_hold <= 1'b1;
 	else if (cclk_en_n) crtc_wr_hold <= 1'b0;
 end
-wire crtc_wr_deferred = crtc_wr & ~crtc_type1_r0_write &
-	((!crtc_wr_d && crtc_wr_late_phase) | crtc_wr_hold);
+wire crtc_wr_deferred = crtc_wr & ((!crtc_wr_d && crtc_wr_late_phase) | crtc_wr_hold);
 
 wire e244_n;
 wire ga_cpu_n, ga_ras_n, ga_cas_n;
