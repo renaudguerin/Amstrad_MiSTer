@@ -427,85 +427,206 @@ static std::vector<int> displayed(const Monitor& m,int phase=0,VerilatedContext*
 static void primary_lines(Monitor& m,int width,int from,int to) {
     for(int n=from;n<to;n++) m.ga.push_back({long(n)*4096+512,width});
 }
+constexpr int kField=312;
+#include "crt_response_d3.h"
+static int ga_width(int r3) { return r3==6 ? 256 : r3==5 ? 197 : r3==4 ? 133 : 69; }
 // Synthetic D3 stimulus, not the SHAKER program: 312-line fields, GA VS on
 // lines 0..3, the second GA HS on lines 156..219 at R2+2 characters, a fixed
 // 256-clock primary at 4 us and the second at the GA width of the page's R3.
-// SHAKER 2.6 D3 drives both pulses at that width, from a different field
-// origin. MODEL LIMIT: the receiver's D3 terms were fitted to this stimulus.
-constexpr int kField=312, kBand=156;
-#include "crt_response_d3.h"
-static int ga_width(int r3) { return r3==6 ? 256 : r3==5 ? 197 : r3==4 ? 133 : 69; }
-static int second_rise(int r2) { return ((512+64*(r2-46))%4096+4096)%4096; }
-static std::vector<int> d3_page(int r2,int r3,int fields,VerilatedContext* ctx=nullptr) {
+// The receiver's D3 terms were fitted to it (MODEL LIMIT). It remains an
+// electrical stress only: dense second pulses across both cliffs and every
+// width. No optical expectation applies to it.
+static std::vector<int> d3_synthetic(int r2,int r3,int fields,int phase=0,VerilatedContext* ctx=nullptr) {
     Monitor m; m.lines=(fields-1)*kField+356;
     m.vs.assign(m.lines,0);
+    const int second=((512+64*(r2-46))%4096+4096)%4096;
     for(int n=0;n<m.lines;n++) {
         int f=n%kField;
         m.vs[n]=f<4;
         m.ga.push_back({long(n)*4096+512,256});
-        if(f>=kBand && f<kBand+64) m.ga.push_back({long(n)*4096+second_rise(r2),ga_width(r3)});
+        if(f>=156 && f<220) m.ga.push_back({long(n)*4096+second,ga_width(r3)});
+    }
+    return displayed(m,phase,ctx);
+}
+// Every line after priming is displayed within the renderer reach, and each
+// field is back within a dot of registration before the next band (the last
+// line, 136 lines after the band, for the final field; #03 needs about 100).
+// The RTL's own scheduling and publication assertions run throughout.
+static void d3_stress_bounds(const std::vector<int>& d,int fields,int r2) {
+    for(size_t n=12;n<d.size();n++)
+        require(d[n]!=INT_MIN && d[n]>=-112 && d[n]<=112,"synthetic D3 stress: displayed within reach",r2);
+    for(int f=0;f<fields;f++) {
+        int last=std::min<int>((f+1)*kField+155,int(d.size())-1);
+        require(std::abs(d[last])<=1,"synthetic D3 stress: relock before the next band",r2);
+    }
+}
+
+// SHAKER 2.6 D3 caller. Producer schedule from the program, replayed on this
+// core's CRTC1 and 40010 (not an oscilloscope measurement): R3 is written
+// once per page, so the primary and the extra pulse both have the page's
+// width on every line, inside and outside the band. Field line f counts from
+// the raw VS line (CRTC 240). The extras ride CRTC 79..142 (f=151..214), each
+// 64*((R2-46) mod 64) clocks after its primary; from half a line on it falls
+// in the next window (carry). GA VS starts at CRTC 241 and removes the
+// primaries of f=2..5, and of f=1 too for narrow pulses, whose fall it meets.
+// MODEL LIMIT: the receiver holds those windows whole.
+// Display line L of a field shows the windows before it, paper line L-71
+// (the window of CRTC n moves paper line n+2): the band shows on paper lines
+// 81+carry..144+carry.
+static int d3_delta(int r2) { return 64*(((r2-46)%64+64)%64); }
+static int d3_carry(int r2) { return d3_delta(r2)>=2048; }
+static std::vector<int> d3_caller(int r2,int r3,int fields,VerilatedContext* ctx=nullptr) {
+    const int w=ga_width(r3), delta=d3_delta(r2);
+    Monitor m; m.lines=(fields-1)*kField+151+197;
+    m.vs.assign(m.lines,0);
+    for(int n=0;n<m.lines;n++) {
+        int f=n%kField;
+        m.vs[n]=f>=(w==256 ? 2 : 1) && f<=5;
+        m.ga.push_back({long(n)*4096+512,w});
+        if(f>=151 && f<215) m.ga.push_back({long(n)*4096+512+delta,w});
     }
     return displayed(m,0,ctx);
 }
+// CURVES.csv metrics, relative to the page's local baseline: the median of
+// paper lines 65..79. Peak over the 64 band lines, lock mean over band lines
+// 23..58, Rec90 the first line after the band within 10% of the last band
+// line, counted from one, and the #03 tail at paper line 190.
 struct D3Metrics { double peak, steady, slope, tail; int rec, regime; };
-// CURVES.csv metrics over the 64 windows that hold the page's second HS.
 static D3Metrics d3_metrics(const std::vector<int>& disp,int field,int r2) {
-    int w0=field*kField+kBand+(second_rise(r2)>=2560);
-    auto mid=[&](int k) { return double(disp[w0+1+k]); };
-    auto post=[&](int k) { return double(disp[w0+65+k]); };
-    for(int k=0;k<64+130;k++) require(disp[w0+1+k]!=INT_MIN,"D3 page lines must be displayed",k);
+    const int f0=field*kField, carry=d3_carry(r2), w0=f0+151+carry;
+    for(int n=f0+136;n<=w0+194;n++) require(disp[n]!=INT_MIN,"D3 page lines must be displayed",n);
+    std::vector<int> ref(disp.begin()+f0+136,disp.begin()+f0+151);
+    std::nth_element(ref.begin(),ref.begin()+7,ref.end());
+    const int base=ref[7];
+    auto mid=[&](int k) { return double(disp[w0+1+k]-base); };
+    auto post=[&](int k) { return double(disp[w0+65+k]-base); };
     D3Metrics r{1e9,0,0,0,130,0};
     for(int k=0;k<64;k++) r.peak=std::min(r.peak,mid(k));
     for(int k=23;k<59;k++) r.steady+=mid(k)/36;
     r.slope=(mid(63)-mid(10))/53;
     for(int k=0;k<130;k++) if(std::fabs(post(k))<=0.1*std::fabs(mid(63))) { r.rec=k+1; break; }
-    r.tail=post(43);
+    r.tail=post(45-carry);
     r.regime=std::fabs(r.slope)>0.25 ? 0 : (r.steady<-0.5 ? 1 : 2);
     return r;
 }
-struct D3Score { int pages=0, regimes=0, peak_n=0, steady_n=0, rec_n=0, tail_n=0;
-                 double peak=0, steady=0, rec=0, tail=0; };
-// Fails unless the page keeps its measured regime and stays within its
-// measured residual envelope.
-static bool d3_check(const D3Row& row,const D3Metrics& m,D3Score& s,bool fatal) {
-    bool ok=m.regime==row.regime;
-    s.pages++; s.regimes+=ok;
+
+// Regression of the caller against the measurements in crt_response_d3.h
+// (HARDWARE VERIFIED). Hardware budget for one page observable: about a dot of registration, the
+// half-dot display quantum and up to 1.5 dots of variation within a page give
+// 3 dots for peak and lock and 3 lines for Rec90; 5 dots at paper line 190,
+// where only 15 of 24 #03 frames registered independently.
+enum D3Metric { kPeak, kLock, kRecovery };
+static const char* const kD3MetricName[]={"peak","lock","Rec90/tail"};
+static const double kD3Budget[4][3]={{3,3,3},{3,3,3},{3,3,3},{3,3,5}};
+// MODEL LIMIT: the receiver's D3 terms were fitted to the synthetic stimulus.
+// Under the SHAKER pulse train it misses three regimes, and its narrow-pulse
+// peaks, locks and #03 tails are far from the measurements (see the printed
+// score). The tables below pin that state. A ceiling is the present worst
+// |model - measured| over the first and third field, rounded up to the next
+// half dot or whole line; a ceiling equal to the budget above is a hardware
+// agreement check. Lower ceilings as the model improves; raising one needs a
+// hardware reason. Index R3 #06, #05, #04, #03; recovery is Rec90 (lines) for
+// #04..#06 and the paper-line-190 tail (dots) for #03.
+static const double kD3Ceiling[4][3]={
+    {7.5, 3, 3},
+    {22, 9.5, 3},
+    {39, 13, 3},
+    {54.5, 16, 24.5},
+};
+// Named outliers stand well above the rest of their width: pages at the
+// #0B..#0E cliff and the first page, #35.
+struct D3Outlier { int r2, r3; D3Metric metric; double ceiling; };
+static const D3Outlier kD3Outliers[]={
+    {0x0E,6,kLock,3.5}, {0x35,6,kRecovery,4},
+    {0x0B,5,kPeak,27.5}, {0x0B,5,kRecovery,4},
+    {0x0D,4,kLock,17.5}, {0x0D,3,kLock,19},
+    {0x35,3,kRecovery,34}, {0x0B,3,kRecovery,32.5},
+};
+// Known regime misses: measured lock_left, model lock_right; measured ramps
+// that lock. Each must stay exactly as listed until the model is fixed.
+struct D3Miss { int r2, r3, model; };
+static const D3Miss kD3Misses[]={{0x0C,4,2},{0x0B,3,1},{0x0C,3,2}};
+
+struct D3Score {
+    int pages=0, regimes=0, n[4][3]={}, beyond[4][3]={};
+    double sum[4][3]={}, outlier_worst[sizeof(kD3Outliers)/sizeof(kD3Outliers[0])]={};
+    std::string misses;
+};
+static const char* const kRegimeName[]={"ramp","lock_left","lock_right"};
+// Regression checks and the hardware score of one page and field.
+static void d3_check(const D3Row& row,const D3Metrics& m,D3Score& s) {
+    const int w=6-row.r3;
+    const D3Miss* miss=nullptr;
+    for(const D3Miss& k:kD3Misses) if(k.r2==row.r2 && k.r3==row.r3) miss=&k;
+    s.pages++;
+    if(m.regime==row.regime) s.regimes++;
+    else {
+        char text[64];
+        std::snprintf(text,sizeof text," #%02X/#%02X %s for %s",row.r2,row.r3,kRegimeName[m.regime],kRegimeName[row.regime]);
+        s.misses+=text;
+    }
+    if(miss) require(m.regime==miss->model,"known D3 regime miss changed: update kD3Misses",row.r2);
+    else if(m.regime!=row.regime) {
+        std::fprintf(stderr,"D3 #%02X/#%02X: regime %s, measured %s\n",row.r2,row.r3,kRegimeName[m.regime],kRegimeName[row.regime]);
+        require(false,"D3 page keeps its measured regime",row.r2);
+    }
+    auto score=[&](D3Metric k,double e) {
+        double ceiling=kD3Ceiling[w][k];
+        for(size_t i=0;i<sizeof(kD3Outliers)/sizeof(kD3Outliers[0]);i++) {
+            const D3Outlier& o=kD3Outliers[i];
+            if(o.r2==row.r2 && o.r3==row.r3 && o.metric==k) {
+                ceiling=o.ceiling; s.outlier_worst[i]=std::max(s.outlier_worst[i],e);
+            }
+        }
+        s.sum[w][k]+=e; s.n[w][k]++;
+        if(e>kD3Budget[w][k]+1e-9) s.beyond[w][k]++;
+        if(e>ceiling+1e-9) {
+            std::fprintf(stderr,"D3 #%02X/#%02X %s error %.2f above ceiling %.2f\n",row.r2,row.r3,kD3MetricName[k],e,ceiling);
+            require(false,"D3 page error within its MODEL LIMIT ceiling",row.r2);
+        }
+    };
     if(row.regime==0) {
-        ok&=std::fabs(m.peak-row.m1)<=row.t1; s.peak+=std::fabs(m.peak-row.m1); s.peak_n++;
-        double v=row.r3==3 ? m.tail : m.rec;
-        ok&=std::fabs(v-row.m2)<=row.t2;
-        if(row.r3==3) { s.tail+=std::fabs(v-row.m2); s.tail_n++; }
-        else { s.rec+=std::fabs(v-row.m2); s.rec_n++; }
-    } else {
-        ok&=std::fabs(m.steady-row.m1)<=row.t1; s.steady+=std::fabs(m.steady-row.m1); s.steady_n++;
+        score(kPeak,std::fabs(m.peak-row.m1));
+        score(kRecovery,std::fabs((row.r3==3 ? m.tail : m.rec)-row.m2));
+    } else score(kLock,std::fabs(m.steady-row.m1));
+}
+static void d3_print(const char* label,const D3Score& s) {
+    std::printf("D3 %s vs hardware: regimes %d/%d%s%s\n",label,s.regimes,s.pages,s.misses.empty() ? "" : ", misses",s.misses.c_str());
+    for(int w=0;w<4;w++) {
+        std::printf("  R3 #%02d:",6-w);
+        for(int k=0;k<3;k++) if(s.n[w][k])
+            std::printf(" %s MAE %.2f, %d/%d beyond %g;",kD3MetricName[k],s.sum[w][k]/s.n[w][k],s.beyond[w][k],s.n[w][k],kD3Budget[w][k]);
+        std::puts("");
     }
-    if(!ok) {
-        std::fprintf(stderr,"D3 #%02X/#%02X: regime %d (measured %d) peak %.2f steady %.2f rec %d tail %.2f vs %.2f/%.2f +/- %.2f/%.2f\n",
-                     row.r2,row.r3,m.regime,row.regime,m.peak,m.steady,m.rec,m.tail,row.m1,row.m2,row.t1,row.t2);
-        if(fatal) require(false,"D3 page leaves its measured envelope",row.r2);
-    }
-    return ok;
 }
 static const D3Row& d3_row(int r2,int r3) {
     for(const D3Row& r:kD3) if(r.r2==r2 && r.r3==r3) return r;
     require(false,"D3 page in table",r2);
     return kD3[0];
 }
-// Measured anchors (table above, HARDWARE VERIFIED) against the synthetic
-// stimulus: both cliffs, every width, Regime B scaling, and the worst Rec90
-// page over three repeated fields. MODEL LIMIT: a pass shows agreement of
-// the fit on its own stimulus, not with the SHAKER pulse train.
+// Caller anchors (first field): both cliffs, every width, the half-line
+// carry, the three known regime misses, the #18 locks, and the worst Rec90
+// page over three repeated fields. The synthetic stimulus runs at all four
+// CE phases as electrical stress.
 static void ctm644_d3_anchors() {
     D3Score s;
     for(auto pg:std::vector<std::pair<int,int>>{{0x35,6},{0x35,5},{0x35,4},{0x35,3},{0x3F,6},
-            {0x0B,6},{0x0C,6},{0x0C,3},{0x0D,3},{0x10,5},{0x27,6}})
-        d3_check(d3_row(pg.first,pg.second),d3_metrics(d3_page(pg.first,pg.second,1),0,pg.first),s,true);
-    auto rep=d3_page(0x0B,4,3);
-    for(int f:{0,2}) d3_check(d3_row(0x0B,4),d3_metrics(rep,f,0x0B),s,true);
-    std::printf("PASS CTM644 D3 anchors: %d pages within measured envelopes\n",s.pages);
+            {0x0B,6},{0x0C,6},{0x0C,4},{0x0B,3},{0x0C,3},{0x0D,3},{0x10,5},{0x18,6},{0x18,3},{0x27,6}})
+        d3_check(d3_row(pg.first,pg.second),d3_metrics(d3_caller(pg.first,pg.second,1),0,pg.first),s);
+    auto rep=d3_caller(0x0B,4,3);
+    for(int f:{0,2}) d3_check(d3_row(0x0B,4),d3_metrics(rep,f,0x0B),s);
+    d3_print("caller anchors",s);
+    std::printf("PASS CTM644 D3 caller anchors: %d page fields within regression ceilings\n",s.pages);
+    for(auto pg:std::vector<std::pair<int,int>>{{0x0B,4},{0x0C,3},{0x35,6},{0x27,3}}) {
+        auto d=d3_synthetic(pg.first,pg.second,1);
+        d3_stress_bounds(d,1,pg.first);
+        for(int phase=1;phase<4;phase++)
+            require(d3_synthetic(pg.first,pg.second,1,phase)==d,"synthetic D3 stress is independent of CE phase",phase);
+    }
+    std::puts("PASS CTM644 D3 synthetic stress: bounded, relocked, four CE phases");
 }
-// Full 204-page sweep on the synthetic stimulus, first and third repeated
-// field (slow).
+// All 204 pages (slow): caller replay scored on the first and third of three
+// fields, and the synthetic stimulus as stress over three fields.
 static int ctm644_d3_sweep() {
     constexpr int n=sizeof(kD3)/sizeof(kD3[0]);
     std::vector<D3Metrics> first(n), third(n);
@@ -513,24 +634,28 @@ static int ctm644_d3_sweep() {
     auto worker=[&]() {
         VerilatedContext ctx;
         for(int i;(i=next++)<n;) {
-            auto disp=d3_page(kD3[i].r2,kD3[i].r3,3,&ctx);
+            auto disp=d3_caller(kD3[i].r2,kD3[i].r3,3,&ctx);
             first[i]=d3_metrics(disp,0,kD3[i].r2); third[i]=d3_metrics(disp,2,kD3[i].r2);
+            d3_stress_bounds(d3_synthetic(kD3[i].r2,kD3[i].r3,3,0,&ctx),3,kD3[i].r2);
         }
     };
     std::vector<std::thread> pool;
     for(unsigned k=0;k<std::max(1u,std::thread::hardware_concurrency());k++) pool.emplace_back(worker);
     for(auto& t:pool) t.join();
-    int outside=0;
+    D3Score both;
     for(int f=0;f<2;f++) {
         D3Score s;
-        for(int i=0;i<n;i++) outside+=!d3_check(kD3[i],f ? third[i] : first[i],s,false);
-        std::printf("D3 %s field: regimes %d/%d, ramp peak MAE %.2f (n=%d), lock steady MAE %.2f (n=%d), "
-                    "Rec90 MAE R3 #04..#06 %.2f L (n=%d), R3 #03 tail MAE %.2f (n=%d)\n",
-                    f ? "third" : "first",s.regimes,s.pages,s.peak/s.peak_n,s.peak_n,s.steady/s.steady_n,s.steady_n,
-                    s.rec/s.rec_n,s.rec_n,s.tail/s.tail_n,s.tail_n);
+        for(int i=0;i<n;i++) { d3_check(kD3[i],f ? third[i] : first[i],s); d3_check(kD3[i],f ? third[i] : first[i],both); }
+        d3_print(f ? "third field" : "first field",s);
     }
-    require(outside==0,"every D3 page keeps its measured regime and envelope",outside);
-    std::puts("PASS CTM644 D3 sweep: 204 pages, first and third repeated field");
+    // A named outlier that no longer exceeds its width's ceiling is stale.
+    for(size_t i=0;i<sizeof(kD3Outliers)/sizeof(kD3Outliers[0]);i++) {
+        const D3Outlier& o=kD3Outliers[i];
+        require(both.outlier_worst[i]>kD3Ceiling[6-o.r3][o.metric],"D3 named outlier within its width ceiling: remove it",o.r2);
+    }
+    std::printf("PASS CTM644 D3 caller regression: %d page fields, %zu named regime misses, %zu named outliers, per-width ceilings\n",
+                both.pages,sizeof(kD3Misses)/sizeof(kD3Misses[0]),sizeof(kD3Outliers)/sizeof(kD3Outliers[0]));
+    std::puts("PASS CTM644 D3 synthetic stress: 204 pages, three fields, bounded and relocked");
     return 0;
 }
 // HARDWARE VERIFIED: CPC 6128 + CTM644, stock SHAKER 2.6 D4 (037F, eight

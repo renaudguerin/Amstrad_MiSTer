@@ -550,7 +550,7 @@ CRT_RESPONSE_BIN := $(OBJ_DIR)/crt_response/crt_response_tests
 .PHONY: crt-response-test
 crt-response-test: $(CRT_RESPONSE_BIN)
 	$<
-# All 204 measured SHAKER D3 pages, synthetic stimulus, three fields (slow).
+# All 204 measured SHAKER D3 pages, caller replay over three fields (slow).
 .PHONY: crt-response-d3-sweep
 crt-response-d3-sweep: $(CRT_RESPONSE_BIN)
 	$< --d3-sweep

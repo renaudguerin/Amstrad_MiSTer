@@ -288,7 +288,10 @@ module crt_response (
     // program: a fixed 256-clock primary on every line and only the extra
     // pulse at the page's R3 width. SHAKER 2.6 D3 drives both pulses at that
     // width. Agreement with the measurements under the synthetic stimulus is
-    // a property of the fit, not hardware evidence for the mechanism.
+    // a property of the fit, not hardware evidence for the mechanism. Under
+    // the SHAKER pulse train the model keeps 201 of 204 regimes and misses
+    // the narrow-pulse peaks, locks and #03 tails by up to 54 dots; the D3
+    // caller regression in sim/crt_response_test.cpp pins that state.
     // Units: x is Q8.8 dots, positive rightward. Pulse phase is Q4 dots
     // (1 clock = 4) from the nominal primary start: a 256-clock primary on
     // its learned rise has start -512 and midpoint 0. Areas count whole
@@ -351,7 +354,9 @@ module crt_response (
     // MODEL LIMIT: the hysteresis is a fitted refinement; under the
     // synthetic fixed-primary D3 stimulus it cuts the R3 #04..#06 Rec90
     // error (worst #0B/#04: 48 -> 23 lines, measured 25) and leaves every
-    // measured plateau and the D8 drift unchanged.
+    // measured plateau and the D8 drift unchanged. Under the SHAKER caller
+    // no scored D3, D4, D8 or P1 result depends on it (16 counts give the
+    // same values), so no current hardware comparison supports the width.
     logic signed [15:0] afc_x;
     logic signed [9:0] afc_v;
     logic [7:0] afc_cd;
