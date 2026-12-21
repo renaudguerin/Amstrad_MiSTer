@@ -309,7 +309,7 @@ module crt_response (
     // and hold the phase of an empty window.
     localparam int CAL_PERIOD = (CLIFF_B + PRIM_EARLY) / 4;  // 2344 clocks
 
-    // Per gain band, mode = cd[7:6]: deep fast-catch .. slow lock.
+    // Per gain band, mode 0..3: deep fast-catch .. slow lock.
     function automatic logic signed [11:0] sat_m(input logic [1:0] m);
         case(m) 2'd0: sat_m=12'sd212; 2'd1: sat_m=12'sd152; 2'd2: sat_m=12'sd82; default: sat_m=12'sd20; endcase
     endfunction
@@ -329,13 +329,22 @@ module crt_response (
         case(m) 2'd0: vmax_m=10'sd200; 2'd1: vmax_m=10'sd176; 2'd2: vmax_m=10'sd144; default: vmax_m=10'sd16; endcase
     endfunction
 
-    // AFC state: phase, loop-filter velocity and coincidence charge.
+    // AFC state: phase, loop-filter velocity, coincidence charge and the
+    // gain band it selects. The band follows cd[7:6] with uniform
+    // hysteresis: falling charge drops to its band at once, rising charge
+    // enters the next band 8 counts above its boundary.
+    // MODEL LIMIT: the hysteresis is a fitted refinement; it cuts the D3
+    // R3 #04..#06 Rec90 error (worst #0B/#04: 48 -> 23 lines, measured 25)
+    // and leaves every measured plateau and the D8 drift unchanged.
     logic signed [15:0] afc_x;
     logic signed [9:0] afc_v;
     logic [7:0] afc_cd;
     logic [1:0] afc_mode;
     logic calibrated;
-    assign afc_mode = afc_cd[7:6];
+    // c is cd in steps of 8 counts.
+    function automatic logic [1:0] next_mode(input logic [1:0] m, input logic [4:0] c);
+        next_mode = c[4:3]<m || (c[4:3]>m && c[2:0]!=3'd0) ? c[4:3] : m;
+    endfunction
     assign calibrated = period_nominal_q > 16'(CAL_PERIOD);
 
     // r0: the front's record for edge t.
@@ -516,11 +525,12 @@ module crt_response (
         // F2.
         if(h_v) begin
             afc_x<=b_x[15:0]; afc_v<=b_vn[9:0]; afc_cd<=h_cd;
+            afc_mode<=next_mode(afc_mode,h_cd[7:3]);
         end
 
         clr_d<={clr_d[7:1],r0_clr};
         if(clr_d[8]) begin
-            afc_x<=0; afc_v<=0; afc_cd<=8'd255;
+            afc_x<=0; afc_v<=0; afc_cd<=8'd255; afc_mode<=2'd3;
             acc_q<=0; acc_bal<=0; acc_ext<=0; acc_dist<=13'h1fff; acc_tsa<=13'h1fff;
             acc_regw<=0; acc_has<=0; g_v<=0; h_v<=0;
         end
