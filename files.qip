@@ -29,6 +29,7 @@ set_global_assignment -name VERILOG_FILE rtl/hardware_apply_pending.v
 set_global_assignment -name VERILOG_FILE rtl/full_video_transport.v
 set_global_assignment -name VERILOG_FILE rtl/crt_filter.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/crt_response.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/crt_response_vertical.sv
 set_global_assignment -name VERILOG_FILE rtl/ssm_marker.v
 set_global_assignment -name VERILOG_FILE rtl/video_interlace.v
 set_global_assignment -name VERILOG_FILE rtl/Amstrad_MMU.v
