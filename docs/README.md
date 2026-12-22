@@ -16,6 +16,43 @@ In RTL and tests, `HARDWARE VERIFIED` names an observed result.
 [hardware evidence policy](../AGENTS.md#preserve-hardware-evidence)
 and the [40010 circuit and timing investigation](ga40010.md).
 
+## Sync filter and CRT response
+
+Some CPC demos change the horizontal sync pulses partway down the screen.
+On a real monitor, a vertical line can bend sideways and take several
+scanlines to straighten again. Sending those pulses directly to a modern
+scaler risks losing the picture altogether.
+
+The experimental **CRT response** mode (V1) uses two timing signals in
+parallel. The [sync filter](../rtl/crt_filter.v) supplies regular horizontal
+timing and a capture window for MiSTer. The [monitor model](../rtl/crt_response.sv)
+listens to the Gate Array's original sync pulses and estimates where the
+CTM644 beam would start each line. It shifts the RGB samples inside that
+window. This lets the picture drift and recover while the scaler keeps
+lock. Nothing feeds back into the CPC's timing or interrupts.
+
+Choose a mode under **Developer → Sync filter**. Builds compiled with
+`V1_CRT_RESPONSE_PRIVATE=1` call the selector **Video output** and add
+the fourth choice.
+
+| Mode | Timing sent to the scaler | Picture |
+|---|---|---|
+| Full | Filtered | Standard pixel timing corrections |
+| Raw pixels | Same capture window as Full | Native pixel order and Gate Array vertical blanking |
+| Raw CRT | Gate Array sync and raw blanking | For a physical CRT or diagnostics. HDMI may lose lock |
+| CRT response | Delayed filtered timing with experimental vertical recovery | Native dot cadence with simulated line displacement |
+
+For a comparison, switch between **Raw pixels** and **CRT response** on
+the same scene. Leave scanlines and the HDMI shadow mask off at first.
+The mask is applied after scaling, so when enabled it stays fixed as the
+picture moves across it.
+
+The horizontal model is fitted to a CPC 6128 and CTM644. It can shift a
+line by up to 112 Mode 2 dots in either direction. Some sync patterns on
+the real tube exceed that range. [Vertical loss of lock](../rtl/crt_response_vertical.sv)
+is an approximation. Changing the **Display** palette to **Green (GT-65)**
+still uses the same receiver.
+
 ## Snapshots
 
 Use **Load snapshot** to read an SNA file. On a running classic CPC, a v3
