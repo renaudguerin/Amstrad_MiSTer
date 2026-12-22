@@ -42,6 +42,6 @@ make -C sim lint                     # also catches wiring faults in the core to
 
 The last three must pass before integration. Documentation changes need no simulation. [sim/README.md](sim/README.md) covers the other suites. Claims about when a CPU write lands need the production T80 suite.
 
-RTL changes need an independent review. When a model wrote the change, the reviewer is a model from another provider. If none is available, ask the maintainer but do not wait for the answer: integrate, and record that the review is missing. Check synthesis timing, and try important changes on a MiSTer.
+RTL changes need an independent review, so always start one. When a model wrote the change, the reviewer is a model from another provider. If the review cannot run, try a further provider, then ask the maintainer and carry on with other work. Integrate without a review only if no answer comes, and say so in the handover. Check synthesis timing, and try important changes on a MiSTer.
 
 If `local/dev/AGENTS.md` exists, read it too. It holds the maintainer's private working context.
