@@ -108,13 +108,17 @@ On 16-bit masks the first sample is bit 15. Most masks read VSYNC twice per line
 eight lines. H and M R6 read status bit 5. A 018 to 023 and N use one
 bit. A zero mask in a count-only test has no meaning.
 
-The tables give alternatives calculated by hand unless marked simulated.
-Run `make -C sim classic-crtc-probe2-test` for every **simulated** value.
-The bench boots the AMSDOS body directly on the production T80, in ranges
-of up to 16 rows, with two passes. It checks completion, row counts,
-timeouts and agreement. It selects each picture after detection in place
-of keyboard input and checks two successive display address and write
-sequences. These results carry no claim about the original machines.
+Both machines ran the disk on 22 December 2026. Their results, and what they
+settle, are under C0-PROBE-2 and C1-PROBE-2 in the
+[evidence page](../../docs/evidence/classic.md). The tables below were written
+before that run: they say how to read a row and which alternatives it separates.
+"Simulated" there means the RTL of that day.
+
+`make -C sim classic-crtc-probe2-test` replays the disk against the measured
+values. It boots the AMSDOS body directly on the production T80, in ranges
+of up to 16 rows, with two passes. It selects each picture after detection in
+place of keyboard input and reads the lines from the RGB output, in two
+successive frames.
 
 ### CPC 664, CRTC 0
 
