@@ -369,9 +369,11 @@ $(CLASSIC_IRQ_PHASE_BIN): $(CLASSIC_IRQ_PHASE_RTL) classic_irq_phase_test.cpp Ma
 		-o classic_irq_phase_tests $(CLASSIC_IRQ_PHASE_RTL) classic_irq_phase_test.cpp
 
 
-# Negative control: keep the production wrapper and both unmodified pre-B8
-# engines. Adapt only their connections in a generated copy of the wrapper.
+# Negative control: both unmodified pre-B8 engines, in the last wrapper whose
+# engine ports still fit them. Adapt only their connections in a generated copy
+# of that wrapper.
 CRTC_OLD_REF := d46609d066aafb6b182fd6fa504a91719500cd91
+CRTC_OLD_WRAPPER_REF := f8aad802643e3872f715afabf00cc4951428fe42
 CRTC_OLD_ENGINES_DIR := $(OBJ_DIR)/old_engines
 CRTC_T80_OLD_RTL := crtc_t80_top.sv $(T80_NETLIST) $(addprefix $(CRTC_OLD_ENGINES_DIR)/,$(notdir $(RTL))) $(addprefix ../rtl/GA40010/,ga40010.sv syncgen.v syncgen_sync.v casgen.v casgen_sync.v video.sv rslatch.v)
 CRTC_T80_OLD_BIN := $(OBJ_DIR)/crtc_t80_old/crtc_t80_old_tests
@@ -382,8 +384,9 @@ $(CRTC_OLD_ENGINES_DIR)/crtc_type%_engine.v: Makefile
 
 # Both engines decoded the CPU bus internally. Connect their original inputs
 # by name, retain the e0/e1 output bindings and tie off later features.
-$(CRTC_OLD_ENGINES_DIR)/CRTC.v: ../rtl/CRTC.v Makefile
+$(CRTC_OLD_ENGINES_DIR)/CRTC.v: Makefile
 	mkdir -p $(@D)
+	git show $(CRTC_OLD_WRAPPER_REF):rtl/CRTC.v > $@.src
 	sed -e '/^[[:space:]]*\.CLOCK(CLOCK)/,/^[[:space:]]*\.parity_frame(parity_frame)/d' \
 	    -e 's/\.hcc_terminal(e0_hcc_terminal),/.*,/' \
 	    -e '/\.c1_last_line_validate(e0_c1_last_line_validate)/d' \
@@ -393,7 +396,7 @@ $(CRTC_OLD_ENGINES_DIR)/CRTC.v: ../rtl/CRTC.v Makefile
 	    -e 's/\.r6_write_match(e1_r6_write_match)/.r6_vder_write(e1_r6_write_match), .r6_vde_write(), .r6_vder_value()/' \
 	    -e 's/\.r6_origin(e1_r6_origin)/.*/' \
 	    -e 's/^crtc_type0_engine crtc_type0_engine/wire old_keep; wire [4:0] old_line_vma; &/' \
-	    -e '/^endmodule/d' $< > $@.tmp
+	    -e '/^endmodule/d' $@.src > $@.tmp
 	printf '%s\n' 'assign e0_hcc_terminal = hcc_last;' \
 	    'assign e0_c1_last_line_validate = 0;' \
 	    'assign e0_frame_adj_keep = (hcc != 2) || old_keep;' \

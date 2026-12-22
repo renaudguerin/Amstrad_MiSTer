@@ -299,10 +299,10 @@ wire       hcc_last  = hcc == R0_h_total;
 // that edge and the line runs on to the new total. hcc_end is the effective
 // line end used by every line event. Raw hcc_last serves only terms tied to
 // the comparator itself.
-wire       hcc_end   = (CRTC_TYPE ? hcc_last : e0_hcc_terminal) & ~(CRTC_TYPE ? e1_rfd_r0_extend :
-									 e0_r0_widen_hold);
-wire [7:0] hcc_next  = e0_r0_widen_hold ? hcc :
-						 hcc_end ? 8'h00 : hcc + 1'd1;
+// MODEL LIMIT [C0-R0-LATE-WRITE]: a late type-0 R0 write is stored on the clock
+// after this edge, so it cannot cancel the C0=R0 match (ACCC §13.6.1 p.124).
+wire       hcc_end   = hcc_last & ~(CRTC_TYPE & e1_rfd_r0_extend);
+wire [7:0] hcc_next  = hcc_end ? 8'h00 : hcc + 1'd1;
 
 reg  [4:0] line;
 reg  [6:0] row;
@@ -330,11 +330,10 @@ reg        parity_r6;
 // ------------------------------------------------------------------
 // Per-type engines
 // ------------------------------------------------------------------
-wire       e0_hcc_terminal;
 wire       e0_r0_frozen, e0_line_new, e0_row_frame_last, e0_row_new, e0_frame_adj;
 wire       e0_c0_line_last, e0_c0_row_last, e0_c1_last_line_validate;
 wire       e0_in_adj_route, e0_frozen_row_advance;
-wire       e0_r0_widen_hold, e0_r0_widen_step;
+wire       e0_r0_widen_step;
 wire       e0_frame_adj_keep, e0_reload, e0_row_addr_save, e0_field_count_tick;
 wire       e0_hsync_off, e0_vsync_line_fire, e0_r7_write_fire, e0_vsync_holdoff;
 wire       e0_vsync_c0_2_qualified, e0_vsync_line_blocked;
@@ -352,7 +351,7 @@ wire [3:0] e0_vsc_load;
 
 crtc_type0_engine crtc_type0_engine
 (
-	.CLOCK(CLOCK), .CLKEN(CLKEN), .nCLKEN(nCLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE),
+	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE),
 	.SNA_LOAD(SNA_LOAD),
 	.DI(DI), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
@@ -369,7 +368,7 @@ crtc_type0_engine crtc_type0_engine
 	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow), .hsc(hsc),
 	.parity_frame(parity_frame), .parity_c9(parity_c9), .parity_r6(parity_r6),
 
-	.r0_frozen(e0_r0_frozen), .hcc_terminal(e0_hcc_terminal), .line_new(e0_line_new),
+	.r0_frozen(e0_r0_frozen), .line_new(e0_line_new),
 	.line_next(e0_line_next), .c5_next(e0_c5_next),
 	.row_frame_last(e0_row_frame_last), .row_next(e0_row_next), .row_new(e0_row_new),
 	.frame_adj(e0_frame_adj),
@@ -377,7 +376,7 @@ crtc_type0_engine crtc_type0_engine
 	.c1_last_line_validate(e0_c1_last_line_validate),
 	.in_adj_route(e0_in_adj_route), .frozen_row_advance(e0_frozen_row_advance),
 	.frame_adj_keep(e0_frame_adj_keep),
-	.r0_widen_hold(e0_r0_widen_hold), .r0_widen_step(e0_r0_widen_step),
+	.r0_widen_step(e0_r0_widen_step),
 	.reload(e0_reload), .row_addr_save(e0_row_addr_save),
 	.field_count_tick(e0_field_count_tick), .hsync_off(e0_hsync_off), .de_index(e0_de_index),
 	.spurious_border_off(e0_spurious_border_off),
@@ -669,8 +668,6 @@ wire hsync_on = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
 // (ACCC §15.3.2 p.150, §15.3.4 p.152).
 // HARDWARE VERIFIED [C1-HSYNC-INFINITE]: R0=R2=0 with R3l=1 gives an HSYNC
 // that never ends.
-// The term is computed here because crtc-t80-old-test builds this wrapper
-// with older engine files, which fixes the engine port list.
 wire type1_hsync_overflow = (hcc == R2_h_sync_pos) && (R3_h_sync_width != 0);
 wire type0_r3_jit_hold = type0_short_r3_jit && !CLKEN && !SNA_LOAD &&
                          (hsync_char_phase < 7'd16);

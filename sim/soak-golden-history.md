@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0xc01815435dca6846` | 2026-12-22 | CRTC0 compares C0 with the live R0. The kept C0=R0 match and the extra C0=1 character on an R0 write at CLKEN are gone. Only an R0 write stored on CLKEN, or between nCLKEN and CLKEN, differs. The board holds such writes until the clock after CLKEN, so a late write still cannot cancel the line end (French ACCC v1.11 §13.6.1 p.124). A lockstep run at board write phases shows no difference. |
 | `0xa8a65bf1749f8af4` | 2026-12-21 | CPC 6128 CRTC1 hardware batch (`B6C1`, `ARM2`/`ARM3`, `RFDTEST`): removes `r7_raster_carry` nonterminal R7 inhibition (French ACCC v1.11 §16.4.2 p.171), simplifies progressive `R5=0` adjustment retirement to `(\|c5) \|\| (hcc_last && crtc1_adj_end)` (§11.3.2 p.87), and latches RFD parity save-suppression at arm time (`(rfd_arm \| rfd_r0_arm) & ~parity_frame`, §11.6.1–11.6.2 pp.90–91). |
 | `0x63ef653253c464b1` | 2026-12-20 | CPC 664 Z9/Z9V. CRTC0 tracks R9 changes from the start of the raster. Excluding only the three R9/IVM history samples gives `0x8538f0d39bf03b6f` before and after. The original programs exercise the visible difference. |
 | `0x85cba2e812d01333` | 2026-12-20 | CPC 664 Z1 allows a same-line R4 rematch during CRTC0 adjustment. Removing only the `type0_adj_r4_broken` sample on `8457336c` gives the same hash. The fixed seed misses this transition, covered by t16n2 and classic-r4-rematch-test. |
@@ -35,4 +36,4 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 | `0x6bb49f9262b5c886` | 2026-11-13 | CRTC1 active VSYNC width held at R0=0; bounded B26 candidate for original SHAKER AI/008D high samples, with C4/C9 still advancing (French ACCC 13.3 p115) |
 | `0x974e5c048eb7f877` | 2026-11-06 | Current type 0 and type 1 behaviour |
 
-Run `make -C sim soak SOAK_EXPECT=0x63ef653253c464b1` to compare a change. If a behaviour preserving refactor changes the hash, investigate the difference. For an intentional behaviour change, add a new top row with the source or hardware basis and affected behaviour.
+Run `make -C sim soak SOAK_EXPECT=<hash in the top row>` to compare a change. If a behaviour preserving refactor changes the hash, investigate the difference. For an intentional behaviour change, add a new top row with the source or hardware basis and affected behaviour.

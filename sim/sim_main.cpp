@@ -8356,9 +8356,9 @@ void t35_type0_r0_one_c0_1_widening_persists_adjustment(TestBench& test) {
     test.expect_ra("main: reached C9=R9 (3) on last line", 3);
     test.expect_byte("main: at C0=0 of last line", 0, test.c0());
 
-    test.run_characters(1);
+    test.run_clock_ticks(1);
     test.expect_byte("main: reached C0=1 of last line", 1, test.c0());
-    test.write_selected_register_at_clken(kWidenedR0);
+    test.write_selected_register_at_nclken(kWidenedR0);
 
     // Advance to C0=2: C4 increments from R4 (2) to R4+1 (3) and adjustment is active.
     test.run_characters(1);
@@ -8423,8 +8423,7 @@ void t35_type0_r0_one_nonlast_widening_preserves_row_carry(TestBench& test) {
         test.expect_ra("p127 non-last widening starts at C9=3", 3);
         test.expect_adjustment_inactive("p127 non-last setup is outside adjustment");
 
-        // Store before the consuming character edge; keep the existing
-        // direct-CLKEN path's distinct contract in t35a unchanged.
+        // Store before the consuming character edge.
         test.write_selected_register_at_nclken(7);
         test.expect_byte("p127 pre-CLKEN write remains on C0=1", 1, test.c0());
         test.run_characters(1);
