@@ -33,7 +33,10 @@ struct Program {
         rom[0] = 0xc3; rom[1] = 0; rom[2] = 1;      // JP &0100
         byte(0xf3);                                // DI
         const std::array<uint8_t, 14> regs = {
-            63, 40, 46, 0x4e, 38, 0, 25, uint8_t(row_carry ? 2 : 1), 0, 7, 0, 0, 0x30, 0
+            63, 40, 46, 0x4e, 38, 0, 25, uint8_t(row_carry ? 2 : 1), 0,
+            // On even C4 of an even frame, only an even R9 ends the row of the
+            // R8=3 write (C0-IVM-ODD-R9-ENTRY).
+            uint8_t(row_carry ? 6 : 7), 0, 0, 0x30, 0
         };
         for (unsigned reg = 0; reg < regs.size(); ++reg) {
             out(0xbc00, reg);
@@ -48,7 +51,7 @@ struct Program {
         byte(0x30); byte(0xfb);                     // wait for VS rise
         byte(0x01); byte(0x00); byte(0xbd);         // LD BC,&BD00
         byte(0x3e); byte(3);                        // LD A,3
-        for (unsigned n = 0; n < (row_carry ? 448u : 192u); ++n) byte(0);
+        for (unsigned n = 0; n < (row_carry ? 384u : 192u); ++n) byte(0);
         enter_pc = cursor;
         byte(0xed); byte(0x79);
         if (freeze_late) {
@@ -174,16 +177,17 @@ int main(int argc, char** argv) {
             const unsigned new_row = row_carry ? 3 : 1;
             const unsigned entry_line = row_carry ? 0 : 4;
             const unsigned exit_line = row_carry ? 2 : 6;
+            const unsigned parity_c9 = row_carry ? 0 : 1;
             ok &= check_raster("ordinary switch raster", b.rasters.at(entry-1),
-                               old_row, row_carry ? 7 : 3, row_carry ? 7 : 3);
+                               old_row, row_carry ? 6 : 3, row_carry ? 6 : 3);
             ok &= check_raster("steady IVM", b.rasters.at(entry+1),
-                               new_row, entry_line+1, 2*(entry_line+1)+1);
+                               new_row, entry_line+1, 2*(entry_line+1)+parity_c9);
             ok &= check_raster("IVM exit's departing raster", b.rasters.at(exit-1),
-                               new_row, exit_line-1, 2*(exit_line-1)+1);
+                               new_row, exit_line-1, 2*(exit_line-1)+parity_c9);
             ok &= check_raster("following ordinary raster", b.rasters.at(exit+1),
                                new_row, exit_line+1, exit_line+1);
             ok &= check_raster("first IVM fetch", b.rasters.at(entry),
-                               new_row, entry_line, 2*entry_line+1);
+                               new_row, entry_line, 2*entry_line+parity_c9);
             ok &= check_raster("first ordinary fetch after exit", b.rasters.at(exit),
                                new_row, exit_line, exit_line);
         }

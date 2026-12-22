@@ -129,123 +129,65 @@ module crtc_type0_engine
 // with R9=6).
 //
 // C9 still counts by 1. The address uses C9.VMA = ((C9 x 2) + ParityC9) mod
-// 32. The line-limit test has two independent parts:
+// 32. The C9=R9 comparison has two independent sides:
 //
-//   value: C9.VMA on lines that started in IVM (ivm_disp_r), raw C9
-//     otherwise. The mode changes "on the next C0=0, after the C9/R9 test of
-//     the line" (p.220), so the switch line itself tests raw C9.
-//   target: R9 plus one parity bit. That bit is ParityFrame on the entry
-//     line, ParityC9 xor R9.0 on steady IVM lines, and 0 on the exit line and
-//     after it (exceptions below).
+//   counter: C9.VMA on a line that runs in IVM, C9 on any other line.
+//   limit: R9, plus one while R8=3 if ParityC9 differs from R9.0. An R8 write
+//     moves it at once.
 //
-// At IVM entry, even R9 seeds ParityC9 from ParityFrame. Odd R9 also includes
-// C4.0 on ordinary rows (§19.5.2 pp.206-208). The p.220 update at each row
-// end is applied for odd R9 only. It derives ParityC9 from the new C4 and
-// ParityFrame, which alternates rows of 5 and 4 lines for R9=7. The frame
-// origin resets the odd-R9 seed to the frame parity.
-reg        ivm_disp_r; // this line started with IVM active
-reg        tog_line; // an R8 toggle write landed during this line
-reg        tog_enter_line;
+// With even R9 the parity is thus on both sides. With odd R9, rows of even
+// ParityC9 are one line longer: 5 and 4 lines for R9=7 (p.207).
+reg        type0_restored;    // first clock after a snapshot load
+reg        ivm_disp_r;        // this line runs in IVM
+reg        type0_ivm_first;   // it is the first one to do so
 
-wire r8_write_hit_t0 = !CRTC_TYPE & r8_write;
-// Each line latches its mode from R8 as it starts, so an R8 write affects the
-// following line (ACCC §19.8.1 p.220).
-// MODEL LIMIT [C0-IVM-MODE-LATCH]: a write during C0=0 is taken as a write on
-// the line that has started. The ACCC gives no example of it.
-// MODEL LIMIT [C0-IVM-FROZEN-TOGGLE]: R0=0 restarts C0=0 on every CLKEN, so a
-// toggle written during the freeze loses its one-line target change. The ACCC
-// does not cover this case.
-wire type0_line_start = CLKEN && (hcc_next == 0);
-wire type0_ivm_mode = type0_line_start ? (R8_interlace == 2'b11) : ivm_disp_r;
-wire r8_toggle_write_t0 = r8_write_hit_t0 && ((DI[1:0] == 2'b11) != type0_ivm_mode);
+wire       type0_r8_ivm = (r8_write ? DI[1:0] : R8_interlace) == 2'b11;
+wire       type0_line_start = CLKEN && (hcc_next == 0);
+wire [4:0] type0_r9_now = (r9_write && !SNA_LOAD) ? DI[4:0] : R9_v_max_line;
+
+// HARDWARE VERIFIED [C0-IVM-MODE-LATCH]: the line mode follows R8 during C0=0
+// and then holds, so R8=3 at C0=0 doubles C9 on that line and R8=3 at C0=1 on
+// the next one (ACCC §13.2.1 p.106, §19.8.1 p.220).
+// MODEL LIMIT [C0-IVM-MODE-LATCH]: RA takes a mode written during C0=0 from C0=1
+// on. The measurement covers the counters only.
+wire       type0_ivm_line = (hcc == 0) ? type0_r8_ivm : ivm_disp_r;
+wire       type0_ivm_next = type0_line_start ? type0_r8_ivm : type0_ivm_line;
+wire       type0_ivm_turn_on = CLKEN && type0_ivm_next && !ivm_disp_r;
 
 always @(posedge CLOCK) begin
 	if(~nRESET | SNA_LOAD | CRTC_TYPE) begin
 		ivm_disp_r <= nRESET & sna_ivm;
-		tog_line <= 0;
-		tog_enter_line <= 0;
+		type0_ivm_first <= 0;
 	end
 	else begin
-		ivm_disp_r <= type0_ivm_mode;
-		if(type0_line_start) tog_line <= 0;
-		if(r8_toggle_write_t0) begin
-			tog_line <= 1;
-			tog_enter_line <= (DI[1:0] == 2'b11);
-		end
-		// MODEL LIMIT [C0-IVM-TOGGLE-PAIR]: R8=3 then R8=0 within one line
-		// keeps the entry target for that line. The ACCC does not cover this
-		// case. Do not pin it with a test.
+		if(CLKEN) ivm_disp_r <= type0_ivm_next;
+		if(type0_line_start || type0_ivm_turn_on) type0_ivm_first <= type0_ivm_turn_on;
 	end
 end
 
-// IVM entry tests raw C9 on the switch line and C9.VMA afterwards (ACCC
-// §19.8.1 pp.220-221). The worked cases there use even R9.
-// HARDWARE VERIFIED [C0-IVM-ODD-R9-ENTRY]: writing an odd R9 and then R8=3
-// early on the same line holds the row in one field and advances it in the
-// other.
-// MODEL LIMIT [C0-IVM-ODD-R9-ENTRY]: the trigger is taken to be a changed odd
-// R9 followed by IVM entry on the same line. Writes on separate lines, and
-// the exact comparison on the first doubled line, are not settled.
-reg type0_r9_changed; // R9 was given another value during this line
-reg type0_ivm_paired_entry;
-reg type0_ivm_extra_raw_compare;
-wire [4:0] type0_r9_now = (r9_write && !SNA_LOAD) ? DI[4:0] : R9_v_max_line;
-wire type0_r9_changes = type0_r9_now != R9_v_max_line;
-wire type0_ivm_real_entry = r8_toggle_write_t0 && (R8_interlace == 2'b00) &&
-                            (DI[1:0] == 2'b11);
-wire type0_ivm_extra_raw = type0_ivm_extra_raw_compare && !tog_line;
-always @(posedge CLOCK) begin
-    if (!nRESET || SNA_LOAD || CRTC_TYPE) begin
-        type0_r9_changed <= 0;
-        type0_ivm_paired_entry <= 0;
-        type0_ivm_extra_raw_compare <= 0;
-    end else begin
-        if (type0_line_start) begin
-            type0_r9_changed <= 0;
-            type0_ivm_paired_entry <= 0;
-            type0_ivm_extra_raw_compare <= type0_ivm_paired_entry &&
-                                           !type0_pf_next &&
-                                           (R8_interlace == 2'b11);
-        end
-        if (type0_r9_changes) type0_r9_changed <= 1;
-        if (type0_ivm_real_entry) type0_ivm_paired_entry <= type0_r9_changed && R9_v_max_line[0];
-        else if (r8_write_hit_t0 && (DI[1:0] != 2'b11)) type0_ivm_paired_entry <= 0;
-    end
-end
-
-// For odd R9, seed ParityC9 on the first doubled line with C4.0 xor
-// ParityFrame (ACCC §19.5.2 pp.206, 208). Even R9 keeps the frame parity
-// (§19.8.1 pp.221-223). The switch line still compares with R9 + ParityFrame.
-// The new parity takes effect after it, together with IVM.
-wire type0_ivm_turn_on = type0_line_start && !ivm_disp_r && (R8_interlace == 2'b11);
+// ParityC9 is ParityFrame, inverted on odd C4 when R9 is odd (ACCC §19.5.2
+// pp.206-208). Outside IVM it follows them, so an R8=3 write finds it ready. In
+// IVM only the row ends of an odd R9 change it (p.220). A frame origin takes
+// the parity of the new frame (p.207 table).
 // MODEL LIMIT [C0-IVM-PARITY-SEED]: the worked example covers ordinary rows.
 // Vertical adjustment and the added line keep the frame parity.
-wire type0_pf_next = pf_write ? pf_value : parity_frame;
-wire type0_in_adj_next = !frame_new_w && (in_adj || in_adj_route);
-wire type0_pc9_entry = type0_pf_next ^
-    (R9_v_max_line[0] && (row_new ? row_next[0] : row[0]) &&
-     !type0_in_adj_next && !(type0_add_line_active && !frame_new_w));
-
-// With odd R9, every IVM row end sets ParityC9 to the new C4.0 xor
-// ParityFrame (p.220). A frame origin uses the new frame's parity (p.207
-// table). Even R9 keeps the seeded value.
-wire type0_pc9_odd_update = R9_v_max_line[0] && ivm_disp_r && row_new;
-assign pc9_write = type0_ivm_turn_on || type0_pc9_odd_update;
-assign pc9_value = type0_ivm_turn_on ? type0_pc9_entry :
-                   pf_write         ? parity_r6 :
-                                      (row_next[0] ^ parity_frame);
+wire       type0_pf_next = pf_write ? pf_value : parity_frame;
+wire       type0_in_adj_next = !frame_new_w && (in_adj || in_adj_route);
+assign pc9_write = !ivm_disp_r || (R9_v_max_line[0] && row_new);
+assign pc9_value = type0_pf_next ^
+    (type0_r9_now[0] && !frame_new_w && (row_new ? row_next[0] : row[0]) &&
+     (ivm_disp_r || (!type0_in_adj_next && !type0_add_line_active)));
 assign ivm_disp  = ivm_disp_r;
-wire [4:0] line_vma = {line[3:0], parity_c9};
 
 // A line that starts in IVM uses its C9.VMA from the first fetch on, and the
 // line after an exit uses raw C9 (ACCC §19.8.1 pp.220-221).
+wire [4:0] line_vma = {line[3:0], parity_c9};
 assign address_ra = ivm_disp_r ? line_vma : line;
 
 // Line-end comparison state. Every flop samples once per character, on CLKEN,
 // and sees a register written during that character. A snapshot holds none of
 // them, so on the clock after a load they sample the restored line. The next
 // CLKEN and the first CPU write come later (rtl/sna_apply.v).
-reg        type0_restored;
 reg        last_line;         // C9=R9 and C4=R4 held at C0<2
 reg        adj_armed;         // this line leads into additional lines
 reg        type0_r5_next_kept; // C9+1 equalled R5 at C0=2
@@ -295,41 +237,24 @@ assign     r0_widen_row_step = type0_r0_widen_step &&
 wire       r0_frozen_w = hcc_last && (hcc == 0);
 assign     r0_frozen = !CRTC_TYPE && r0_frozen_w;
 
-// IVM limit target (ACCC §19.8.1 pp.220-225, §19.5.2 pp.206-207). Entry adds
-// ParityFrame at once. Steady IVM ends at the first C9.VMA at or above R9.
-// The code adds the parity bit: pp.220-221 write "R9 or Parité", but the
-// p.207 table for R9=7 ends the even frame at C9.VMA=8, which only the sum
-// gives. The sixth bit keeps R9=31 plus one from matching a five-bit raster.
-// target = r9 + (toggle ? toggle_addend : line_addend)
-function automatic [5:0] ivm_limit_target;
-    input [4:0] r9;
-    input toggle, toggle_addend, line_addend;
-    begin
-        ivm_limit_target = {1'b0, r9} + {5'd0, toggle ? toggle_addend : line_addend};
-    end
-endfunction
-
-// Line-end comparison (ACCC §19.8.1 pp.220-225).
-// MODEL LIMIT [C0-IVM-ODD-R9-EXIT]: with odd R9 and even ParityC9, the exit
-// line uses the target R9+1. The ACCC exit diagrams (pp.221, 224-225) use
-// even R9. The rule is limited to ordinary progressive exits.
-wire type0_ivm_exit_odd_limit = nRESET && !SNA_LOAD && ivm_disp_r &&
-                               (R8_interlace == 2'b00) && !in_adj && R9_v_max_line[0] && !parity_c9;
-// An R8 write changes the target at once, except on the edge that ends the
-// line, where it belongs to the next one.
-wire type0_toggle_now = r8_toggle_write_t0 && !type0_line_start;
-wire type0_entering = type0_toggle_now ? (DI[1:0] == 2'b11) : tog_enter_line;
-wire [5:0] type0_limit_target6 = ivm_limit_target(type0_r9_now, tog_line || type0_toggle_now,
-    type0_entering ? parity_frame : type0_ivm_exit_odd_limit,
-    type0_ivm_extra_raw ? parity_frame : ivm_disp_r && (parity_c9 ^ type0_r9_now[0]));
-// The exit line keeps the C9.VMA test until it ends. The following lines
-// compare raw C9 (ACCC §19.8.1 pp.221, 224-225).
-wire [4:0] type0_limit_value = ivm_disp_r ? line_vma : line;
-// For the paired write, the odd field compares raw C9 with R9 on the switch
-// line. The even field does so on the first IVM line instead.
-wire       type0_line_match = type0_ivm_paired_entry ?
-    (parity_frame && (line == type0_r9_now)) :
-    ({1'b0, type0_ivm_extra_raw ? line : type0_limit_value} == type0_limit_target6);
+// C9=R9 (ACCC §19.8.1 pp.220-225). pp.220-221 write "R9 or Parité", but only a
+// sum ends the even frame of the p.207 table (R9=7) at C9.VMA=8. The sixth bit
+// keeps R9=31 plus one from matching a five-bit C9.
+// HARDWARE VERIFIED [C0-IVM-ODD-R9-EXIT]: once R8 leaves 3, the rest of the line
+// keeps the extra one of an odd R9, and drops that of an even R9 (pp.221-225).
+// MODEL LIMIT [C0-IVM-ODD-R9-EXIT]: an odd R9 written over an even one after C0=1
+// brings its extra one here. The measured line does not have it.
+wire       type0_parity_differs = parity_c9 ^ type0_r9_now[0];
+// HARDWARE VERIFIED [C0-IVM-ODD-R9-ENTRY]: with odd R9 and even ParityC9, the
+// line of the R8=3 write already needs C9=R9+1, and the first line in IVM still
+// compares C9 with R9.
+// MODEL LIMIT [C0-IVM-ODD-R9-ENTRY]: measured on even C4 only, where ParityC9
+// equals ParityFrame. Two measured lines with even R9 do not fit.
+wire       type0_first_raw = type0_ivm_first && type0_r8_ivm && type0_parity_differs && !parity_c9;
+wire [4:0] type0_limit_value = (type0_ivm_line && !type0_first_raw) ? line_vma : line;
+wire       type0_limit_extra = type0_parity_differs && !type0_first_raw &&
+                               (type0_r8_ivm || (ivm_disp_r && !parity_c9));
+wire       type0_line_match = {1'b0, type0_limit_value} == {1'b0, type0_r9_now} + {5'd0, type0_limit_extra};
 
 // Last Line is C9=R9 and C4=R4, compared while C0<2 with the values written so
 // far, on additional lines too (ACCC §10.3.1.2 pp.76-77, §12.2 pp.94-95). It
@@ -370,21 +295,18 @@ wire [4:0] type0_c9_plus1 = line + 5'd1;
 wire       type0_r5_next = (type0_c9_plus1 == type0_r5_now) || (hcc > 2 && type0_r5_next_kept);
 wire       type0_r5_zero_end = type0_r5_zero || (hcc > 2 && type0_r5_zero_kept);
 
-// The row ends on an intact Last Line, or when C9=R9 at C0=R0. C4 also takes
-// the match of the character before, so an R9 write on the last character
-// makes both C4 and C9 advance (ACCC §10.3.1.2 p.77, §11.2.2 p.83). With R0=1
-// that write is at C0=1, where it still decides Last Line and holds C4 (§12.2
-// p.95). An R8 toggle replaces the comparison of its line, so no earlier match
-// counts. In adjustment, C9+1=R5 has priority over C9=R9.
-// An intact Last Line that is still armed always leads to one more line. R5=0
-// cancels it from C0=2 on. A line with R0<2 never gets there, and its
-// additional line is then the only one (§13.2.5 p.109).
+// The row ends on Last Line, or when C9=R9 at C0=R0. C4 also takes the match
+// of the character before, so an R9 write on the last character makes both C4
+// and C9 advance (ACCC §10.3.1.2 p.77, §11.2.2 p.83). With R0=1 that write is
+// at C0=1, where it still decides Last Line and holds C4 (§12.2 p.95).
+// A Last Line that is still armed always leads to one more line. One with
+// R0<2 never gets to C0=2, and its additional line is then the only one
+// (§13.2.5 p.109).
 wire       type0_r9_row_end = type0_last_line_now || (type0_single_line && type0_r5_zero) ||
                               (type0_r9_selected && type0_line_match &&
                                !(type0_adjusting && type0_r5_next));
 wire       type0_row_step = type0_r9_row_end ||
-                            (type0_r9_selected && type0_r9_match && !type0_opening &&
-                             !tog_line && !SNA_LOAD);
+                            (type0_r9_selected && type0_r9_match && !type0_opening && !SNA_LOAD);
 wire [4:0] type0_c9_next = type0_r9_row_end ? 5'd0 : type0_c9_plus1;
 
 // Adjustment ends when the C9 calculated for the next line equals R5 (ACCC
@@ -410,7 +332,13 @@ assign c5_next = 5'd0;
 // and C9 continues at R5: "the counting is done as if this line had been
 // added to R5" (§11.2 p.85). The frame origin moves to the end of this line,
 // whose duration counts in the following odd frame (§19.3 p.200).
-wire       type0_add_armed = R8_interlace[0] && parity_r6;
+// HARDWARE VERIFIED [C0-ADD-LINE-DECISION]: R8=3 at C0=1 of the last line adds
+// it, and R8=3 at C0=15 does not (§13.2.1 pp.105-106).
+// MODEL LIMIT [C0-ADD-LINE-DECISION]: the limit at C0=2 follows the ACCC. That
+// R8=0 after it does not remove the line is inferred.
+reg        type0_add_wanted_r;
+wire       type0_add_wanted = (hcc <= 2 || type0_restored) ? R8_interlace[0] : type0_add_wanted_r;
+wire       type0_add_armed = type0_add_wanted && parity_r6;
 reg        type0_add_line_active;
 wire       type0_add_intercept = line_new && crtc0_row_frame_last &&
                                  !type0_add_line_active && type0_add_armed;
@@ -478,6 +406,7 @@ always @(posedge CLOCK) begin
 				type0_r5_next_kept <= type0_c9_plus1 == type0_r5_now;
 				type0_r5_zero_kept <= type0_r5_zero;
 			end
+			type0_add_wanted_r <= type0_add_wanted;
 			type0_r9_match <= type0_line_match;
 			type0_r0_zero_entry_consumed <= r0_frozen_w;
 		end

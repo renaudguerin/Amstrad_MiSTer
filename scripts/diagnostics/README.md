@@ -35,8 +35,8 @@ python3 scripts/diagnostics/crtc_probe_batch.py OUTPUT_DIRECTORY
 The script builds `CRTCPROB.DSK` from
 [crtc_probe_batch.asm](crtc_probe_batch.asm) with sjasmplus. `RUN"C` starts it
 on an original CPC. It finds the CRTC type, measures for up to two minutes, and
-prints two pages for CRTC 0 or one page for CRTC 1. No original machine has run
-it yet.
+prints two pages for CRTC 0 or one page for CRTC 1. The CRTC 0 results of a CPC 664
+are in `C0-PROBE-BATCH` in [the evidence notes](../../docs/evidence/classic.md).
 
 Each row shows 16 VSYNC samples, the line of the next VSYNC, the number of
 repeats that differed, and a match letter. The samples are 32 µs apart, two per
@@ -66,16 +66,17 @@ versions agree.
 | Q14 | Whether R9 written at C0=1 of the last IVM line ends the frame or starts an adjustment. |
 
 The two versions differ in Q1 to Q4, Q6, Q8 and Q12 to Q14. They agree on Q5,
-Q7 and Q9 to Q11, which check an inference that both share.
+Q7 and Q9 to Q11, which check an inference that both share. On a CPC 664 both
+are wrong in some rows of Q4 to Q7 and Q12 to Q14.
 
 The C0 labels give the third microsecond of the `OUT`, as the ACCC does. The
 R4 store in the RTL comes one character later
-(`BOARD-R4-STORE` in [the evidence notes](../../docs/evidence/classic.md)).
+(`C0-R4-STORE` in [the evidence notes](../../docs/evidence/classic.md)).
 
 `make -C sim classic-crtc-probe-batch-test` replays the disk program on the
-production T80 for both CRTC types. It fails when a value matches neither
-version. After a rule changes on purpose, record the new values with
-`--predict`.
+production T80 for both CRTC types. For CRTC 0 it fails when a value differs from
+the CPC 664, except for the rows that the test lists as known mismatches. For CRTC 1 it fails when a value matches neither version. The match
+letter on the screen always refers to the two versions.
 
 ## CPC 664 interlace parity and IVM entry
 

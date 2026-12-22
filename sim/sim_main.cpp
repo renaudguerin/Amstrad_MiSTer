@@ -342,14 +342,12 @@ public:
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_next_kept);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_zero_kept);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_match);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_first);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_add_wanted_r);
         mix(r.CRTC__DOT__type0_vsync_half);
         mix(r.CRTC__DOT__type0_vsync_late);
         mix(r.CRTC__DOT__type0_vsync_even);
         mix(r.CRTC__DOT__type0_vsync_odd_row);
-        // Track the pending odd-R9/IVM pair and its deferred live compare.
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_changed);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_paired_entry);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_extra_raw_compare);
         // IA-6 / BL-018-BL-020: the one-character R0-widening action is
         // behavior-bearing private state and must be lifecycle-visible.
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r0_widen_pending);
@@ -385,12 +383,8 @@ public:
         mix(r.CRTC__DOT__crtc_type1_engine__DOT__tog_enter);
         // A deferred first adjustment row can still suppress a later C5 restart.
         mix(r.CRTC__DOT__crtc_type1_engine__DOT__adj_entry_row_pending);
-        // F10 type-0 behavior commit: the seam-latched IVM mode and the
-        // line-scoped toggle status join the projection with their
-        // behavior; random R8 traffic now reaches the type-0 seams too.
+        // The type-0 line mode: random R8 traffic reaches the IVM line ends.
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__ivm_disp_r);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__tog_line);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__tog_enter_line);
         // F20 R2.JIT fixture stage (2026-08-30): sub-character HSYNC timing
         // introduces wrapper-owned phase and deferred-edge state.  Fold every
         // behavior-bearing latch into the projection so reset, live-type-switch,
@@ -2876,15 +2870,6 @@ void test_type0_ordinary_terminal_r9_row_step(TestBench& test) {
     start_matching_raster();
     update_r9_and_roll(62);
     test.expect_c4("a held earlier write does not qualify a second time", 3);
-
-    start_matching_raster();
-    test.run_to_c0(12);
-    test.write_register(8, 3);
-    test.run_to_c0(25);
-    test.write_register(8, 0);
-    test.select_register(9);
-    update_r9_and_roll(63);
-    test.expect_c4("same-raster interlace entry and exit keeps its prior row owner", 3);
 
     start_matching_raster();
     test.run_to_c0(63);
@@ -9930,33 +9915,25 @@ void test_type0_b1_paired_entry_preserves_c1_last_line(TestBench& test) {
     test.expect_ra("prospective terminal advances to C9.VMA=14", 14);
 }
 
-// Write changed R9 one raster before R8 takes effect. At C0=0 the
-// horizontal counter has wrapped while the IVM mode seam is pending.
-// Sample on each clock phase to distinguish R8 written before the
-// mode latch from R8 written on the mode-latch edge itself.
-void test_type0_b1_r8_at_next_raster(TestBench& test, bool on_seam) {
+// CPC 664 Q6 (C0-IVM-MODE-LATCH): R8=3 written during C0=0 already counts for
+// that line. R9=5 was written one line earlier.
+void test_type0_b1_r8_at_next_raster(TestBench& test) {
     test.prepare_for_reset(0);
     test.load_snapshot_registers({63, 40, 46, 0x4e, 38, 0, 127, 0, 0, 7});
     test.reset();
     test.run_to_c0(21);
-    test.run_characters((6*8 + 4)*64);
+    test.run_characters((6*8 + 3)*64);
     test.expect_c4("R9 write reaches the departing C4=6", 6);
-    test.expect_ra("R9 write is on the preceding C9=4", 4);
-    test.write_register(9, 5);
-    test.select_register(8);
+    test.write_register(9, 6);
     test.run_to_c0(0);
-    test.expect_c4("C0=0 is still within C4=6", 6);
-    test.expect_ra("C0=0 has already advanced to raw C9=5", 5);
-    if (on_seam) test.write_selected_register_at_clken(3);
-    else {
-        test.write_selected_register_at_nclken(3);
-        test.expect_ra("post-rollover R8 cannot relabel the first fetch", 5);
-    }
+    test.run_characters(2*64);
+    test.expect_ra("the line starts with raw C9=6=R9", 6);
+    test.write_register(8, 3);
     test.run_to_c0(4);
-    test.expect_ra("R8 write phase waits for the next line", 5);
+    test.expect_ra("the line runs in IVM from C0=1 on", 12);
     test.run_characters(64);
-    test.expect_c4("previous-raster R9 cannot pair with this R8", 7);
-    test.expect_ra("unpaired IVM entry exposes the expected RA", 1);
+    test.expect_c4("C9.VMA=12 does not end the row", 6);
+    test.expect_ra("C9 runs on", 14);
 }
 
 // Restore a v3 snapshot of the running bench into a chip fresh from reset and
@@ -10127,9 +10104,8 @@ void test_type0_ivm_first_address_context(TestBench& test) {
     test.run_to_c0(63);
     test.write_selected_register_at_clken(3);
     test.expect_byte("same-edge R8 completed at rollover", 0, test.c0());
-    test.expect_ra("first character keeps old address tag on concurrent R8", 4);
     test.run_to_c0(4);
-    test.expect_ra("the line keeps the mode it started with", 4);
+    test.expect_ra("the line takes the R8 written at its start", 8);
 
     test.run_to_c0(63);
     test.load_snapshot_registers_at_clken(progressive);
@@ -10973,10 +10949,8 @@ void t28_type1_addline_vsync_at_extra_row(TestBench& test) {
 //     alternates the row parity within a frame and re-anchors it to the
 //     frame parity at each origin (the table's frame-start rows: even
 //     frame C4=0 opens at C9.VMA 0, odd frame at C9.VMA 1).
-//   - Switch line: raw C9 against R9 + ParityFrame (p.220 prose; the
-//     overflow sentence "If C9=R9 and the parity is odd, then the test
-//     C9=R9+1 is false" pins the addition form).  Even-R9 behavior is
-//     bit-identical to the implemented "R9 or ParityFrame".
+//   - Switch line: raw C9 against R9 plus one when ParityC9 differs from
+//     R9.0, as on the following lines (t29d).
 //   - VSYNC delay: with R7 odd the pulse starts one line later on the
 //     ParityFrame-odd frame -- at the second line of C4=R7, where
 //     C9.VMA=2 (p.206-207 prose and the table's VSYNC boxes; the physical
@@ -11146,39 +11120,28 @@ void t29_type0_odd_r9_vsync_delay(TestBench& test) {
     test.expect_vsync_low("t29c odd frame quiet at C9.VMA=8");
 }
 
-// t29d: the odd-R9 switch line (section 19.8.1 p.220).  The switch line
-// tests raw C9 against R9 + ParityFrame -- the addition form, pinned by
-// the overflow sentence: on an odd frame with R9=7 the target is 8, so a
-// switch landing on the raw C9=7 line does NOT end the row and C9
-// overflows to 8 (an OR form would target 7, end the row, and reset C9).
-// The write lands mid-line on the C4=0 row of an odd frame; the next line
-// runs doubled (IVM on from its seam) with C9=8 and C9.VMA = 16+1 = 17.
-void t29_type0_odd_r9_switch_line_overflow(TestBench& test) {
-    test.set_crtc_type(0);
-    const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
-        {0, 63}, {1, 40}, {2, 50}, {3, 0x00}, {4, 2},
-        {5, 0},  {6, 1},  {7, 63}, {8, 0},    {9, 7},
-    }};
-    for (const auto& [address, value] : registers) {
-        test.write_register(address, value);
+// t29d: the odd-R9 switch line. CPC 664 (C0-IVM-ODD-R9-ENTRY): on even C4 the
+// even frame needs C9=R9+1 on the line of the R8=3 write, so C9=7=R9 runs on,
+// and the odd frame ends the row at C9=R9.
+void t29_type0_odd_r9_switch_line(TestBench& test) {
+    for (const bool odd : {false, true}) {
+        test.set_crtc_type(0);
+        const std::array<std::uint8_t, 10> registers = {{63, 40, 50, 0x00, 2, 0, 1, 63, 0, 7}};
+        for (std::uint8_t address = 0; address < registers.size(); ++address)
+            test.write_register(address, registers[address]);
+        test.reset();
+        // Frame 0 is even and has 24 lines. Frame 1 is odd (§19.5.2 p.206).
+        test.run_characters(((odd ? 24 : 0) + 7) * 64);
+        test.expect_parity_frame("t29d frame parity", odd);
+        test.expect_c4("t29d last line of C4=0", 0);
+        test.expect_line("t29d last line of C4=0", 7);
+        test.run_to_c0(20);
+        test.write_register(8, 3);
+        test.run_to_c0(4);
+        test.expect_c4("t29d row end on the switch line", odd ? 1 : 0);
+        test.expect_line("t29d C9 after the switch line", odd ? 0 : 8);
+        test.expect_ra("t29d doubled address", odd ? 0 : 16);
     }
-    test.reset();
-    // Frame 0 (even, R8=0): 24 plain lines, no additional line, origin
-    // opens frame 1 odd (section 19.5.2 p.206 snapshot).
-    test.run_characters(24 * 64);
-    test.run_to_c0(TestBench::kF10TargetC0);
-    test.expect_c4("t29d frame 1 opens", 0);
-    test.expect_parity_frame("t29d frame 1 is odd", 1);
-    // Hop to the C4=0 row's last line (raw C9=7) and switch to IVM there.
-    test.run_characters(7 * 64);
-    test.run_to_c0(20);
-    test.select_register(8);
-    test.write_selected_register_at_nclken(3);
-    // The switch line must not end: target R9+ParityFrame = 8 != 7.
-    test.run_characters(48);  // land at C0=4 of the next line
-    test.expect_c4("t29d overflow: no row end at the switch line", 0);
-    test.expect_line("t29d overflow: C9 runs past R9", 8);
-    test.expect_ra("t29d overflow: doubled display from the frame parity", 17);
 }
 
 // SHAKER 02DD, French ACCC v1.11 §19.5.2 p.208. Switching during C4=1
@@ -12105,10 +12068,8 @@ int main(int argc, char** argv) {
          [](TestBench& t) { test_vsync_frames(t, 0, 7, 3, 0, 31, 4, true); }},
         {"b1_type0_paired_entry_preserves_c1_last_line", "French §12.2 pp.94-95 and §19.8.1 p.220",
          test_type0_b1_paired_entry_preserves_c1_last_line},
-        {"b1_type0_r8_on_next_raster_seam", "French §19.8.1 p.220 and established C0 mode-latch edge",
-         [](TestBench& t) { test_type0_b1_r8_at_next_raster(t, true); }},
-        {"b1_type0_r8_before_next_raster_seam", "French §19.8.1 p.220 and established off-CLKEN mode-latch edge",
-         [](TestBench& t) { test_type0_b1_r8_at_next_raster(t, false); }},
+        {"b1_type0_r8_at_next_raster", "French §19.8.1 p.220; CPC 664 Q6 EVEN C0=0",
+         test_type0_b1_r8_at_next_raster},
         {"b1_type0_ivm_first_address_context", "French §19.8.1, same-edge R8 admission and reset/SNA address context",
          test_type0_ivm_first_address_context},
         {"t22_type0_steady_ivm_snapshot", "French §19.8.1 p.220, SNA v3 restore keeps the doubled count and VSYNC line",
@@ -12151,10 +12112,10 @@ int main(int argc, char** argv) {
              // caller below measures the interval to the next VSYNC.
              test_type0_b1_r9_ivm_entry(t,4,5,0,14,278);
              test_type0_b1_r9_ivm_entry(t,4,5,1,15,278);
-             // MODEL LIMIT: C9=5 is an extrapolation from the later
-             // 0186 write. Z9 does not measure an early matching C9.
+             // The B1 0186 write pair with R9 earlier or last. Neither order
+             // is measured on C9=5.
              test_type0_b1_r9_ivm_entry(t,5,5,1,35,310);
-             test_type0_b1_r9_ivm_entry(t,5,5,35,21,278);
+             test_type0_b1_r9_ivm_entry(t,5,5,35,21,310);
          }},
         {"b1_type0_progressive_origin_after_ivm", "SHAKER B1 0186 and French §19.7.2 p.219",
          test_type0_b1_progressive_origin_after_ivm},
@@ -12287,9 +12248,9 @@ int main(int argc, char** argv) {
         {"t29c_type0_odd_r9_vsync_delay",
          "ACCC v1.11 sections 19.5.2 pp.206-207 (odd-C4 R7 VSYNC delay); F15",
          t29_type0_odd_r9_vsync_delay},
-        {"t29d_type0_odd_r9_switch_line_overflow",
-         "ACCC v1.11 section 19.8.1 p.220 (switch line R9+ParityFrame, overflow); F15/review",
-         t29_type0_odd_r9_switch_line_overflow},
+        {"t29d_type0_odd_r9_switch_line",
+         "ACCC v1.11 section 19.8.1 p.220; CPC 664 (C0-IVM-ODD-R9-ENTRY)",
+         t29_type0_odd_r9_switch_line},
         {"t29f_type0_odd_r9_ivm_entry_on_odd_row",
          "French ACCC v1.11 section 19.5.2 p.208 and SHAKER CRTC0 02DD",
          t29_type0_odd_r9_ivm_entry_on_odd_row},
