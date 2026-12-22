@@ -58,15 +58,18 @@ def disk(binary, name=b'B25     BIN', label=b'B25 diagnostic'):
     header[64:67] = len(binary).to_bytes(3, 'little')
     struct.pack_into('<H', header, 67, sum(header[:67]))
     file = bytes(header) + binary
-    records = (len(file) + 127) // 128
-    blocks = (len(file) + 1023) // 1024
-    assert blocks <= 16, 'single directory extent only'
     data = bytearray(b'\xE5' * (40 * 9 * 512))
-    entry = bytearray(32)
-    entry[1:12] = name
-    entry[15] = records
-    entry[16:16 + blocks] = bytes(range(2, 2 + blocks))
-    data[:32] = entry
+    # One directory entry per 16 KB extent. Blocks 0 and 1 hold the directory.
+    for extent in range((len(file) + 0x3FFF) // 0x4000):
+        size = min(len(file) - extent * 0x4000, 0x4000)
+        blocks = (size + 1023) // 1024
+        entry = bytearray(32)
+        entry[1:12] = name
+        entry[12] = extent
+        entry[15] = (size + 127) // 128
+        first = 2 + extent * 16
+        entry[16:16 + blocks] = bytes(range(first, first + blocks))
+        data[extent * 32:extent * 32 + 32] = entry
     data[2048:2048 + len(file)] = file
     disk_header = bytearray(256)
     disk_header[:34] = b'MV - CPCEMU Disk-File\r\nDisk-Info\r\n'
