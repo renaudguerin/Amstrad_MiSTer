@@ -1,6 +1,7 @@
 // Replay scripts/diagnostics/crtc_probe_batch.asm on the production T80, CRTC
 // and PPI, and read the values that the program prints. It fails when repeats
-// differ or a value matches neither version in crtc_probe_predictions.inc.
+// differ. A CRTC 0 row must give the value measured on an original CPC 664. A
+// CRTC 1 row must match one of the two versions in crtc_probe_predictions.inc.
 // Usage: classic_crtc_probe_batch_tests PROGRAM TYPE [first last repeats [writes [reads]]]
 // Without a trial range it runs the disk's own settings. With a sixth argument
 // it traces CRTC writes and VSYNC edges for that range instead of judging it.
@@ -8,6 +9,37 @@
 #include "classic_disk_machine.h"
 #include <cstdio>
 #include <cstdlib>
+
+// CPC 664, CRTC 0, 2026-12-22, IMG_5089.jpeg (Q1-Q5) and IMG_5090.jpeg (the
+// rest) in local/captures/crtc-probe-batch-20261222/: bits, line of the next
+// VSYNC. The evidence IDs are listed under C0-PROBE-BATCH in
+// docs/evidence/classic.md.
+constexpr unsigned kMeasured0[][2] = {
+    {0xffff, 0x014c}, {0x0000, 0x0144}, {0xffff, 0x0144}, {0xffff, 0x014c},  // Q1
+    {0xffff, 0x014c},
+    {0xffff, 0x013c}, {0x03ff, 0x013b}, {0xffff, 0x0133}, {0xffff, 0x0158},  // Q2
+    {0x03ff, 0x013f}, {0xffff, 0x0137}, {0xffff, 0x015c},
+    {0x0000, 0x014c}, {0x0000, 0x015c}, {0x0000, 0x013c}, {0x0000, 0x013c},  // Q3
+    {0x0000, 0x013c}, {0x0000, 0x013c}, {0x0000, 0x013c},
+    {0xffff, 0x0140}, {0x0000, 0x0138}, {0x0000, 0x0138}, {0x0000, 0x0138},  // Q4
+    {0x0000, 0x0138}, {0xffff, 0x0140}, {0xffff, 0x0140}, {0x0000, 0x0158},
+    {0x0000, 0x0158}, {0xffff, 0x0140},
+    {0x0000, 0x014e}, {0xfffc, 0x016c}, {0x0000, 0x014e}, {0xfffc, 0x0164},  // Q5
+    {0xfffc, 0x0164}, {0xfffc, 0x0164}, {0xfffc, 0x0164}, {0x0000, 0x014e},
+    {0x0000, 0x014e},
+    {0x0000, 0x0136}, {0x0000, 0x0137}, {0x0000, 0x0168}, {0x0000, 0x0168},  // Q6, C9=6=R9
+    {0x0000, 0x0150}, {0x0000, 0x0168}, {0x0000, 0x0136},
+    {0x0000, 0x0168}, {0xfffc, 0x0147}, {0x0000, 0x0168}, {0x0000, 0x0168},  // Q6, C9=7=R9+1
+    {0xfffc, 0x0138}, {0x0000, 0x0150},
+    {0x0000, 0x0134}, {0x0000, 0x0134}, {0x0000, 0x0134}, {0x0000, 0x0134},  // Q12
+    {0x0000, 0x0178},
+    {0xffff, 0x0260}, {0xfffe, 0x025b}, {0xfffc, 0x026a}, {0xfffc, 0x026a},  // Q7
+    {0xfffc, 0x026a}, {0xfffc, 0x0269},
+    {0xffff, 0x0270}, {0x0000, 0x026e}, {0xffff, 0x0270}, {0x7fff, 0x0270},  // Q8
+    {0x0000, 0x026e}, {0x0000, 0x026e}, {0x0000, 0x026e},
+    {0xfffc, 0x0136}, {0xffff, 0x0135}, {0x3fff, 0x0139},  // Q13
+    {0x0000, 0x0133}, {0x0000, 0x0150}, {0x0000, 0x0150},  // Q14
+};
 
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
@@ -52,14 +84,16 @@ int main(int argc, char** argv) {
     for (int i = 0; i < m.byte(0x8001); ++i) {
         if (argc > 5 && (i < std::atoi(argv[3]) || i > std::atoi(argv[4]))) continue;
         const unsigned row = 0x8100 + 8 * i, changed = m.byte(row + 4), match = m.byte(row + 5);
-        std::printf("%d %04X %04X %u %c\n", i, m.word(row), m.word(row + 2), changed, match);
-        failures += changed || match == '?';
+        bool wrong = match == '?';
+        if (m.d.crtc_type == 0) wrong = m.word(row) != kMeasured0[i][0] || m.word(row + 2) != kMeasured0[i][1];
+        std::printf("%d %04X %04X %u %c%s\n", i, m.word(row), m.word(row + 2), changed, match, wrong ? " WRONG" : "");
+        failures += changed || wrong;
     }
     if (const char* out = std::getenv("SCREEN")) {
         std::FILE* f = std::fopen(out, "wb");
         std::fwrite(&m.ram[m.base + 0xc000], 1, 0x4000, f);
         std::fclose(f);
     }
-    std::printf("%s\n", failures ? "FAIL: a repeat changed or a value matches no version" : "PASS");
+    std::printf("%s\n", failures ? "FAIL: a repeat changed or a value is wrong" : "PASS");
     return failures != 0;
 }
