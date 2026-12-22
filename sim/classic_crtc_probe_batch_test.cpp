@@ -9,6 +9,7 @@
 #include "classic_disk_machine.h"
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 // CPC 6128, CRTC 1, 2026-12-22, IMG_5088.jpeg in
 // local/captures/crtc-probe-batch-20261222/: bits, line of the next VSYNC. See
@@ -63,6 +64,10 @@ int main(int argc, char** argv) {
         return 1;
     }
     int failures = m.byte(0x8001) == 0;
+    if (m.d.crtc_type == 1 && m.byte(0x8001) != std::size(kMeasured1)) {
+        std::fprintf(stderr, "%u rows, but %zu were measured\n", m.byte(0x8001), std::size(kMeasured1));
+        return 1;
+    }
     for (int i = 0; i < m.byte(0x8001); ++i) {
         if (argc > 5 && (i < std::atoi(argv[3]) || i > std::atoi(argv[4]))) continue;
         const unsigned row = 0x8100 + 8 * i, changed = m.byte(row + 4), match = m.byte(row + 5);
