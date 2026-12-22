@@ -130,8 +130,9 @@ is never evidence of what the chip does.
 - **Measured:** CPC 664, CRTC 0, SHAKER E 03FC, stock and program Z4,
   2026-12-19. Z4 breaks R4 and restores it before the R9 write. All 12 words
   agree between the two; rows 9 and 12 read `0001` and `081D`.
-- **Tested by:** `type0_03fc_terminal_r9_after_r4_break`. It checks C4, C9 and
-  VSYNC at the pins, not the twelve words.
+- **Replayed by:** `classic-r4-aperture-test` (the caller's writes and poll loop
+  of both programs on the production T80, all 12 words each),
+  `type0_03fc_terminal_r9_after_r4_break` (C4, C9 and VSYNC at the pins).
 - **Source:** `IMG_4567.HEIC` (stock) and `IMG_4571.HEIC` (Z4) in
   `local/captures/hardware-session-2026-12-19/664/phone/`.
 - **Open:** An R4 write at the same line end, and the interaction with IVM, are

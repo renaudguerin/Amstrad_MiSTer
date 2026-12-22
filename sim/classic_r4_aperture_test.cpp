@@ -1,4 +1,5 @@
-// Stock CRTC0 SHAKER 03AD opening comparison and CPC 664 03FA/03FB adjustment.
+// Stock CRTC0 SHAKER 03AD opening comparison and CPC 664 03FA/03FB/03FC
+// adjustment.
 // SHAKER 2.7 0408 also distinguishes cancellation from forced adjustment.
 // The CPU-visible PPI bit distinguishes the two next-raster paths.
 // French ACCC v1.11 §11.2.2 pp.82–83 describes the CRTC R4 window.
@@ -14,14 +15,16 @@
 #include <vector>
 
 namespace {
-enum class Probe { rollover, opening, adjustment, outi, r5_clear, r5_restore };
+enum class Probe { rollover, opening, adjustment, outi, r5_clear, r5_restore,
+                   r9_terminal, r9_after_break };
 
 struct Program {
     std::vector<uint8_t> rom = std::vector<uint8_t>(16'384, 0xff);
     unsigned write_pc = 0;
     unsigned restore_pc = 0;
 
-    Program(unsigned delay, Probe probe) {
+    // r7 and r4 are the values the 03FC caller patches into its own OUTs.
+    Program(unsigned delay, Probe probe, unsigned r7, unsigned r4) {
         unsigned pos = 0x100;
         auto byte = [&](unsigned value) { rom.at(pos++) = value; };
         auto out = [&](unsigned port, unsigned value) {
@@ -55,6 +58,39 @@ struct Program {
         byte(0x38); byte(0xfb); // wait for VS low
         byte(0xed); byte(0x78); byte(0x1f);
         byte(0x30); byte(0xfb); // wait for VS rise
+        auto jump_next = [&] {
+            unsigned next = pos + 3;
+            byte(0xc3); byte(next); byte(next >> 8);
+        };
+        // Original 16 us PPI loop, counting until VS or HL wraps.
+        auto count_polls = [&] {
+            byte(6); byte(0xf5);                  // LD B,F5
+            byte(0x23); byte(0x7c); byte(0xb5);    // INC HL / LD A,H / OR L
+            byte(0x28); byte(8);                   // JR Z,timeout
+            byte(0xed); byte(0x78); byte(0x1f);    // IN A,(C) / RRA
+            byte(0x30); byte(0xf4);                // JR NC,loop
+            byte(0x22); byte(0xff); byte(0x7f);
+            byte(0x76);
+        };
+        if (probe == Probe::r9_terminal || probe == Probe::r9_after_break) {
+            // E 03FC. R7 and R5=20 on row 30, then the caller's writes from
+            // 7D2A. Z4 replaces the first OUT with a trampoline at 6000 that
+            // writes R4=50 and returns to 7D2F, ten characters before the R4
+            // write of the stock program.
+            out_c(0xbc07); out_c(0xbd00 | r7);
+            out_c(0xbc05); out_c(0xbd14);
+            for (unsigned i = 0; i < delay; ++i) byte(0);
+            out_c(0xbc04);
+            if (probe == Probe::r9_after_break) { out_c(0xbd32); jump_next(); }
+            out_c(0xbd00 | r4); // 7D32
+            out_c(0xbc09);
+            byte(0x01); byte(12); byte(0xbd);
+            write_pc = pos;
+            byte(0xed); byte(0x49); // 7D3C OUT (C),C sets R9=12
+            byte(0x21); byte(0); byte(0); // LD HL,0
+            count_polls();
+            return;
+        }
         if (probe == Probe::r5_clear || probe == Probe::r5_restore) {
             // E 03FA. As in the original caller, move VS to row 0 and
             // set R5=20 on row 30. Replace the delay routine with NOPs.
@@ -64,10 +100,6 @@ struct Program {
             byte(0x01); byte(0); byte(0xbd);
             write_pc = pos;
             byte(0xed); byte(0x49); // 7B06 OUT (C),C clears R5
-            auto jump_next = [&] {
-                unsigned next = pos + 3;
-                byte(0xc3); byte(next); byte(next >> 8);
-            };
             if (probe == Probe::r5_restore) {
                 jump_next(); // JP to Z3 trampoline
                 byte(0x3e); byte(20);
@@ -76,14 +108,7 @@ struct Program {
             }
             byte(0x21); byte(0); byte(0); // LD HL,0
             if (restore_pc) jump_next(); // JP back to 7B0B
-            // Original 16 us PPI loop, counting until VS or HL wraps.
-            byte(6); byte(0xf5);                  // LD B,F5
-            byte(0x23); byte(0x7c); byte(0xb5);    // INC HL / LD A,H / OR L
-            byte(0x28); byte(8);                   // JR Z,timeout
-            byte(0xed); byte(0x78); byte(0x1f);    // IN A,(C) / RRA
-            byte(0x30); byte(0xf4);                // JR NC,loop
-            byte(0x22); byte(0xff); byte(0x7f);
-            byte(0x76);
+            count_polls();
             return;
         }
         if (probe == Probe::adjustment) {
@@ -142,10 +167,11 @@ struct Program {
 struct Case {
     unsigned delay, c0, c4, c9, expected;
     Probe probe = Probe::rollover;
+    unsigned r7 = 0, r4 = 38;
 };
 
 bool run(const Case& test) {
-    const Program program(test.delay, test.probe);
+    const Program program(test.delay, test.probe, test.r7, test.r4);
     Vclassic_mode_boundary_top top;
     std::vector<uint8_t> ram(8'388'608, 0xff);
     std::copy(program.rom.begin(), program.rom.end(), ram.begin());
@@ -156,13 +182,14 @@ bool run(const Case& test) {
     top.cart_dout = 255;
     const bool adjustment = test.probe == Probe::adjustment;
     const bool r5 = test.probe == Probe::r5_clear || test.probe == Probe::r5_restore;
-    const bool count = adjustment || r5;
+    const bool r9 = test.probe == Probe::r9_terminal || test.probe == Probe::r9_after_break;
+    const bool count = adjustment || r5 || r9;
     bool restored = false;
     const unsigned port = (r5 || test.probe == Probe::rollover) ? 0xbd00 :
-                          adjustment ? 0xbd0a : 0xbd01;
+                          r9 ? 0xbd0c : adjustment ? 0xbd0a : 0xbd01;
     unsigned pc = 0, low = 0;
     bool old_insn = false, saw_write = false, saw_result = false, match = false;
-    for (unsigned now = 0; now < 3'000'000; ++now) {
+    for (unsigned now = 0; now < 6'000'000; ++now) {
         if (now == 1024) top.reset_btn = 0;
         top.clk = 0;
         top.eval();
@@ -176,8 +203,9 @@ bool run(const Case& test) {
             if (top.c0 != test.c0 || top.c4 != test.c4 || top.c9 != test.c9)
                 throw std::runtime_error("OUT missed target, got " + std::to_string(top.c0) +
                     "/" + std::to_string(top.c4) + "/" + std::to_string(top.c9));
-            std::cout << (r5 ? "R5" : "R4") << (test.probe == Probe::outi ? " OUTI" : " OUT")
+            std::cout << (r5 ? "R5" : r9 ? "R9" : "R4") << (test.probe == Probe::outi ? " OUTI" : " OUT")
                       << (program.restore_pc ? "+restore" : "")
+                      << (test.probe == Probe::r9_after_break ? " after R4 break" : "")
                       << " C0/C4/C9 " << test.c0 << "/" << test.c4
                       << "/" << test.c9;
         }
@@ -258,6 +286,20 @@ int main(int argc, char** argv) {
         for (unsigned phase : {4, 5, 0x10}) check_r5(Probe::r5_restore, phase, 3);
         check_r5(Probe::r5_restore, 0x20, 2);
         check_r5(Probe::r5_restore, 0x35, 1);
+        // HARDWARE VERIFIED [C0-R9-TERMINAL-R4] CPC 664 CRTC0, E 03FC,
+        // 2026-12-19, IMG_4567 (stock) and IMG_4571 (Z4) in the same
+        // directory. All twelve words, in screen order: R9=12 at C0=61, 62
+        // and 63 of the last raster, with R4 then 38 or 50 and R7=0 or 39.
+        // French ACCC v1.11 §11.2.2 p83, §12.2 pp94-95.
+        const struct { unsigned r7, r4; std::array<unsigned, 3> polls; } r9_words[] = {
+            { 0, 38, {0x0065, 0x0065, 0x0031}}, { 0, 50, {0x0031, 0x0031, 0x0031}},
+            {39, 38, {0x0015, 0x0015, 0x0001}}, {39, 50, {0x081d, 0x081d, 0x081d}},
+        };
+        for (auto probe : {Probe::r9_terminal, Probe::r9_after_break})
+            for (const auto& group : r9_words)
+                for (unsigned i = 0; i < 3; ++i)
+                    pass &= run({(probe == Probe::r9_terminal ? 4545 : 4535) + i,
+                                 61 + i, 38, 7, group.polls[i], probe, group.r7, group.r4});
         if (!pass) throw std::runtime_error("CPU read the wrong VSYNC after the CRTC OUT");
         return 0;
     } catch (const std::exception& error) {
