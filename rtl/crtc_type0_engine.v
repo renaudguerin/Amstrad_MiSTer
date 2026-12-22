@@ -41,7 +41,6 @@ module crtc_type0_engine
 	input      [7:0] R0_h_total,
 	input      [7:0] R1_h_displayed,
 	input      [3:0] R3_h_sync_width,
-	input      [3:0] R3_v_sync_width,
 	input      [6:0] R4_v_total,
 	input      [4:0] R5_v_total_adj,
 	input      [6:0] R6_v_displayed,
@@ -123,7 +122,6 @@ module crtc_type0_engine
 	// ParityFrame. half starts the delayed pulse one line later.
 	output           vsync_delay_suppress,
 	output           vsync_delay_half,
-	output     [3:0] vsc_load,
 	output           r7_write_fire,
 	output           vsync_holdoff,
 	output           vde_toggle,
@@ -936,7 +934,6 @@ assign vsync_line_fire = (vsync_fire_seam && !type0_vsync_delay_arm) ||
 // suppress would cancel a type-1 VSYNC start.
 assign vsync_delay_suppress = !CRTC_TYPE && type0_vsync_delay_d1;
 assign vsync_delay_half = !CRTC_TYPE && type0_vsync_delay_d2;
-assign vsc_load = R3_v_sync_width - 1'd1;
 
 assign hsync_off = (hsc == R3_h_sync_width);
 assign de_index = R8_skew;
