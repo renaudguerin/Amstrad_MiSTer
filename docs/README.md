@@ -12,9 +12,8 @@ Original hardware observations take precedence.
 [CRTC Compendium](https://shaker.logonsystem.eu/)
 
 In RTL and tests, `HARDWARE VERIFIED` names an observed result.
-`MODEL LIMIT` marks an inferred rule and its scope. See the
-[hardware evidence policy](../AGENTS.md#preserve-hardware-evidence)
-and the [40010 circuit and timing investigation](ga40010.md).
+`MODEL LIMIT` marks an inferred rule and its scope. Each marker's ID
+leads to the [hardware evidence](evidence/README.md) behind it. See also the [40010 circuit and timing investigation](ga40010.md).
 
 ## Snapshots
 
