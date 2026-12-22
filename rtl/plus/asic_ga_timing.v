@@ -145,7 +145,7 @@ module asic_ga_timing
 	input   [1:0] SNA_VSDELAY,  // header B2, REMAINING delayed-HSYNC count
 	input   [5:0] SNA_INTCNT,   // header B3, interrupt scanline counter 0..51
 	input         SNA_INT,      // header B4 (already attributed to this owner)
-	input         SNA_LAST_RASTER, // CPC+ chunk DCSR bit 7, 0 without a chunk
+	input         SNA_LAST_RASTER, // CPC+ chunk DCSR bit 7, 1 without a chunk
 	input         SNA_VS,       // header B0 bit 0, raw CRTC VSYNC level
 	input         SNA_HS,       // header B0 bit 1, raw CRTC HSYNC level
 

@@ -28,7 +28,8 @@ module plus_sna_parser
 	output reg  [7:0] asic_sna_rmr2,
 	output reg        asic_sna_unlock,
 
-	// Interface to asic_ga_timing: DCSR bit 7, last acknowledge was raster
+	// Interface to asic_ga_timing: DCSR bit 7, last acknowledge was raster.
+	// It is 1, the reset value, for a snapshot that does not contain it.
 	output reg        asic_sna_last_raster,
 
 	// Internal DMA state (chunk 8E0-8F4) and unlock sequence position (8F7).
@@ -114,7 +115,7 @@ module plus_sna_parser
 			asic_sna_active <= 1'b0;
 			asic_sna_rmr2   <= 8'd0;
 			asic_sna_unlock <= 1'b0;
-			asic_sna_last_raster <= 1'b0;
+			asic_sna_last_raster <= 1'b1;
 			sna_loop_cnt[0]  <= 12'd0;
 			sna_loop_cnt[1]  <= 12'd0;
 			sna_loop_cnt[2]  <= 12'd0;
@@ -145,7 +146,7 @@ module plus_sna_parser
 				asic_sna_active <= 1'b0;
 				asic_sna_rmr2   <= 8'd0;
 				asic_sna_unlock <= 1'b0;
-				asic_sna_last_raster <= 1'b0;
+				asic_sna_last_raster <= 1'b1;
 				sna_loop_cnt[0]  <= 12'd0;
 				sna_loop_cnt[1]  <= 12'd0;
 				sna_loop_cnt[2]  <= 12'd0;
