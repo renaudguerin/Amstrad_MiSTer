@@ -1,38 +1,28 @@
 //============================================================================
-//  Amstrad Plus ASIC sprite pixel RAM (P10j).
+//  Amstrad Plus ASIC sprite pixel RAM.
 //
-//  Backs the 4096×4-bit sprite pixel storage (&4000-&4FFF) with two logical
-//  2048×4-bit banks (even and odd nibbles) targeting Cyclone V M10K block RAM.
+// Holds the 4096x4-bit sprite pixels (&4000-&4FFF) in two 2048x4-bit banks,
+// for even and odd nibbles, sized for Cyclone V M10K block RAM.
 //
-//  Dual-port architecture:
-//    - Port A (Host): 12-bit address (host_addr[11:0]), 4-bit data.
-//      Accepts CPU and SNA writes; returns registered read data exactly one
-//      64 MHz edge after host_rd. host_addr[0] selects the odd bank (1) or
-//      even bank (0); host_addr[11:1] addresses the 2048 locations.
-//      A snapshot borrows Port A while the CPU is held and reads both
-//      banks at one address in SNA order, {even bank nibble, odd bank nibble}.
-//    - Port B (Video): 11-bit address (video_addr[10:0]), 8-bit packed data.
-//      Returns {odd bank nibble, even bank nibble} in one registered read.
+// - Port A (host): 12-bit address, 4-bit data. Accepts CPU and snapshot
+//   writes. Read data is registered, one 64 MHz clock after host_rd.
+//   host_addr[0] selects the odd bank (1) or the even bank (0), and
+//   host_addr[11:1] the location. A snapshot save uses this port while the CPU
+//   is held, and reads both banks at one address in SNA order, {even nibble,
+//   odd nibble}.
+// - Port B (video): 11-bit address, 8-bit data. Returns {odd nibble, even
+//   nibble} in one registered read.
 //
-//  Mixed-port read-during-write semantics:
-//    Read-first / old-data on write collisions.
-//    Untouched locations initialize to zero (defined-zero FPGA model assumption).
+// A video read during a host write returns the old data. The contents start at
+// zero, which is an assumption about the real ASIC.
 //
-//  P10j collision note (verified against production sources, 2026-09-03):
-//    Same-port (host) read-during-write is unreachable, so the behavioral
-//    model's old-data return never diverges from the M10K mapping below
-//    (port A NEW_DATA_NO_NBE_READ, mixed-port OLD_DATA; exact-fit authority
+// A host read during a host write cannot happen, so it does not matter that
+// the simulation model returns old data there while the M10K does not (port A
+// NEW_DATA_NO_NBE_READ, mixed ports OLD_DATA, confirmed in
 //    Quartus run 33392854459). The only port-A writer besides the CPU is the
-//    SNA drain (sna_wr), and a CPU host read cannot coincide with it: the
-//    SNA parser stays busy (plus_sna_parser.v busy covers download, FIFO
-//    drain and the asic_sna_wr tail) until every SNA write has retired;
-//    Amstrad.sv only then clears sna_finish_pending and starts sna_apply_cnt;
-//    top-level reset holds the CPU through sna_download, sna_finish_pending
-//    and sna_apply_cnt > 2; and the production T80pa forces RD_n/WR_n/MREQ_n
-//    high while RESET_n is low (rtl/T80/T80pa.vhd), which keeps mem_rd low
-//    (Amstrad_motherboard.v) and hence spr_host_rd low (asic_regs.v). The
-//    video port is read-only, so no port-B write collision exists; mixed-port
-//    SNA-write/video-read returns OLD_DATA on both model and silicon.
+// snapshot load. plus_sna_parser stays busy until its last write has finished,
+// and Amstrad.sv holds the CPU in reset until after that. In reset T80pa keeps
+// RD_n, WR_n and MREQ_n high, so no CPU read reaches this port.
 //============================================================================
 
 module plus_sprite_ram
@@ -110,8 +100,8 @@ module plus_sprite_ram
 		.video_q(video_odd_q)
 	);
 
-	// Reset only the observable pipeline selectors/valid bits. Pixel storage
-	// and inferred RAM output registers are not reset and survive ASIC reset.
+	// Reset only the pipeline selectors and valid bits. The pixel contents
+	// survive an ASIC reset.
 	always @(posedge clk) begin
 		if (reset) begin
 			host_bank_q <= 1'b0;

@@ -1,66 +1,58 @@
-// Amstrad Plus cartridge MMU (P0): cartridge window paging and the CPU-side
-// read bridge to plus_cartridge_memory.
+// Amstrad Plus cartridge MMU: cartridge window paging and the CPU read bridge
+// to plus_cartridge_memory.
 //
-// Behaviour implemented from published ASIC references:
+// High window (&C000-&FFFF), selected by the ROM-select port (any I/O write
+// with A13=0, as in the classic MMU):
+//   128-255              cartridge page value[4:0]
+//   GX4000, below 128    page 1 (it has no disc ROM select)
+//   7                    page 3 (AMSDOS)
+//   0 (value at reset)   /EXP low: page 1, /EXP high: page 3
+//   other 1..127         page 1 (BASIC)
 //
-//   High window cartridge fallback (&C000-&FFFF), selected by the ROM-select port (any I/O
-//   write with A13=0, mirroring the classic MMU's alias decode):
-//     128-255 -> physical cartridge page value[4:0]
-//     GX4000, any value < 128 -> page 1 (no disc-select hardware)
-//     otherwise value == 7 -> page 3 (AMSDOS)
-//     value == 0 (reset ROM select) -> /EXP low: page 1, high: page 3
-//     remaining 1..127 -> page 1 (BASIC)                        (§11, §12)
+// RMR2 selects the low cartridge page and its position. Position 11 places the
+// low ROM at &0000 and maps the ASIC page at &4000-&7FFF. While locked,
+// 101xxxxx writes are aliases of MRER. The local MRER copies gate each window
+// separately, including a relocated low ROM. See low_hit and high_hit below
+// (Arnold V specification §2.8).
 //
-//   RMR2 selects the low cartridge page and its position. Position 11
-//   places low ROM at &0000 and maps the ASIC page at &4000-&7FFF.
-//   While locked, 101xxxxx writes are MRER aliases. The local MRER
-//   shadows gate each window independently, including relocated low ROM.
-//   See low_hit and high_hit below.                            (§1, §2, §11)
+// /EXP is sampled live whenever ROM select 0 is used: low selects BASIC, high
+// selects the disc ROM. Amstrad.sv ties it low for BASIC.
 //
-// exp_n is sampled live whenever ROM-select 0 resolves through its rule.
-// Low selects BASIC page 1 and high selects disc page 3. Amstrad.sv ties
-// plus_exp_n low for BASIC. sim/plus/plus_mmu_test.cpp exercises the live
-// decoder with both input levels.
+// Read bridge: a read that hits a cartridge window requests the byte from the
+// memory service, holds the Z80 in WAIT until the SDRAM admits the read, and
+// owns the CPU data bus until the bus cycle ends.
 //
-// Read bridging: a bus read hitting a cartridge window claims the held
-// request/acknowledge CPU port of the memory service, holds the Z80 in WAIT
-// until the SDRAM admits the read, and owns the CPU data mux until the bus
-// cycle ends.
+// On the real machine only READY makes the CPU wait, and it treats ROM like
+// RAM: "the Z80 always runs at the same speed, regardless of the type of
+// memory being accessed" (CPCWiki, "Gate Array"). The SDRAM latency must stay
+// hidden. WAIT must therefore drop when the read is admitted. If it lasted
+// until the data returned, a read whose MREQ starts two clocks into a
+// microsecond would miss the only WAIT sample inside READY and lose a whole
+// microsecond. sim/plus/d5_boot_test.cpp (d5-cart-timing) requires 64 clocks
+// for a cartridge NOP and 192 for LD HL,nn.
 //
-// The Gate Array/ASIC READY output is the only CPU wait source on the real
-// machine, and it treats ROM like RAM: "the Z80 always runs at the same
-// speed, regardless of the type of memory being accessed" (CPCWiki "Gate
-// Array", bus arbitration). The FPGA SDRAM latency must
-// therefore stay hidden. Holding WAIT until the data itself returned made it
-// visible: a read whose MREQ starts two master clocks into a microsecond
-// still had the stall up at the only WAIT sample inside READY and lost a
-// whole microsecond. The d5-cart-timing fixture in sim/plus/d5_boot_test.cpp
-// first measured 128 and 256 ticks for cartridge NOP and LD HL,nn (ae46b4a).
-// It now requires 64 and 192 ticks respectively.
-// Admission is early enough: from the grant edge sdram.v returns the byte in
-// six clocks, and it reaches cart_dout three clocks later. cart_granted is
-// seen here one clock after the grant and cart_stall falls the clock after
-// that, so the first WAIT sample that can see it high is three clocks after
-// the grant. T80pa latches an opcode on the next CEN_p (eight clocks later at
-// 64 MHz) and other read data one CEN_n later still, i.e. at least eleven
-// clocks after the grant, after the byte is on cart_dout. A read the SDRAM
-// has not yet admitted (refresh or another client holding the slot) keeps
-// the stall, so contention stays safe.
+// This is early enough:
+// - After the grant, sdram.v returns the byte in six clocks and it reaches
+//   cart_dout three clocks later.
+// - cart_stall falls so that the first WAIT sample able to see it is three
+//   clocks after the grant.
+// - T80pa latches an opcode eight clocks after that sample, and other read
+//   data later still, so at least eleven clocks after the grant.
+// A read that is not yet admitted, because of a refresh or another client,
+// keeps the stall.
 //
-// cart_dout is captured one edge after cart_ready because the service
-// registers data and completion on the same edge. A watchdog releases the
-// stall with open-bus FF if the read is never admitted once the cartridge
-// service is quiescent, so a wedged backend cannot hang the machine. After a
-// grant the stall is already down: the watchdog then only ends the logical
-// cycle, and correctness relies on sdram.v completing every admitted slot. A legitimate
-// atomic load resets that watchdog and may hold the CPU until publication.
-// Dropping cart_valid explicitly cancels the logical
-// request; the service drains any physical SDRAM request without returning its
-// stale completion. The Z80 deasserts MREQ/RD between bus cycles, which is
-// what terminates the ownership window.
+// cart_dout is captured one clock after cart_ready, because the service
+// registers data and completion together. If the read is never admitted while
+// the service is idle, a watchdog releases the stall with FF so that the
+// machine cannot hang. A cartridge load in progress restarts the watchdog and
+// may hold the CPU until it finishes. After a grant the stall is already down,
+// and the bridge relies on sdram.v completing every admitted read.
+// Dropping cart_valid cancels the request, and the service discards the late
+// result. The Z80 releases MREQ/RD between bus cycles, which ends the
+// ownership of the data bus.
 //
-// Sources are the reference sections cited above; this module implements no
-// CRTC behaviour, so no Compendium attribution applies.
+// This module implements no CRTC behaviour, so no Compendium attribution
+// applies.
 
 module plus_mmu
 (
@@ -98,12 +90,11 @@ module plus_mmu
 	output reg        cart_stall,  // hold the Z80 in WAIT, active high
 	output reg  [7:0] cart_dout,   // stable while cart_own
 
-	// stored ASIC-page enable (RMR2 D4D3 = 11); consumed from P2 onward
+	// ASIC page enable (RMR2 D4:D3 = 11)
 	output reg        asic_page_on,
 
-	// The single Plus ASIC lock state.  The Gate Array register file consumes
-	// this same state when deciding whether a 101xxxxx write is MRER or RMR2;
-	// keeping the detector here avoids two unlock machines drifting apart.
+	// The only copy of the Plus ASIC lock state. The Gate Array registers use
+	// it to decide whether a 101xxxxx write is MRER or RMR2.
 	output            asic_unlocked,
 
 	input             sna_load,
@@ -111,10 +102,9 @@ module plus_mmu
 	input      [7:0]  sna_rmr2,
 	/* verilator lint_on UNUSEDSIGNAL */
 	input             sna_unlock,
-	// B8-5 slice A: ordinary Plus ROM controls from the SNA standard
-	// header (0x40 multi-config bits 2/3 = lower/upper ROM disable,
-	// 0x55 full ROM-select byte) and the CPC+ unlock sequence state
-	// (0x8F7) accompanying sna_unlock (0x8F6 lock).
+	// ROM controls from the standard SNA header (40 bits 2/3 = lower/upper ROM
+	// disable, 55 = ROM select) and the CPC+ unlock state (8F6 = lock, 8F7 =
+	// sequence position).
 	/* verilator lint_off UNUSEDSIGNAL */
 	input      [7:0]  sna_ga_config,
 	/* verilator lint_on UNUSEDSIGNAL */
@@ -157,12 +147,11 @@ always @(posedge clk) begin
 	else       io_access_d <= io_access;
 end
 
-// Unlock-sequence detector: the published sequence rides writes to the CRTC
-// register-select port, decoded as nCS=A14=0, R_nW=A9=0 and RS=A8=0 (the
-// &BCxx range and aliases). On Plus hardware an IN on this port performs the
-// same write with the live bus byte ([KT] Ports; asic-reference sections
-// 4/13), so both I/O cycle directions reach the detector. plus_mode keeps
-// classic software from arming it (review finding 5).
+// Unlock sequence detector. The sequence is written to the CRTC
+// register-select port, decoded as A14=0, A9=0, A8=0 (&BCxx and its aliases).
+// On a Plus an IN from this port writes the live bus byte too (Kevin Thacker,
+// "Extra CPC Plus Hardware Information", Ports), so reads and writes both
+// reach the detector. plus_mode keeps classic software from advancing it.
 wire unlock_write = plus_mode & io_access_start &
                     ~A[14] & ~A[9] & ~A[8];
 
@@ -179,10 +168,9 @@ asic_unlock unlock_detector
 	.snap_unlock_progress(snap_unlock_progress)
 );
 
-// Do not let the Plus lock status act as a classic-mode control input if the
-// model selector is changed without a reset.  The raw detector state remains
-// in the child for diagnostics and for resuming Plus mode; this is the
-// authoritative state exposed to the other Plus blocks.
+// The lock state must not affect a classic machine if the model is changed
+// without a reset. The detector keeps its raw state; the other Plus blocks use
+// this gated output.
 assign asic_unlocked = plus_mode & unlocked;
 
 reg        lromen;
@@ -191,9 +179,9 @@ reg        hromen;
 // Window decode
 wire low_hit    = plus_mode & ~lromen & (A[15:14] == rmr2_pos);
 wire high_hit   = plus_mode & ~hromen & (A[15:14] == 2'b11);
-// Arnold V issue 1.5 §2.8: ROMDIS takes priority even over the disc ROM.
-// This board fully decodes slots 0..31. Suppress the request itself so
-// an external read cannot advance a CRO cartridge command sequence.
+// ROMDIS has priority even over the disc ROM (Arnold V specification issue
+// 1.5, §2.8). This board decodes slots 0..31. Suppress the request itself, so
+// that a read from the board cannot advance a CRO command sequence.
 assign board_read = mem_rd & high_hit & ~gx4000 & (romsel[7:5] == 3'd0) & board_present;
 wire window_hit = mem_rd & (low_hit | high_hit) & ~board_read;
 // End the logical request on the same edge the bus cycle is abandoned.
@@ -224,21 +212,17 @@ always @(posedge clk) begin
 		rmr2_pos     <= (sna_rmr2[4:3] == 2'b11) ? 2'b00 : sna_rmr2[4:3];
 		rmr2_page    <= sna_rmr2[2:0];
 		asic_page_on <= (sna_rmr2[4:3] == 2'b11);
-		// Ordinary header ROM controls (SNA 0x40 multi-config bit 2 =
-		// lower disable, bit 3 = upper disable; 0x55 full ROM-select
-		// byte), alongside the existing RMR2/unlock restore.
+		// ROM controls from the SNA header: 40 bit 2 = lower ROM disable, bit
+		// 3 = upper ROM disable, 55 = ROM select.
 		lromen       <= sna_ga_config[2];
 		hromen       <= sna_ga_config[3];
 		romsel       <= sna_romsel;
 	end
 	else begin
-		// RMR2 is a Gate-Array port payload; the Plus IN=OUT trap applies
-		// exactly as it does to PENR/INKR/RMR in asic_ga_timing.  While the
-		// ASIC is locked, 101xxxxx is the old CPC MRER decode (bit 5 is
-		// ignored), so the local window gates must mirror that write too.
-		// Sources: published ASIC references sections 1-2 and
-		// Amstrad CPC Gate Array reference, "Rom configuration
-		// selection" (classic MRER bit 5 is unused).
+		// RMR2 is written through the Gate Array port, where an IN also
+		// performs a write on a Plus, as in asic_ga_timing. While the ASIC is
+		// locked, 101xxxxx is the old MRER decode, which ignores bit 5, so
+		// these copies must follow that write too.
 		if (plus_mode && io_access_start && !A[15] && A[14]) begin
 			if ((D[7:5] == 3'b101) && unlocked) begin
 				// RMR2: D4D3 position (11 => &0000 + ASIC page on), D2-D0 page
@@ -300,14 +284,14 @@ always @(posedge clk) begin
 					cart_state <= CART_IDLE;
 				end
 				else if (cart_busy) begin
-					// Clearing/loading is bounded but intentionally far longer
-					// than a normal SDRAM read. It is not a wedged backend.
+					// A load in progress takes far longer than an SDRAM read,
+					// but it is not a hung service.
 					stall_count <= 16'd0;
 				end
 				else if (stall_count == STALL_TIMEOUT) begin
-					// The bus cycle vanished underneath us, or the backend
-					// never answered: release with open-bus data instead of
-					// hanging the machine.
+					// The bus cycle ended early, or the service never
+					// answered. Release the CPU with FF instead of hanging the
+					// machine.
 					cart_stall <= 1'b0;
 					cart_dout  <= 8'hFF;
 					cart_state <= window_hit ? CART_DONE : CART_IDLE;

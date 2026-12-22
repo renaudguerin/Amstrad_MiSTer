@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Plus cartridge download front end. F8 selects CPR (0x08) or CRO
-// (0x48). A held byte bridges the parser to the SDRAM handshake. CRO
-// writes stage while the classic parser determines the destination family.
-// Discard the staged cartridge silently if the classic path accepts the
-// transfer. On a Plus machine, a CRO routed to classic instead raises
-// load_refused and the previously published cartridge remains active;
-// load_refused_classic marks that refusal so the OSD can name the reason.
+// Plus cartridge download front end. F8 selects CPR (0x08) or CRO (0x48). A
+// held byte bridges the parser to the SDRAM handshake.
+// CRO writes are staged while the classic parser decides which machine the
+// file is for. If the classic path takes the file, the staged cartridge is
+// discarded silently. If a Plus machine is selected and the CRO turns out to
+// be classic, load_refused is raised instead and the previous cartridge stays
+// active. load_refused_classic lets the OSD name the reason.
 
 module plus_cartridge_loader
 (
@@ -65,10 +65,10 @@ wire [5:0] cpr_page;
 wire [14:0] cpr_offset;
 wire [7:0] cpr_data;
 
-// Reset cancels both parsers and holds their download history low.
-// Main can only release USER after the synchronous file transfer returns.
-// Let it drain the discarded stream. The memory service drains any write
-// already in flight, and SDRAM startup has its own wait at the top level.
+// Reset cancels both parsers and holds their download history low. Main can
+// only release the USER button after the file transfer returns, so let it
+// finish sending the discarded stream. The memory service completes any write
+// already in flight.
 assign ioctl_wait = !reset && (cpr_wait || cro_wait);
 assign load_begin = cpr_begin || cro_begin;
 assign load_preserve = cro_begin;

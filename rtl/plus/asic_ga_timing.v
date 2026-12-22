@@ -1,62 +1,42 @@
 //============================================================================
-//  Amstrad Plus ASIC (AMS40489) — locked-ASIC Gate Array support path:
-//  bus sequencer, CPU/memory strobes, sync filtering and interrupt
-//  generation, and the legacy Gate Array register file.
+//  Amstrad Plus ASIC (AMS40489): Gate Array functions outside the video path.
+//  Bus sequencer, CPU and memory strobes, sync shaping, interrupts and the
+//  legacy Gate Array register file.
 //
-//  Architecture role (the Plus architecture contract §2/§5 Risk 1, decision
-//  recorded 2026-08-24): in Plus mode the Z80/SDRAM timing contract that the
-//  classic path receives from the ga40010 netlist is reproduced HERE,
-//  behaviourally, so no netlist-derived Gate Array personality runs in the
-//  Plus path. Rasterisation itself lives in rtl/plus/asic_video.v; this
-//  module provides everything else ga40010 provided: the 16 MHz sequencer,
-//  CCLK/PHI/READY/RAS/CAS generation, the monitor-side sync shaper, the
-//  52-line interrupt counter, and the legacy GA registers (INKR/BORDER/RMR)
-//  that drive asic_video's GAMODE/BORDER_I/INKR_I inputs.
+// In Plus mode this module replaces the ga40010 netlist. It reproduces the
+// Z80/SDRAM timing contract behaviourally: the 16 MHz sequencer,
+// CCLK/PHI/READY/RAS/CAS, the monitor sync shaper, the 52-line interrupt
+// counter and the legacy registers (INKR/BORDER/RMR) that feed asic_video.
+// Pixel generation lives in asic_video.v.
 //
-//  The state machines follow the published Gate Array timing description in
-//  "40010 simplified" V03 by Gerald (as does rtl/GA40010/ga40010.sv); this
-//  is an independent synchronous expression written for the Plus stream,
-//  licensed like its source. The differential bench
-//  sim/plus/asic_ga_timing_diff_test.cpp pins the common bus/clock/ROM/mode
-//  path cycle-exact against ga40010 and explicitly asserts the one-character
-//  CRTC 3/4 deferred-HSYNC offset on HSYNC_O/VSYNC_O/SYNC_N/VBLANK
-//  (including the R2+R3l == R0+1 VSYNC/HSYNC coincidence divergence).
-//  Plus compatible delivery and DMA-ACK retention are checked against
-//  Plus hardware separately. Register payload decoding (border/INKR/mode/
-//  ROM mapping) also has directed vectors because ga40010 does not export
-//  those registers for comparison.
+// The state machines follow the published Gate Array timing description in
+// "40010 simplified" V03 by Gerald (as does rtl/GA40010/ga40010.sv); this is
+// an independent synchronous expression, licensed like its source.
+// sim/plus/asic_ga_timing_diff_test.cpp compares the bus, clock, ROM and mode
+// paths with ga40010 cycle by cycle and checks the expected one-character sync
+// offset. Register payload decoding has directed vectors because ga40010 does
+// not export those registers.
 //
 //  Technical information sourced from the "Amstrad CPC CRTC Compendium"
 //  by Longshot (CC BY-NC-ND 4.0).
 //
-//  Deliberate differences from ga40010:
-//   - CRTC 3/4 (AMS40489 / AMS40226) defers the Gate-Array-side HSYNC by
-//     1 us (one character clock) relative to C0 from VSYNC (ACCC v1.11 FR
-//     §9.3.1 p.52, §15.2.2 p.149, §16.2.2 p.166). Because asic_video exports
-//     the undelayed CRTC-internal HSYNC on CCLK_EN_N, this module registers
-//     it by one character (pri_hs_d) and drives hcnt (VSYNC_O/VBLANK),
-//     hdelay (HSYNC_O/MODE_SYNC_EN), intcnt (INT_N) and PRI from that single
-//     GA-side HSYNC. Monitor sync outputs and compatible IRQ therefore trail
-//     ga40010 by one character on ordinary frames, and a raw HSYNC ending at
-//     C0=0 (R2+R3l == R0+1) ends at C0=1 on the GA side and counts after the
-//     VSYNC reset. MODEL LIMIT (B26): PA7 V5/overlap photographs bound
-//     compatible IRQ delivery to ~1 character after raw HSYNC fall and prove
-//     DMA ACK retains a compatible request, without resolving sub-character
-//     electrical phase.
-//   - Snapshot (SNA) preload covers more than ga40010's: besides the register
-//     file it seeds the sync/interrupt phase from the v3 header (B8-5).
-//     Power-up values are defined constants rather than uninitialised
-//     storage: border resets to 5'b10000 and RMR to 0 exactly as ga40010
-//     resets them, and INKR entries plus ink select carry an explicit RTL
-//     reset to 0 (ga40010 leaves those to FPGA power-up init); the
-//     INKR/ink-select power-up value is a named unverified model assumption
-//     (real ASIC power-up contents undocumented).
-//   - Graphic-mode qualification (ASIC_MODE_SYNC_EN) handles the >=2 us
-//     short-pulse bound on top of the ASIC's delayed window (§§9.3.1-9.3.3
-//     pp.52-53); hdelay's MODE_SYNC_EN and all monitor sync/IRQ outputs
-//     follow the unified 1-character-delayed GA-side HSYNC.
-//   - No video-buffer/RGB section: asic_video owns rasterisation.
-//   - No DISPEN input: only the omitted video buffer consumed it.
+// Plus references cited below:
+// - [ARNOLD-REV] revised Arnold V specification
+// - [KT] Kevin Thacker, "Extra CPC Plus Hardware Information"
+//
+// Deliberate differences from ga40010:
+// - The Gate Array side sees HSYNC one character late. See "Monitor-side sync
+//   shaping" below.
+// - Snapshot restore also seeds the sync and interrupt phase from the v3
+//   header.
+// - Registers have defined reset values: border 5'b10000 and RMR 0 as in
+//   ga40010, INKR and the ink select 0. The real power-up contents of INKR and
+//   the ink select are undocumented, so 0 is an assumption.
+// - ASIC_MODE_SYNC_EN qualifies graphic-mode changes separately. It applies
+//   the 2 us minimum HSYNC to the delayed window (ACCC FR v1.11 §§9.3.1-9.3.3
+//   pp.52-53).
+// - There is no video buffer or RGB section, because asic_video owns pixels,
+//   and hence no DISPEN input.
 //   - No ``ifdef VERILATOR`` shadow domain: the *_sync variants this module
 //     mirrors are already fully synchronous.
 //============================================================================
@@ -69,12 +49,9 @@ module asic_ga_timing
 
 	input        RESET_N,
 
-	// Authoritative Plus ASIC lock state from plus_mmu.  A locked 101xxxxx
-	// write is the legacy MRER alias; once unlocked it belongs exclusively to
-	// RMR2 and must not update mode, ROM enables, or the IRQ-clear bit.
-	// Source: published ASIC references sections 1-2; the classic
-	// MRER bit-5 don't-care is also tabulated in
-	// Amstrad CPC Gate Array reference, "Rom configuration selection".
+	// ASIC lock state from plus_mmu. While locked, a 101xxxxx write is an
+	// alias of MRER. Once unlocked it belongs to RMR2 only and must not change
+	// the mode, the ROM enables or the interrupt counter.
 	input        plus_unlocked,
 
 	// Z80 bus (chip-side view, same signals ga40010 samples). D[5] is
@@ -115,12 +92,12 @@ module asic_ga_timing
 	// reference; the motherboard samples the VRAM byte on each to assemble
 	// the 16-bit VIDEOD word for asic_video.
 
-	// ---- P3 programmable raster interrupt (reference §7) ----
+	// ---- Programmable raster interrupt ([ARNOLD-REV §2.4]) ----
 	input  [7:0] pri,        // &6800 storage (asic_regs)
 	input  [8:0] crtc_line,  // {VC5..VC0, RC2..RC0} from asic_video
 	input        crtc_adj,   // vertical-adjust active: PRI never fires
 	input        intack,     // acknowledge cycle (M1 low with IORQ low)
-	output       int_last_raster, // persistent "last ack was raster" (DCSR b7)
+	output       int_last_raster, // "last acknowledge was raster" (DCSR bit 7)
 
 	// ---- Sync shaping / interrupts (mirrors ga40010 sync outputs) ----
 	output       HSYNC_O,
@@ -139,31 +116,26 @@ module asic_ga_timing
 	output [1:0]  GAMODE_O,   // RMR VM bits, unsynchronised; decoder
 	                          // consumes them on ASIC_MODE_SYNC_EN
 
-	// ---- B8-3 accepted legacy palette write event (Arnold V §2.2 ----
-	// secondary port: each accepted INKR write maps its 5-bit colour into
-	// the palette entry at the pointer). inkr_en/border_en below already
-	// ARE the accepted strobes (sequencer window + &7Fxx decode); they are
-	// exposed here so the palette owner sees write EVENTS, not shadow
-	// values. WR is combinational with the acceptance (reset-gated);
-	// ADDR is canonical 0..15 pens / 16 border; DATA is the 5-bit HW
-	// colour. inksel cannot change on the same cycle (ink_en vs
-	// inkr/border are mutually exclusive on D[7:6]), so ADDR is coherent.
+	// ---- Accepted legacy palette writes (Arnold V §2.2, secondary port) ----
+	// Each accepted INKR write maps its 5-bit colour into the palette entry
+	// at the pointer. The palette owner needs the write event, not the stored
+	// value, because a repeated identical write restores the entry. WR is
+	// combinational with the acceptance and gated by reset. ADDR is 0..15 for
+	// pens and 16 for the border. The ink select cannot change on the same
+	// cycle, so ADDR is coherent.
 	output        LEGACY_PAL_WR,
 	output [4:0]  LEGACY_PAL_ADDR,
 	output [4:0]  LEGACY_PAL_DATA,
 
-	// ---- B8-5 snapshot apply ----
+	// ---- Snapshot restore ----
 	//
-	// SNA_LOAD is the sna_apply pulse and every input is a
-	// SETTLED header value. Restoring the register file here deliberately
-	// does NOT raise LEGACY_PAL_WR: a snapshot must not impersonate an
-	// ordinary I/O write, so a CPC+ 12-bit palette survives the apply.
+	// SNA_LOAD is the sna_apply pulse and every input is a settled header
+	// value. A restore does not raise LEGACY_PAL_WR, so a restored 12-bit
+	// palette survives it.
 	//
-	// The sync/interrupt state below is seeded from the serialized counters
-	// AND from the settled raw sync levels, so the first clock after the
-	// apply cannot manufacture an HSYNC or VSYNC edge that the file did not
-	// contain (which would advance hcnt, reset the interrupt counter or fire
-	// a spurious interrupt).
+	// The sync and interrupt state takes both the serialised counters and the
+	// restored sync levels, so the next clock cannot see an HSYNC or VSYNC
+	// edge that the file did not contain.
 	input         SNA_LOAD,
 	input   [4:0] SNA_INKSEL,   // header 2E
 	// Hardware colours occupy the low five bits of each palette byte, and only
@@ -288,12 +260,9 @@ module asic_ga_timing
 	assign CAS_N = u712_q | S_d1 | S_d2;
 
 //----------------------------------------------------------------------
-// Legacy GA register file: port &7Fxx decode latching on the sequencer's
-// register window (or immediately in fast/no-wait mode). IRQ reset is
-// RMR bit 4. Power-up/reset values match the classic FPGA power-up state
-// (ga40010 relies on init for these; here they are explicit RTL resets):
-// INKR entries and ink select reset to 0 — the real-ASIC power-up contents
-// are undocumented (named assumption, see header).
+// Legacy register file: port &7Fxx, latched in the sequencer's register
+// window, or at once in no-wait mode. RMR bit 4 resets the interrupt. INKR and
+// the ink select reset to 0 (an assumption, see the header).
 //----------------------------------------------------------------------
 
 	reg [4:0] inksel;
@@ -305,19 +274,14 @@ module asic_ga_timing
 	wire reg_sel   = reg_latch & ~IORQ_N & ~A[15] & A[14] & M1_N;
 	wire ink_en    = reg_sel & ~D[7] & ~D[6];
 	wire border_en = reg_sel & ~D[7] &  D[6] &  inksel[4];
-	// Locked 101xxxxx aliases MRER; unlocked 101xxxxx is RMR2 only (sources at
-	// the plus_unlocked port declaration above).
+	// Locked 101xxxxx aliases MRER; unlocked 101xxxxx is RMR2 only.
 	wire ctrl_en   = reg_sel &  D[7] & ~D[6] & (~plus_unlocked | ~D[5]);
 	wire inkr_en   = reg_sel & ~D[7] &  D[6] & ~inksel[4];
 
 	wire irq_reset = ctrl_en & D[4];
 
-	// Explicit RTL resets for inksel/inkr: without these the power-up
-	// values would be whatever the simulator/FPGA init gives them. Zero
-	// matches the classic FPGA power-up state; the real ASIC power-up
-	// contents are undocumented (named assumption, header comment above).
-	// The !reset guards keep the reset dominant while leaving every write
-	// a top-level if — the else-wrapped form trips an internal error in
+	// The !reset guards keep reset dominant while leaving every write a
+	// top-level if. The else-wrapped form trips an internal error in
 	// older Verilator (5.020 V3Gate ICE).
 	integer sna_i;
 	always @(posedge clk) begin
@@ -361,36 +325,34 @@ module asic_ga_timing
 //----------------------------------------------------------------------
 // Monitor-side sync shaping and the 52-line interrupt counter.
 //
-// CRTC 3/4 (AMS40489 / AMS40226) defers the Gate-Array-side HSYNC by
-// 1 us (one character clock) relative to C0 from VSYNC (ACCC v1.11 FR
-// §9.3.1 p.52, §15.2.2 p.149, §16.2.2 p.166). asic_video exports the
-// undelayed CRTC-internal HSYNC on CCLK_EN_N; sampling it on the same
-// strobe (pri_hs_d) gives the single GA-side HSYNC that drives hcnt,
-// hdelay, intcnt and PRI.
+// HARDWARE VERIFIED [ASIC-HSYNC-DEFER]: the Gate Array side of CRTC 3/4 sees
+// HSYNC 1 us (one character) after the CRTC does (ACCC FR v1.11 §9.3.1 p.52,
+// §15.2.2 p.149, §16.2.2 p.166, §16.2.5 p.167).
+// MODEL LIMIT [ASIC-HSYNC-DEFER]: the phase of interrupt delivery inside that
+// character is inferred.
 //
-// hcnt walks a fixed 26-line sequence on each falling edge of the
-// delayed GA-side HSYNC and parks at 5'h1E if no VSYNC arrives
-// (lost-sync state). VSYNC_O (monitor C-VSYNC) is emitted while hcnt
-// sits in 4..7; VBLANK (HCNTLT28) while it is NOT in 28..31 — the
-// ASIC's vertical-blank window. hdelay reshapes the same delayed HSYNC
-// into the monitor HSYNC_O with its own microsequence, keeping C-HSYNC
-// at C0 = R2+3..R2+6 (FR §15.2.2 p.149) and phase-coherent with C-VSYNC
-// inside SYNC_N. intcnt counts falls of that same delayed HSYNC and
-// fires on the 52nd (or on the shaped VSYNC_O rising edge when bit 5 is
-// set); RMR bit 4 or a source-qualified raster acknowledge clears the
-// request.
+// asic_video exports the undelayed HSYNC on CCLK_EN_N. Sampling it on the same
+// strobe gives pri_hs_d, the one HSYNC that drives hcnt, hdelay, intcnt and
+// PRI. A raw HSYNC that ends at C0=0 (R2+R3l == R0+1) therefore ends at C0=1
+// here and counts after the VSYNC reset.
 //
-// All of this free-runs on clk; the delayed HSYNC pipe and vsync edge
-// detectors sample once per character (CCLK_EN_N).
+// hcnt counts 26 falling edges of the delayed HSYNC and then parks at 5'h1E.
+// VSYNC_O (monitor C-VSYNC) needs hcnt in 4..7. VBLANK is active while hcnt is
+// outside 28..31. hdelay shapes the delayed HSYNC into HSYNC_O, which puts
+// C-HSYNC at C0 = R2+3..R2+6 (§15.2.2 p.149) and in phase with C-VSYNC inside
+// SYNC_N. intcnt counts the same falling edges and requests an interrupt on
+// the 52nd, or on the VSYNC_O rise when bit 5 is set. RMR bit 4 or a raster
+// acknowledge clears the request.
+//
+// The logic runs on clk. The HSYNC delay and the VSYNC edge detectors sample
+// once per character (CCLK_EN_N).
 //----------------------------------------------------------------------
 
-	// Unified 1-character-delayed CRTC outputs (sampled on CCLK_EN_N,
-	// exact 64-clock delay from asic_video's CLKEN-registered outputs).
-	// Reset clears pri_hs_d; SNA_LOAD seeds it from header B0 bit 1
-	// (raw CRTC HSYNC, since the SNA v3 format does not record the
-	// 1-character GA pipe). Both clear pri_valid until the first CCLK_EN_N
-	// refills the delayed terms, preventing reset or snapshot import from
-	// manufacturing a falling edge or PRI request.
+	// CRTC outputs delayed by one character (exactly 64 clocks from
+	// asic_video's registers). The SNA v3 format does not record this stage,
+	// so a restore seeds pri_hs_d from the raw HSYNC in header B0. pri_valid
+	// stays low until the first CCLK_EN_N refills the delayed terms, so
+	// neither reset nor restore can create a falling edge or a PRI request.
 	reg       pri_hs_d;
 	reg [8:0] pri_line_d;
 	reg       pri_adj_d;
@@ -428,32 +390,25 @@ module asic_ga_timing
 	reg  irqack_rst;
 
 	//------------------------------------------------------------------
-	// B8-5 snapshot phase seeds for the hcnt VSYNC-delay chain.
+	// Snapshot seed for the hcnt VSYNC delay chain.
 	//
-	// hcnt walks 00 -> 01 -> 06 -> ... on each delayed GA-side HSYNC
-	// falling edge and is forced to {0000,b0} at the raw VSYNC rising edge;
-	// the shaped VSYNC_O (and with it the interrupt-counter re-sync,
-	// intcntclr_4) rises when hcnt reaches 06. Two or three HSYNCs
-	// therefore separate the raw VSYNC start from that re-sync, which is
-	// exactly the "0..2, counts down to the reset action" B2 field (Plus
-	// probe results, where the format's own prose is resolved against
-	// Caprice32's runtime and loader):
+	// A raw VSYNC rise clears hcnt[4:1], then hcnt walks 00 -> 01 -> 06 on the
+	// falling edges of the delayed HSYNC. VSYNC_O and the interrupt-counter
+	// resynchronisation rise at 06. Header B2 counts down to that event:
 	//   B2 = 2 -> no HSYNC seen yet     -> hcnt 00, next 01
 	//   B2 = 1 -> one HSYNC seen        -> hcnt 01, next 06
 	//   otherwise                       -> the parked terminal state 1E
-	// This is the classic syncgen_sync rule. A restore late in
-	// VSYNC therefore skips that frame's shaped VSYNC; B3 already carries
-	// the post-resync interrupt count.
-	// Compute the registered successor from the restored count on this
-	// same edge. A stale value would jump the chain on the next HSYNC.
+	// syncgen_sync uses the same rule. A restore late in VSYNC skips that
+	// frame's VSYNC_O; header B3 already holds the resynchronised count.
+	// hcnt_next is computed from the seed on the same edge, because a stale
+	// value would jump the chain on the next HSYNC.
 	//------------------------------------------------------------------
 	wire [4:0] sna_hcnt_seed = (SNA_VSDELAY == 2'd2) ? 5'h00 :
 	                           (SNA_VSDELAY == 2'd1) ? 5'h01 : 5'h1E;
 
-	// Edge detectors. On the apply edge the sync histories take the
-	// SETTLED header levels; while pri_valid is low after reset/import,
-	// hsync_n_d tracks ~HSYNC_I so the first CCLK_EN_N refill of pri_hs_d
-	// cannot manufacture a spurious falling edge.
+	// Edge detectors. A restore loads the sync histories with the header
+	// levels. While pri_valid is low, hsync_n_d follows ~HSYNC_I, so the first
+	// refill of pri_hs_d cannot create a falling edge.
 	always @(posedge clk) begin
 		if (SNA_LOAD) begin
 			hsync_n_d <= ~SNA_HS;
@@ -472,17 +427,11 @@ module asic_ga_timing
 	wire hcnt_cnt   = pri_valid & ~hsync_n_d & hsync_n;
 	wire intcnt_cnt = hcnt_cnt;
 
-	// Combinational hcnt with reset overrides, registered form follows.
-	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe
-	// Batch P2/9 (IMG_4419.HEIC) and P3/9 (IMG_4420.HEIC) under local/captures/plus-probe-20261207-hardware/;
-	// ACCC FR v1.11 §15.2.2 p.149, §16.2.2 p.166, §16.2.5 p.167.
-	// - P2/9: 8/8 cases (R2=50 R3l=12..15, R2=51 R3l=11..14) confirm +1 line
-	//   (+08 8us ticks) between R3l=13/14 (R2=50) and R3l=12/13 (R2=51),
-	//   settling the +1 us CRTC 3/4 deferred GA-side HSYNC (pri_hs_d).
-	// - P3/9: 6/6 cases (R2=50, R3l=14/13, gaps 7/8/28) confirm +1 line for
-	//   EVEN8 vs ODD7 and PARK28 == EVEN8 on both R3l=14 and R3l=13, settling
-	//   hcnt[0] preservation across the 1-character hcnt_res1 reset window.
-	// Regressions: sim/plus asic-vs-rephase, asic_ga_timing_diff_tests.
+	// hcnt with its reset overrides. The VSYNC reset clears hcnt[4:1] only.
+	// HARDWARE VERIFIED [ASIC-VSYNC-PARITY]: hcnt[0] survives the VSYNC reset,
+	// so the parity of the HSYNC count before VSYNC moves the
+	// resynchronisation by one line (ACCC FR v1.11 §16.2.2 p.166, §16.2.5
+	// p.167).
 	wire [4:0] hcnt_comb_base = hcnt_cnt ? hcnt_next : hcnt_reg;
 	wire hcnt_res0 = ~RESET_N | (hcnt_cnt & hcnt_next[2] & hcnt_next[3] & hcnt_next[4]);
 	wire hcnt_res1 = VSYNC_I & ~vsync_d;
@@ -494,30 +443,22 @@ module asic_ga_timing
 		if (hcnt_res1) hcnt_comb[4:1] = 4'd0;
 	end
 
-	// HARDWARE VERIFIED: original CPC 6128 Plus (CRTC Type 3), 2026-12-07,
-	// Plus Probe Batch P4/9 (IMG_4421.HEIC), P5/9 (IMG_4422.HEIC) and P6/9
-	// (IMG_4413.HEIC) under local/captures/plus-probe-20261207-hardware/; ACCC FR v1.11 §16.2.2 p.165,
-	// §16.2.3 p.167. C-VSYNC pin output VSYNC_O (and its R52 resync edge
-	// intcntclr_4 and SYNC_N XOR) is gated by live VSYNC_I: R3h=1 never
-	// raises C-VSYNC and wraps at 0044 (P4/9, P5 scrolls slowly), while
-	// R3h=2 truncates at VSYNC_I fall (P4/9 R2=40/R3l=13 & R2=46/R3l=14
-	// resync 000C; P6 R2=40/R3l=15 scrolls slowly). VBLANK continues across
-	// 26 delayed HSYNC falls. Classic Type 4 selects this same timing block
-	// (rtl/Amstrad_motherboard.v); the French source includes Type 4.
-	// MODEL LIMIT (B26): pin width below 3 lines is derived from deferred
-	// pri_hs_d (10 us at R2=40/R3l=13, 8 us at R2=40/R3l=15 vs 11 us in FR
-	// §16.2.2 p.165); P4-P6 observe R52 resync and CRT scroll, not exact pin
-	// microseconds.
-	// Regressions: sim/plus asic-vs-rephase, run/asic_ga_timing_diff_tests (d07),
-	// sim/plus plus-batch-hardware (P4).
+	// HARDWARE VERIFIED [ASIC-VSYNC-GATE]: C-VSYNC, and the interrupt
+	// resynchronisation it triggers, last only while the CRTC VSYNC is active,
+	// so R3h=1 gives neither and R3h=2 cuts the pulse short (ACCC FR v1.11
+	// §16.2.2 p.165, §16.2.3 p.167).
+	// MODEL LIMIT [ASIC-VSYNC-GATE]: the exact pin width below three lines is
+	// derived from the delayed HSYNC.
+	// VBLANK continues for its 26 HSYNC falls. The Type 4 (40226) profile uses
+	// the same logic.
 	wire VSYNC_O_int = hcnt_comb[2] & ~hcnt_comb[3] & ~hcnt_comb[4] & VSYNC_I;
 	wire VBLANK_comb = ~(hcnt_comb[2] & hcnt_comb[3] & hcnt_comb[4]);
 
-	// V26. In the 40010 ripple chain bit 2 clocks on the RISE of bit 1
-	// (GA40010/syncgen.v, U805/U810). Complement bit 1 to count in
-	// binary, then return to the pin encoding for the reset and sync taps.
-	// Thus 00,01,06,07,...,1E count from 2 to 28, parking after 26 falls.
-	// Keep the registered successor on both normal and snapshot edges.
+	// In the 40010 ripple chain, bit 2 clocks on the rise of bit 1
+	// (GA40010/syncgen.v, U805/U810). Complementing bit 1 gives a binary
+	// count, and complementing it again gives the encoding the reset and sync
+	// taps use. So 00,01,06,07,...,1E count from 2 to 28 and park after 26
+	// falls.
 	wire [4:0] hcnt_in = SNA_LOAD ? sna_hcnt_seed : hcnt_comb;
 	wire [4:0] binary_count = hcnt_in ^ 5'd2;
 	always @(posedge clk) begin
@@ -525,19 +466,16 @@ module asic_ga_timing
 		hcnt_next <= (hcnt_in == 5'h1E) ? hcnt_in : ((binary_count + 5'd1) ^ 5'd2);
 	end
 
-	// Monitor HSYNC microsequence (ACCC v1.11 FR §9.3.1 p.52, §9.3.3 p.53,
-	// §15.2.2 p.149, §16.2.2-16.2.3 pp.166-167): hsync_n is the inverted
-	// 1-character-delayed GA-side HSYNC (pri_hs_d), so C-HSYNC (HSYNC_O)
-	// sits at C0 = R2+3..R2+6 and stays phase-coherent with C-VSYNC inside
-	// composite SYNC_N.
+	// Monitor HSYNC sequence (ACCC FR v1.11 §9.3.1 p.52, §9.3.3 p.53, §15.2.2
+	// p.149, §16.2.2-16.2.3 pp.166-167), driven by the inverted delayed HSYNC.
 	wire hdelay_res0 = hsync_n | hdelay_reg[3]; // u804
 	wire hdelay_res1 = hsync_n;                 // u822
 
 	reg hdelay_res0_d, hdelay2d;
 	always @(posedge clk) begin
 		if (SNA_LOAD) begin
-			// Consistent with the hdelay_reg = 0 seed below: HSYNC_O low, so
-			// no mode-resync strobe and no shaped trailing edge next clock.
+			// Matches the hdelay_reg = 0 seed below: HSYNC_O is low, so the
+			// next clock has no mode strobe and no trailing edge.
 			hdelay_res0_d <= ~SNA_HS;
 			hdelay2d      <= 1'b0;
 		end
@@ -558,8 +496,7 @@ module asic_ga_timing
 	assign MODE_SYNC_EN = mode_sync_en_w;
 
 	always @(posedge clk) begin
-		// The monitor-side shaping phase is not serialized by the format:
-		// deterministic restart of the microsequence.
+		// The format does not serialise this phase, so restart the sequence.
 		if (SNA_LOAD) hdelay_reg <= 4'd0;
 		else if (hdelay_res0 | hdelay_res1) hdelay_reg <= hdelay_comb;
 		else if (CCLK_EN_N) begin
@@ -578,15 +515,14 @@ module asic_ga_timing
 	assign HSYNC_O = hdelay_comb[2];
 	assign SYNC_N  = ~(VSYNC_O_int ^ HSYNC_O);
 
-	// ASIC graphic-mode qualification is separate from monitor/IRQ shaping.
-	// ACCC v1.11 FR §§9.3.1–9.3.3 pp.52–53: all chips require >=2us
-	// raw HSYNC; the ASIC defers its GA interval by 1us and caps that
-	// interval at 6us. Deriving the short-pulse bound from p.52 leaves
-	// the request open one character after a valid raw fall; the long-
-	// pulse raw start+7us deadline is charted in §9.3.3 p.53.
-	// HSYNC_I is registered only on CCLK_EN_N or SNA_LOAD by asic_video;
-	// edge detection therefore sees ordinary falls between CCLK enables.
-	// Exact type3 mixed-byte pixel phase is unresolved (§9.3.4.1 p.54).
+	// Graphic-mode qualification, separate from the monitor and interrupt
+	// shaping. All chips need a raw HSYNC of at least 2 us. The ASIC delays
+	// its Gate Array interval by 1 us and limits it to 6 us (ACCC FR v1.11
+	// §§9.3.1-9.3.3 pp.52-53). The request therefore stays open one character
+	// after a valid raw fall, and a long pulse reaches its deadline 7 us after
+	// the raw start.
+	// asic_video changes HSYNC_I only on CCLK_EN_N or SNA_LOAD, so the edge
+	// detector sees falls between CCLK enables.
 	reg       mode_hsync_d, mode_tracking, mode_fell;
 	reg [2:0] mode_elapsed;
 	always @(posedge clk) begin
@@ -627,18 +563,17 @@ module asic_ga_timing
 		end
 	end
 
-	// Interrupt counter: cleared at 52 delayed GA-side HSYNC falls, on the
-	// shaped VSYNC_O rising edge (which occurs on the same delayed HSYNC
-	// fall, so intcntclr_4 naturally absorbs the reset line without a
-	// separate pending token), by RMR bit 4, or (bit 5 only) by a raster
-	// acknowledge or PRI fire.
+	// Interrupt counter. It clears after 52 delayed HSYNC falls, on the
+	// VSYNC_O rise and on RMR bit 4. A raster acknowledge or a PRI request
+	// clears only bit 5. The VSYNC_O rise falls on the same delayed HSYNC
+	// edge, so intcntclr_4 absorbs that line's count.
 	wire intcnt52 = intcnt_cnt & intcnt_next[2] & intcnt_next[4] & intcnt_next[5];
 	wire intcntclr_52_s = intcnt52;
 	wire intcntclr_52_r = pri_hs_d;
 	reg  intcntclr_52_hold;
 	reg  intcntclr_52;
-	// Reset-dominant latch: while delayed HSYNC is asserted the clear
-	// flag is forced low by that same delayed HSYNC; its trailing count sets it.
+	// Reset-dominant latch: the delayed HSYNC forces the flag low, and the
+	// count at its trailing edge sets it.
 	always @(*) begin
 		if (intcntclr_52_r)      intcntclr_52 = 1'b0;
 		else if (intcntclr_52_s) intcntclr_52 = 1'b1;
@@ -647,10 +582,10 @@ module asic_ga_timing
 	always @(posedge clk) intcntclr_52_hold <= SNA_LOAD ? 1'b0 : intcntclr_52;
 
 	wire intcntclr_4 = VSYNC_O_int & ~vsync_o_d; // u817
-	// A PRI raster fire clears counter bit 5 as an acknowledge would, so a
-	// re-enabled CPC-compatible interrupt cannot occur within 32 lines
-	// (reference §7, [KT]). The counter itself keeps counting.
-	wire intcnt_res0 = intcntclr_52 | intcntclr_4 | irq_reset; // u831
+	// A PRI request clears counter bit 5 as an acknowledge would, so a
+	// re-enabled CPC-compatible interrupt cannot occur within 32 lines ([KT]).
+	// The counter itself keeps counting.
+	wire intcnt_res0 = intcntclr_52 | intcntclr_4 | irq_reset; // u833, plus the PRI request
 	wire intcnt_res1 = intcnt_res0 | irqack_rst | raster_fire; // u833 + P3
 
 	reg [5:0] intcnt_comb;
@@ -669,12 +604,11 @@ module asic_ga_timing
 		intcnt_next <= intcnt_in + 6'd1;
 	end
 
-	// Only an ACK selected as raster may arm the held counter clear. A DMA
-	// ACK can overlap compatible creation; neither transition may reclassify
-	// that ACK or reset the counter. Original-Plus evidence: Plus probe
-	// results. Source selection matches asic_regs: delivered raster at each
-	// ASIC ACK start, held for that pulse. DCSR first-pulse provenance is
-	// separate.
+	// Only an acknowledge selected as raster may clear counter bit 5. A DMA
+	// acknowledge can overlap the creation of a compatible request, and must
+	// neither become a raster acknowledge nor reset the counter
+	// [ASIC-DMA-ACK-RASTER]. The source is chosen at the start of each ASIC
+	// acknowledge pulse and held for that pulse, as in asic_regs.
 	wire irqack_s = ~(INT_N | IORQ_N | M1_N) & ack_raster_selected;
 	wire irqack_r = M1_N;
 	reg  irqack_hold;
@@ -686,64 +620,38 @@ module asic_ga_timing
 	always @(posedge clk) irqack_hold <= SNA_LOAD ? 1'b0 : irqack_rst;
 
 	//------------------------------------------------------------------
-	// P3 programmable raster interrupt (reference §7, [ARNOLD-REV §2.4]).
+	// Programmable raster interrupt ([ARNOLD-REV §2.4]).
 	//
-	// PRI == 0: the 52-line counter and VSYNC delay share the unified
-	// 1-character-delayed GA-side HSYNC (pri_hs_d) with source-qualified
-	// ACK clearing.
+	// PRI == 0: the 52-line counter requests the interrupt.
 	//
-	// PRI != 0: the counter KEEPS RUNNING but its interrupt assertion is
-	// suppressed; the programmed request is the RISING EDGE of
+	// PRI != 0: the counter keeps running but its request is masked. The
+	// programmed request is the rising edge of
 	//
 	//     C = HSYNC_d && PRI != 0 &&
 	//         (({1'b0, PRI} == line_d && !adj_d) || ({1'b0, PRI} == line && !adj))
 	//
-	// where HSYNC_d, line_d ({VC5..VC0, RC2..RC0}) and adj_d are the CRTC
-	// outputs delayed by exactly one character (1 us), line and adj are
-	// live, and PRI is live. The line compare therefore spans the character
-	// in which the line changes: HSYNC_d rising is judged against the old
-	// line, and a line change while HSYNC_d is high is seen at once.
-	// The leading 0 is a compared bit, not a don't-care: lines 256 and above
-	// never match, so PRI=&37 fires on line 55 only and not on line 311 of
-	// a 312-line frame (Copter 271's title palette chain; original-Plus
-	// alias probe, 32 IRQs in all four cases). Cleared by CPU acknowledge
-	// or MRER bit 4, shared with the classic path.
+	// HSYNC_d, line_d ({VC5..VC0, RC2..RC0}) and adj_d are the CRTC outputs
+	// delayed by one character (1 us). line, adj and PRI are live.
 	//
-	// This single comparator is the mechanism recorded in
-	// Plus timing observations ("PRI delayed-comparator candidate");
-	// AmSpirit matches every original-Plus probe screen, and it reproduces:
-	//  - the ordinary request 1 us after raw HSYNC assertion at every width,
-	//    including width 1 (probe 01; flat-plane markers ~136/135/139 dots at
-	//    R3=3/6/11). Written accounts differ: [ARNOLD-REV] names the
-	//    monitor HSYNC trailing edge, [KT] ~10 us;
-	//  - a PRI write to the current line requesting while HSYNC_d is high,
-	//    one character past raw HSYNC end (probe 04: writes C0 45..60 with
-	//    HSYNC 49..59). FF2's palette chain relies on this (46->48 at C0=52
-	//    of line 48, Plus probe results);
-	//  - HSYNC crossing into the PRI line requests at its C0 0, including
-	//    a raw HSYNC ending exactly at the line start (HSYNC_d is still high
-	//    there); with R2=R0 line_d still holds the PRI line when HSYNC_d
-	//    rises at the next line's C0 0 (probes 05-09: 1/2/2/2/2 requests;
-	//    exact-end probes 19-20: AmSpirit 2/2, and the CRTC3 demo's plasma,
-	//    sphere and Wolverine scenes at R2=50, R3=14 need that request);
-	//  - no request from same-value writes or from a held level after ACK:
-	//    there is no edge.
-	// A line matches only outside vertical adjustment; a request due from
-	// the last normal line (line_d) can still land in the first adjustment
-	// character.
+	// HARDWARE VERIFIED [ASIC-PRI-COMPARE]: the request comes 1 us after raw
+	// HSYNC starts, and also when a PRI write or a line change makes the
+	// compare true while the delayed HSYNC is high.
+	// MODEL LIMIT [ASIC-PRI-COMPARE]: the single delayed comparator is
+	// inferred, as is its request when raw HSYNC ends exactly at the start of
+	// the PRI line.
+	// HARDWARE VERIFIED [ASIC-PRI-LINE8]: line bit 8 is compared with 0, so
+	// lines 256 and above never match.
 	//
-	// asic_video's CRTC advances on CLKEN = CCLK_EN_N, and HSYNC/LINE/ROW/
-	// ADJ change on that edge. Sampling them on the same strobe therefore
-	// captures the value of the character just finished: an exact 64-clock
-	// delay. Reset and snapshot import hold the edge history high until one
-	// strobe has refilled the delayed terms from the restored counters, so
-	// neither can manufacture a request (a request whose HSYNC_d rise was
-	// already due inside a restored HSYNC is dropped; header B4 carries any
-	// request the source machine had already raised).
+	// There is no request for a same-value write or for a level still held
+	// after an acknowledge, because neither makes an edge. A line matches only
+	// outside vertical adjustment. A request due from the last normal line
+	// (line_d) can still land in the first adjustment character.
 	//
-	// An ASIC raster fire also clears bit 5 of the 6-bit counter (as a
-	// normal acknowledge does), so a later re-enabled CPC-compatible
-	// interrupt cannot occur within 32 lines ([KT]).
+	// asic_video changes HSYNC, line and adj on CCLK_EN_N. Sampling them on
+	// the same strobe captures the character just finished. Reset and restore
+	// hold the edge history high until one strobe has refilled the delayed
+	// terms, so neither can create a request. A request already due inside a
+	// restored HSYNC is dropped; header B4 carries any request already raised.
 	//------------------------------------------------------------------
 
 	reg       pri_c_q;
@@ -753,55 +661,38 @@ module asic_ga_timing
 	always @(posedge clk) pri_c_q <= pri_valid ? pri_c : 1'b1;
 	wire raster_fire = !reset && !SNA_LOAD && pri_valid && pri_c && !pri_c_q;
 
-	// Persistent last-ack-was-raster level for DCSR bit 7 (reference
-	// section 9: set if the LAST INT acknowledge was raster). The level
-	// latches at the START of each CPU acknowledge cycle from the raster
-	// request pending at that instant (!INT_N: this module asserts INT_N
-	// only for raster, classic or PRI) and holds until the next
-	// acknowledge. In particular a raster fire AFTER a DMA acknowledge
-	// must not set it: the handler's DCSR read then takes the DMA path
-	// (Copter 271 title flash). Sampling at acknowledge start matters:
-	// sampling later would see INT_N risen by the irqack path and
-	// misread a raster acknowledge as empty.
-	// CPU interrupt acknowledge or explicit reset active:
-	// - int_reset: irq_reset (MRER bit 4 write) or irqack_rst (classic raster ack).
-	// - intack: active CPU interrupt acknowledge cycle (/IORQ + /M1).
-	// When a DMA interrupt acknowledge is in flight, intack is high while INT_N
-	// (driven here) is initially 1'b1. If a raster_fire pulse coincides with
-	// that window, holding INT_N high throughout prevents irqack_s from
-	// falsely asserting and dropping the event. The fire is latched in
-	// raster_fire_pending and pulled low on the cycle following deassertion.
-	// (Modelling choice: MRER D4 clear during coincident fire similarly holds
-	// programmed pending).
-	// HARDWARE VERIFIED on CPC 6128 Plus, PA7 DMA overlap, 28 Sep 2026.
-	// At s*-3 and s*-2 on all four pages, DMA0 (04) is followed by
-	// raster (06). A DMA acknowledge must preserve the raster request.
-	// See sim/plus/pa7_dma_overlap_test.py and the photos cited there.
+	// "Last acknowledge was raster" level for DCSR bit 7. It latches at the
+	// start of each acknowledge from the request pending at that instant
+	// (INT_N carries only raster requests) and holds until the next one.
+	// Sampling later would see INT_N already released by the acknowledge. A
+	// raster request after a DMA acknowledge must not set it, because the
+	// handler's DCSR read must then take the DMA path.
+	//
+	// HARDWARE VERIFIED [ASIC-DMA-ACK-RASTER]: a DMA acknowledge preserves a
+	// raster request that arrives while it is in progress.
+	// INT_N stays high during the whole acknowledge, so irqack_s cannot take
+	// the new request for the one being acknowledged. raster_fire_pending
+	// holds the request and asserts it on the next cycle. Doing the same for
+	// an MRER bit 4 clear is a modelling choice.
 	wire int_reset = irq_reset | irqack_rst;
 	wire int_ack_active = int_reset | intack;
 	wire classic_ack_active = int_reset | (intack & ack_raster_selected);
 
-	// Compatible overflow uses the classic counter-bit falling-edge
-	// detector on the unified 1-character-delayed GA-side HSYNC: both normal
-	// 52-line wraps and VSYNC-rephase clears occur on pri_hs_d falls, so
-	// both assert INT_N with the same 1-clock latency after CCLK_EN_N.
-	// MODEL LIMIT (B26): PA7 V5/overlap photographs bound compatible IRQ
-	// delivery to ~1 character after raw HSYNC fall and confirm DMA ACK
-	// retains a compatible request; sub-character electrical phase below the
-	// V5 probe resolution remains unmeasured.
+	// Compatible request: falling edge of counter bit 5. The 52-line wrap and
+	// the VSYNC resynchronisation both happen on a delayed HSYNC fall, so both
+	// assert INT_N one clock after CCLK_EN_N [ASIC-HSYNC-DEFER].
 	reg  cnt5; // counter top bit, delayed one clk (block below drives it)
 	wire classic_fire = (pri == 8'd0) && ~intcnt_comb[5] & cnt5;
 
-	// PRI replaces delivery of CPC-compatible requests (Arnold V section 2.4;
-	// Extra CPC Plus Hardware Information, "When the ASIC raster interrupt
-	// is active, there are no interrupts caused by the standard CPC raster int").
-	// Keep the old CPC request while masked: a PRI=0 round trip without ACK
-	// exposes it again in the AmSpirit pending-request discriminator. A shared
-	// latch leaked that old request into Eerie Forest's first EI/JP(IX) exit.
-	// A programmed request still holds until the existing ACK/MRER clear;
-	// changing PRI must not clear it merely because its compare value changed.
-	// Raster ACK clears both latches. DMA ACK preserves the compatible latch,
-	// including when it is masked by PRI.
+	// PRI replaces delivery of the CPC-compatible request ([ARNOLD-REV §2.4];
+	// [KT]: "When the ASIC raster interrupt is active, there are no interrupts
+	// caused by the standard CPC raster int").
+	// HARDWARE VERIFIED [ASIC-PRI-MASK]: PRI masks a pending compatible
+	// request without clearing it, and PRI=0 exposes it again.
+	// The two requests therefore need separate latches. A programmed request
+	// holds until an acknowledge or MRER clear, even if PRI changes. A raster
+	// acknowledge clears both latches. A DMA acknowledge preserves the
+	// compatible one.
 	reg  classic_int_n;
 	reg  programmed_int_n;
 	assign INT_N = programmed_int_n & (classic_int_n | (pri != 8'd0));
@@ -810,10 +701,9 @@ module asic_ga_timing
 
 	reg  intack_d;
 	reg  ack_raster;
-	// Before the first sampling edge use the same live delivered source as
-	// asic_regs. Afterwards hold it even if compatible delivery matures.
-	// Do not use last_raster: it describes the first pulse in an M1 window,
-	// whereas vector arbitration and clearing occur on every ASIC pulse.
+	// On the first edge use the live request, as asic_regs does, then hold it.
+	// last_raster cannot serve here: it describes the first pulse of an M1
+	// window, while vector selection and clearing happen on every pulse.
 	wire ack_raster_selected = intack_d ? ack_raster : !INT_N;
 	reg  raster_ack_seen;
 	reg  last_raster;
@@ -822,30 +712,16 @@ module asic_ga_timing
 		if (reset || SNA_LOAD) ack_raster <= 1'b0;
 		else if (intack && !intack_d) ack_raster <= !INT_N;
 
-		// Board shaping can produce two ASIC pulses within one CPU M1.
-		// Preserve the first pulse's provenance for the software handler;
-		// vector selection and DMA auto-clear still see both pulses.
+		// Board shaping can produce two ASIC pulses within one CPU M1. Keep
+		// the first pulse's source for the software handler. Vector selection
+		// and DMA auto-clear still see both pulses.
 		if (reset || SNA_LOAD || M1_N) raster_ack_seen <= 1'b0;
 		else if (intack && !intack_d)  raster_ack_seen <= 1'b1;
 
-		// DCSR bit 7's restored provenance lives in asic_regs (CPC+ chunk byte
-		// 8DF bit 7, dcsr_stat) during idle before ACK; the first acknowledge
-		// retires it there while this level takes over from the live pending
-		// state, so no SNA-scoped term is needed here: a restored pending
-		// raster holds INT_N low exactly like a live one.
-		//
-		// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-06 B20DCSR
-		// (IMG_4399), B20PPR (IMG_4395), B20PAUSE (IMG_4396-4397), B20REPEAT
-		// (IMG_4398), B20COLLIDE (IMG_4400) under
-		// local/captures/hardware-session-2026-12-06/plus-6128plus/, and
-		// 2026-12-07 Plus Probe Batch P7/9 Part 1 (IMG_4424.HEIC) under
-		// local/captures/plus-probe-20261207-hardware/. P7/9 reads DCSR ~3 lines after cold reset (after the
-		// 17-byte ASIC unlock loop, COLD0=80), after a pre-52-line PRI match
-		// without ack (COLD1=80), and after 52 lines (COLD2=80), settling POR=1
-		// directly without classic 52-line overflow dependency. Only an
-		// interrupt acknowledge updates it (B19).
-		// Regressions: sim/plus b20-dma-hardware, sim/plus plus-batch-hardware,
-		// asic_pri_tests (pr01, pr06, pr15).
+		// asic_regs holds a restored DCSR bit 7 (CPC+ chunk byte 8DF) until
+		// the first acknowledge, so this level needs no snapshot input.
+		// HARDWARE VERIFIED [ASIC-DCSR-B7]: bit 7 is 1 after power-on, before
+		// any interrupt, and only an interrupt acknowledge changes it.
 		if (reset)                                        last_raster <= 1'b1;
 		else if (SNA_LOAD)                                last_raster <= 1'b0;
 		else if (intack && !intack_d && !raster_ack_seen) last_raster <= !INT_N;
@@ -855,13 +731,11 @@ module asic_ga_timing
 	always @(posedge clk) begin
 		cnt5 <= intcnt_in[5];
 		if (SNA_LOAD) begin
-			// Header B4. It is an aggregate "an interrupt is pending" flag and
-			// cannot say whether the GA or the ASIC DMA raised it; the caller
-			// resolves that (see Amstrad_motherboard) and passes the part this
-			// owner must hold.
-			// The snapshot exposes only the delivered raster request, not a
-			// masked CPC latch. PRI has settled during the CPC+ drain before
-			// this apply pulse; attribute the request to that restored mechanism.
+			// Header B4 only says that an interrupt is pending. The
+			// motherboard works out whether the Gate Array or the DMA raised
+			// it and passes this module's part. The snapshot has no field for
+			// a masked compatible request. PRI is already restored, so give
+			// the request to the mechanism that PRI selects.
 			classic_int_n       <= ~(SNA_INT && (pri == 8'd0));
 			programmed_int_n    <= ~(SNA_INT && (pri != 8'd0));
 			raster_fire_pending <= 1'b0;

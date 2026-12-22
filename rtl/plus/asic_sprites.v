@@ -1,143 +1,116 @@
 //============================================================================
-//  Amstrad Plus ASIC (AMS40489) hardware sprite engine — P4.
+//  Amstrad Plus ASIC (AMS40489) hardware sprite engine.
 //
-//  Behavioural companion to asic_video: consumes the CRTC type-3 counter
-//  taps and composites the sprite plane between the screen and the border
-//  (asic-reference §5 priority: border > sprite 0 > ... > sprite 15 >
-//  screen). The final precedence mux lives in asic_video; this module only
-//  decides WHERE a sprite pixel exists and WHAT palette entry it selects.
+// Places the 16 hardware sprites over the screen, using the CRTC counter taps
+// from asic_video. This module decides where a sprite pixel exists and which
+// palette entry it selects. The final priority (border > sprite 0 > ... >
+// sprite 15 > screen) is applied in asic_video.
 //
-//  Sources: published ASIC references §4/§5 ([ARNOLD §2.1],
-//  [ARNOLD-REV], [KT], [QUASAR]); each rule cites its source below. MAME
-//  amstrad_m.cpp amstrad_plus_update_video_sprites() was used as the
-//  behavioural cross-reference for magnification/priority/palette-entry
-//  mechanics (architecture §6); where MAME approximates (it clips sprites
-//  to the DE window and renders whole lines at DE-fall), this module
-//  follows the written sources instead.
+// Sources:
+// - [ARNOLD] Arnold V specification
+// - [ARNOLD-REV] revised Arnold V specification
+// - [KT] Kevin Thacker, "Extra CPC Plus Hardware Information"
+// - [QUASAR] Quasar, "L'ASIC"
+// MAME's amstrad_plus_update_video_sprites() was a cross-reference for
+// magnification, priority and palette mapping. MAME clips sprites to the
+// display window and draws whole lines; this module follows the written
+// sources there.
 //
-//  Coordinate model ([KT], "Describing how various comparisons are
-//  calculated"):
-//   - Vertical compare line = (LineCounter<<3) | (RasterCounter & 7),
-//     i.e. {LINE, ROW[2:0]} from the CRTC taps; NOT gated by Vertical
-//     Displayed ([KT]: "This value is *not* dependant on Vertical
-//     Displayed"). A sprite occupies compare lines [Y, Y + (16<<ymag))
-//     on that modular scale (MAME's signed range check agrees).
-//   - Horizontal position hp is a free-running 10-bit dot counter within
-//     the line ({char,dot} on a 64-character grid), cleared when the CRTC
-//     character counter wraps (HWRAP). A sprite occupies [X,
-//     X + (16<<xmag)). The scale wraps at exactly 64 characters, so a line
-//     longer than 64 chars (R0 > 64) passes the sprite window again —
-//     [KT]: "If CRTC R0>64, then the sprites may repeat horizontally".
-//     X uses Arnold's unusual signed range: raw 0..767 is non-negative and
-//     raw 768..1023 represents -256..-1. A negative sprite overlapping X=0
-//     begins part-way through its source row; one wholly to the left stays
-//     hidden instead of aliasing near the counter's far end. Positive values
-//     remain available through 767 for widened CRTC displays. The compositor
-//     clips them behind the border under standard timing, and the 10-bit
-//     counter still makes them repeat when R0 exceeds 64 characters [KT].
+// Coordinates ([KT]):
+// - The vertical compare line is (LineCounter<<3) | (RasterCounter & 7), or
+//   {LINE, ROW[2:0]} here. Vertical Displayed does not gate it. A sprite
+//   covers compare lines Y to Y + (16<<ymag) - 1, modulo the counter range.
+// - The horizontal position is a free-running 10-bit dot counter, cleared when
+//   the CRTC character counter wraps (HWRAP). A sprite covers dots X to X +
+//   (16<<xmag) - 1. The counter wraps after 64 characters, so sprites repeat
+//   on a line with R0 > 64.
+// - X is signed in an unusual range: raw 0..767 is positive and raw 768..1023
+//   is -256..-1. A negative sprite that reaches X=0 starts part-way through
+//   its source row. One wholly to the left stays hidden.
 //
-//  Staging architecture: each sprite has TWO row banks. The active bank
-//  feeds emission; at every line seam the engine promotes the inactive
-//  bank when its row tag matches the new source row (zero-latency swap),
-//  else promotes-and-retags it for refill. While a line runs, a background
-//  walker speculatively fills the inactive bank with the predicted next
-//  source row (current row + 1 while the vertical window continues). While
-//  vertically inactive it instead preserves an entry row: row0 for Y>=0,
-//  or the partial source row visible at compare-line0 for negative Y. With
-//  enough inactive service time this covers both ordinary Y entry and a
-//  frame restart, without knowing frame height. Mismatches (Y/mag rewrite,
-//  other counter jumps, first frame) fall back to refill; the walker scans active banks
-//  before speculative banks, and late bytes remain transparent until
-//  delivered. Emission is gated on bank validity, delivery bits AND live
-//  row-tag equality. A live Y/mag rewrite retargets staging immediately;
-//  mismatched bytes stay transparent only until the new row is delivered.
+// Row staging: each sprite has two row banks. The active bank feeds the
+// display. At every line seam the engine swaps banks if the other bank already
+// holds the new source row; otherwise it retags that bank and refills it.
+// During the line, a background walker fills the inactive bank with the row
+// expected next. While the sprite is vertically inactive, that is the row on
+// which it will enter: row 0 for Y >= 0, or the row visible at compare line 0
+// for a negative Y. This covers a frame restart without knowing the frame
+// height. The walker serves active banks before inactive ones. A pixel is
+// shown only if its bank is valid, its byte has been delivered and the row tag
+// matches, so a late byte is transparent until it arrives.
 //
-//  Bandwidth model (named assumption ⚠ ASIC-REF §5): real hardware reads
-//  sprite RAM with an undocumented internal mechanism. This model stages
-//  row bytes through one shared registered port in asic_regs, sustaining
-//  roughly one byte per three master clocks when uncontended (about 21
-//  grants per 16-dot character at the production 4:1 clock ratio). That
-//  capacity is finite against a worst-case urgent demand of 32
-//  bytes/character (sixteen fully overlapped x1 sprites) plus 2
-//  bytes/character of speculative steady-state traffic; no urgent refill is
-//  promised to complete within one character. CPU page traffic preempts
-//  individual grants; a CPU pixel-data access blanks that sprite briefly
-//  and rejects its in-flight response. Pixel writes also update matching
-//  staged bytes through write-through; accesses do not invalidate whole
-//  banks (the underlying RAM is never corrupted, reference §5). Sustained overload
-//  beyond port capacity leaves late bytes transparent until the walker
-//  delivers them; no vector pins beyond-capacity behaviour because no rule
-//  documents it.
+// Bandwidth (assumption): how the ASIC reads sprite RAM is undocumented. This
+// model reads through one shared port in asic_regs, about one byte per three
+// clocks, or 21 bytes per character at 64 MHz. The worst case, sixteen
+// overlapping x1 sprites, needs 32 bytes per character plus 2 for prefetch, so
+// a refill may take more than one character. Any byte still missing is
+// transparent until the walker delivers it. CPU page reads take priority over
+// single grants.
 //
-//  Named model choices (each pinned by a vector):
-//   - An X rewrite mid-window cuts the sprite immediately and it reappears
-//     under the new X ([ARNOLD-REV §2.1]: "changing X/Y mid-display cuts
-//     the sprite and continues it at the new position").
-//   - Y/magnification rewrites retarget the row banks within the line.
-//     Revised Arnold section 2.1 says attribute writes do not disable it;
-//     Eerie Forest's before-X multiplex requires same-line continuation.
-//     Fetch latency remains the bounded service model above, not a claimed
-//     measurement of the ASIC's undocumented internal fetch mechanism.
-//   - CPU access blanking ([ARNOLD-REV §2.1]): while asic_regs reports a
-//     pixel-data access to sprite n, sprite n alone is suppressed plus a
-//     short registered tail; hole shape beyond that is unmeasured
-//     (⚠ pending capture). Register writes never blank (§5).
-//   - Sprite colour c maps to palette entry 16+c (reference §5/§6);
-//     MAME's 0x2420+2c indexing agrees.
+// Behaviour choices:
+// - An X write inside the window cuts the sprite at once, and it reappears at
+//   the new X ([ARNOLD-REV §2.1]).
+// - A Y or magnification write retargets the row banks within the line.
+//   [ARNOLD-REV §2.1] says attribute writes do not disable the sprite, and the
+//   demo Eerie Forest relies on it continuing on the same line.
+// - A CPU access to a sprite's pixel data blanks that sprite only, for the
+//   access plus a short tail ([ARNOLD-REV §2.1]). The length of the hole has
+//   not been measured. The access also rejects a fetch in flight for that
+//   sprite, and a write updates any staged copy of the pixel. Register writes
+//   never blank.
+// - Sprite colour c uses palette entry 16+c ([ARNOLD §2.2]).
 //============================================================================
 
 module asic_sprites
 #(
-	// The locked-ASIC pixel path delays the display area by one character.
-	// Production sets this to 16 so sprite X=0 remains the top-left display
-	// coordinate; standalone leaf vectors use the abstract zero-origin default.
+	// The display area starts one character after the counter seam. The
+	// motherboard sets this to 16 so that sprite X=0 is the first displayed
+	// dot. The sprite unit tests use the zero default.
 	parameter [9:0] H_ORIGIN_DOTS = 10'd0
 )
 (
 	input        CLOCK,
 	input        PIXEN,      // 16 MHz dot enable
 	input        CLKEN,      // 1 µs character-clock enable (boundary strobe)
-	input        HWRAP,      // asic_video terminal-opportunity line seam
+	input        HWRAP,      // line seam from asic_video
 	input        nRESET,
 
-	// CRTC taps (asic_video). ROW[2:0] enters the [KT] compare formula;
-	// LINE is the character-line counter C4.
+	// CRTC taps from asic_video. LINE is the character-line counter C4.
 	input  [6:0] LINE,
 	input  [4:0] ROW,
 
-	// Attribute view from asic_regs (live register file):
-	// sprite n X[9:0] at [n*10 +: 10], Y[8:0] at [n*9 +: 9],
-	// magnification nibble {xcode,ycode} at [n*4 +: 4].
+	// Live attributes from asic_regs: X[9:0] of sprite n at [n*10 +: 10],
+	// Y[8:0] at [n*9 +: 9], magnification {xcode,ycode} at [n*4 +: 4].
 	input [159:0] SPR_X,
 	input [143:0] SPR_Y,
 	input  [63:0] SPR_MAG,
 
-	// Sprite colour entries 17..31 from the ASIC palette: colour c (1..15)
-	// at [(c-1)*12 +: 12], word layout {G,R,B} (reference §6).
+	// Sprite colours 17..31 from the ASIC palette: colour c (1..15) at
+	// [(c-1)*12 +: 12], in {G,R,B} order.
 	input [179:0] SPR_PAL,
 
-	// Pixel-data access indicator from asic_regs (blanking side effect).
+	// Pixel-data access from asic_regs, which blanks the sprite
 	input        ACC_EN,
 	input  [3:0] ACC_IDX,
 
-	// CPU pixel write-through into staged buffers (Phase P10 CG-3 closure)
+	// CPU pixel writes, copied into the staged rows
 	input               spr_wr_en,
 	input        [11:0] spr_wr_addr,
 	input        [3:0]  spr_wr_data,
 
-	// Row-fetch port into the sprite pixel RAM (asic_regs). Pipelined:
-	// REQ held until ACK pulses one clock after a granted edge; the CPU
-	// port preempts individual grants. ADDR = {sprite[3:0], row[3:0],
-	// byte[2:0]} addressing the row-major 16x16 nibble image.
+	// Row-fetch port into the sprite pixel RAM (asic_regs). REQ is held until
+	// ACK pulses, one clock after a granted edge. A CPU read can delay a
+	// grant. ADDR = {sprite[3:0], row[3:0], byte[2:0]} into the 16x16 nibble
+	// image.
 	output reg          FQ_REQ,
 	output reg   [10:0] FQ_ADDR,
 	input        [7:0]  FQ_DATA,    // {odd nibble, even nibble}
 	input               FQ_ACK,
 
-	// Composited plane into asic_video (combinational, stable per dot).
+	// Sprite plane into asic_video (combinational, stable for the whole dot).
 	output              SPR_EN,
 	output      [11:0]  SPR_RGB,    // {R,G,B} nibbles
-	output      [3:0]   SPR_IDX,    // winning sprite (observability)
+	output      [3:0]   SPR_IDX,    // winning sprite, for tests
 	output      [15:0]  SPR_WIN     // per-dot window&line active mask
 );
 
@@ -147,9 +120,9 @@ module asic_sprites
 wire unused = &{ROW[4:3], 1'b0};
 
 //----------------------------------------------------------------------
-// Per-sprite decoded attributes and vertical compare (combinational).
-// Everything derives from the live attribute buses and the CRTC taps so
-// rewrites are visible where the rules say they are.
+// Decoded attributes and vertical compare for each sprite (combinational).
+// Everything comes from the live attributes and CRTC taps, so a register write
+// takes effect at once.
 //----------------------------------------------------------------------
 
 wire [9:0] vline = {LINE, ROW[2:0]};   // (LineCounter<<3)|(RasterCounter&7) [KT]
@@ -190,16 +163,13 @@ always @(*) begin
 end
 
 //----------------------------------------------------------------------
-// Horizontal window state.
+// Horizontal window.
 //
-// hp counts dots continuously through the line and reloads at HWRAP so
-// hp mod 1024 reaches zero H_ORIGIN_DOTS after the CRTC seam. It therefore
-// remains the display-relative {char,dot} position on a 64-character scale. A
-// window arms when hp equals the stored X (once per 1024-dot pass — the
-// documented R0>64 repeat falls out), advances one dot per PIXEN, and
-// retires after c_wid dots. An X rewrite while a window is open kills
-// emission combinationally (xs_q shadow mismatch) and the next equality
-// re-arms under the new X ("cuts the sprite", [ARNOLD-REV §2.1]).
+// hp counts dots through the line and reloads at HWRAP so that hp mod 1024 is
+// zero H_ORIGIN_DOTS after the seam. A window opens when hp equals the stored
+// X, advances one dot per PIXEN and closes after c_wid dots. If X is written
+// while the window is open, the xs_q mismatch stops the display at once, and
+// the next equality opens the window at the new X.
 //----------------------------------------------------------------------
 
 reg  [9:0]   hp;
@@ -225,10 +195,9 @@ reg [3:0]  c_spix [0:15];// source pixel index after magnification
 reg [15:0] n_on;        // next-state window enables
 reg [111:0] n_cnt;
 
-// Select the source pixel before the window mux. Keeping
-// magnification on the data arms removes that mux from the shifter input
-// without changing the dot phase. Six-bit offsets retain the old c_t
-// truncation; code zero keeps the same x4 decode while c_ena disables it.
+// Select the source pixel before the window mux. This keeps the mux out of the
+// shifter input. The offset is truncated to six bits. Code zero decodes as x4
+// but c_ena disables that sprite.
 function [3:0] source_pixel;
 	input [5:0] offset;
 	input [1:0] mag_code;
@@ -249,9 +218,9 @@ always @(*) begin
 		c_chg[i] = (xs_q[i*10 +: 10] != c_xa[i]);
 		c_keep[i] = sx_on[i] && !c_chg[i] &&
 		            ({1'b0, sx_cnt[i*7 +: 7]} != c_wid[i]);
-		// Emission rejects any live X/shadow mismatch. On an emitted dot,
-		// xs_hit therefore gives the same answer as the live comparison.
-		// Window updates below still sample live X even during a mismatch.
+		// A live X that differs from the shadow is never displayed, so on a
+		// displayed dot xs_hit equals the live comparison. The window updates
+		// below still sample the live X.
 		c_spix[i]= c_xleft[i] ? source_pixel(c_xmag[i][5:0], c_xc[i]) :
 		             xs_hit[i] ? 4'd0 :
 		             source_pixel(sx_cnt[i*7 +: 6], c_xc[i]);
@@ -295,11 +264,10 @@ always @(posedge CLOCK) begin
 end
 
 //----------------------------------------------------------------------
-// Access-blanking side effect ([ARNOLD-REV §2.1]): a pixel-data access to
-// sprite n suppresses sprite n only; staged banks are invalidated in the
-// fetch block below so the display re-reads the fresh image. Retriggerable
-// tail counter; the exact hole shape is unmeasured (named assumption,
-// module header). Register writes never assert ACC_EN (asic_regs decode).
+// Access blanking ([ARNOLD-REV §2.1]): a pixel-data access to sprite n hides
+// sprite n only. The tail counter restarts on every access. Its length is an
+// assumption (see the header). The staged banks stay valid, because CPU writes
+// update them.
 //----------------------------------------------------------------------
 
 always @(posedge CLOCK) begin
@@ -332,14 +300,11 @@ reg  [15:0]  abit;             // active (emitting) bank per sprite
 reg         d1w;               // one clock after the seam (taps = new line)
 reg         d2w;               // two clocks after (post-swap state visible)
 
-// Live Y/magnification changes can select a different row before the next
-// seam. Retarget with the same promote/refill rules used at a line boundary
-// rather than hiding the sprite until that boundary. This also primes a
-// previously disabled sprite. Suppress the live path at the seam itself:
-// d1w handles the settled new LINE/ROW taps on the following clock.
-// Revised Arnold V section 2.1 (revision 115989, archived 2025-01-02):
-// coordinate writes cut and resume at the new location without disabling
-// the sprite. s13 pins Eerie's before-X case with ample service time.
+// A Y or magnification write can select a different row before the next seam.
+// Apply the line-boundary rules at once instead of hiding the sprite until the
+// seam ([ARNOLD-REV §2.1], see the header). This also prepares a sprite that
+// was disabled. At the seam itself this path is off, and d1w handles the
+// settled LINE/ROW one clock later.
 reg [15:0] c_retarget;
 always @(*) begin
 	for (i = 0; i < 16; i = i + 1)
@@ -348,13 +313,11 @@ always @(*) begin
 		                   (srowtag[{i[3:0], abit[i]}*4 +: 4] != c_srow[i]));
 end
 
-// While visible, predict the following source row. While inactive, stage
-// entry row0 for nonnegative Y, or the partial row visible at compare-line0
-// for negative Y ([ARNOLD §2.1] signed coordinates). This cache policy avoids
-// needing advance notice of the CRTC frame restart. It assumes enough
-// inactive service time; a frame shorter than the sprite's visible window
-// or an arbitrary counter jump still uses urgent refill. No frame height
-// or extra pixel visibility is inferred from the cache admission rule.
+// While the sprite is visible, predict the next source row. While it is not,
+// predict its entry row: row 0 for Y >= 0, or the row visible at compare line
+// 0 for a negative Y. A frame shorter than the sprite's visible height, or a
+// jump of the counters, falls back to a normal refill. The prediction only
+// fills the cache; it never makes a pixel visible.
 reg [15:0] c_predok;
 reg [3:0] c_predrow [0:15];
 reg [9:0] c_entrydiff [0:15];
@@ -372,11 +335,10 @@ always @(*) begin
 	end
 end
 
-// Live Y/magnification writes can change prediction eligibility without
-// changing the current row tag (e.g. diff63 and diff1023 both select row15
-// at y4). Revised Arnold §2.1 requires the sprite at its new location when
-// reached. Maintain a missing or mistagged prediction independently: preserve current
-// bytes and a matching prediction rather than repeatedly flushing it.
+// A Y or magnification write can make a prediction valid without changing the
+// current row tag. With y4 magnification, for example, differences of 63 and
+// 1023 both select row 15. Refill a missing or wrong prediction on its own,
+// and keep the current bytes and any prediction that already matches.
 reg [15:0] c_repredict;
 always @(*) begin
 	for (i = 0; i < 16; i = i + 1)
@@ -385,10 +347,9 @@ always @(*) begin
 		                 (srowtag[{i[3:0], ~abit[i]}*4 +: 4] != c_predrow[i]));
 end
 
-// Walk FSM: walk[7] divides two 128-slot halves — ACTIVE banks
-// (emission-critical misses) first, then INACTIVE banks (speculative
-// next-row prefill). Each half holds sixteen 8-byte blocks, one per
-// sprite; both halves wrap continuously.
+// Fetch walker. walk[7] selects the half: active banks first, whose missing
+// bytes are visible, then inactive banks. Each half holds sixteen 8-byte
+// blocks, one per sprite, and the walk wraps through both.
 reg  [7:0] walk;
 reg        walk_act;
 wire [3:0] wk_s    = walk[6:3];
@@ -397,9 +358,8 @@ wire [2:0] wk_byte = walk[2:0];
 wire       wk_go   = walk_act &&
                      c_ena[wk_s] &&
                      (walk[7] ? (c_predok[wk_s] && sval[{wk_s[3:0], ~abit[wk_s]}]) : c_lact[wk_s]);
-// Increment the four-bit sprite index and flip the bank half when sprite
-// 15 wraps. The combined index advances modulo 32 in one cycle. A full fit
-// of this split still took 15:40 (90f235a, dispatch 32947815127).
+// Increment the four-bit sprite index and flip the bank half when sprite 15
+// wraps. The split keeps the carry chain short.
 wire       wk_wrap  = &walk[6:3];
 wire [3:0] wk_s_nxt = walk[6:3] + 4'd1;
 wire       wk_bank = wk_spec ? ~abit[wk_s] : abit[wk_s];
@@ -407,34 +367,29 @@ wire [7:0] wk_word = {wk_s, wk_bank, wk_byte};
 wire [3:0] wk_row  = wk_spec ? srowtag[{wk_s[3:0], ~abit[wk_s]}*4 +: 4]
                              : c_srow[wk_s];
 
-// The walker IS the port server: a fresh candidate is issued straight
-// into the request registers (no intermediate queue). The registered
-// issue/grant/completion handshake stalls the walk while a grant is in
-// flight and sustains roughly one byte every three master clocks when
-// uncontended; urgent refill therefore remains capacity-limited.
+// The walker issues straight into the request registers, with no queue. It
+// stalls while a request is outstanding, which gives about one byte every
+// three clocks.
 reg  [7:0]  fq_tag;            // word of the request currently on the port
 reg  [3:0]  fq_row;            // source row the request was issued for
 reg         fq_acc;            // target sprite accessed during this request
 wire        do_pop  = FQ_REQ && FQ_ACK;
-// The payload is only ours if nothing made it stale since issue: a seam
-// retag of the target bank (row mismatch, robust to ACKs delayed behind
-// CPU-port preemption), or a pixel-data access to the word's own sprite
-// while the request sat in flight. ACC_EN is a level for the complete Z80
-// memory cycle: the launch assignment below captures a hit on the issue
-// edge, the in-flight walker tail records later high cycles, and the
-// completion predicate checks fq_acc_hit for a hit on the ACK edge itself.
-// This keeps a level that falls before the registered response from allowing
-// the queued pre-write byte to overwrite a write-through nibble.
+// A response is stale if its bank was retagged since the request, or if the
+// CPU accessed the same sprite's pixels in the meantime. ACC_EN is high for
+// the whole Z80 memory cycle. The launch below catches an access on the issue
+// edge, the walker records one while the request waits, and fq_acc_hit catches
+// one on the ACK edge. Otherwise an old byte could overwrite a pixel the CPU
+// has just written.
 wire        fq_stale = fq_acc ||
                        (srowtag[fq_tag[7:3]*4 +: 4] != fq_row);
 wire        fq_acc_hit = ACC_EN && (ACC_IDX == fq_tag[7:4]);
-// Only the inactive bank is retagged by prediction maintenance; a current
-// row completion in the same clock remains usable.
+// Retagging for a prediction affects only the inactive bank. A byte for the
+// current row in the same clock is still good.
 wire        fq_repredict = c_repredict[fq_tag[7:4]] &&
                            (fq_tag[3] != abit[fq_tag[7:4]]);
 
-// Only one read can be outstanding. The walker tests this candidate
-// only with FQ_REQ low, so sdone alone identifies bytes to skip.
+// Only one read can be outstanding. The walker tests this candidate only with
+// FQ_REQ low, so sdone alone shows which bytes to skip.
 wire [7:0]  pb_word  = wk_word;
 wire        pb_fresh = wk_go && !d1w && !c_retarget[wk_s] &&
                        !(wk_spec && c_repredict[wk_s]) &&
@@ -442,8 +397,8 @@ wire        pb_fresh = wk_go && !d1w && !c_retarget[wk_s] &&
 
 // asic_regs raises ACC_EN for the same sprite on every CPU pixel write, so
 // fq_acc_hit already rejects a fetch that meets one. fq_wr_hit states that
-// exclusion locally: each sprite then needs only one staging write address.
-// A rejected byte stays undelivered and the walker requests it again.
+// exclusion locally, so each sprite needs only one staging write address. The
+// walker requests a rejected byte again.
 wire        fq_wr_hit = spr_wr_en && (spr_wr_addr[11:8] == fq_tag[7:4]);
 wire        fill = nRESET && do_pop && !d1w && !c_retarget[fq_tag[7:4]] &&
                    !fq_stale && !fq_acc_hit && !fq_wr_hit && !fq_repredict;
@@ -513,23 +468,22 @@ always @(posedge CLOCK) begin
 		d2w <= d1w;
 
 		//------------------------------------------------------------
-		// Row maintenance at a seam or live attribute retarget. At d1w,
-		// LINE/ROW show the new line. Promote the inactive bank on match,
-		// otherwise promote-and-retag it for refill. The outgoing active
-		// bank becomes the speculation target for the predicted row.
+		// Row maintenance at a seam (d1w, when LINE/ROW show the new line) or
+		// after an attribute write. Swap banks if the inactive one holds the
+		// new row; otherwise swap and retag it for refill. The bank that was
+		// active then receives the predicted row.
 		//------------------------------------------------------------
 		for (i = 0; i < 16; i = i + 1) begin
 			if (d1w || c_retarget[i]) begin
 				if (!c_ena[i]) begin
-					// Disabled sprite: no banks staged, nothing
-					// promoted or speculated (sval stays clear so
-					// re-enabling refills from scratch).
+					// Disabled sprite: nothing is staged. With sval clear,
+					// enabling it again refills from the start.
 					sval [{i[3:0], abit[i]}]   <= 1'b0;
 					sval [{i[3:0], ~abit[i]}]  <= 1'b0;
 				end
 				else if (!c_lact[i]) begin
-					// Out-of-window row numbers cannot evict an entry row.
-					// Preserve both banks unless the desired entry tag changes.
+					// The row number means nothing outside the window. Keep
+					// both banks unless the entry row changes.
 					if (c_predok[i] && (!sval[{i[3:0], ~abit[i]}] ||
 					    (srowtag[{i[3:0], ~abit[i]}*4 +: 4] != c_predrow[i]))) begin
 						sdone[{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
@@ -541,8 +495,7 @@ always @(posedge CLOCK) begin
 				else if (sval[{i[3:0], ~abit[i]}] &&
 				         (srowtag[{i[3:0], ~abit[i]}*4 +: 4]
 				          == c_srow[i])) begin
-					// ZERO-MISS PROMOTE: speculation prefilled
-					// the other bank with exactly this row.
+					// The other bank already holds this row: swap.
 					abit[i] <= ~abit[i];
 					if (c_predok[i]) begin
 						sdone[{i[3:0], abit[i]}*8 +: 8] <= 8'd0;
@@ -557,9 +510,8 @@ always @(posedge CLOCK) begin
 				else if (sval[{i[3:0], abit[i]}] &&
 				         (srowtag[{i[3:0], abit[i]}*4 +: 4]
 				          == c_srow[i])) begin
-					// KEEP: the running bank already shows this
-					// row (row repeated across the seam); ready
-					// the idle bank for speculating next row.
+					// The active bank already holds this row. Prepare the
+					// other bank for the next one.
 					if (c_predok[i]) begin
 						sdone[{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
 						srowtag[{i[3:0], ~abit[i]}*4 +: 4]
@@ -571,10 +523,8 @@ always @(posedge CLOCK) begin
 					end
 				end
 				else begin
-					// REFILL: neither bank holds this row —
-					// promote-and-retag the other bank; the
-					// outgoing bank becomes the speculation
-					// target for the predicted next row.
+					// Neither bank holds this row. Swap and refill the new
+					// active bank; the old one takes the predicted row.
 					sdone[{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
 					srowtag[{i[3:0], ~abit[i]}*4 +: 4] <= c_srow[i];
 					sval [{i[3:0], ~abit[i]}] <= 1'b1;
@@ -591,8 +541,8 @@ always @(posedge CLOCK) begin
 				end
 			end
 			else if (c_repredict[i]) begin
-				// Newly eligible prediction, current bank still valid. Do not
-				// promote or invalidate it while preparing the other bank.
+				// A prediction has become valid and the active bank is still
+				// good. Prepare the other bank only.
 				sdone[{i[3:0], ~abit[i]}*8 +: 8] <= 8'd0;
 				srowtag[{i[3:0], ~abit[i]}*4 +: 4] <= c_predrow[i];
 				sval [{i[3:0], ~abit[i]}] <= 1'b1;
@@ -625,16 +575,11 @@ always @(posedge CLOCK) begin
 				fq_acc  <= ACC_EN && (ACC_IDX == pb_word[7:4]);
 				FQ_REQ  <= 1'b1;
 			end
-			// A disabled sprite's current 8-byte block is skipped
-			// in a single clock by advancing the {bank,sprite}
-			// block number (sprite s occupies walks 8s..8s+7
-			// active and 128+8s..128+8s+7 speculative; each half
-			// is skipped afresh when the lap reaches it)
-			// with wrap from sprite 15 into the opposite half
-			// (review pass-2 finding 1: preserving walk[7] trapped
-			// the walk inside one half whenever sprite 15 was
-			// disabled, which is the common case); the half flip is
-			// the decoded wk_wrap XOR, not a carried bit.
+			// Skip a disabled sprite's 8-byte block in one clock. Sprite s
+			// occupies walk 8s..8s+7 in the active half and 128+8s..128+8s+7
+			// in the inactive half. The wrap from sprite 15 must flip the half
+			// (wk_wrap). Keeping walk[7] there would trap the walk in one half
+			// whenever sprite 15 is disabled.
 			if (!c_ena[wk_s])
 				walk <= {walk[7] ^ wk_wrap, wk_s_nxt, 3'd0};
 			else
@@ -647,13 +592,8 @@ always @(posedge CLOCK) begin
 end
 
 //----------------------------------------------------------------------
-// Emission and priority (combinational, stable per dot).
-//
-// Byte/nibble split indexes the active bank; bank validity, delivery bits
-// and the live row-tag equality keep unwritten or stale bytes transparent
-// (staging/bandwidth notes above). Priority: lowest sprite index wins
-// among opaque pixels (reference §5; MAME renders 15 first / 0 last,
-// matching).
+// Pixel output and priority (combinational, stable for the whole dot). Among
+// opaque pixels the lowest sprite number wins ([ARNOLD §2.1]).
 //----------------------------------------------------------------------
 
 reg [15:0] c_opq;

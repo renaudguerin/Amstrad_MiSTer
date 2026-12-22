@@ -1,13 +1,12 @@
 // Shared classic/Plus FDC port decoder.
 //
-// Classic CPC decoding follows the partial I/O map in
-// CPC I/O port allocation: A10, A8 and A7 select the FDC;
-// A9 and A4-A1 are deliberately ignored. The caller uses A0 only for reads;
-// either selected CPC write alias is mapped to the uPD765 data register.
+// Classic CPC: A10, A8 and A7 select the FDC, and A9 and A4-A1 are ignored
+// (CPC I/O port allocation). The caller uses A0 only for reads; either write
+// alias reaches the uPD765 data register.
 //
-// The Plus 6128 firmware also uses the A7=1 aliases &FADD and &FBDF.  Its
-// board-level decode retains the A9 qualification and the A4 qualification
-// needed to keep PlayCity and the Kempston mouse out of the uPD765 path.
+// The 6128 Plus firmware also uses the aliases &FADD and &FBDF, which have
+// A7=1. The Plus decode therefore checks A9, and A4 to keep PlayCity and the
+// Kempston mouse off the uPD765.
 module plus_fdc_decode
 (
 	/* verilator lint_off UNUSEDSIGNAL */

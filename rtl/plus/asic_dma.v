@@ -1,12 +1,12 @@
-// Amstrad Plus / GX4000 3-Channel DMA Sound Engine (Phase P7)
+// Amstrad Plus / GX4000 three-channel DMA sound engine
 //
 // Author: Gemini (Claude / Codex independent cross-provider review)
 // Target: MiSTer FPGA (Quartus 17.0.2 target, DE10-Nano)
 //
-// Sources & Reference:
-// - published ASIC references §9 (DMA Sound Engine)
-// - Arnold V specification §2.6 (Automatic feeding of sound generator)
-// - Arnold V specification §2.7 (Interrupt Service)
+// Sources:
+// - Arnold V specification §2.6 (automatic feeding of the sound generator)
+// - Arnold V specification §2.7 (interrupt service)
+// - Kevin Thacker, "Extra CPC Plus Hardware Information" (DMA opcodes)
 //
 // Attribution:
 // Portions implementing documented Amstrad Plus ASIC behaviour follow
@@ -15,21 +15,18 @@
 module asic_dma (
 	input  wire        clk,            // Master 64 MHz clock
 	input  wire        reset,          // Synchronous active-high reset
-	input  wire        cclk_en_p,      // 4 MHz CRTC clock enable (rising phase / 1us)
+	input  wire        cclk_en_p,      // 1 MHz character clock enable (rising phase)
 	/* verilator lint_off UNUSEDSIGNAL */
-	input  wire        cclk_en_n,      // 4 MHz CRTC clock enable (falling phase)
+	input  wire        cclk_en_n,      // 1 MHz character clock enable (falling phase)
 	/* verilator lint_on UNUSEDSIGNAL */
 
 	// Timing synchronization
 	input  wire        hsync,          // CRTC HSYNC (active high)
 
-	// B8-5 slice A: snapshot apply. sna_load consumes one apply
-	// transaction: live SARs reload from the settled register-file
-	// outputs (not replayed CPU SAR writes), loop/pause/prescaler fields
-	// restore from the settled CPC+ internal-register shadows, pending
-	// FSM/instruction/RAM/LOAD/PSG transactions reset, and the HSYNC
-	// edge history seeds from the settled header payload so restoring an
-	// active HSYNC cannot fabricate a line edge on the next clock.
+	// Snapshot restore. sna_load reloads the live SARs from the settled
+	// register file, restores the loop, pause and prescaler fields, and resets
+	// the FSM and every pending transfer. The HSYNC history takes the restored
+	// pin level, so restoring an active HSYNC does not look like a line edge.
 	input  wire        sna_load,
 	input  wire [11:0] sna_loop_cnt0,
 	input  wire [11:0] sna_loop_cnt1,
@@ -54,19 +51,19 @@ module asic_dma (
 	input  wire [7:0]  sar0_hi,
 	input  wire [7:0]  ppr0,
 	input  wire        sar0_wr,        // CPU SAR0 write strobe level
-	input  wire        ppr0_wr,        // B20-1 CPU wrote to PPR0 (live truncation event)
+	input  wire        ppr0_wr,        // one-clock pulse: CPU wrote PPR0
 
 	input  wire [7:0]  sar1_lo,
 	input  wire [7:0]  sar1_hi,
 	input  wire [7:0]  ppr1,
 	input  wire        sar1_wr,        // CPU SAR1 write strobe level
-	input  wire        ppr1_wr,        // B20-1 CPU wrote to PPR1
+	input  wire        ppr1_wr,        // one-clock pulse: CPU wrote PPR1
 
 	input  wire [7:0]  sar2_lo,
 	input  wire [7:0]  sar2_hi,
 	input  wire [7:0]  ppr2,
 	input  wire        sar2_wr,        // CPU SAR2 write strobe level
-	input  wire        ppr2_wr,        // B20-1 CPU wrote to PPR2
+	input  wire        ppr2_wr,        // one-clock pulse: CPU wrote PPR2
 
 	input  wire [2:0]  dcsr_ena,       // Channel enable bits from DCSR[2:0]
 
@@ -118,33 +115,12 @@ module asic_dma (
 	assign sar1_addr = sar_cur[1];
 	assign sar2_addr = sar_cur[2];
 
-	// HARDWARE VERIFIED: original CPC 6128 Plus, B20REPEAT (2026-12-06,
-	// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4398)
-	// and Plus Probe Batch P8/9 DMA0 (2026-12-07, local/captures/plus-probe-20261207-hardware/IMG_4425.HEIC).
-	// P8/9 confirms DMA0 REPEAT N=0..4 -> LN=1,1,3,5,7 (N-1 backward branches)
-	// and excludes the old reserved no-op and REPEAT-first order on CMB1..3.
-	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-	// P6/6 (IMG_4440.HEIC under local/captures/plus-openitems-20261208-hardware/). After a taken REPEAT 9|LOOP
-	// (6009) the CPU redirects SAR to LOOP, STOP; the LOOP branches back to
-	// INT+STOP on every channel (LN=0002, DCSR C0/A0/90, DF=00 over four
-	// repetitions), so the taken combined word leaves a nonzero count and
-	// the next-word address as the loop context, rather than clearing the
-	// count (80) or keeping the old address (FFFF). Control rows confirm a
-	// SAR rewrite keeps the loop state. Section B replays P8/9 BASE, REP3,
-	// CMB1, CMB2 on channels 0, 1 and 2 with identical counts
-	// (0000 0005 0004 0003).
-	// HARDWARE VERIFIED: 6128 Plus, 2026-12-19, WALK P5,
-	// local/captures/hardware-session-2026-12-19/6128-plus/phone/IMG_4511.HEIC.
-	// The redirected LOOP now targets NOP, LOOP, INT+STOP. On all channels
-	// 6003 (initial REPEAT 2/3/4), 6005 and 6009 give LN=0006,000A,0012:
-	// one redirected LOOP, N-1 NOP/LOOP pairs, then INT+STOP. Plain REPEAT 3
-	// gives 0006 too. See sim/plus plus-session-hardware.
-	// MODEL LIMIT: these counts establish the remaining branches for those
-	// words. The internal reload sequence and other flag combinations
-	// (including the 6013 INT case in d22) remain inferred.
-	// Keep loop_cnt in remaining backward branches, also its SNA format.
-	// Regressions: sim/plus b20-dma-hardware, sim/plus plus-batch-hardware,
-	// sim/plus plus-openitems-hardware (P6), sim/plus run/asic_dma_tests (d22).
+	// HARDWARE VERIFIED [ASIC-DMA-REPEAT]: REPEAT N runs the body N times (N=0
+	// as 1), and in a combined REPEAT|LOOP word the LOOP is tested first and
+	// the REPEAT then loads a new count and address.
+	// MODEL LIMIT [ASIC-DMA-REPEAT]: the internal reload sequence and other
+	// flag combinations are inferred.
+	// loop_cnt holds the remaining backward branches, as the SNA format does.
 	function [11:0] repeat_branches;
 		input [11:0] iterations;
 		begin
@@ -194,8 +170,8 @@ module asic_dma (
 		ST_WAIT_CCLK = 5'd30;
 
 	reg [4:0] state;
-	// A rising HSYNC already owns this edge, even before the FSM advances.
-	// A word still pending is an open fetch: the line is not idle.
+	// A rising HSYNC claims this edge before the FSM advances. A pending word
+	// is an open fetch, so the line is not idle.
 	assign snap_dma_idle = (state == ST_IDLE) && !hsync_rising && !(|pend);
 	genvar ch;
 	generate
@@ -204,11 +180,11 @@ module asic_dma (
 				{prescaler_cnt[ch], pause_cnt[ch], loop_addr[ch], loop_cnt[ch]};
 		end
 	endgenerate
-	// Arnold V §2.6 extends a LOAD by one 1us cycle for an overlapping
-	// 8255 access, or by two cycles when that access is a PSG register write.
-	// Capture the strongest collision while the LOAD remains busy. Exclusive
-	// ownership ends after the ordinary eighth cycle, but a PSG write arriving
-	// in a PPI-created ninth cycle still upgrades the bounded total to ten.
+	// Arnold V §2.6 extends a LOAD by one 1 us cycle for an overlapping 8255
+	// access, or by two when that access writes a PSG register. Keep the
+	// strongest collision seen while the LOAD is busy. Exclusive ownership
+	// ends after the eighth cycle, but a PSG write arriving in a ninth cycle
+	// still raises the total to ten.
 	reg [1:0] load_extra;
 	reg       load_extension;
 
@@ -217,10 +193,9 @@ module asic_dma (
 	                               active_ch[2] ? ST_EXEC2_A : ST_DONE;
 	wire [4:0] exec_after1_state = active_ch[2] ? ST_EXEC2_A : ST_DONE;
 
-	// The dead cycle has already counted any terminal prescaled tick
-	// by the time the fetch phase selects the channels for this line.
-	// pause_zero shadows pause_cnt[c] == 0 so channel selection never
-	// runs a 12-bit zero-detect into the DMA address or compare paths.
+	// ST_DEAD counts any final prescaler tick before the fetch phase selects
+	// channels. pause_zero mirrors pause_cnt == 0 so that channel selection
+	// has no 12-bit zero detect in the DMA address and compare paths.
 	wire [2:0] fetch_ch = dcsr_ena & pause_zero;
 	// ST_DEAD opens all three channels in fetch_open, and each selected
 	// channel opens one more slot for higher-numbered channels. If no
@@ -231,23 +206,19 @@ module asic_dma (
 	wire [2:0] slot_higher = {slot_select[0] | slot_select[1], slot_select[0], 1'b0};
 	wire [1:0] slot_first = slot_select[0] ? 2'd0 : slot_select[1] ? 2'd1 : 2'd2;
 	wire [15:0] slot_addr = {sar_cur[slot_first][15:1], 1'b0};
-	// Compare each channel's address against ram_word_addr directly from
-	// registers instead of after a 3:1 channel mux.
+	// Compare each channel's address before the 3:1 channel mux, directly from
+	// registers, to keep the path short.
 	wire [2:0] slot_hit = {
 		ram_word_addr == {sar_cur[2][15:1], 1'b0},
 		ram_word_addr == {sar_cur[1][15:1], 1'b0},
 		ram_word_addr == {sar_cur[0][15:1], 1'b0}
 	};
 
-	// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 1 (2026-12-06,
-	// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4392).
-	// SAR writes through C54 redirect the first fetch (41 00 on L0/L1).
-	// From C55 the old word runs first (01 41). The IX C54 write gives
-	// exactly one execution of the replacement word, just like NN and HL.
-	// Regression: sim/plus pa10-dma-phase.
-	// MODEL LIMIT (B26): the slot qualifies the channel first and keeps
-	// its address open until the following CCLK. Where within that clock
-	// silicon stops accepting writes is unmeasured.
+	// HARDWARE VERIFIED [ASIC-DMA-SAR-WRITE]: a SAR write in C0=54 or earlier
+	// redirects this line's fetch, and from C0=55 the old word runs first.
+	// MODEL LIMIT [ASIC-DMA-SAR-WRITE]: the address stays open until the CCLK
+	// after the slot, and the point inside that clock where silicon stops
+	// accepting writes is inferred.
 	wire [2:0] sar_write = {sar2_wr, sar1_wr, sar0_wr};
 	reg  [2:0] sar_write_q;
 	wire [2:0] sar_store = sar_write_q & ~sar_write;
@@ -278,17 +249,15 @@ module asic_dma (
 	};
 	wire sar_prefetch_same_addr = |(sar_prefetch_sel_q & sar_prefetch_addr_eq);
 
-	// A fetch's closing CCLK fixes its channel and word address. When RAM has
-	// not yet returned that word (the channel was selected late in the cycle,
-	// or the SDRAM video port was busy), the word stays pending and is
-	// latched on the first clock it is ready. CCLK-level cadence never waits.
-	// Pending words are served in channel order, one RAM request at a time.
+	// The CCLK that closes a fetch fixes its channel and address. If RAM has
+	// not returned the word by then, it stays pending and is latched on the
+	// first clock it is ready. The CCLK cadence never waits. Pending words are
+	// served in channel order, one RAM request at a time.
 	reg  [2:0]  pend;
 	reg  [15:0] pend_addr [0:2];
-	// LOAD uses the register address at ST_EXEC*_A and the data byte at
-	// ST_EXEC*_C. Sample the data byte when execute starts so a later
-	// return cannot pair the old register with the new byte. The address
-	// is already driven from instr on that same edge.
+	// LOAD drives the register address at ST_EXEC*_A and the data at
+	// ST_EXEC*_C. Sample the data byte when execute starts, so that a later
+	// RAM return cannot pair the old register with a new byte.
 	reg  [7:0] load_byte;
 	wire [2:0]  pend_sel = pend[0] ? 3'b001 : pend[1] ? 3'b010 : {pend[2], 2'b00};
 	wire [1:0]  pend_ch = pend[0] ? 2'd0 : pend[1] ? 2'd1 : 2'd2;
@@ -309,8 +278,8 @@ module asic_dma (
 				state <= after_state;
 			end
 			else begin
-				// KT Extra CPC Plus Hardware Information, DMA opcode table:
-				// bit15 unused; bits14:12 select independent operations.
+				// Bit 15 is unused. Bits 14:12 select independent operations
+				// (Extra CPC Plus Hardware Information, DMA opcode table).
 				if (instr[channel][14:12] == 3'b000) begin // LOAD (8 cycles)
 					// Substep 0: Acquire ownership, set target PSG register address
 					dma_load_owner <= 1'b1;
@@ -331,16 +300,12 @@ module asic_dma (
 						pause_zero[channel] <= (instr[channel][11:0] == 12'd0);
 						pause_load_ppr[channel] <= 1'b1;
 					end
-					// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07,
-					// Plus Probe Batch P8/9 DMA0 (IMG_4425.HEIC): CMB1=0004,
-					// CMB2=0003, CMB3=0000 exclude no-op and REPEAT-first order.
-					// Open-items P6/6 (IMG_4440.HEIC) confirms all three loop targets
-					// and WALK P5 (IMG_4511.HEIC) counts the remaining branches
-					// after a taken combined REPEAT|LOOP (see above).
+					// LOOP is tested before REPEAT reloads the count
+					// [ASIC-DMA-REPEAT].
 					if (instr[channel][14]) begin
 						if (instr[channel][5]) dcsr_ena_clr[channel] <= 1'b1;
 						if (instr[channel][4]) dma_int_set[channel] <= 1'b1;
-						// Quasar L'ASIC, "1 + 1 = ?": STOP suppresses LOOP.
+						// STOP suppresses LOOP (Quasar, "L'ASIC: 1 + 1 = ?").
 						if (instr[channel][0] && !instr[channel][5] &&
 						    (loop_cnt[channel] != 12'd0)) begin
 							sar_cur[channel] <= loop_addr[channel];
@@ -377,9 +342,9 @@ module asic_dma (
 	task finish_load;
 		input [4:0] after_state;
 		begin
-			// The ordinary eighth cycle ends exclusive PPI/PSG
-			// ownership. Arnold caps the CPU wait at 8us even
-			// though LOAD remains busy for its +1/+2 cycles.
+			// Exclusive PPI/PSG ownership ends with the eighth cycle. Arnold V
+			// caps the CPU wait at 8 us even though a LOAD stays busy for its
+			// extra one or two cycles.
 			if (!load_extension) begin
 				dma_load_owner <= 1'b0;
 				psg_active     <= 1'b0;
@@ -394,14 +359,13 @@ module asic_dma (
 				end
 			end
 			else if (load_extra > 2'd1) begin
-				// The first +2 extension cycle leaves exactly one
-				// final cycle, represented by zero to prevent a held
-				// PSG level from being classified a second time.
+				// One of the two extra cycles remains. Zero marks it, so a
+				// held PSG level is not counted a second time.
 				load_extra <= 2'd0;
 			end
 			else if (cpu_psg_write && (load_extra == 2'd1)) begin
-				// Consume the late upgrade now so a held CPU level
-				// cannot extend the LOAD beyond the documented +2.
+				// Take the late upgrade now, so a held CPU level cannot extend
+				// the LOAD beyond two extra cycles.
 				load_extra <= 2'd0;
 			end
 			else begin
@@ -451,17 +415,12 @@ module asic_dma (
 			end
 		end
 		else if (sna_load) begin
-			// One snapshot apply transaction: discard every unspecified
-			// pending transfer (line FSM, latched instructions, RAM
-			// request, LOAD ownership/busy, PSG drive) while restoring
-			// every serialized field. Live SARs reload from the settled
-			// register-file outputs — the drain already wrote them, and
-			// no CPU SAR strobe is replayed. The pause field is the
-			// remaining prescaled tick count and the prescaler field its
-			// remaining phase, restored directly, never reset. hsync_d
-			// seeds from the settled header HSYNC so an apply edge that
-			// restores HSYNC=1 cannot look like a new line edge; the
-			// FSM parks in IDLE so the seeded level triggers nothing.
+			// Snapshot restore: drop every transfer in flight and load the
+			// serialised fields. The live SARs come from the settled register
+			// file, with no CPU write strobe replayed. The pause field is the
+			// remaining tick count and the prescaler field its remaining
+			// phase. hsync_d takes the restored HSYNC level, so an active
+			// HSYNC is not a new line edge.
 			hsync_d        <= sna_hsync;
 			state          <= ST_IDLE;
 			active_ch      <= 3'd0;
@@ -513,15 +472,14 @@ module asic_dma (
 			dcsr_ena_clr <= 3'd0;
 			dma_int_set  <= 3'd0;
 
-			// RAM request: the oldest pending word, else the current fetch.
-			// The first fetch follows live enables (see ST_FETCH_FIRST).
-			// A rising HSYNC ends the line, so a word that is still out
-			// is dropped instead of landing in the next line's instr.
-			// ram_ready, ram_word_addr and ram_data are one sample.
-			// ram_addr is only the live request.
-			// Start reading the potential replacement while the CPU still
-			// holds /WR. A separate word latch keeps the original fetched
-			// instruction available until the write ends and commits.
+			// RAM request: the oldest pending word, else a redirected fetch,
+			// else the current slot. A rising HSYNC ends the line, so a word
+			// still outstanding is dropped instead of landing in the next
+			// line's instr. ram_ready, ram_word_addr and ram_data are one
+			// sample; ram_addr is only the live request.
+			// The replacement word of a SAR write is read while the CPU still
+			// holds /WR. Its own latch keeps the original instruction usable
+			// until the write ends and commits.
 			sar_write_q <= sar_write;
 			sar_prefetch_q <= hsync_rising ? 3'd0 : sar_prefetch_ch;
 			sar_prefetch_addr <= {sar_data[sar_prefetch_first][15:1], 1'b0};
@@ -557,24 +515,20 @@ module asic_dma (
 			else
 				ram_req <= 1'b0;
 
-			// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 2 LAUNCH,
-			// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4393.
-			// The first interval uses a PPR write through C55 (LN=0010);
-			// C56 leaves the old first interval (LN=0009), for NN, HL and IX.
-			// Regression: sim/plus pa10-dma-phase.
-			// MODEL LIMIT (B26): load PPR one CCLK after the PAUSE operation.
-			// The exact instant between C55 and C56 writes is unmeasured.
+			// HARDWARE VERIFIED [ASIC-DMA-PPR-LAUNCH]: the first interval of a
+			// PAUSE uses a PPR written in C0=55 or earlier, and a write in
+			// C0=56 misses it.
+			// MODEL LIMIT [ASIC-DMA-PPR-LAUNCH]: loading PPR one CCLK after
+			// the PAUSE executes is inferred.
 			if (cclk_en_p)
 				pause_load_ppr <= 3'd0;
 
-			// HARDWARE VERIFIED: original CPC 6128 Plus, PA10 page 2 LIVE,
-			// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4393.
-			// C50–C52 writes advance a live pause on this line (LN=0000),
-			// C53 onward on the next (LN=0001), for NN, HL and IX.
-			// B20PPR (IMG_4395) also advances a same-value PPR0 rewrite.
-			// Regression: sim/plus pa10-dma-phase, b20-dma-hardware.
-			// MODEL LIMIT (B26): use the dead cycle's closing CCLK for the
-			// iteration tick. The sub-character edge is unmeasured.
+			// HARDWARE VERIFIED [ASIC-DMA-PPR-LIVE]: a PPR write ends the
+			// current prescaler interval, on this line for writes in C0=50..52
+			// and on the next line from C0=53, even when the value is
+			// unchanged.
+			// MODEL LIMIT [ASIC-DMA-PPR-LIVE]: ticking at the CCLK that closes
+			// the dead cycle is inferred.
 			for (c = 0; c < 3; c = c + 1) begin
 				if (pause_load_ppr[c]) begin
 					if (cclk_en_p) prescaler_cnt[c] <= ppr_value[c];
@@ -639,7 +593,7 @@ module asic_dma (
 				active_ch <= 3'd0;
 				fetch_open <= 3'd0;
 				// Capture the raw edge even between CCLK enables. Arnold V
-				// §2.6 gives one dead 1us cycle before the fetch phase.
+				// §2.6 gives one dead 1 us cycle before the fetch phase.
 				state <= ST_WAIT_CCLK;
 			end
 			else begin
@@ -664,53 +618,32 @@ module asic_dma (
 					state <= ST_DEAD;
 				end
 
-				// Arnold V §2.6: one dead 1 µs cycle after HSYNC, then one
+				// Arnold V §2.6: one dead 1 us cycle after HSYNC, then one
 				// fetch cycle per active channel, in channel order.
 				ST_DEAD: begin
 					fetch_open <= 3'b111;
 					state <= ST_FETCH_FIRST;
 				end
 
-				// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-05, R0=63
-				// R2=51 R3=&8C, eight identical repetitions per row.
-				// PA8 page 1 (IMG_4389): a DCSR enable written by LD (&6C0F),A
-				// at C50..C53 starts its lists on the current line and one
-				// written at C54 on the next. Steady enables give DMA1 or DMA2
-				// +3 µs and both channels +4 µs after the PRI=10 reference, and
-				// PAUSE 1 adds exactly one line (+68 µs). PA8 page 2 (IMG_4390)
-				// covers the IC116 acknowledge split (Amstrad_motherboard.v).
-				// PA9 page 1 (IMG_4391): LD (HL),A and LD (IX+0),n move the
-				// same boundary with the write M-cycle: C53 caught, C54 not.
-				// Private capture folders: local/captures/pa8-dma-aperture-probe/
-				// and local/captures/pa9-write-phase-probe/, each under
-				// hardware-6128plus-2026-12-05/. Regressions: sim/plus
-				// pa8-dma-aperture and pa9-write-phase.
+				// HARDWARE VERIFIED [ASIC-DMA-ENABLE]: a DCSR enable written
+				// in C0=53 or earlier starts its channel on this line, one
+				// written in C0=54 on the next line, and a running lower
+				// channel leaves one more slot for a higher one.
+				// MODEL LIMIT [ASIC-DMA-ENABLE]: sampling the enables at the
+				// CCLK that closes each fetch slot is inferred.
 				//
-				// HARDWARE VERIFIED: Original CPC 6128 Plus, PA10 page 3,
-				// local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4394.
-				// ADD C54 gives 32 22 (1+2) and 61 41 (0+1) on L0/L1.
-				// SOLO C54 gives 04 10 or 02 20. A running lower channel
-				// leaves one more slot to qualify a higher channel on this line.
-				//
-				// MODEL LIMIT (B26): Sample at each fetch slot's closing CCLK.
-				// C53 write strobes end 11 core ticks before the first slot
-				// closes. The exact silicon tick within that interval remains
-				// unmeasured.
-
-				// A late selection leaves the word pending (see pend above).
-				// The word is due by tick 72+8k of its fetch cycle, where k is
-				// the number of 8-tick slots taken by a higher-priority SDRAM
-				// client (CPU, cartridge, a due refresh, or tape). k=3 is tick
-				// 96, 32 ticks after the closing CCLK at tick 64. The
-				// motherboard registers dma_ram_ready with that address and
-				// data, so asic_dma sees the word at tick 97. Execute is the
-				// next CCLK, 64 ticks after the fetch closes, which leaves
-				// 31 ticks.
-				// A late SAR redirect can leave only two usable SDRAM
-				// slots before execute. Tape reads cannot take consecutive
-				// slots. Amstrad.sv keeps normal CPU timing through tape
-				// coast so a following CPU fetch cannot take the other
-				// slot (sim/plus d5-tape-dma).
+				// A late selection leaves the word pending (see pend). The
+				// word is due by tick 72+8k of its fetch cycle, where k counts
+				// the 8-tick slots taken by a higher-priority SDRAM client
+				// (CPU, cartridge, due refresh or tape). For k=3 that is tick
+				// 96. The motherboard registers it, so it arrives here at tick
+				// 97. The fetch closes at tick 64 and execute starts at tick
+				// 128, which leaves 31 ticks.
+				// A late SAR redirect can leave only two usable SDRAM slots
+				// before execute. Tape reads cannot take consecutive slots,
+				// and Amstrad.sv keeps normal CPU timing while the tape coasts
+				// so that a CPU fetch cannot take the other one (sim/plus
+				// d5-tape-dma).
 				ST_FETCH_FIRST: state <= ST_IDLE;
 
 				ST_EXEC0_A: execute_word(2'd0, ST_EXEC0_B, exec_after0_state);
@@ -756,20 +689,11 @@ module asic_dma (
 		end
 	end
 
-	// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-	// P5/6 (IMG_4439.HEIC under local/captures/plus-openitems-20261208-hardware/). DCSR bit 3 reads 1 in the
-	// 1 us bin after each executed instruction, whatever it does: INT+STOP,
-	// STOP, INT, NOP, PAUSE, REPEAT and a taken LOOP all give B3=02 at
-	// BINS 05-05 (two repetitions), channel 1 and 2 likewise (A8, 98), all
-	// three channels give 06 at 07-09, and LOAD R0 holds it for 16 reads
-	// over 05-0C, its eight execute cycles. It reads 0 outside those bins.
-	// Regressions: sim/plus plus-openitems-hardware (P5),
-	// sim/plus plus-followup-hardware (P3), sim/plus b20-dma-hardware (ST
-	// cells exact except three listed read-phase differences).
-	// MODEL LIMIT: CPU reads land at one phase of each microsecond, so the
-	// edges inside the bin are unobserved. Here the flag spans the CCLK
-	// period that follows each execute edge. A LOAD extended by a
-	// colliding PPI access is untested; the flag follows the extension.
+	// HARDWARE VERIFIED [ASIC-DMA-EXEC-FLAG]: DCSR bit 3 reads 1 in the 1 us
+	// after each executed instruction, and for the eight execute cycles of a
+	// LOAD.
+	// MODEL LIMIT [ASIC-DMA-EXEC-FLAG]: the edges inside that microsecond and
+	// the flag during an extended LOAD are inferred.
 	wire exec_first = (state == ST_EXEC0_A && active_ch[0]) ||
 	                  (state == ST_EXEC1_A && active_ch[1]) ||
 	                  (state == ST_EXEC2_A && active_ch[2]);
