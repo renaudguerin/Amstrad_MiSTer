@@ -343,6 +343,10 @@ public:
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_next_kept);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_zero_kept);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_match);
+        mix(r.CRTC__DOT__type0_vsync_half);
+        mix(r.CRTC__DOT__type0_vsync_late);
+        mix(r.CRTC__DOT__type0_vsync_even);
+        mix(r.CRTC__DOT__type0_vsync_odd_row);
         // Track the pending odd-R9/IVM pair and its deferred live compare.
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_changed);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_paired_entry);
@@ -438,7 +442,9 @@ public:
 
     bool setup_effective_ivm() const { return dut_->rootp->CRTC__DOT__crtc_type1_engine__DOT__ivm; }
     bool setup_vsync_allow() const { return dut_->rootp->CRTC__DOT__vsync_allow; }
-    bool raw_vsync() const { return dut_->rootp->CRTC__DOT__VSYNC_r; }
+    bool raw_vsync() const {
+        return dut_->CRTC_TYPE ? dut_->rootp->CRTC__DOT__VSYNC_r : dut_->rootp->CRTC__DOT__type0_vsync_level;
+    }
     bool snapshot_vsync() const { return dut_->SNAP_VSYNC_R; }
     bool published_vsync() const { return dut_->VSYNC; }
     bool raw_hsync() const { return dut_->HSYNC; }
@@ -1341,29 +1347,24 @@ void configure_f3_interlace_fixture(TestBench& test) {
     test.expect_parity_frame("interlace fixture reaches even MID-VSYNC parity", false);
 }
 
-void expect_interlace_dynamic_vsync_end(TestBench& test,
-                                        unsigned write_hcc,
-                                        unsigned characters_to_end) {
-    configure_f3_interlace_fixture(test);
-    write_r7_zero_at_hcc(test, write_hcc);
-    test.expect_vsync_high("interlace-field R7=C4 write asserts VSYNC");
-    test.run_characters(characters_to_end - 1);
-    test.expect_vsync_high("interlace-field VSYNC remains high before final count tick");
-    test.run_characters(1);
-    test.expect_vsync_low("interlace-field VSYNC ends on the expected count tick");
-}
-
+// In an even interlaced field the pin follows the pulse half a line later
+// (C0-VSYNC-PIN-DELAY), also for a pulse that an R7=C4 write starts within a line.
+// The pulse skips that partial line (French 16.4.1.1 p.170) and lasts one more.
 void test_type0_interlace_count_boundaries(TestBench& test) {
-    // French 19.7.2 p.219 and 19.5.2 p.206: R6>R4 freezes parity.
-    // This fixture starts even because the model resets ParityR6 to zero;
-    // the source rule specifies the freeze, not that reset choice. It keeps even
-    // ParityFrame, so every count remains at old C0=6 (next C0=7).
-    // French 16.4.1.1 p.170: a partial first count is skipped. The write
-    // at C0=5 ends 1+16 characters later, at C0=6 exactly 16 later.
-    expect_interlace_dynamic_vsync_end(test, 5, 17);
-    expect_interlace_dynamic_vsync_end(test, 6, 16);
-    expect_interlace_dynamic_vsync_end(test, 7, 31);
-    expect_interlace_dynamic_vsync_end(test, 15, 23);
+    // Characters from the end of the write, one character later, to the rise and
+    // the fall at C0=7.
+    const struct { unsigned write, rise, fall; } cases[] = {
+        {5, 1, 33}, {6, 16, 32}, {7, 15, 31}, {15, 7, 23}};
+    for (const auto& c : cases) {
+        configure_f3_interlace_fixture(test);
+        write_r7_zero_at_hcc(test, c.write);
+        for (unsigned character = 0; character <= c.fall; ++character) {
+            const bool high = character >= c.rise && character < c.fall;
+            test.expect_byte("R7=C4 write at C0=" + std::to_string(c.write) + ", VSYNC after " +
+                             std::to_string(character), high, test.raw_vsync());
+            test.run_characters(1);
+        }
+    }
 }
 
 void test_type0_pending_skip_clears_on_type_roundtrip(TestBench& test) {
@@ -1787,75 +1788,6 @@ void test_type1_live_ticket_context_cancel(TestBench& test,unsigned context) {
     }
 }
 
-
-void test_type0_interlace_vsync_rebuilds_after_snapshot(TestBench& test) {
-    // R7=127 remains unreachable even when the added line visits R4+1.
-    test.set_crtc_type(1);
-    const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> initial = {{
-        {0, 15}, {1, 8}, {2, 10}, {3, 0x11}, {4, 0},
-        {5, 0},  {6, 1}, {7, 127}, {8, 1},    {9, 0},
-    }};
-    for (const auto& [address, value] : initial) {
-        test.write_register(address, value);
-    }
-    test.reset();
-    // French §19.6.2 p.217: two-line even + one-line odd frame.
-    test.run_characters(3 * 16);
-    test.expect_parity_frame("snapshot fixture reaches even midpoint parity", false);
-
-    // Enter type 0 at C4=0/C9=0, let the target line pass C0=2, then
-    // snapshot-load R7=0 at C0=4. A restored row that has not started VSYNC is
-    // still eligible, so the pulse starts at this line's midpoint.
-    test.set_crtc_type(0);
-    test.run_to_c0(4);
-    const std::array<std::uint8_t, 10> snapshot = {
-        15, 8, 10, 0x11, 0, 0, 1, 0, 1, 0,
-    };
-    test.load_snapshot_registers(snapshot);
-    test.run_to_c0(6);
-    test.expect_ra("snapshot-rebuilt half-line remains C9=0", 0);
-    test.expect_vsync_low("snapshot-rebuilt VSYNC waits for the half-line tick");
-    test.run_characters(1);
-    test.run_clock_ticks(1);  // VSYNC pin follows the internal pulse by one clock.
-    test.expect_vsync_high(
-        "type 0 starts the restored row's VSYNC at the midpoint");
-}
-
-void test_type0_interlace_vsync_rebuilds_after_live_type_switch(TestBench& test) {
-    // R7=127 remains unreachable even when the added line visits R4+1.
-    test.set_crtc_type(1);
-    const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
-        {0, 15}, {1, 8}, {2, 10}, {3, 0x11}, {4, 2},
-        {5, 0},  {6, 3}, {7, 127}, {8, 1},    {9, 0},
-    }};
-    for (const auto& [address, value] : registers) {
-        test.write_register(address, value);
-    }
-    test.select_register(7);
-    test.reset();
-
-    // French §19.6.2 p.217: four-line even + three-line odd frame. Program
-    // R7=1 while C4=0 on even parity (French 19.7.2 p.219). Type 1 crosses the seam
-    // into C4=1 but has not reached that line's half-line fire point yet.
-    test.run_characters((4 + 3) * 16);
-    test.expect_parity_frame("live-switch fixture reaches even midpoint parity", false);
-    test.expect_c4("live-switch fixture begins field at C4=0", 0);
-    test.write_selected_register_at_nclken(1);
-    test.run_characters(16);
-    test.expect_c4("live-switch fixture reaches target C4=1", 1);
-    test.expect_vsync_low("type 1 has not reached the target half-line tick");
-
-    // Type 1 crossed the line end that decides the match, so the row is still
-    // eligible when type 0 reaches its midpoint.
-    test.run_to_c0(4);
-    test.set_crtc_type(0);
-    test.run_to_c0(6);
-    test.expect_ra("live-switch half-line remains C9=0", 0);
-    test.run_characters(1);
-    test.run_clock_ticks(1);  // VSYNC pin follows the internal pulse by one clock.
-    test.expect_vsync_high(
-        "type 0 starts the row's VSYNC at the midpoint after a live type switch");
-}
 
 void configure_vsync_reentrancy_fixture(TestBench& test,
                                         unsigned type,
@@ -2472,7 +2404,6 @@ void test_type0_interlace_r0_zero_freezes_vsync_count(TestBench& test) {
     // consumed by the genuine C0=15->0 line tick, which also enters field=1.
     // Thus C3h=0 while VSYNC remains active at C0=0 in the half-line field.
     write_r7_zero_at_hcc(test, 3);
-    test.expect_vsync_high("interlaced VSYNC starts before the R0=0 freeze");
     test.run_characters(12);
     test.expect_vsync_high("interlaced VSYNC reaches the next line active");
     test.expect_field_low("interlaced VSYNC remains in the half-line field");
@@ -2498,6 +2429,8 @@ void test_type0_interlace_r0_zero_freezes_vsync_count(TestBench& test) {
     test.write_selected_register_at_nclken(7);
     test.run_characters(2);
     test.expect_vsync_high("recovered interlaced VSYNC waits for R0/2");
+    test.run_characters(8);
+    test.expect_vsync_high("the counted line ends before the pin's half-line delay");
     test.run_characters(1);
     test.expect_vsync_low("recovered interlaced VSYNC ends at R0/2");
 }
@@ -9920,11 +9853,16 @@ void test_vsync_overlap_phase(TestBench& test, unsigned type) {
     test.load_snapshot_registers({63, 40, 46, 0x01,
         static_cast<std::uint8_t>(type ? 8 : 7), 0,
         static_cast<std::uint8_t>(type ? 7 : 6),
-        static_cast<std::uint8_t>(type ? 2 : 0),
+        static_cast<std::uint8_t>(type ? 2 : 127),
         static_cast<std::uint8_t>(type ? 1 : 3), 0});
     unsigned wait = 0;
-    while (!test.raw_vsync() && ++wait < 1000) test.run_characters(1);
-    if (wait == 1000) throw TestFailure("D1 overlap fixture did not start");
+    if (!type) { // R7=0 on an odd frame starts the pulse on the next, even one.
+        while (!test.frame_parity() && ++wait < 4000) test.run_characters(1);
+        test.run_characters(3 * 64);
+        test.write_register(7, 0);
+    }
+    while (!test.raw_vsync() && ++wait < 4000) test.run_characters(1);
+    if (wait >= 4000) throw TestFailure("D1 overlap fixture did not start");
     test.expect_parity_frame("D1 overlap starts on an even frame", false);
     test.expect_byte("D1 overlap starts at midpoint", 31, test.c0());
     test.run_characters(64);
@@ -10013,7 +9951,7 @@ void test_type0_terminal_r7_keeps_preorigin_phase(TestBench& test) {
     unsigned pulse = 0;
     while (test.raw_vsync() && ++pulse < 6*64) test.run_characters(1);
     if (pulse == 6*64) throw TestFailure("R7 pulse failed to expire");
-    test.expect_byte("off-CLKEN R7 preserves departing midpoint phase", 31, test.c0());
+    test.expect_byte("R8=0 selects the undelayed pulse", 0, test.c0());
 }
 
 // Reduce B1's Even 0186 switch to a prospective terminal row. With
@@ -11349,55 +11287,6 @@ void t29_type0_odd_r9_ivm_entry_on_odd_row(TestBench& test) {
     }
 }
 
-// t29e: the F15 delay state must not leak across a live type switch
-// (review blocking 1).  An armed d1 clears on the first CLOCK edge after
-// CRTC_TYPE rises, and the wrapper samples the pre-edge value on that same
-// edge -- so the stale window is exactly one edge, reachable only when the
-// switch happens between the last pre-count-tick posedge and the count
-// tick itself.  The vector arms d1 at the C4=0->1 crossing of an odd
-// frame (the natural type-0 fire point, suppressed by the documented
-// one-line delay), rewrites R8 to 0 so the type-1 side takes the plain
-// field branch, burns phases 1..15, switches type after phase 15's edge,
-// and requires the type-1 natural VSYNC fire on the immediately following
-// count tick (hcc_next==R0/2 with R0=3, row==R7=1, line==0).
-void t29_type0_delay_arm_clears_on_type_switch(TestBench& test) {
-    test.set_crtc_type(0);
-    const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
-        {0, 3}, {1, 1}, {2, 1}, {3, 0x21}, {4, 2},
-        {5, 0}, {6, 1}, {7, 1}, {8, 3},    {9, 1},
-    }};
-    for (const auto& [address, value] : registers) {
-        test.write_register(address, value);
-    }
-    test.reset();
-    // Frame 0 (even, ParityFrame=0): rows 0..2 run 2/1/2 lines plus the F14
-    // additional line; the sixth line wrap opens frame 1 odd.  24
-    // characters from the post-reset hcc=1 lands at C0=1 of frame 1's
-    // first line.
-    test.run_characters(24);
-    test.expect_parity_frame("t29e frame 1 is odd", 1);
-    // Rewrite R8 to 0 during frame 1's C4=0 row: the leaving toggle keeps
-    // the plain-R9 target for the row-end match, and the type-1 side after
-    // the switch takes the plain field branch (interlace bit 0 cleared).
-    test.write_register(8, 0);
-    // Cross the row-end edge (the natural type-0 fire point: row_next==R7,
-    // line_last on C9.VMA=1): the fire is suppressed and d1 arms.  The hop
-    // stops just past that edge, at C0=0 of the C4=1 row with row==R7 and
-    // line==0.
-    test.run_to_c0(0);
-    // Burn phases 1..15 of this character; the next tick is the phase-0
-    // CLKEN that increments hcc 0->1, i.e. the field count tick.
-    test.run_clock_ticks(15);
-    // Switch type after phase 15's posedge: the count tick is then the
-    // first post-switch edge, sampling the stale pre-clear d1.
-    test.set_crtc_type(1);
-    test.run_clock_ticks(1);
-    // Observe the logical natural-fire objective independently of the
-    // separately calibrated published-pin phase.
-    test.run_clock_ticks(2);
-    test.expect_high("t29e type-1 natural fire survives the switch", test.snapshot_vsync());
-}
-
 }  // namespace
 //============================================================================
 //  Randomized equivalence soak
@@ -11721,12 +11610,6 @@ int main(int argc, char** argv) {
         {"t02p_type1_interlace_sync_even_parity_vsync",
          "ACCC v1.10 sections 16.4.2 and 19.3.2.1; type-1 R8=1 half-line route",
          test_type1_interlace_sync_even_parity_vsync},
-        {"t02q_type0_interlace_vsync_rebuilds_after_snapshot",
-         "ACCC v1.11 English section 16.4.1.2 with snapshot lifecycle",
-         test_type0_interlace_vsync_rebuilds_after_snapshot},
-        {"t02r_type0_interlace_vsync_rebuilds_after_live_type_switch",
-         "ACCC v1.11 English section 16.4.1.2 with live CRTC_TYPE lifecycle",
-         test_type0_interlace_vsync_rebuilds_after_live_type_switch},
         {"t02s_type1_live_r7_mid_even",
          "French ACCC v1.11 sections 19.7.1/19.7.2 p.219; live R7 MID admission",
          [](TestBench& t) { test_type1_live_r7_before_mid(t, false); }},
@@ -12458,9 +12341,6 @@ int main(int argc, char** argv) {
         {"t29d_type0_odd_r9_switch_line_overflow",
          "ACCC v1.11 section 19.8.1 p.220 (switch line R9+ParityFrame, overflow); F15/review",
          t29_type0_odd_r9_switch_line_overflow},
-        {"t29e_type0_delay_arm_clears_on_type_switch",
-         "Live CRTC_TYPE contract with the F15 delay state; review blocking 1",
-         t29_type0_delay_arm_clears_on_type_switch},
         {"t29f_type0_odd_r9_ivm_entry_on_odd_row",
          "French ACCC v1.11 section 19.5.2 p.208 and SHAKER CRTC0 02DD",
          t29_type0_odd_r9_ivm_entry_on_odd_row},

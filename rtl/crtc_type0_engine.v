@@ -56,7 +56,6 @@ module crtc_type0_engine
 	input      [4:0] line,
 	input      [6:0] row,
 	input            in_adj,
-	input            vsync_mid_phase, // wrapper-selected count phase, including active pulse
 
 	// Wrapper-owned shared counter state read by type-0 rules.
 	input            row_r6_landing, // any C4 commit reaching stored R6
@@ -106,11 +105,6 @@ module crtc_type0_engine
 	// blocked marks an entry into C4=R7 that does not count.
 	output           vsync_c0_2_qualified,
 	output           vsync_line_blocked,
-	// IVM VSYNC delay with odd R9 and odd R7 (§19.5.2): suppress holds off
-	// the ordinary start during the first line of C4=R7 on an odd
-	// ParityFrame. half starts the delayed pulse one line later.
-	output           vsync_delay_suppress,
-	output           vsync_delay_half,
 	output           r7_write_fire,
 	output           vsync_holdoff,
 	output           vde_toggle,
@@ -523,12 +517,9 @@ reg        type0_vsync_wait_line_start;
 // that state, so the C0 at which the line ends decides. This does not test the
 // current R0: changing R0 from above 2 to 0 or 1 at C0=0 of the target line
 // still starts VSYNC.
-// MODEL LIMIT [C0-VSYNC-SHORT-LINE]: a field whose VSYNC starts at the midpoint
-// of the C4=R7 line is taken to use the same decision, made at that line's C0=0.
+// HARDWARE VERIFIED [C0-VSYNC-SHORT-LINE]: this also blocks a pulse that the pin
+// would show at the midpoint of the C4=R7 line.
 assign vsync_c0_2_qualified = hcc >= 8'd2;
-
-wire vsync_count_tick_t0 = CLKEN &&
-	(vsync_mid_phase ? (!r0_frozen_w && (hcc_next == {1'b0, R0_h_total[7:1]})) : line_new);
 
 assign field_count_tick = !r0_frozen_w && (hcc_next == {1'b0, R0_h_total[7:1]});
 
@@ -550,7 +541,7 @@ always @(posedge CLOCK) begin
 		type0_vsync_wait_line_start <= 0;
 	end
 	else begin
-		if(vsync_count_tick_t0) begin
+		if(CLKEN && line_new) begin
 			if(!CRTC_TYPE && type0_vsync_wait_line_start)
 				type0_vsync_wait_line_start <= 0;
 		end
@@ -560,7 +551,7 @@ always @(posedge CLOCK) begin
 				// unchanged.
 			end
 			else if(r7_write_fire_t0)
-				type0_vsync_wait_line_start <= !vsync_count_tick_t0;
+				type0_vsync_wait_line_start <= !(CLKEN && line_new);
 			else if(!VSYNC_r) begin
 				type0_vsync_wait_line_start <= 0;
 			end
@@ -573,41 +564,13 @@ end
 // character of the frame's first line (ACCC v1.10 §21.3).
 assign vde_toggle = !CRTC_TYPE && row == 0 && line == 0 && R6_v_displayed == 0;
 
-// IVM VSYNC delay (ACCC §19.5.2 pp.206-207). With odd R9 and odd R7, a frame
-// with odd ParityFrame starts VSYNC one line later, on the second line of
-// C4=R7 where C9.VMA=2. Both frames then start it at the same physical line.
-// Even R7 needs no correction.
-//  d1: set where the ordinary start was due. It suppresses that start for the
-//      first line of C4=R7 and starts the pulse at the end of that line.
-//  d2: the half-line event one line later, needed when R8 leaves IVM. In
-//      steady IVM the pulse starts from d1.
 // Use the committed row (row_new), because an R4 write that selects C9/R5
 // holds C4 even while C9/R9 matches (§11.2.2 p.83 example 2). VSYNC starts
 // when C4 reaches R7 (§16.4.1 p.170).
 wire       vsync_fire_seam_raw = row_new && (row_next == R7_v_sync_pos);
 wire       vsync_fire_seam = vsync_fire_seam_raw && vsync_c0_2_qualified;
 assign vsync_line_blocked = vsync_fire_seam_raw && !vsync_c0_2_qualified;
-wire       type0_vsync_delay_arm = R9_v_max_line[0] && ivm_disp_r &&
-                                   R7_v_sync_pos[0] && parity_frame && !in_adj;
-reg        type0_vsync_delay_d1;
-reg        type0_vsync_delay_d2;
-always @(posedge CLOCK) begin
-	if(~nRESET | SNA_LOAD | CRTC_TYPE) begin
-		type0_vsync_delay_d1 <= 0;
-		type0_vsync_delay_d2 <= 0;
-	end
-	else if(CLKEN && hcc_last) begin
-		type0_vsync_delay_d1 <= vsync_fire_seam && type0_vsync_delay_arm;
-		type0_vsync_delay_d2 <= type0_vsync_delay_d1;
-	end
-end
-assign vsync_line_fire = (vsync_fire_seam && !type0_vsync_delay_arm) ||
-                         type0_vsync_delay_d1;
-// Qualify both delay outputs with the type. d1/d2 clear one clock after a
-// switch to type 1, and the wrapper samples them on that clock, so a stale
-// suppress would cancel a type-1 VSYNC start.
-assign vsync_delay_suppress = !CRTC_TYPE && type0_vsync_delay_d1;
-assign vsync_delay_half = !CRTC_TYPE && type0_vsync_delay_d2;
+assign vsync_line_fire = vsync_fire_seam;
 
 assign hsync_off = (hsc == R3_h_sync_width);
 assign de_index = R8_skew;

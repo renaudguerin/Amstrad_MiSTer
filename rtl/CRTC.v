@@ -357,7 +357,6 @@ wire       e0_r0_widen_row_step;
 wire       e0_reload, e0_row_addr_save, e0_field_count_tick;
 wire       e0_hsync_off, e0_vsync_line_fire, e0_r7_write_fire, e0_vsync_holdoff;
 wire       e0_vsync_c0_2_qualified, e0_vsync_line_blocked;
-wire       e0_vsync_delay_suppress, e0_vsync_delay_half;
 wire       e0_vde_toggle, e0_r6_vder_write, e0_r6_vder_value;
 wire       e0_pf_write, e0_pf_value, e0_pc9_write, e0_pc9_value;
 wire       e0_pr6_write, e0_pr6_value, e0_ivm_disp;
@@ -382,7 +381,7 @@ crtc_type0_engine crtc_type0_engine
 	.R6_v_displayed(R6_v_displayed), .R7_v_sync_pos(R7_v_sync_pos),
 	.R8_skew(R8_skew), .R8_interlace(R8_interlace), .R9_v_max_line(R9_v_max_line),
 	.hcc(hcc), .hcc_next(hcc_next), .hcc_last(hcc_last), .line(line), .row(row),
-	.in_adj(in_adj), .vsync_mid_phase(vsync_tick_mid),
+	.in_adj(in_adj),
 	.row_r6_landing(row_r6_landing),
 	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow), .hsc(hsc),
 	.parity_frame(parity_frame), .parity_c9(parity_c9), .parity_r6(parity_r6),
@@ -398,7 +397,6 @@ crtc_type0_engine crtc_type0_engine
 	.spurious_border_off(e0_spurious_border_off),
 	.vsync_line_fire(e0_vsync_line_fire), .vsync_c0_2_qualified(e0_vsync_c0_2_qualified),
 	.vsync_line_blocked(e0_vsync_line_blocked),
-	.vsync_delay_suppress(e0_vsync_delay_suppress), .vsync_delay_half(e0_vsync_delay_half),
 	.r7_write_fire(e0_r7_write_fire),
 	.vsync_holdoff(e0_vsync_holdoff), .vde_toggle(e0_vde_toggle),
 	.r6_vder_write(e0_r6_vder_write), .r6_vder_value(e0_r6_vder_value),
@@ -907,11 +905,9 @@ reg vsync_allow;
 // Parity is updated before the C4/R7 comparison, including R7=0 (ACCC §19.7.2
 // p.219). Use the selected engine's transition on this edge.
 wire vsync_parity = (CLKEN && pf_write) ? pf_value : parity_frame;
-// Resolve the incoming field before the Type 0 comparison at the frame origin
-// (ACCC §19.7.2 p.219). An R7 write between character edges can still start a
-// pulse in the departing field, and an active pulse keeps its phase.
-wire type0_progressive_origin = !CRTC_TYPE && CLKEN && frame_new;
-wire vsync_mid = R8_interlace[0] ? !vsync_parity : (field && !type0_progressive_origin);
+// Type 1 starts and counts the pulse at the midpoint in one of the fields.
+// Type 0 always counts whole lines and delays the pin (see below).
+wire vsync_mid = CRTC_TYPE && (R8_interlace[0] ? !vsync_parity : field);
 // R7 is accepted through C0=R0 before C4=R7 (ACCC §16.4 p.170). On the origin
 // edge both the register write and the parity change precede the comparison
 // with the new C4. Type 0's added line can end the frame without the ordinary
@@ -925,21 +921,22 @@ reg vsync_mid_arm;
 // selects the phase of the next pulse only.
 reg vsync_active_mid;
 reg [3:0] vsw_elapsed;
+// Type 0 pin delay, taken as the pulse starts.
+reg type0_vsync_even;
+reg type0_vsync_odd_row;
+wire type0_vsync_odd_row_now = vsync_parity && R9_v_max_line[0] && R7_v_sync_pos[0] && !in_adj;
 wire vsync_tick_mid = VSYNC_r ? vsync_active_mid : vsync_mid;
 // Consume and start with the same origin comparison. The added line has no
 // ordinary last-line term to consume.
 wire vsync_line_blocked = frame_new ?
     (vsync_origin_match && !e0_vsync_c0_2_qualified) : e0_vsync_line_blocked;
-wire vsync_count_tick = CLKEN && (vsync_tick_mid ?
-    (CRTC_TYPE ? e1_field_count_tick : e0_field_count_tick) : line_new);
+wire vsync_count_tick = CLKEN && (vsync_tick_mid ? e1_field_count_tick : line_new);
 // MODEL LIMIT [C1-VSYNC-R0-ZERO]: an active type-1 pulse holds its width
 // count while R0=0. This fits the measured VSYNC samples but does not prove
 // the clocking inside the chip. The ACCC keeps C4/C9 counting and the VSYNC
 // onset here (§13.3 p.115, §16.4.2 p.171) and does not describe the width.
 wire vsync_holdoff = CRTC_TYPE ? (VSYNC_r && (R0_h_total == 8'd0)) :
                                e0_vsync_holdoff;
-wire vsync_type0_mid_fire = (row == R7_v_sync_pos && line == 0 &&
-    !e0_vsync_delay_suppress) || e0_vsync_delay_half;
 // An ordinary C4 advance can leave a blocked C4=R7 match and reach a new
 // match on the same edge (ACCC §16.3-16.4.1.2 pp.169-170). The new row
 // re-arms the comparison, even when the preceding line was too short and
@@ -949,15 +946,15 @@ wire vsync_type0_mid_fire = (row == R7_v_sync_pos && line == 0 &&
 // keep their own rules, so the guards select an ordinary C4 increment,
 // including 127 to 0.
 wire type0_vsync_row_entry_rearm = !CRTC_TYPE && !VSYNC_r &&
-    (R8_interlace == 2'b00) && !e0_ivm_disp && !vsync_mid && !frame_new &&
+    (R8_interlace == 2'b00) && !e0_ivm_disp && !frame_new &&
     !in_adj && !frame_adj && !e0_in_adj_route &&
     row_new && (line_next == 0) && (row_increment == R7_v_sync_pos) && !r7_write;
 wire vsync_compare_allowed = vsync_allow || type0_vsync_row_entry_rearm;
 // An active pulse may count at a different phase from the next comparison. A
 // match belongs only to a tick of its own phase.
 wire vsync_fire = (vsync_compare_allowed && (vsync_mid == vsync_tick_mid) && (vsync_mid ?
-    (CRTC_TYPE ? (R8_interlace[0] ? vsync_mid_arm :
-        (row == R7_v_sync_pos && line == 0)) : vsync_type0_mid_fire) : vsync_line_fire)) ||
+    (R8_interlace[0] ? vsync_mid_arm : (row == R7_v_sync_pos && line == 0)) :
+    vsync_line_fire)) ||
     e1_r7_mid_fire;
 
 // The engine's row comparison describes the line about to start. Latch it at
@@ -1033,12 +1030,35 @@ reg vsync_publication_type;
 // after the next character strobe. Writes on a strobe or on the last
 // character use the ordinary path.
 wire type0_r7_jit_start = !CRTC_TYPE && !CLKEN && !nCLKEN &&
-    (R8_interlace == 0) && !e0_ivm_disp && !vsync_mid && !in_adj && !frame_adj &&
+    (R8_interlace == 0) && !e0_ivm_disp && !in_adj && !frame_adj &&
     !r0_frozen && ({1'b0, hcc} + 9'd1 < {1'b0, R0_h_total}) &&
     r7_write && r7_write_fire && (row == DI[6:0]) &&
     (R7_v_sync_pos != row);
 reg type0_r7_jit_pending;
-wire type0_vsync_publish = VSYNC_r && !type0_r7_jit_pending;
+// HARDWARE VERIFIED [C0-VSYNC-PIN-DELAY]: type 0 always starts and counts VSYNC at
+// line starts. In interlace the pin shows a delayed copy: half a line later in an
+// even frame (ACCC §19.7.2 p.219), or in IVM one line later in an odd frame with
+// odd R9 and odd R7 (§19.5.2 pp.206-207). Clearing R8 selects the undelayed pulse
+// at once.
+// MODEL LIMIT [C0-VSYNC-PIN-DELAY]: the samples are 32 us apart, so the pin edge at
+// an R8 write between two copies is inferred.
+reg type0_vsync_half;
+reg type0_vsync_late;
+always @(posedge CLOCK) begin
+    if (!nRESET) begin
+        type0_vsync_half <= 0;
+        type0_vsync_late <= 0;
+    end else if (sna_seed) begin
+        type0_vsync_half <= SNA_VS;
+        type0_vsync_late <= SNA_VS;
+    end else if (CLKEN) begin
+        if (e0_field_count_tick) type0_vsync_half <= VSYNC_r;
+        if (line_new) type0_vsync_late <= VSYNC_r;
+    end
+end
+wire type0_vsync_level = (R8_interlace[0] && type0_vsync_even) ? type0_vsync_half :
+                         (interlace && type0_vsync_odd_row) ? type0_vsync_late : VSYNC_r;
+wire type0_vsync_publish = type0_vsync_level && !type0_r7_jit_pending;
 always @(posedge CLOCK) begin
     if (!nRESET || SNA_LOAD || CRTC_TYPE || CRTC_TYPE != vsync_publication_type || CLKEN)
         type0_r7_jit_pending <= 0;
@@ -1060,7 +1080,7 @@ always @(posedge CLOCK) begin
             // A context change discards the delay history and restarts it
             // from the current logical level. v1/v2 snapshots do not restore
             // VSYNC_r, so leave it alone.
-            VSYNC <= VSYNC_r;
+            VSYNC <= CRTC_TYPE ? VSYNC_r : type0_vsync_level;
             type1_vsync_publication <= {4{VSYNC_r}};
         end else begin
             type1_vsync_publication <= {type1_vsync_publication[2:0],VSYNC_r};
@@ -1079,6 +1099,8 @@ always @(posedge CLOCK) begin
 		vde_r  <= 0;
 		VSYNC_r<= 0;
 		vsync_active_mid <= 0;
+		type0_vsync_even <= 0;
+		type0_vsync_odd_row <= 0;
 		vsync_allow <= 1;
 	end
 	else if (CLKEN) begin
@@ -1117,7 +1139,7 @@ always @(posedge CLOCK) begin
 		// A Type 0 C4=R7 match whose preceding line never reached C0=2 is
 		// blocked until C4 or R7 changes, although no pulse was produced
 		// (ACCC §13.2.2 p.107, §16.4.1.2 p.170). It is consumed on row entry,
-		// also when the field starts VSYNC at the midpoint of the new line.
+		// also when the pin would show the pulse later.
 		if(!CRTC_TYPE && vsync_line_blocked)
 			vsync_allow <= 0;
 		if(vsync_count_tick) begin
@@ -1137,6 +1159,8 @@ always @(posedge CLOCK) begin
 			else if (vsync_fire) begin
 				VSYNC_r <= 1;
 				vsync_active_mid <= vsync_mid;
+				type0_vsync_even <= !vsync_parity;
+				type0_vsync_odd_row <= type0_vsync_odd_row_now;
 				// No new VSYNC until C4=R7 has become false and true again.
 				vsync_allow <= 0;
 				vsw_elapsed <= 4'd0;
@@ -1163,6 +1187,8 @@ always @(posedge CLOCK) begin
 			if(r7_write_fire && !e1_r7_write_defer) begin
 				VSYNC_r <= 1;
 				vsync_active_mid <= vsync_mid;
+				type0_vsync_even <= !vsync_parity;
+				type0_vsync_odd_row <= type0_vsync_odd_row_now;
 				vsw_elapsed <= 4'd0;
 			end
 		end
@@ -1183,6 +1209,8 @@ always @(posedge CLOCK) begin
 		vde_r            <= sna_vde;
 		VSYNC_r          <= SNA_VS;
 		vsync_active_mid <= 1'b0;
+		type0_vsync_even <= !sna_pf;
+		type0_vsync_odd_row <= 0;
 		// A blocked type 0 match looks like one that is still due. R0 stands
 		// for the length of the line before.
 		vsync_allow      <= !SNA_VS && (CRTC_TYPE || SNA_REGS[0 +: 8] >= 2 ||

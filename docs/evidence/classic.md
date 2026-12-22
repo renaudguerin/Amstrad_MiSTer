@@ -70,6 +70,18 @@ is never evidence of what the chip does.
 
 ## CRTC type 0
 
+### C0-PROBE-BATCH
+
+- **Program:** `scripts/diagnostics/crtc_probe_batch.asm`, questions Q1 to Q8
+  and Q12 to Q14. Each row prints 16 VSYNC samples, 32 µs apart, and the line of
+  the next VSYNC.
+- **Measured:** CPC 664, CRTC 0, 2026-12-22. All repeats of every row agree, and
+  so does a second run. The entries of this chapter quote the rows they rest on.
+- **Replayed by:** `classic-crtc-probe-batch-test`, which holds all 75 measured
+  values.
+- **Source:** `IMG_5089.jpeg` (Q1 to Q5) and `IMG_5090.jpeg` (the rest) in
+  `local/captures/crtc-probe-batch-20261222/`.
+
 ### C0-R0-LATE-WRITE
 
 - **Rule:** A late R0 update does not cancel a C0=R0 equality that was already
@@ -413,16 +425,40 @@ is never evidence of what the chip does.
   (ACCC §13.2.2 p.107, §16.4.1.2 p.170).
 - **Model:** The C0 at which the line ends decides, on entry into the row. A
   blocked match uses up the row's VSYNC permission, so nothing else is stored.
-- **Replayed by:** `t02l_type0_vsync_requires_preceding_c0_2`,
+- **Measured:** CPC 664, CRTC 0, probe batch Q8 (C0-PROBE-BATCH). R0=1 for four
+  microseconds makes a short line just before the C4=R7 row, or one on each side
+  of the row start. There is no VSYNC in either case. This holds for R8=0, for
+  R8=1 in an odd frame, and for R8=1 in an even frame, where the pin rises half
+  a line later.
+- **Replayed by:** `classic-crtc-probe-batch-test`,
+  `t02l_type0_vsync_requires_preceding_c0_2`,
   `t02o_type0_vsync_blocked_comparison_is_consumed` and
   `t02o1_type0_midpoint_vsync_keeps_row_entry_decision`.
-- **Open:** Two cases are derived from the general rule and not measured. PPI
-  port B samples of VSYNC would settle both.
-  - In an even interlaced field VSYNC starts at the midpoint of the C4=R7 line.
-    If the line before has one or two characters and R0 then lengthens the C4=R7
-    line, there is no VSYNC.
-  - A line whose C0 wraps from 255 to 0 and ends at C0<2 blocks VSYNC, although
-    it passed C0=2 before the wrap.
+- **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
+- **Open:** A line whose C0 wraps from 255 to 0 and ends at C0<2 blocks VSYNC,
+  although it passed C0=2 before the wrap. This follows from the general rule
+  and is not measured.
+
+### C0-VSYNC-PIN-DELAY
+
+- **Rule:** VSYNC always starts and counts at line starts. In interlace the pin
+  shows a delayed copy. The delay is half a line in an even frame (ACCC §19.7.2
+  p.219). In IVM with odd R9 and odd R7 it is one line in an odd frame
+  (§19.5.2 pp.206-207). Clearing R8 selects the undelayed pulse at once.
+- **Measured:** CPC 664, CRTC 0, probe batch Q7 (C0-PROBE-BATCH), with R9=7 and
+  R7=33 in IVM. Without a write, VSYNC lasts until sample 16 in an odd frame
+  (`FFFF`) and until sample 15 in an even one (`FFFE`). R8=0 written on the line
+  before C4=33, on its first line, or in an odd frame on the line after, gives
+  `FFFC`. The pulse then ends one line earlier than the delayed one of an odd
+  frame and half a line earlier than that of an even frame, so its line count
+  started with the row in both.
+- **Replayed by:** `classic-crtc-probe-batch-test`,
+  `t02i_type0_interlace_count_boundaries`, `t29c_type0_odd_r9_vsync_delay`,
+  `type0_live_vsync_width`.
+- **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
+- **Open:** The samples are 32 µs apart. When R8 is written while the two copies
+  differ, the exact edge at the pin is inferred. An R7=C4 write within a line of
+  an even interlaced frame shows at the pin at the next midpoint, also inferred.
 
 ### C0-VSYNC-WIDTH
 
