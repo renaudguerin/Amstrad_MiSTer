@@ -43,9 +43,11 @@ is never evidence of what the chip does.
 
 - **Rule:** A late R0 update does not cancel a C0=R0 equality that was already
   sampled (ACCC §13.6.1 p.124).
-- **Open:** The sample is placed at nCLKEN by inference. An old R0 of 1
-  (§13.7.2), and a late write that turns a false comparison true, use the live
-  comparison. A hardware test of these two cases would settle them.
+- **Model:** The comparison is live. The board holds a write that starts in the
+  second half of a character, such as an OUTI, until the clock after CLKEN
+  (BOARD-CRTC-WRITE-PHASE). The line has ended by then. `OUT (C),r8` stores
+  early in the character and takes effect at once.
+- **Open:** The sampling instant on the chip is not measured.
 
 ### C0-R0-WIDENING
 
@@ -56,9 +58,8 @@ is never evidence of what the chip does.
 - **Replayed by:** `t35a_type0_r0_one_c0_1_widening_persists_adjustment`,
   `t35b_type0_r0_one_nonlast_widening_preserves_row_carry`.
 - **Open:** The early OUT in ACCC §13.7.2.1 p.127 requires the row-only result
-  for R5=R8=0. Applying it to other writes before CLKEN, including a late OUTI,
-  is inferred. A write on CLKEN itself when no frame end is armed, and the
-  horizontal deadline when R0 was 1, are unresolved.
+  for R5=R8=0. Applying it to every other write on C0=1, including a late OUTI,
+  is inferred. The horizontal deadline when R0 was 1 is unresolved.
 
 ### C0-LAST-LINE-R4
 

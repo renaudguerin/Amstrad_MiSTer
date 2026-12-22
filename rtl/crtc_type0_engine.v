@@ -25,7 +25,6 @@ module crtc_type0_engine
 (
 	input            CLOCK,
 	input            CLKEN,
-	input            nCLKEN,
 	input            nRESET,
 	input            CRTC_TYPE,
 	input            SNA_LOAD,
@@ -78,7 +77,6 @@ module crtc_type0_engine
 
 	// Counter next-state contributions.
 	output           r0_frozen,
-	output           hcc_terminal,
 	output           line_new,
 	output     [4:0] line_next,
 	output     [4:0] c5_next,
@@ -98,9 +96,7 @@ module crtc_type0_engine
 	output           frozen_row_advance,
 	// Retain the pending adjustment until entry or cancellation.
 	output           frame_adj_keep,
-	// Widening R0=1 (§13.7.2.2): hold C0=1 on the accepting edge, then take
-	// the programmed C4/adjustment step at the next CLKEN.
-	output           r0_widen_hold,
+	// Widening R0=1 (§13.7.2.2): take the programmed C4/adjustment step.
 	output           r0_widen_step,
 
 	// Video pointer reload / save decisions.
@@ -146,22 +142,6 @@ module crtc_type0_engine
 	output           ivm_disp,
 	output     [4:0] address_ra
 );
-
-
-// A late R0 write does not cancel a C0=R0 match that was already sampled
-// (ACCC §13.6.1 p.124).
-// MODEL LIMIT [C0-R0-LATE-WRITE]: the sample is placed at nCLKEN by
-// inference. Writes over R0=1 (§13.7.2) and late writes that create a match
-// use the live comparison.
-reg type0_r0_eq_kept;
-wire [7:0] type0_r0_at_sample = r0_write ? DI : R0_h_total;
-always @(posedge CLOCK) begin
-    if (!nRESET || SNA_LOAD || CRTC_TYPE || CLKEN) type0_r0_eq_kept <= 0;
-    else if (nCLKEN) type0_r0_eq_kept <= (hcc == type0_r0_at_sample) &&
-                                         (type0_r0_at_sample != 8'd1);
-end
-assign hcc_terminal = hcc_last ||
-                      (nRESET && !SNA_LOAD && !CRTC_TYPE && type0_r0_eq_kept);
 
 
 // Type-0 IVM counting (ACCC §19.8.1 pp.220-221, worked tables pp.222-225, all
@@ -367,38 +347,28 @@ wire       type0_c0_1_r5_owner = type0_c0_1_adjust_active && !type0_c0_1_r9_owne
 // Widening R0=1 at C0=1 keeps the row increment of the finished raster, even
 // without a frame-end match (ACCC §13.7.2 pp.126-128). Continued adjustment
 // depends separately on the armed frame end (§13.7.2.2 p.128).
-wire       type0_r0_widen_write_eligible = nRESET && !SNA_LOAD && !CRTC_TYPE &&
+wire       type0_r0_widen_write_accept = nRESET && !SNA_LOAD && !CRTC_TYPE &&
 									 r0_write && (hcc == 1) &&
 									 (R0_h_total == 1) && (DI > 1) &&
 									 !in_adj &&
-									 (R5_v_total_adj == 0) && (R8_interlace == 0);
-wire       type0_r0_widen_write_accept = type0_r0_widen_write_eligible && frame_adj_r;
-// A write before CLKEN has already updated R0, so C0 advances 1 to 2 on that
-// edge and the pending row step applies there (ACCC §13.7.2 p.127). A write
-// accepted on CLKEN itself holds C0=1 for that edge and applies the step on
-// the next one.
+									 (R5_v_total_adj == 0) && (R8_interlace == 0) &&
+									 (frame_adj_r || line == R9_v_max_line);
+// The write has already updated R0, so C0 advances 1 to 2 on the next CLKEN
+// and the pending row step applies there (ACCC §13.7.2 p.127).
 // MODEL LIMIT [C0-R0-WIDENING]: the ACCC shows the row-only step for an early
-// OUT with R5=R8=0 (§13.7.2.1 p.127). It is applied here to every write
-// before CLKEN, including a late OUTI. A write on CLKEN itself takes it only
-// on an armed frame end.
-wire       type0_r0_widen_accept = CLKEN && type0_r0_widen_write_accept;
+// OUT with R5=R8=0 (§13.7.2.1 p.127). It is applied here to every write,
+// including a late OUTI.
 always @(posedge CLOCK) begin
-    if(!nRESET || SNA_LOAD || CRTC_TYPE)
+    if(!nRESET || SNA_LOAD || CRTC_TYPE || CLKEN)
         type0_r0_widen_pending <= 0;
-    else if(type0_r0_widen_accept)
-        type0_r0_widen_pending <= 1;
-    else if(CLKEN)
-        type0_r0_widen_pending <= 0;
-    else if(type0_r0_widen_write_accept ||
-            (type0_r0_widen_write_eligible && line == R9_v_max_line))
+    else if(type0_r0_widen_write_accept)
         type0_r0_widen_pending <= 1;
 end
-assign     r0_widen_hold = type0_r0_widen_accept;
 assign     r0_widen_step = type0_r0_widen_pending && !SNA_LOAD && !CRTC_TYPE;
 
 // With R0=0 the C0=R0 match holds C0 at 0. It does not produce a stream of
 // one-character lines.
-wire       r0_frozen_w = hcc_terminal && (hcc == 0);
+wire       r0_frozen_w = hcc_last && (hcc == 0);
 assign     r0_frozen = !CRTC_TYPE && r0_frozen_w;
 
 wire [4:0] crtc0_line_max = (in_adj ? (R5_v_total_adj - 1'd1) : R9_v_max_line);
@@ -561,7 +531,7 @@ wire       type0_r9_row_step = type0_r9_row_step_write |
 wire       type0_rollover_row_last = type0_r9_use_latched_row_step ? line_last_r :
                                      type0_rollover_line_last | type0_r9_row_step;
 
-assign line_new = hcc_terminal && !r0_frozen_w && !type0_r0_widen_accept;
+assign line_new = hcc_last && !r0_frozen_w;
 // On the intercept edge the line that starts is the additional one, and its
 // C9 continues the adjustment count to R5 (ACCC §11.2 p.85). Use 0 when a
 // write on this edge clears R5 and the R9 match has calculated C9=0 (§11.2.2
@@ -954,7 +924,7 @@ always @(posedge CLOCK) begin
 		type0_vsync_delay_d1 <= 0;
 		type0_vsync_delay_d2 <= 0;
 	end
-	else if(CLKEN && hcc_terminal && !type0_r0_widen_accept) begin
+	else if(CLKEN && hcc_last) begin
 		type0_vsync_delay_d1 <= vsync_fire_seam && type0_vsync_delay_arm;
 		type0_vsync_delay_d2 <= type0_vsync_delay_d1;
 	end
