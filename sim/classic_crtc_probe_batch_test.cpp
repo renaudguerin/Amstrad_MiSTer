@@ -47,7 +47,6 @@ constexpr unsigned kMeasured0[][2] = {
 constexpr struct { int row; const char* evidence; } kKnownMismatch[] = {
     {39, "C0-IVM-ODD-R9-ENTRY"},  // Q6, C9=6, odd frame, R8=3 at C0=12
     {50, "C0-IVM-ODD-R9-ENTRY"},  // Q6, C9=7, even frame, R8=3 at C0=1
-    {71, "C0-IVM-ODD-R9-EXIT"},   // Q13, R9=6 to 5, then R8=0
 };
 
 int main(int argc, char** argv) {

@@ -343,6 +343,7 @@ public:
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_zero_kept);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_match);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_first);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_row_r9_odd);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_add_wanted_r);
         mix(r.CRTC__DOT__type0_vsync_half);
         mix(r.CRTC__DOT__type0_vsync_late);
@@ -557,7 +558,8 @@ public:
     void expect_parity_c9(const std::string& expectation,
                           bool expected) const {
         expect_byte(expectation, expected,
-                    dut_->rootp->CRTC__DOT__parity_c9);
+                    dut_->CRTC_TYPE ? dut_->rootp->CRTC__DOT__parity_c9
+                                    : dut_->rootp->CRTC__DOT__crtc_type0_engine__DOT__parity_c9);
     }
 
     void expect_line_parity(const std::string& expectation,
@@ -11144,6 +11146,26 @@ void t29_type0_odd_r9_switch_line(TestBench& test) {
     }
 }
 
+// t29g: steady IVM with even R9. The even frame shows the even rasters and the
+// odd frame the odd ones, in every row (ACCC §19.3.2.2 p.201, §19.5.2 p.206).
+// 78 rows of four lines, plus the additional line that ends the even frame.
+void t29_type0_even_r9_fields_alternate(TestBench& test) {
+    test.set_crtc_type(0);
+    const std::array<std::uint8_t, 10> registers = {{63, 40, 46, 0x8E, 77, 0, 50, 60, 3, 6}};
+    for (std::uint8_t address = 0; address < registers.size(); ++address)
+        test.write_register(address, registers[address]);
+    test.reset();
+    test.run_to_c0(TestBench::kF10TargetC0);
+    for (unsigned frame = 0; frame < 4; ++frame) {
+        const unsigned field = frame & 1;
+        for (unsigned line = 0; line < 78 * 4; ++line)
+            t29_step(test, field ? "t29g odd frame" : "t29g even frame",
+                     static_cast<std::uint8_t>(line / 4), static_cast<std::uint8_t>(line % 4),
+                     static_cast<std::uint8_t>(2 * (line % 4) + field));
+        if (!field) test.run_characters(64);
+    }
+}
+
 // SHAKER 02DD, French ACCC v1.11 §19.5.2 p.208. Switching during C4=1
 // leaves C4=0 at eight lines. With R9=7, C4=1 then lasts five lines in
 // the odd frame and four in the even frame. Odd R7 delays the odd frame
@@ -12251,6 +12273,9 @@ int main(int argc, char** argv) {
         {"t29d_type0_odd_r9_switch_line",
          "ACCC v1.11 section 19.8.1 p.220; CPC 664 (C0-IVM-ODD-R9-ENTRY)",
          t29_type0_odd_r9_switch_line},
+        {"t29g_type0_even_r9_fields_alternate",
+         "ACCC §19.3.2.2 p.201, §19.5.2 p.206",
+         t29_type0_even_r9_fields_alternate},
         {"t29f_type0_odd_r9_ivm_entry_on_odd_row",
          "French ACCC v1.11 section 19.5.2 p.208 and SHAKER CRTC0 02DD",
          t29_type0_odd_r9_ivm_entry_on_odd_row},

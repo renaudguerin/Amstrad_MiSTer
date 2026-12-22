@@ -162,7 +162,6 @@ wire        sna_ivm    = sna_seed && !CRTC_TYPE && (SNA_REGS[64 +: 2] == 2'b11);
 wire        sna_field  = sna_ivm && SNA_REGS[72] && !SNA_ADJ && (SNA_LINE > {1'b0, SNA_REGS[73 +: 4]});
 wire        sna_pf     = sna_field && SNA_ROW[0];
 wire        sna_pr6    = sna_field && (SNA_ROW[0] == sna_vde);
-wire        sna_pc9    = sna_ivm && (sna_pf ^ (SNA_REGS[72] && SNA_ROW[0]));
 wire        sna_t1_hs  = CRTC_TYPE && SNA_HS;
 
 always @(*) begin
@@ -334,13 +333,12 @@ reg  [4:0] c5;
 reg        crtc1_adj_from_row0;
 reg        field;
 
-// Interlace parity state (ACCC ch.19). The flops are shared so that a live
-// type change preserves them. Each engine drives its own update strobes and
-// values.
+// Interlace parity state (ACCC ch.19). Each engine drives its own update
+// strobes and values.
 // ParityFrame: type 1 toggles it at C4=C9=C0=0 whatever R8 holds (§19.5.3
 // p.209). Type 0 copies ParityR6 at the frame origin (§19.5.2 pp.206-208).
-// ParityC9: bit 0 of the line value in IVM addresses. Type 1 sets it equal to
-// ParityFrame at the frame origin (§19.5.3).
+// ParityC9: type 1 only. Bit 0 of the line value in IVM addresses, equal to
+// ParityFrame from the frame origin on (§19.5.3). Type 0 derives its own.
 // ParityR6: type 0 only. It captures the inverse of ParityFrame when C4
 // reaches R6, whatever R8 holds, and keeps its value while C4 cannot reach R6
 // (§19.5.2 pp.206-208).
@@ -358,7 +356,7 @@ wire       e0_reload, e0_row_addr_save, e0_field_count_tick;
 wire       e0_hsync_off, e0_vsync_line_fire, e0_r7_write_fire, e0_vsync_holdoff;
 wire       e0_vsync_c0_2_qualified, e0_vsync_line_blocked;
 wire       e0_vde_toggle, e0_r6_vder_write, e0_r6_vder_value;
-wire       e0_pf_write, e0_pf_value, e0_pc9_write, e0_pc9_value;
+wire       e0_pf_write, e0_pf_value;
 wire       e0_pr6_write, e0_pr6_value, e0_ivm_disp;
 wire       row_r6_landing;
 wire [4:0] e0_address_ra;
@@ -371,7 +369,7 @@ crtc_type0_engine crtc_type0_engine
 (
 	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE),
 	.SNA_LOAD(SNA_LOAD),
-	.sna_ivm(sna_ivm),
+	.sna_ivm(sna_ivm), .sna_r9_odd(SNA_REGS[72]),
 	.DI(write_data), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
 	.r4_data_pending(r4_data_pending),
@@ -384,7 +382,7 @@ crtc_type0_engine crtc_type0_engine
 	.in_adj(in_adj),
 	.row_r6_landing(row_r6_landing),
 	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow), .hsc(hsc),
-	.parity_frame(parity_frame), .parity_c9(parity_c9), .parity_r6(parity_r6),
+	.parity_frame(parity_frame), .parity_r6(parity_r6),
 
 	.r0_frozen(e0_r0_frozen), .line_new(e0_line_new),
 	.line_next(e0_line_next), .c5_next(e0_c5_next),
@@ -400,8 +398,7 @@ crtc_type0_engine crtc_type0_engine
 	.r7_write_fire(e0_r7_write_fire),
 	.vsync_holdoff(e0_vsync_holdoff), .vde_toggle(e0_vde_toggle),
 	.r6_vder_write(e0_r6_vder_write), .r6_vder_value(e0_r6_vder_value),
-	.pf_write(e0_pf_write), .pf_value(e0_pf_value), .pc9_write(e0_pc9_write),
-	.pc9_value(e0_pc9_value),
+	.pf_write(e0_pf_write), .pf_value(e0_pf_value),
 	.pr6_write(e0_pr6_write), .pr6_value(e0_pr6_value), .ivm_disp(e0_ivm_disp),
 	.address_ra(e0_address_ra)
 );
@@ -475,8 +472,6 @@ wire       row_new        = CRTC_TYPE ? e1_row_new    : e0_row_new;
 wire       frame_adj      = CRTC_TYPE ? e1_frame_adj  : e0_frame_adj;
 wire       pf_write       = CRTC_TYPE ? e1_pf_write   : e0_pf_write;
 wire       pf_value       = CRTC_TYPE ? e1_pf_value   : e0_pf_value;
-wire       pc9_write      = CRTC_TYPE ? e1_pc9_write  : e0_pc9_write;
-wire       pc9_value      = CRTC_TYPE ? e1_pc9_value  : e0_pc9_value;
 wire       frame_new      = row_new & row_frame_last;
 // On Type 1 a terminal R9 write can delay C4 without delaying adjustment
 // (ACCC §11.2.4 p.85). Ordinary Type 0 entry requires a row. Type 1 row_new
@@ -545,10 +540,10 @@ always @(posedge CLOCK) begin
 			crtc1_adj_from_row0 <= 0;
 		end
 
-		// Both types share the parity flops (ACCC §19.5.2, §19.5.3). Only
-		// Type 0 samples parity at R6.
+		// Both types share ParityFrame (ACCC §19.5.2, §19.5.3). Type 1 stores
+		// ParityC9, and type 0 derives it. Only type 0 samples parity at R6.
 		if(pf_write)  parity_frame <= pf_value;
-		if(pc9_write) parity_c9    <= pc9_value;
+		if(CRTC_TYPE && e1_pc9_write) parity_c9 <= e1_pc9_value;
 		if(!CRTC_TYPE && e0_pr6_write) parity_r6 <= e0_pr6_value;
 		if(sna_seed) begin
 			hcc    <= SNA_HCC;
@@ -560,7 +555,7 @@ always @(posedge CLOCK) begin
 			frame_interlace     <= 1'b0;
 			crtc1_adj_from_row0 <= 1'b0;
 			parity_frame <= sna_pf;
-			parity_c9    <= sna_pc9;
+			parity_c9    <= 1'b0;
 			parity_r6    <= sna_pr6;
 		end
 	end

@@ -29,6 +29,7 @@ module crtc_type0_engine
 	input            CRTC_TYPE,
 	input            SNA_LOAD,
 	input            sna_ivm,      // v3 seed of a line in IVM
+	input            sna_r9_odd,
 
 	input      [7:0] DI,
 	input            r0_write,
@@ -65,10 +66,8 @@ module crtc_type0_engine
 	input            vsync_allow,
 	input      [3:0] hsc,
 
-	// Wrapper-owned interlace parity state (ACCC v1.10 ch.19), shared so that
-	// a live CRTC_TYPE change preserves it.
+	// Wrapper-owned interlace parity state (ACCC v1.10 ch.19).
 	input            parity_frame,
-	input            parity_c9,
 	input            parity_r6,
 
 	// Counter next-state contributions.
@@ -112,12 +111,10 @@ module crtc_type0_engine
 	output           r6_vder_value,
 
 	// Interlace parity updates and the C9.VMA address (ACCC §19.8.1
-	// pp.220-221). The strobes drive the wrapper's shared flops. address_ra
+	// pp.220-221). The strobes drive the wrapper's flops. address_ra
 	// drives the RA pins.
 	output           pf_write,
 	output           pf_value,
-	output           pc9_write,
-	output           pc9_value,
 	output           pr6_write,
 	output           pr6_value,
 	output           ivm_disp,
@@ -166,17 +163,17 @@ always @(posedge CLOCK) begin
 end
 
 // ParityC9 is ParityFrame, inverted on odd C4 when R9 is odd (ACCC §19.5.2
-// pp.206-208). Outside IVM it follows them, so an R8=3 write finds it ready. In
-// IVM only the row ends of an odd R9 change it (p.220). A frame origin takes
-// the parity of the new frame (p.207 table).
-// MODEL LIMIT [C0-IVM-PARITY-SEED]: the worked example covers ordinary rows.
-// Vertical adjustment and the added line keep the frame parity.
-wire       type0_pf_next = pf_write ? pf_value : parity_frame;
-wire       type0_in_adj_next = !frame_new_w && (in_adj || in_adj_route);
-assign pc9_write = !ivm_disp_r || (R9_v_max_line[0] && row_new);
-assign pc9_value = type0_pf_next ^
-    (type0_r9_now[0] && !frame_new_w && (row_new ? row_next[0] : row[0]) &&
-     (ivm_disp_r || (!type0_in_adj_next && !type0_add_line_active)));
+// pp.206-208). With even R9 every row of a frame thus has the same parity and
+// the two fields show different rasters (§19.3.2.2 p.201). In IVM a row keeps
+// the R9 parity it started with (p.220). Outside IVM R9 is followed, so an R8=3
+// write finds the parity ready.
+// MODEL LIMIT [C0-IVM-PARITY-SEED]: the worked example covers ordinary rows. The
+// same rule is applied to vertical adjustment and to the added line.
+reg        type0_row_r9_odd;
+wire       type0_row_r9_odd_next = (!ivm_disp_r || (CLKEN && row_new)) ? type0_r9_now[0] :
+                                                                       type0_row_r9_odd;
+always @(posedge CLOCK) type0_row_r9_odd <= nRESET && (SNA_LOAD ? sna_r9_odd : type0_row_r9_odd_next);
+wire       parity_c9 = parity_frame ^ (type0_row_r9_odd && row[0]);
 assign ivm_disp  = ivm_disp_r;
 
 // A line that starts in IVM uses its C9.VMA from the first fetch on, and the
@@ -240,10 +237,11 @@ assign     r0_frozen = !CRTC_TYPE && r0_frozen_w;
 // C9=R9 (ACCC §19.8.1 pp.220-225). pp.220-221 write "R9 or Parité", but only a
 // sum ends the even frame of the p.207 table (R9=7) at C9.VMA=8. The sixth bit
 // keeps R9=31 plus one from matching a five-bit C9.
-// HARDWARE VERIFIED [C0-IVM-ODD-R9-EXIT]: once R8 leaves 3, the rest of the line
-// keeps the extra one of an odd R9, and drops that of an even R9 (pp.221-225).
-// MODEL LIMIT [C0-IVM-ODD-R9-EXIT]: an odd R9 written over an even one after C0=1
-// brings its extra one here. The measured line does not have it.
+// HARDWARE VERIFIED [C0-IVM-ODD-R9-EXIT]: when R8 leaves 3 in an even frame, a
+// row of R9=7 still ends at C9.VMA=8. A row of R9=6 ends at 6, and no longer does
+// once R9=5 is written on that line.
+// MODEL LIMIT [C0-IVM-ODD-R9-EXIT]: the rest of the line keeps the extra one of a
+// row that started with odd R9 (pp.221-225).
 wire       type0_parity_differs = parity_c9 ^ type0_r9_now[0];
 // HARDWARE VERIFIED [C0-IVM-ODD-R9-ENTRY]: with odd R9 and even ParityC9, the
 // line of the R8=3 write already needs C9=R9+1, and the first line in IVM still
@@ -253,7 +251,7 @@ wire       type0_parity_differs = parity_c9 ^ type0_r9_now[0];
 wire       type0_first_raw = type0_ivm_first && type0_r8_ivm && type0_parity_differs && !parity_c9;
 wire [4:0] type0_limit_value = (type0_ivm_line && !type0_first_raw) ? line_vma : line;
 wire       type0_limit_extra = type0_parity_differs && !type0_first_raw &&
-                               (type0_r8_ivm || (ivm_disp_r && !parity_c9));
+                               (type0_r8_ivm || (ivm_disp_r && type0_row_r9_odd && !parity_c9));
 wire       type0_line_match = {1'b0, type0_limit_value} == {1'b0, type0_r9_now} + {5'd0, type0_limit_extra};
 
 // Last Line is C9=R9 and C4=R4, compared while C0<2 with the values written so

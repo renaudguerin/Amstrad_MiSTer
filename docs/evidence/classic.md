@@ -76,14 +76,13 @@ is never evidence of what the chip does.
   so does a second run. The entries of this chapter quote the rows they rest on.
 - **Replayed by:** `classic-crtc-probe-batch-test`, which holds all 75 measured
   values.
-- **Known mismatches:** The RTL gives another value in three rows. The test lists
+- **Known mismatches:** The RTL gives another value in two rows. The test lists
   them and does not fail on them.
 
   | Row | Measured | RTL | Entry |
   |---|---|---|---|
   | 39, Q6: C9=6, odd frame, R8=3 at C0=12 | `0000 0137` | `0000 0136` | C0-IVM-ODD-R9-ENTRY |
   | 50, Q6: C9=7, even frame, R8=3 at C0=1 | `0000 0150` | `0000 0168` | C0-IVM-ODD-R9-ENTRY |
-  | 71, Q13: R9=6 to 5, then R8=0 | `3FFF 0139` | `FFFC 0135` | C0-IVM-ODD-R9-EXIT |
 - **Source:** `IMG_5089.jpeg` (Q1 to Q5) and `IMG_5090.jpeg` (the rest) in
   `local/captures/crtc-probe-batch-20261222/`.
 
@@ -288,18 +287,24 @@ is never evidence of what the chip does.
 
 ### C0-IVM-PARITY-SEED
 
-- **Rule:** The first doubled line sets ParityC9 to C4 parity xor ParityFrame
-  for odd R9 (ACCC §19.5.2 pp.206, 208). Even R9 keeps the frame parity
-  (§19.8.1 pp.221-223).
+- **Rule:** ParityC9 is ParityFrame, inverted on odd C4 when R9 is odd (ACCC
+  §19.5.2 pp.206-208). With even R9 all rows of a frame have the same parity, and
+  the next frame shows the other rasters (§19.3.2.2 p.201). A row in IVM keeps
+  the R9 parity it started with (§19.8.1 p.220). Outside IVM the R9 of the moment
+  counts, so the first doubled line has its parity ready.
 - **Replayed by:** `t29f_type0_odd_r9_ivm_entry_on_odd_row`, from SHAKER 02DD.
-- **Open:** The worked example covers ordinary rows. Vertical adjustment and
-  the added line keep the frame parity, which is not measured. The seed uses
-  the C4 of the line that starts.
+  `t29a`, `t29b` and `t29g_type0_even_r9_fields_alternate` check the rasters of
+  both fields against the ACCC.
+- **Open:** The worked example covers ordinary rows. The same rule is applied to
+  vertical adjustment and to the added line, which is not measured. No photo or
+  probe shows the rasters of steady IVM with even R9 field by field on a CRTC 0.
+  Two frames of the first raster with R9=6 would settle it.
 
 ### C0-IVM-ODD-R9-EXIT
 
 - **Rule:** An R8 write that ends IVM leaves C9.VMA in place for the rest of the
-  line. The limit drops the extra one of an even R9 and keeps that of an odd R9.
+  line. The limit keeps the extra one in a row that started with odd R9 and drops
+  it in any other row (C0-IVM-PARITY-SEED).
 - **Measured:** CPC 664, CRTC 0, probe batch (C0-PROBE-BATCH), even frames.
   - Q7, R9=7: R8=0 at C0=30 of a line with C9.VMA=8 ends the row, so the limit
     is still R9+1 (`FFFE 025B`).
@@ -310,12 +315,11 @@ is never evidence of what the chip does.
   `type0_b1_odd_r9_ivm_exit`, from SHAKER 0138 and 013A with the 03ED
   calibration.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
-- **Open:** The RTL does not reproduce the Q13 row with R9=5 (row 71). It gives
-  `FFFC 0135`, because the new odd R9 brings its extra one and the limit stays 6.
-  A likely rule: the extra one is worked out once per line, at C0<2 like Last
-  Line, and an R9 write later on that line does not change it. The same write at
-  C0=0 to 3, and for R9=7 to 6, would settle it. The drop for an even R9 follows
-  the exit diagrams of ACCC §19.8.1 pp.221 and 224-225.
+- **Open:** Both rows were measured in an even frame, with R8=0 at C0=30 and
+  26. That the row holds the R9 parity is inferred from Q13. R9=6 to 5 and 7
+  to 6 on the line before and at C0=0, 1, 2 and 12, with a control that stays in
+  IVM, would settle it. The drop for an even R9 follows the exit diagrams of ACCC
+  §19.8.1 pp.221 and 224-225.
 
 ### C0-ADD-LINE-DECISION
 

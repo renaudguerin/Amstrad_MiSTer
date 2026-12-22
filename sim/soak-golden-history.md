@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0xb20f2a77386a48f9` | 2026-12-22 | CRTC0 derives ParityC9 from ParityFrame, C4 and the R9 parity of the row (French ACCC v1.11 §19.5.2 pp.206-208). IVM with even R9 now changes rasters every frame (§19.3.2.2 p.201), and CPC 664 probe batch Q13 with R9=6 to 5 becomes right. The R9 parity of the row joins the sampled state. |
 | `0xf7e5746a9cd3c2e3` | 2026-12-22 | CPC 664 probe batch Q6 and Q12. The CRTC0 line mode follows R8 during C0=0, one formula gives the C9 limit in and around IVM, and R8 bit 0 at C0=2 decides the additional interlace line. Five history flops leave the sampled state and two join it. |
 | `0x08cd796c8e6c37dd` | 2026-12-22 | CPC 664 probe batch Q4, Q5 and Q14. CRTC0 compares Last Line on additional lines too, then C9+1=R5, then C9=R9. The flop that remembered C4 leaving R4 is gone from the sampled state. |
 | `0xabf41d3705214ad7` | 2026-12-22 | CPC 664 probe batch Q7. CRTC0 starts and counts VSYNC at line starts and delays only the pin in interlace. The four flops of the delayed copy join the sampled state. |
