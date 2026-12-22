@@ -508,36 +508,39 @@ is never evidence of what the chip does.
   documents, is provisional. The row end during IVM follows ACCC §11.8 p.93 and
   §19.8.2 p.226.
 
-### C1-R5-CLEAR-RETIRE
+### C1-R5-ZERO-MATCH
 
-- **Rule:** When R5 becomes 0 during adjustment, C5 loops and the ordinary C4=R4
-  reset remains (ACCC §11.3.2 p.87, and Longshot's reply of 2026-08-31). In
-  the progressive cases below, clearing a positive R5 after C5=0, or on C0=R0
-  of a C5=0 line that was ending, also retires the adjustment state. The next
-  R4/R9 match then starts a true frame, not only a new row. Clearing it earlier
-  on the C5=0 line keeps adjustment active.
-- **Measured:** CPC 6128, CRTC 1.
+- **Rule:** With R5=0, C5 loops and C4 keeps counting during adjustment. When a
+  line ends with C4=R4, C9=R9 and R5=0, the frame ends and adjustment is off
+  (ACCC §11.3.2 p.87). It does not matter on which line or C0 R5 became 0.
+- **Measured:** CPC 6128, CRTC 1, R8=0.
+  - Probe disk V2, 2026-12-22. Q9 clears R5 at C5=0 with C0=12, C5=1 with C0=12
+    and C5=3 with C0=0, 12, 40 and 62. The next VSYNC is on line `013C` in all
+    six rows. Q11 clears it on later rows, at C5=0, 1, 5 and 7 with C0=12 and
+    C5=4 with C0=0, 12 and 62. It is on line `0140` in all seven rows. If
+    adjustment stayed on, it would be on `0141` and `0145`.
   - Q20-C0, Q20-WAIT and the stock readouts, 2026-11-29.
   - Q20-R5-10, 2026-11-29: cadence of 43 lines.
   - ARM2, 2026-12-21: cleared at C5=3, C9=3, C0=8.
   - ARM3, 2026-12-21: R4=12, cleared at C5=1, C9=1, C0=2.
   - SHAKER B1 00D6 and 00DE: ending lines with C5=2, 4 and 6, at C0=8.
   - SHAKER E 02CA to S 02D3: cleared exactly at C0=R0, reads `4E40`.
-  - SHAKER CE 02C9: C5=0 cleared at C0=2, 45 and 57 keeps adjustment, `0080`.
-- **Replayed by:** `t08t_type1_r5_zero_terminal_write_retires_adjustment_state`,
+  - SHAKER CE 02C9: cleared at C5=0 with C0=2, 45 and 57, reads `0080`.
+- **Replayed by:** `classic-crtc1-probe-test` for Q9 and Q11,
+  `t08s_type1_positive_r5_reentry_origin_delay`,
+  `t08t_type1_r5_zero_terminal_write_retires_adjustment_state`,
   `t08u_type1_later_terminal_r5_clear_preserves_b1_origin`,
   `t08v_type1_r5_zero_first_count_during_vsync`,
   `t08w_type1_r5_zero_after_deferred_adjustment_row`,
   `t08y_type1_r5_zero_arming_c9_3_and_changed_r4`.
-- **Source:** Runs `shaker-c1-q20-stock-20261129`, `shaker-q20-wait-20261129`,
+- **Source:** `IMG_5088.jpeg` in `local/captures/crtc-probe-batch-20261222/`. Runs
+  `shaker-c1-q20-stock-20261129`, `shaker-q20-wait-20261129`,
   `shaker-q20-stock-readouts-20261129` and `shaker-q20-r5-10-20261129`.
   `IMG_4585.jpeg` (ARM2) and `IMG_4586.jpeg` (ARM3) in
   `local/captures/crtc1-ctm644-20261221/`.
-- **Open:** Every C0, clears on later adjustment rows that are not ending (for
-  example C5=4 on row 2), clears during interlace, and the boundary on
-  the C5=0 line beyond the three points of CE 02C9 are not measured. In the
-  RTL, a positive R5, interlace, reset or a snapshot load cancels the
-  retirement.
+- **Open:** Interlace and IVM are not measured. In the RTL the same match ends the
+  frame there, after the additional line if the frame is even. Q9 with R8=1 and
+  with R8=3 would settle it.
 
 ### C1-RFD-PARITY
 

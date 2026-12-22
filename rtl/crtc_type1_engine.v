@@ -248,22 +248,23 @@ wire       ordinary_row_last = count_ivm ? ivm_row_end : line_last_w;
 // can keep an earlier match.
 wire       ordinary_frame_match = row_last_w && ordinary_row_last;
 
-// The added line follows the end of adjustment, or the ordinary frame end
-// when R5=0. It always ends the frame itself.
+// HARDWARE VERIFIED [C1-R5-ZERO-MATCH]: when a line ends with C4=R4, C9=R9
+// and R5=0, the frame ends, also during adjustment (ACCC §11.3.2 p.87). It
+// does not matter when R5 became 0.
+// MODEL LIMIT [C1-R5-ZERO-MATCH]: only frames with R8=0 were measured.
+wire       zero_r5_frame_end = ordinary_frame_match && !rollover_r5_positive;
+
+// The added line follows the end of adjustment, or the frame end with R5=0. It
+// always ends the frame itself.
 reg        type1_add_line_active;
 `ifdef SSM_S_PASSIVE_TRACE
 assign S_TRACE_STATE = {ivm, tog_stage, type1_add_line_active};
 `endif
 wire       type1_add_intercept = line_new && type1_add_armed &&
                                  !type1_add_line_active &&
-                                 (in_adj ? crtc1_adj_end :
-                                  (ordinary_frame_match && !rollover_r5_positive));
-// Defined after r6_origin.
-reg        adj_exit_write_capture;
-reg        adj_state_retired;
-wire       adj_retired_origin;
-wire       crtc1_adj_end_eff = crtc1_adj_end || adj_retired_origin ||
-							   (type1_add_line_active && line_new);
+                                 (crtc1_adj_end || zero_r5_frame_end);
+wire       crtc1_adj_end_eff = crtc1_adj_end || (in_adj && zero_r5_frame_end) ||
+                               (type1_add_line_active && line_new);
 
 // MODEL LIMIT [C1-START-COMPARE]: CRTC 1 is taken to compare at the start of a
 // character. A write during C0=R0 comes later and cannot take the result
@@ -366,70 +367,18 @@ wire       frame_adj_CRTC1 = !in_adj && !type1_add_line_active &&
                              rollover_r5_positive &&
                              (ordinary_frame_match || (frame_was_matched && !stage_a_edge));
 assign     frame_adj = frame_adj_CRTC1;
-// R5=0 stops C5 from ending adjustment but leaves the ordinary C4=R4 reset
-// active (ACCC §11.3.2 p.87, confirmed by Longshot on 2026-08-31). That reset is separate from row_frame_last, so
-// C5 and adjustment continue. It uses the IVM row end (§11.8 p.93). An RFD
-// write on this edge already counts as a positive R5 and takes the normal end
-// instead.
-wire       crtc1_stuck_r5_row_reset = in_adj && !rollover_r5_positive &&
-                                     ordinary_frame_match;
-wire       crtc1_stuck_r5_row_reset_event = crtc1_stuck_r5_row_reset &&
-										 line_new;
 wire       crtc1_row_frame_last = type1_add_line_active ||
                                  (!type1_add_intercept &&
                                   (in_adj ? crtc1_adj_end_eff :
                                    (row_last_w & ~frame_adj_CRTC1)));
 assign     row_frame_last = crtc1_row_frame_last;
-assign     row_next = (row_frame_last | crtc1_stuck_r5_row_reset) ? 7'd0 :
-					 row + 1'd1;
+assign     row_next = row_frame_last ? 7'd0 : row + 1'd1;
 assign     row_new = line_new & line_row_event;
 
 wire       frame_new_w = row_new & row_frame_last;
 // Display enable and the sampled R6 status share one origin (ACCC §18.1,
-// §18.2.1 p.189, §21.3.3 p.247). It includes the C4=R4 reset during R5=0
-// adjustment (§11.3.2 p.87), but not a seven-bit wrap of C4.
-wire row_origin = frame_new_w | crtc1_stuck_r5_row_reset_event;
-assign r6_origin = row_origin;
-
-// R5 cleared to 0 during adjustment. The adjustment state is separate from
-// C5: C5 loops, and the ordinary C4=R4 reset remains (ACCC §11.3.2 p.87).
-// HARDWARE VERIFIED [C1-R5-CLEAR-RETIRE]: in the measured progressive cases,
-// clearing a positive R5 after C5=0, or on C0=R0 of a terminal C5=0 line,
-// retires adjustment, and the next R4/R9 match starts a true frame. Clearing
-// it earlier on the C5=0 line keeps adjustment active.
-// MODEL LIMIT [C1-R5-CLEAR-RETIRE]: applying this to every C0 and to every
-// later line, such as a nonterminal C5=4, is inferred. So are clears during
-// interlace and the exact boundary on the C5=0 line. A positive R5, interlace,
-// reset or a snapshot load cancels the retirement.
-wire adj_exit_progressive = !R8_interlace[0] && !(r8_write_hit && DI[0]) &&
-                            !ivm && !count_ivm && !type1_add_line_active;
-wire adj_exit_write_accept = nRESET && !SNA_LOAD && r5_write_hit && !CLKEN &&
-                             adj_exit_progressive && in_adj &&
-                             (|R5_v_total_adj) && !(|DI[4:0]) &&
-                             ((|c5) || (hcc_last && crtc1_adj_end));
-wire adj_exit_zero_line_end = adj_exit_write_capture && CLKEN && hcc_end &&
-                              in_adj && adj_exit_progressive &&
-                              !(|R5_v_total_adj);
-assign adj_retired_origin = nRESET && !SNA_LOAD && adj_state_retired &&
-                            adj_exit_progressive &&
-                            crtc1_stuck_r5_row_reset_event;
-
-// The capture lasts until the end of its line. If R5 is still 0 there, it
-// becomes a retirement, unless a cancel or a true frame takes priority.
-wire adj_exit_cancel = !nRESET || SNA_LOAD || !CRTC_TYPE ||
-                       !adj_exit_progressive || (r5_write_hit && (|DI[4:0]));
-always @(posedge CLOCK) begin
-    if(adj_exit_cancel || (CLKEN && hcc_end))
-        adj_exit_write_capture <= 0;
-    else if(adj_exit_write_accept)
-        adj_exit_write_capture <= 1;
-
-    if(adj_exit_cancel || (CLKEN && frame_new_w))
-        adj_state_retired <= 0;
-    else if(adj_exit_zero_line_end)
-        adj_state_retired <= 1;
-end
-
+// §18.2.1 p.189, §21.3.3 p.247). A seven-bit wrap of C4 is not one.
+assign r6_origin = frame_new_w;
 
 // At the origin, ParityC9 equals the new ParityFrame and an odd IVM frame
 // starts at C9=1 (ACCC §19.5.3 p.209). C9 must restart from the newly toggled
@@ -516,7 +465,7 @@ wire crtc1_adj_row1_reload = CRTC_TYPE &
       (((row == 1) & ~line_row_structure_last) |
        (row_new & (row == 0) & (row_next == 7'd1))))) & (hcc_next == 0);
 wire crtc1_row0_reload = CRTC_TYPE &
-							 (row_origin |
+							 (frame_new_w |
 							  (~line_row_structure_last & (row == 0) & (hcc_next == 0)));
 wire crtc1_rfd_reload = CRTC_TYPE & rfd_vma_active & (hcc_next == 0);
 assign reload = crtc1_row0_reload | crtc1_adj_row1_reload | crtc1_rfd_reload;
@@ -585,9 +534,7 @@ assign field_count_tick = (hcc_next == {1'b0, R0_h_total[7:1]});
 // to 0 instead and never reaches row+1. VSYNC starts on entry to C4=R7, and
 // the IVM row end is used because C9 can differ from R9 on the last line of a
 // row (§19.5.3 p.209).
-assign vsync_line_fire = (((CRTC_TYPE && in_adj && !crtc1_adj_end &&
-									 !crtc1_stuck_r5_row_reset) ?
-								 (row + 1'd1) : row_next) == R7_v_sync_pos && line_row_structure_last);
+assign vsync_line_fire = row_next == R7_v_sync_pos && line_row_structure_last;
 
 // HARDWARE VERIFIED [C1-R7-IMMEDIATE]: an R7 write that matches C4 starts
 // VSYNC at once, also when the write falls on a line change within the row
