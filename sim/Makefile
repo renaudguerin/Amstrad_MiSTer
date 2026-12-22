@@ -66,7 +66,7 @@ test full:
 	@"$(MAKE)" --no-print-directory $(PARALLEL) $@-run
 
 list-tests:
-	@echo $(SIM_TESTS) emu-powerup-test plus-rom-board-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r4-rematch-test classic-rfd-aperture-test classic-parity-ivm-test classic-crtc-probe-batch-test classic-crtc1-probe-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ascal-field-test crtc-t80-test
+	@echo $(SIM_TESTS) emu-powerup-test plus-rom-board-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r4-rematch-test classic-rfd-aperture-test classic-parity-ivm-test classic-crtc-probe-batch-test classic-crtc1-probe-test classic-crtc-probe2-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ascal-field-test crtc-t80-test
 
 # One sub-make per directory: plus-test and plus-full never run together.
 test-run: $(SIM_TESTS) plus-test
