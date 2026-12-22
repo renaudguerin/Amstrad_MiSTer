@@ -108,7 +108,7 @@ int main(int argc,char**argv) {
         // pass these otherwise-cropped lines.
         for(unsigned y=0;y<301;++y) b.line(y);
         b.require(b.line(301,false)==0,"stopped-VSYNC crop control not closed");
-        b.d.raw_crt=1;
+        b.d.raw_crt=1; b.d.native_cadence=1; // the motherboard drives both
         b.d.pixel_rate_select=1; b.d.scale=1; b.d.forced_scandoubler=1;
         for(unsigned y=0;y<3;++y) b.line(y,false); // drain old pixel settings
         for(unsigned y=0;y<16;++y) b.line(y,false,true);
@@ -125,16 +125,16 @@ int main(int argc,char**argv) {
         }
         // Leaving the mode restores the retained scanline selection. The
         // user's settings have never been overwritten by the output chain.
-        b.d.raw_crt=0;b.d.eval();
+        b.d.raw_crt=0;b.d.native_cadence=0;b.d.eval();
         b.require(b.d.VGA_SL==3,"leaving Raw CRT lost retained scanlines");
         // Settings the capture profile does not support are reported as
         // unsupported rather than silently satisfied by Raw CRT, which also
         // changes acquisition geometry.
         b.d.scale=0;b.d.pixel_rate_select=1;b.d.raw_crt=0;b.d.eval();
         b.require(b.d.obs_native_cadence==0,"adaptive pixel rate accepted as native");
-        b.d.pixel_rate_select=0;b.d.scale=0;b.d.raw_crt=1;b.d.eval();
+        b.d.pixel_rate_select=0;b.d.scale=0;b.d.raw_crt=1;b.d.native_cadence=1;b.d.eval();
         b.require(b.d.obs_native_cadence==0,"Raw CRT alone accepted as supported native profile");
-        b.d.pixel_rate_select=0;b.d.raw_crt=0;b.d.scale=1;b.d.eval();
+        b.d.pixel_rate_select=0;b.d.raw_crt=0;b.d.native_cadence=0;b.d.scale=1;b.d.eval();
         b.require(b.d.obs_native_cadence==0,"HQ2x accepted as native");
         b.d.scale=0;b.d.eval();
         b.require(b.d.obs_native_cadence==1,"supported settings rejected");

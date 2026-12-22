@@ -48,16 +48,12 @@ wire ce_pix;
 wire [7:0] B, G, R;
 wire HSync, VSync, HBlank, VBlank;
 
-// B6: the applied Raw CRT selection and the raw vertical-blank pixel tag,
-// both owned by the motherboard's single applied-mode register.
-
-// Raw CRT forces the core's own post-processing off: native ce_16 (no
-// adaptive pixel rate, no HQ2x), no scandoubler, no scanline effect and no
-// vertical crop.  The retained OSD settings themselves are untouched and
-// come back when a safe mode is selected again.
-// Native dot cadence is independent of Raw CRT acquisition/crop bypass.
-// V1 retains the existing downstream scanline/scandoubler/crop policy.
-wire       hq2x = (scale == 1) & ~(raw_crt | native_cadence);
+// native_cadence is high for Raw CRT and for CRT response: one sample per
+// native dot (no adaptive pixel rate, no HQ2x) and no border crop. Raw CRT
+// also bypasses the scandoubler, the scanline effect and the vertical crop.
+// The OSD settings themselves are untouched and apply again when another
+// mode is selected.
+wire       hq2x = (scale == 1) & ~native_cadence;
 
 // The converter's Plus/classic selection also chooses which Display field
 // applies, so the colour path and the capture tap always agree on it.
@@ -65,7 +61,7 @@ wire [2:0] display_mix = plus_mode ? ((plus_display == 3'd0) ? 3'd0 : plus_displ
 
 amstrad_video_color video_color (
     .CLK_VIDEO(CLK_VIDEO), .ce_16(ce_16),
-    .hq2x(hq2x), .pixel_rate_select(pixel_rate_select & ~(raw_crt | native_cadence)),
+    .hq2x(hq2x), .pixel_rate_select(pixel_rate_select & ~native_cadence),
     .pixel_vblank(pixel_vblank), .plus_mode(plus_mode),
     .mode(mode), .mix(display_mix), .r4(r4), .g4(g4), .b4(b4),
     .hs(hs), .vs(vs), .hbl(hbl), .vbl(vbl), .ce_pix(ce_pix),
@@ -143,16 +139,11 @@ end
 
 // Raw CRT and CRT response need the full raster. Main passes zero HDMI
 // dimensions in Direct Video, which must also keep its original blanking.
-wire crop_active = (border_frame != 2'd0) && !raw_crt && !native_cadence && (HDMI_HEIGHT != 0);
+wire crop_active = (border_frame != 2'd0) && !native_cadence && (HDMI_HEIGHT != 0);
 wire crop_vblank = crop_none ? (border_line < 9'd40 || border_line >= 9'd240)
                              : (border_line < 9'd32 || border_line >= 9'd248);
 wire mixer_hblank = HBlank | (crop_active && crop_hblank);
 wire mixer_vblank = VBlank | (crop_active && crop_vblank);
-
-// Raw CRT forces the core's own post-processing off: native ce_16 (no
-// adaptive pixel rate, no HQ2x), no scandoubler, no scanline effect and no
-// vertical crop.  The retained OSD settings themselves are untouched and
-// come back when a safe mode is selected again.
 
 assign VGA_SL = (scale[1] & ~raw_crt) ? scale : 2'b00;
 

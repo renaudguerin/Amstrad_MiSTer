@@ -14,7 +14,7 @@ module video_presentation_test;
     wire out_hs, out_vs, out_hb, out_vb, out_progress;
     amstrad_video_presentation presentation (
         .clk(clk), .rgb_in(rgb), .full_phase_rgb(12'hd9a), .full_phase_valid(override_valid),
-        .plus_in(plus), .mode_in(mode), .raw_crt_in(raw), .native_cadence_in(1'b0),
+        .plus_in(plus), .mode_in(mode), .raw_crt_in(raw), .native_cadence_in(raw),
         .pixel_vblank_in(tag), .field_in(field), .frame_field_in(frame_field),
         .hs_in(hs), .vs_in(vs), .hblank_in(hb), .vblank_in(vb), .progress_in(progress_pixel),
         .rgb_out(out_rgb), .plus_out(out_plus), .mode_out(out_mode), .raw_crt_out(out_raw),
@@ -36,7 +36,7 @@ module video_presentation_test;
         assign gamma_bus[20:0] = '0;
         amstrad_video_output video (
             .CLK_VIDEO(clk), .ce_16(ce16), .raw_crt((lane == 1) ? out_raw : raw),
-            .native_cadence((lane == 1) ? out_native : 1'b0), .pixel_vblank((lane == 1) ? out_tag : ref_tag),
+            .native_cadence((lane == 1) ? out_native : raw), .pixel_vblank((lane == 1) ? out_tag : ref_tag),
             .plus_mode((lane == 1) ? out_plus : plus), .mode((lane == 1) ? out_mode : mode),
             .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0), .plus_display(3'd0),
             .r4(lane_rgb[11:8]), .g4(lane_rgb[7:4]), .b4(lane_rgb[3:0]),
