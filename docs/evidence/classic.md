@@ -29,13 +29,18 @@ is never evidence of what the chip does.
 - **VSYNC pin:** Header B0 holds the logical pulse. In interlace the type 0 pin
   shows it later (C0-VSYNC-PIN-DELAY), so the pin, its delayed copies and the
   edge detector of the Gate Array restart from PPI port B, bit 0 of header 57h.
-  A save between the two then keeps the VSYNC interrupt.
+  A save between the two keeps the VSYNC interrupt in an even frame.
 - **Open:** The state of these latches at the moment of saving is not in the
   file. A restored run can differ from an uninterrupted one:
   - With R8=1 or 3 and an unknown field, the restored run can start with the
     other field. The rows of IVM with odd R9 and the additional line then differ
     in number, so that frame ends up to two lines early or late and the fields
     can change places. They stay exchanged in the frames that follow.
+  - The same unknown field affects a save in an odd IVM frame while the pin waits
+    for the next line (C0-VSYNC-PIN-DELAY). The restart takes the half-line delay
+    of an even frame. The VSYNC interrupt comes half a line early, or half a line
+    late when the save comes after the midpoint. In that second case a VSYNC of
+    one line is lost with its interrupt.
   - The FIELD and FRAME_FIELD outputs always restart at the first field, also
     where ParityFrame is recovered. VSYNC and RA are then right, but the field
     reported to the scaler can stay inverted.
@@ -508,6 +513,8 @@ is never evidence of what the chip does.
   - An R7=C4 write within a line of an interlaced frame starts the pulse at
     once. The pin follows at the next midpoint in an even frame, and at the next
     line start in a delayed row of an odd frame.
+  - The one-line delay also applies to such a write on an adjustment line and on
+    the additional interlace line. A PPI read later on that line sees VSYNC low.
 
   R8=0 and R7=C4 at several C0 on the first line of the row, with VSYNC sampled
   every microsecond, would settle the last two.
