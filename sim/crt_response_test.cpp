@@ -867,6 +867,45 @@ static void ctm644_pulse_selection() {
     std::printf("PASS CTM644 pulse selection: seven measured pages within %.2f dots RMS\n",worst);
 }
 
+// HARDWARE VERIFIED: CPC 6128 CRTC 1 + CTM644, COAST.DSK, 2026-12-22.
+// On the settled pages the ruler moves right from line 144 to 208.
+// Bounds cover repeats and three fits of the undisturbed upper ruler,
+// rounded outwards (ctm644-coast-20261222/captures/coast-lines.csv).
+// MODEL LIMIT: IMG_5151 on launch has no straight upper reference.
+// The returned 01 (IMG_5158) and PULSE 07 have identical settled pins
+// but disagree at 208 (-23 to -11 vs -1 dots with a lower anchor).
+// Keep the PULSE curve above and check motion within each COAST page.
+static void ctm644_coast() {
+    // Additional displacement at 144 relative to 01 using the same
+    // reference fit on both pages. The three fits agree within two dots.
+    struct Return { int lines, low, high, extra144; };
+    static const Return measured[]={
+        {8,39,46,0},     // IMG_5158
+        {9,37,44,-10},   // IMG_5152, 5153
+        {10,34,40,-20},  // IMG_5154, 5155
+        {12,31,36,-40}   // IMG_5156, 5157
+    };
+    // Two lines of alignment uncertainty at about a dot per line
+    // plus one dot for the difference of two quantised samples.
+    constexpr int margin=3;
+    int first144=0, last144=0, last208=0;
+    bool passed=true;
+    for(int i=0;i<4;i++) {
+        auto r=measured[i];
+        auto paper=ruler(pulse_page({i+1,3,1,6,0,r.lines,{}},3),2,208);
+        if(i==0) first144=paper[144];
+        int motion=paper[208]-paper[144];
+        bool ok=motion>=r.low-margin && motion<=r.high+margin &&
+                std::abs(paper[144]-first144-r.extra144)<=2+margin &&
+                paper[144]<last144 && paper[208]<last208;
+        std::printf("%s COAST %02d field 3: py96/144/208 %d %d %d, return %+d dots (measured %d..%d)\n",
+            ok ? "PASS" : "FAIL",i+1,paper[96],paper[144],paper[208],motion,r.low,r.high);
+        passed &= ok;
+        last144=paper[144]; last208=paper[208];
+    }
+    require(passed,"COAST settled return and ordering",0);
+}
+
 // HOLD uses the PULSE caller with longer bands. Check each photograph
 // separately, including the two CPC 664 observations and the 6128 repeat.
 #include "crt_response_hold.h"
@@ -982,6 +1021,7 @@ int main(int argc,char**argv) {
     ctm644_p1();
     ctm644_pulse_selection();
     ctm644_hold();
+    ctm644_coast();
     ctm644_burst_stress();
     Vcrt_response control, band;
     constexpr int L=4096, delay=kDelay, lines=104;
