@@ -1852,12 +1852,6 @@ wire [3:0] b4, g4, r4;
 wire hs, vs, hbl, vbl;
 // One applied motherboard mode controls the complete production output chain.
 wire raw_crt, native_cadence, pixel_vblank, en270p;
-// B4 phase 2 observation tap. Outputs only; with no recorder compiled in they
-// are unconnected and synthesis removes them, so the default build is exactly
-// the phase 1 build.
-wire obs_ce_pix, obs_hs, obs_vs, obs_hbl, obs_vbl, obs_field, obs_native_cadence;
-wire [7:0] obs_r, obs_g, obs_b;
-wire [7:0] obs_applied_config;
 wire [1:0] view_mode;
 wire [3:0] view_r4, view_g4, view_b4;
 wire view_plus_mode, view_raw_crt, view_native_cadence, view_pixel_vblank;
@@ -1887,10 +1881,10 @@ amstrad_video_output video_output (
     .CE_PIXEL(CE_PIXEL), .VGA_R(VGA_R), .VGA_G(VGA_G), .VGA_B(VGA_B),
     .VGA_HS(VGA_HS), .VGA_VS(VGA_VS), .VGA_DE(VGA_DE), .VGA_SL(VGA_SL),
     .VIDEO_ARX(VIDEO_ARX), .VIDEO_ARY(VIDEO_ARY), .en270p(en270p),
-    .obs_ce_pix(obs_ce_pix), .obs_r(obs_r), .obs_g(obs_g), .obs_b(obs_b),
-    .obs_hs(obs_hs), .obs_vs(obs_vs), .obs_hbl(obs_hbl), .obs_vbl(obs_vbl),
-    .obs_field(obs_field), .obs_native_cadence(obs_native_cadence),
-    .obs_applied_config(obs_applied_config)
+    // Observation tap, read only by simulation.
+    .obs_ce_pix(), .obs_r(), .obs_g(), .obs_b(),
+    .obs_hs(), .obs_vs(), .obs_hbl(), .obs_vbl(),
+    .obs_field(), .obs_native_cadence(), .obs_applied_config()
 );
 
 //////////////////////////////////////////////////////////////////////

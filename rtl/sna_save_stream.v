@@ -64,7 +64,6 @@ module sna_save_stream
 
 	localparam [4:0] S_IDLE              = 5'd0;
 	localparam [4:0] S_WAIT_GRANT        = 5'd1;
-	localparam [4:0] S_WRITE_INVALID_GEN = 5'd2;
 	localparam [4:0] S_WAIT_INVALID_GEN  = 5'd3;
 	localparam [4:0] S_WRITE_HDR_WORD    = 5'd4;
 	localparam [4:0] S_WAIT_HDR_WORD     = 5'd5;
