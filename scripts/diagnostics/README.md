@@ -74,9 +74,11 @@ R4 store in the RTL comes one character later
 (`C0-R4-STORE` in [the evidence notes](../../docs/evidence/classic.md)).
 
 `make -C sim classic-crtc-probe-batch-test` replays the disk program on the
-production T80 for both CRTC types. For CRTC 0 it fails when a value differs from
-the CPC 664, except for the rows that the test lists as known mismatches. For CRTC 1 it fails when a value matches neither version. The match
-letter on the screen always refers to the two versions.
+production T80 for both CRTC types. It fails when the number of rows differs from
+the reference. For CRTC 0 it fails when a value differs from the CPC 664. A row
+listed as a known mismatch may instead give the wrong value recorded for it. For
+CRTC 1 it fails when a value matches neither version. The match letter on the
+screen always refers to the two versions.
 
 ## CPC 664 interlace parity and IVM entry
 
