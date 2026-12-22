@@ -132,7 +132,7 @@ localparam CONF_STR = {
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
 	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge,Plus ROM refused;",
-	"V,v",`BUILD_ID
+	"V,v",`BUILD_DATE
 };
 
 //////////////////////////////////////////////////////////////////////////

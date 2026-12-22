@@ -88,18 +88,15 @@ always @(posedge CLK_VIDEO) begin
 	frz  <= frz1;
 end
 
-// Shared with the gamma and scandoubler paths outside this generate scope.
-wire [DWIDTH_SD:0] R_in, G_in, B_in;
-
 generate
 	if(GAMMA && HALF_DEPTH) begin
-		assign R_in = frz ? 8'd0 : {R,R};
-		assign G_in = frz ? 8'd0 : {G,G};
-		assign B_in = frz ? 8'd0 : {B,B};
+		wire [7:0] R_in  = frz ? 8'd0 : {R,R};
+		wire [7:0] G_in  = frz ? 8'd0 : {G,G};
+		wire [7:0] B_in  = frz ? 8'd0 : {B,B};
 	end else begin
-		assign R_in = frz ? 1'd0 : R;
-		assign G_in = frz ? 1'd0 : G;
-		assign B_in = frz ? 1'd0 : B;
+		wire [DWIDTH:0] R_in = frz ? 1'd0 : R;
+		wire [DWIDTH:0] G_in = frz ? 1'd0 : G;
+		wire [DWIDTH:0] B_in = frz ? 1'd0 : B;
 	end
 endgenerate
 
