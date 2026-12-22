@@ -297,3 +297,15 @@ sna-round-trip-plus: $(SNA_ROUND_TRIP_PLUS_BIN)
 
 $(eval $(call b18_video_ram_bench,$(SNA_ROUND_TRIP_CLASSIC_BIN),sna_round_trip_test.cpp))
 $(eval $(call b18_plus_bench,$(SNA_ROUND_TRIP_PLUS_BIN),sna_round_trip_test.cpp))
+
+# Second original-machine disk. Log simulated readings without grading
+# hardware against the model under investigation.
+PROBE2 := $(OBJ_DIR)/classic_crtc_probe2
+PROBE2_BIN := $(PROBE2)/classic_crtc_probe2_tests
+$(eval $(call classic_boundary_bench,$(PROBE2_BIN),classic_crtc_probe2_test.cpp))
+$(PROBE2_BIN): classic_disk_machine.h
+.PHONY: classic-crtc-probe2-test
+classic-crtc-probe2-test: $(PROBE2_BIN)
+	python3 $(PROBE_BATCH_SRC)/crtc_probe2.py $(PROBE2)
+	cd $(PROBE2) && shasum -a 256 -c $(abspath $(PROBE_BATCH_SRC)/crtc_probe2.sha256)
+	$< $(PROBE2)/C.BIN $(PROBE2)/C.sym

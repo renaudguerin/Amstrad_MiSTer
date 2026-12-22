@@ -85,6 +85,101 @@ the screen always refers to the two recorded RTL versions.
 - `make -C sim classic-crtc1-probe-test` runs the CRTC 1 page, measured on a CPC
   6128.
 
+## Second counter and sync disk for the CPC 664 and 6128
+
+Build with `python3 scripts/diagnostics/crtc_probe2.py OUTPUT_DIRECTORY`
+and sjasmplus. Start `CRTC2.DSK` with `RUN"C"`. Photograph each page,
+then tap Space. Type 0 gives five text pages and five pictures. Type 1
+gives two text pages and seven pictures. Space cycles back to the results.
+R on a text page repeats the measurements.
+
+The builder imports the timing, parity lock, detection and text routines
+from the first disk without changing its source. Each trial restores normal
+timing before the next lock. Even the HSYNC test opens interrupts for a
+fixed interval. It never waits for an interrupt. Technical information
+sourced from the Amstrad CPC CRTC Compendium by Longshot (CC BY-NC-ND),
+French v1.11, especially §§11.2, 11.6, 19.5 to 19.8 and 21.3.3.
+
+Read the decimal trial number and settings, then hexadecimal mask, line
+and number of changes across four passes. O and E select odd and even
+frames. An asterisk marks a reference. Line 0 starts at row 30 VSYNC.
+The line count samples once per 64 µs and stops at `0300` on timeout.
+On 16-bit masks the first sample is bit 15. Most masks read VSYNC twice per line for
+eight lines. H and M R6 read status bit 5. A 018 to 023 and N use one
+bit. A zero mask in a count-only test has no meaning.
+
+The tables give alternatives calculated by hand unless marked simulated.
+Run `make -C sim classic-crtc-probe2-test` for every **simulated** value.
+The bench boots the AMSDOS body directly on the production T80, in ranges
+of up to 16 rows, with two passes. It checks completion, row counts,
+timeouts and agreement. It selects each picture after detection in place
+of keyboard input and checks two successive display address and write
+sequences. These results carry no claim about the original machines.
+
+### CPC 664, CRTC 0
+
+| Trials | How to read the result |
+|---|---|
+| A 000 to 017 | Late R8=3 on C9=R9. For R9=6, `0136` is the ordinary end and `0137` one more line. Extending the simulated cutoff to 15 gives `FFFC 0137` in 002, missing the measured `0000` mask. A pulse means row 39. Compare the two halves with ParityR6 held at 1 or changed to 0 by reaching R6=37. A parity-independent hold survives both. R9=5 and 7 bracket the even limit at C0=2 and 15. |
+| A 018 to 023, V1 | On line 71, 018 to 020 read R7=0 and 021 to 023 write R7=38 then read. A 1 only in the first set indicates the origin, only in the second a retained 38. In V1 the shortest right bar means the address restarted. Look for a repeated first raster there. An extra raster on the old address that disappears when ParityR6 changes suggests an interlace line. A zero alone cannot rule out a delayed pin. |
+| B 024 to 045 | Each field tests raw 6, then raw 7 with the first IVM burst (I), then raw 7 without it (R). Compare the no-final-write rows with C0=0, 1, 2. In 040, `0150` means wrap in adjustment and `0168` ordinary counting past the limit. If 038 also gives `0150`, the last write is unnecessary. If only 040 gives it, compare 044 to test the first burst. R keeps R9=8 until C0=18 of line 71. R9=6 on line 70 would step the row, so the two opening writes cannot be isolated completely. |
+| C 046 to 049 | R7 marks the next row. A pulse moving to the opposite field on row 37 selects ParityC9. The same field on both rows selects ParityFrame. A simulation using frame parity alone gives `0000 0000 7FFF 7FFF` in mask order. |
+| D 050 to 073 | R9 changes from 6 to 5 or 7 to 6 on the preceding line (P) or at C0=0, 1, 2, 12 of odd row 37. Exit at raw 2 or 3 respectively. A leading 1 means row 38 followed at once. Compare with P and STAY to locate when the row takes the low bit. A simulation with a live low bit gives `03FF` in 053 and 059 and `FFFF` in 065 and 071. |
+| E 074 to 084 | Set or clear ISM on the last line. `FFFF 0139` means an extra line at 39, `0000 0138` no extra line. The simulated cutoff is 2. Moving it to 15 reverses both readings at 3 in simulation. |
+| G 085 to 093 | At the end of four adjustment lines, an extra line at 39 gives `013D`, one at 40 lights 088 instead. If raising R5 on it prolongs adjustment, 087 moves later. Clearing R5 and restoring 12 on a row end either ends the frame at once (`0140`) or allows a pulse at 40. In the latter case R5 clears again before 12 and the counter wraps (`0160`). |
+| F 094 to 127 | Clear R8 or write R7=33 on the first line. An immediate pin gives `FFFF`. A delayed pin rises at the midpoint in E or the next line in O. A fixed delay from the write would shift along with C0. Rows 124 to 127 repeat R7 on the extra line or in adjustment. Compare `07FF` for next-line onset with the ISM control `FFFF`. |
+| Q 128 to 133 | R4 returns to 39 on adjustment raster 3. A pulse at 40 means the write was in time. Compare 61, 62, 63 and the next line with 29. |
+| S 139 to 154 | Ordinary row 36. S writes R9 then R8 at 21 and 35, P puts R9 one line earlier, R reverses the writes. A pulse means row 37 arrived within eight lines. Differences between orders distinguish a retained comparison from the current R9 value. |
+| V2 to V5 | V2 and V3 enter IVM on C0=0 of row 4 raster 2, then hold R9=6 in IVM from row 6. The first word lights only for RA=2. A lit word followed by the bar for 4 or 5 means the mode changed after that fetch. Look for 1,3,5,7 versus 0,2,4,6 in steady rows. V4 and V5 show adjustment on odd row 9 with R9=7. Row parity starts it on 0 in O and 1 in E, frame parity gives the reverse. |
+
+F takes 16 reads seven µs apart. The IN strobe starts about 13 µs
+after the write. Interleave 099 with 112 to 117 and 108 with 118 to
+123 for one sample per µs at C0=12. The earliest interval between OUT
+and IN is unobserved. V1 and V4 to V5 put the last row at 8 instead of 38
+to bring it into view. The left bar marks RA modulo 8 by position, the
+right bar grows by one byte per memory row. The caption occupies row 2.
+A memory row is an address tag, so use the VSYNC tests for C4.
+
+### CPC 6128, CRTC 1
+
+| Trials | How to read the result |
+|---|---|
+| H 000 to 005, V6 and V7 | Status goes high on reaching 40. For R9=5 and R5=2 in IVM, `0000` means C4 held and `0C00` an extra step. Read the last raster before the origin directly on V6 and V7. Continuing gives 4 and 1, a restart gives 0. |
+| J 006 to 008 | R4=39 on the first adjustment line with R5=12. Simulated C5 gives `0144` if free-running, `014C` if restarted on matching row 39. |
+| J 009 to 014, 062 to 065 | R5=0 before a rematch. A later R5 value forces a second origin if C5 is still active. Keeping adjustment active in simulation gives `0141` for progressive and ISM, `013D` for IVM, `0145` for the C5=0 tests. |
+| K 015 to 026 | R8=0 between row 33 entry and the midpoint. Zero means the pulse was lost. Leading zeros then ones mean a retained midpoint. All ones mean it was already high by the first read. On the last raster of row 32, R7=32 either starts the pulse (`FFFF`) or misses (`0000`). |
+| L 027 to 029 | Widen R0 to 87 on an ordinary raster. `03FF 0139` includes the extra 24 µs. `3FFF 0138` ends the line as before. |
+| M 030 to 053, V5 | OUTI writes around rollover. Compare the write at 63 with the earlier and, where present, later controls. R0 and R7 check timing. Early R4 gives `0130` versus `0138`. Early R9 gives `0137` versus a wrap. R5 from 4 to 1 gives `0139` versus `0159`. From 1 to 0 it cancels the end or leaves it in place. R6 gives `FFFF` versus `0000`. R8 tests where the first IVM stage catches line end. Simulating early storage for R4, R9, R6 and R8 gives `0130`, `0137`, mask `FFFF` and `FFFF 0137` respectively in 037, 040, 049 and 053. Deferred R8 in 053 gives `3FFF 0139`. Deferred R5 gives `0159` and `0139` in 043 and 046. On V5, missing the R1 address save repeats the right bar on the next row. |
+| P 059 to 061 | Hold R0=0 for 32 µs at line start or across the 255 to 0 wrap. A paused width counter leaves VSYNC high in the window. Counting the short lines instead gave zero in both scratch runs. |
+| V1 to V4 | Compare no arm, even arm, even arm then odd parity, and arm after the same switch. Reload returns the right bar to its shortest length on row 5. On row 6 a short bar still means address 3000, one byte longer means 3028. V3 following V2 means arm-time parity, following V4 means live parity. |
+
+On both chips N (134 to 138 on type 0, 054 to 058 on type 1)
+moves R2 past R0 for one sync. After 52 lines the low bit is 1 if
+the interrupt arrived, 0 if a missing HSYNC delayed it. Compare the
+held OUTI and immediate-port OUT with the earlier and later controls.
+Disabling the early R2 write in simulation changes type 1 row 055 from 0 to 1.
+For a held write the printed C0 is the outgoing character. A deferred
+register first sees the value in the next character.
+
+### Limits of the second disk
+
+* The CPU cannot resolve the exact store edge, two writes in one
+  character, the ordering of coincident rollover events, physical R2,
+  R3, R6 and R7 apertures or fractional pulse widths. Snapshot latches
+  have no original-machine counterpart. N covers two instruction forms
+  with a held write. Other block outputs share the OUTI phase.
+* CRTC 0 still needs separate work on R0=1 widening and the frozen or
+  wrapped C0 cases, row-only display and parity, R6 skew, R7 with a
+  repeated row at R4=R9=0 and the terminal R4/R9 interaction in IVM.
+  These need different short-line or display controls. Q measures the
+  ordinary rematch deadline. S omits duplicate ordering controls already
+  covered by C, D and the earlier measured entry and exit tests.
+* CRTC 1 still needs the R0-triggered RFD save, a coincident frame
+  origin and arm, and R0=0 during interlaced VSYNC. L tests the duration
+  of an ordinary widened line. P tests an active progressive pulse. The other cases need a different
+  display test, a stuck frame or a second pulse calibration.
+  The disk does not exercise other CRTC types or stock demo software.
+
 ## CPC 664 interlace parity and IVM entry
 
 `make -C sim classic-parity-ivm-test` assembles Z8 from
