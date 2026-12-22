@@ -20,6 +20,10 @@ on:
           # both = full and smoke legs on the same SHA; use it to benchmark
           # the smoke tier against full effort in one run.
           - both
+      hosted_only:
+        description: Keep synthesis on GitHub-hosted runners even during a backlog
+        type: boolean
+        default: false
       simulation:
         description: Simulation scope (selected = benches the branch changes need)
         type: choice
@@ -36,8 +40,7 @@ concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   # Last write wins within a ref+event pair: a newer push, PR sync, or manual
   # dispatch supersedes its older running counterpart instead of queueing
-  # behind it for a full compile. Supersession semantics across different
-  # refs are handled one level down, on the synthesis job only.
+  # behind it for a full compile. Synthesis also supersedes across events on the same ref.
   cancel-in-progress: true
 
 jobs:
@@ -60,6 +63,7 @@ jobs:
         run: |
           scripts/ci/test-classify-synthesis-paths.sh
           scripts/ci/test-check-quartus-timing.sh
+          scripts/ci/test-quartus-routing.sh
 
       - name: Decide whether full synthesis is required
         id: classify
@@ -351,16 +355,12 @@ jobs:
         run: make -C sim -j"$(nproc)" b18-snapshot-test b18-plus-snapshot-test GHDL="$GHDL"
 
   route:
-    # Chooses which runner performs the expensive Quartus compile. The local
-    # Quartus VM is roughly 2-4 minutes faster than the hosted container, so
-    # it wins whenever it is online and idle; otherwise the hosted route runs
-    # and a build is always produced.
-    #
-    # Reading self-hosted runner state needs the repository "administration"
-    # permission, which GITHUB_TOKEN cannot hold, so this uses a fine-grained
-    # PAT in QUARTUS_VM_TOKEN. Every failure path -- missing secret, API
-    # error, malformed response -- falls back to hosted, so CI keeps working
-    # if the secret is absent or expires.
+    # Use this hosted job's own queue delay as the overflow signal. Keep
+    # the runner token out of checkouts and use actions:read for job timing.
+    # Listing runners needs administration:read, unavailable to GITHUB_TOKEN.
+    # If either API check fails, stay on GitHub-hosted runners.
+    permissions:
+      actions: read
     needs:
       - synthesis-policy
     if: needs.synthesis-policy.outputs.required == 'true'
@@ -373,7 +373,9 @@ jobs:
         id: pick
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.QUARTUS_VM_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          VM_TOKEN: ${{ secrets.QUARTUS_VM_TOKEN }}
+          HOSTED_ONLY: ${{ inputs.hosted_only }}
           LEGS: ${{ needs.synthesis-policy.outputs.legs }}
         run: |
           set -uo pipefail
@@ -384,46 +386,39 @@ jobs:
             exit 0
           }
 
-          # A fork pull request must never reach the self-hosted runner: it
-          # would execute untrusted Tcl and RTL outside a container. This
-          # mirrors the guard inside local-build.yml; keep both.
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            decide hosted "pull_request never uses the self-hosted runner"
+          # Keep the same trust boundary as the reusable VM workflow.
+          if [[ "$GITHUB_REPOSITORY" != renaudguerin/Amstrad_MiSTer ||
+                ( "$GITHUB_EVENT_NAME" != push && "$GITHUB_EVENT_NAME" != workflow_dispatch ) ]]; then
+            decide hosted "event or repository ineligible for VM"
           fi
-          if [[ "${{ github.repository }}" != "renaudguerin/Amstrad_MiSTer" ]]; then
-            decide hosted "not the owning repository"
+          if [[ "$HOSTED_ONLY" == true || -z "$VM_TOKEN" ]]; then
+            decide hosted "VM disabled or unavailable"
           fi
-
-          # effort=both produces two legs; the reusable local workflow compiles
-          # one. Multi-leg benchmark runs stay hosted.
           if [[ "$(jq -r 'length' <<<"$LEGS")" != "1" ]]; then
-            decide hosted "multi-leg run ($LEGS)"
+            decide hosted "multi-leg run"
           fi
 
-          if [[ -z "${GH_TOKEN:-}" ]]; then
-            decide hosted "QUARTUS_VM_TOKEN not configured"
+          # In December 2026 full builds took about three minutes longer on
+          # the VM. Only consider overflow after a comparable hosted wait.
+          api="repos/$GITHUB_REPOSITORY/actions"
+          wait_s=$(gh api "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" |
+            jq -er --arg job "$GITHUB_JOB" '
+              .jobs[] | select(.name == $job)
+              | (.started_at | fromdateiso8601) - (.created_at | fromdateiso8601)
+            ') || decide hosted "queue delay unavailable"
+          if (( wait_s < 180 )); then
+            decide hosted "hosted queue delay ${wait_s}s"
           fi
 
-          runners=$(gh api "repos/${{ github.repository }}/actions/runners" 2>/dev/null) || \
-            decide hosted "runners API call failed"
-
-          available=$(jq -r '
-            [.runners[]?
-             | select(.status == "online")
-             | select(.busy == false)
-             | select([.labels[]?.name] | index("quartus-vm"))]
-            | length' <<<"$runners" 2>/dev/null) || \
-            decide hosted "could not parse runners response"
-
-          if [[ "$available" == "1" || "$available" -gt 1 ]] 2>/dev/null; then
-            decide vm "quartus-vm online and idle"
+          if GH_TOKEN="$VM_TOKEN" gh api "$api/runners" |
+            jq -e 'any(.runners[];
+              .status == "online" and .busy == false and
+              any(.labels[]; .name == "quartus-vm"))' >/dev/null; then
+            decide vm "hosted queue delay ${wait_s}s, VM idle"
           fi
-          decide hosted "quartus-vm offline or busy"
+          decide hosted "no confirmed idle VM"
 
   synthesis-local:
-    # The local Quartus VM leg. Exactly one of synthesis-local and synthesis
-    # runs; both share the repository-wide build-core-synthesis slot, so
-    # routing rather than racing is what stops them cancelling each other.
     needs:
       - synthesis-policy
       - route
@@ -445,7 +440,7 @@ jobs:
     strategy:
       fail-fast: false
       # effort=both legs must serialize: they contend for the single
-      # repository-wide synthesis slot below, so parallel legs would cancel
+      # synthesis slot for this ref, so parallel legs would cancel
       # each other the moment the second one queues.
       max-parallel: 1
       matrix:
@@ -453,12 +448,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     concurrency:
-      # Expensive Quartus compiles contend for one repository-wide slot across
-      # every branch, event, and effort tier (shared with local-build.yml):
-      # the newest run cancels whichever compile is in flight, wherever it
-      # started. Runs whose policy decision skips synthesis never join this
-      # group, so a Tier-A-only stream push cannot interrupt a build.
-      group: build-core-synthesis
+      # Share a key with the VM across events. PR merge refs stay
+      # independent of branch pushes and of other pull requests.
+      group: build-core-synthesis-${{ github.ref }}
       cancel-in-progress: true
     env:
       # Quartus 17.0.2.602 for amd64. Keep the digest deliberate: the tag is mutable.
