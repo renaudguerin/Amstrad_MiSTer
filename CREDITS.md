@@ -20,7 +20,8 @@ licensed CC BY-NC-ND 4.0.
 The Compendium's attribution directive asks for that mention in the source headers of CRTC
 emulation modules and in the visible credits of any product built from them. This project
 honours both. The credit line is carried in `rtl/CRTC.v`, `rtl/crtc_type0_engine.v`,
-`rtl/crtc_type1_engine.v`, `rtl/crtc_type2.v`, `rtl/plus/asic_video.v`,
+`rtl/crtc_type1_engine.v`, `rtl/crtc_type2.v`, `rtl/crt_filter.v`,
+`rtl/full_video_transport.v`, `rtl/GA40010/video.sv`, `rtl/plus/asic_video.v`,
 `rtl/plus/asic_ga_timing.v` and `sim/sim_main.cpp`. Individual rules cite their Compendium
 section where they are implemented. New modules implementing Compendium behaviour
 must carry the credit line too.

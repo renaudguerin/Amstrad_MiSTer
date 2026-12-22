@@ -17,6 +17,10 @@
 //------------------------------------------------------------------------------
 
 // https://sourceforge.net/p/jemu/code/HEAD/tree/JEMU/src/jemu/system/cpc/GateArray.java
+//
+// Technical information sourced from the "Amstrad CPC CRTC Compendium" by
+// Longshot (CC BY-NC-ND). Sync width, displacement and blanking rules follow
+// v1.11, Serge Querne (Longshot / Logon System), https://shaker.logonsystem.eu
 
 // altera message_off 10027
 module crt_filter
