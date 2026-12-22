@@ -10659,13 +10659,12 @@ void t27_type0_addline_freeze_even(TestBench& test) {
 
 // ---------------------------------------------------------------------------
 // t28: type-1 additional interlace line. French ACCC v1.11 §19.6.2
-// p.217 adds a line on every even interlace frame, independently of R5.
-// Its following paragraph conditions C4 accounting on R9+1 being a multiple
-// of R5; that must not gate line existence. The established divisible-R5
-// counter vectors below remain, while t28b and t28d-g pin the missing paths.
-// The §11.2.3 p.85 R5=7/8 examples cover both CRTC1 and CRTC2. Their normal
-// C9-wrap accounting does not straightforwardly match the p.217 wording:
-// resolving the general counter rule is separate from physical duration.
+// p.217 adds a line on every even interlace frame, independently of R5. The
+// line continues the ordinary C9/C4 count: C4 advances into it only when the
+// last R5 line ended a row (t28a), as in the §11.2.3 p.85 R5=8 example, and
+// otherwise stays (t28b, t28c). See C1-ADDED-LINE-COUNT in
+// docs/evidence/classic.md for the settings where the literal p.217 condition
+// differs.
 //
 // Fixture frame: R0=63, R4=2 (three rows), R9=7 (type-1 IVM rows are the
 // four lines C9=0,2,4,6 with ParityC9 held -- section 19.8.2 p.226), R5=4,
@@ -10753,8 +10752,7 @@ void t28_type1_addline_basic(TestBench& test) {
 
 // t28c: the same mechanism reached through INTERLACE SYNC (R8=1) -- the
 // section 19.6.2 gate is R8 in 1,3, and every other type-1 F14 vector runs
-// R8=3 (review non-blocking 4).  Plain (non-IVM) rows of eight lines;
-// otherwise identical to t28a.
+// R8=3.  Plain (non-IVM) rows of eight lines, so R5=4 ends mid-row.
 void t28_type1_addline_interlace_sync(TestBench& test) {
     test.set_crtc_type(1);
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
@@ -10775,9 +10773,10 @@ void t28_type1_addline_interlace_sync(TestBench& test) {
         t28_step_adjustment(test, "t28c frame 0 adjustment",
                             static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(i));
     }
-    // The additional line: C4 one past the last adjustment row, C9=0.
-    test.expect_c4("t28c additional line C4 incremented once more", 4);
-    test.expect_line("t28c additional line C9=0", 0);
+    // R5=4 stops halfway through an eight-line row, so the additional line
+    // continues that row (French §19.6.2 p.217, last sentence).
+    test.expect_c4("t28c additional line stays in the adjustment row", 3);
+    test.expect_line("t28c additional line continues C9", 4);
     test.expect_c5("t28c additional line C5 restarts", 0);
     // Origin: ParityFrame toggles, adjustment ends.
     test.run_characters(64);
@@ -10819,6 +10818,29 @@ void t28_type1_addline_nondivisible(TestBench& test) {
     test.expect_line("t28b odd frame 1 opens at C9=1", 1);
     test.expect_parity_frame("t28b frame 1 is odd", 1);
     test.expect_adjustment_inactive("t28b adjustment ended at the origin");
+}
+
+// t28j: with an even R9 the IVM rows alternate C9 parity (§19.8.2 p.226). The
+// additional line keeps that parity: R5=7 fills two adjustment rows (four and
+// three lines), so it opens C4=5 at C9=1.
+void t28_type1_addline_even_r9(TestBench& test) {
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x11, 2, 7, 63, 127, 3, 6});
+    test.reset();
+    test.run_to_c0(8);
+    for (unsigned line = 0; !test.adjustment_active(); ++line) {
+        if (line > 40) throw TestFailure("t28j never reaches adjustment");
+        test.run_characters(64);
+    }
+    test.expect_parity_frame("t28j adjustment belongs to the even frame", false);
+    test.expect_c4("t28j first adjustment row", 3);
+    test.run_characters(7 * 64);
+    test.expect_parity_frame("t28j additional line belongs to the even frame", false);
+    test.expect_c4("t28j additional line opens the next row", 5);
+    test.expect_line("t28j additional line keeps the row parity", 1);
+    test.run_characters(64);
+    test.expect_c4("t28j origin follows", 0);
+    test.expect_parity_frame("t28j odd frame follows", true);
 }
 
 // French ACCC v1.11 §19.6.2 p.217: line existence depends only on
@@ -12293,6 +12315,8 @@ int main(int argc, char** argv) {
          t28_type1_addline_origin_excludes_adjustment},
         {"t28i_type1_addline_vsync_at_extra_row", "French 16.1 / 19.6.2 / 19.7.2",
          t28_type1_addline_vsync_at_extra_row},
+        {"t28j_type1_addline_even_r9", "French 19.6.2 / 19.8.2",
+         t28_type1_addline_even_r9},
         {"t28d_type1_duration_r8_1_r5_0", "French 19.6.2 / 19.7.2",
          [](TestBench& t) { t28_type1_addline_frame_duration(t, 1, 0); }},
         {"t28e_type1_duration_r8_3_r5_0", "French 19.6.2 / 19.7.2",

@@ -223,14 +223,10 @@ wire [4:0] crtc1_rollover_r5 = (CLKEN && r5_write_hit) ? DI[4:0] : R5_v_total_ad
 // Adjustment ends when C5+1 equals R5 at a line end. R5=0 never matches (ACCC
 // v1.10 §11.3.2).
 // Every even interlace frame gains one physical line after its R5 lines, if
-// any (ACCC §19.6.2 p.217).
-// MODEL LIMIT [C1-ADDED-LINE-COUNT]: when R5 divides R9+1, C4 advances into
-// the extra line. Otherwise the ordinary C9/C4 count continues through it.
-// The p.217 wording and the p.85 examples disagree on this condition. It
-// affects C4 only, not the existence of the line.
-wire [5:0] type1_r9p1 = {1'b0, R9_v_max_line} + 6'd1;
-wire       type1_add_cond = (|R5_v_total_adj) &&
-							((type1_r9p1 % {1'b0, R5_v_total_adj}) == 6'd0);
+// any. It continues the ordinary C9/C4 count (ACCC §19.6.2 p.217).
+// MODEL LIMIT [C1-ADDED-LINE-COUNT]: C4 and C9 step into the extra line as into
+// any other line. The literal p.217 condition, R9+1 multiple of R5, would force
+// C4 forward and C9 to 0 for some settings. Neither is measured.
 wire       type1_add_armed = R8_interlace[0] && !parity_frame;
 wire       rollover_r5_positive = |crtc1_rollover_r5;
 wire       crtc1_adj_end = CRTC_TYPE & in_adj & ({1'b0, c5} + 6'd1 == {1'b0, crtc1_rollover_r5}) & rollover_r5_positive;
@@ -295,8 +291,7 @@ wire rfd_arm = CRTC_TYPE && CLKEN && hcc_last && r5_was_zero && rollover_r5_posi
 
 wire       line_limit_match = type1_add_line_active ? 1'b1 : in_adj ? crtc1_adj_end_eff :
                                 ordinary_row_last;
-wire       type1_adj_counter_end = crtc1_adj_end_eff &&
-                                  (!type1_add_intercept || type1_add_cond);
+wire       type1_adj_counter_end = crtc1_adj_end_eff && !type1_add_intercept;
 wire       line_row_event = type1_add_line_active ? 1'b1 :
                            in_adj ? (ordinary_row_last | type1_adj_counter_end) :
                                     ordinary_row_last;

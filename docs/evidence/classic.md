@@ -460,11 +460,28 @@ is never evidence of what the chip does.
 ### C1-ADDED-LINE-COUNT
 
 - **Rule:** Every even interlace frame gains one physical line after its R5
-  lines, if any (ACCC §19.6.2 p.217).
-- **Open:** The condition on R9+1 and R5 in the next paragraph concerns C4 and
-  not the existence of the line. When R5 divides R9+1, C4 advances into the
-  extra line. Otherwise the ordinary C9/C4 count continues. The wording of p.217
-  ("multiple") and the examples of p.85 disagree.
+  lines, if any. The line continues the ordinary C9/C4 count: "le CRTC complète
+  les lignes C4/C9 selon le mode de comptage en vigueur" (ACCC §19.6.2 p.217).
+- **Replayed by:** `t28a_type1_addline_basic`, `t28b_type1_addline_nondivisible`,
+  `t28c_type1_addline_interlace_sync`, and `t28d` to `t28i` for the duration and
+  VSYNC.
+- **Open:** p.217, and p.218 for CRTC 2, also say that C4 advances once more
+  when R9+1 is a multiple of R5. ACCC §11.2.3 p.85 counts the extra line as if
+  it were appended to R5, which agrees with ordinary counting. C4/C9 on the
+  extra line with R4=2:
+
+  | R8 | R9 | R5 | Ordinary count (used) | Literal condition, C9 forced to 0 |
+  |---:|---:|---:|---|---|
+  | 1 | 7 | 4 | 3/4 | 4/0 |
+  | 1 | 7 | 8 | 4/0 | 4/0 |
+  | 3 | 7 | 4 | 4/0 | 4/0 |
+  | 3 | 5 | 2 | 3/4 | 4/0 |
+  | 3 | 6 | 7 | 5/1 | 5/0 |
+
+  To settle it on a UM6845R, use R8=1, R4=2, R9=7, R5=4, R6=4, R7=4. The literal
+  condition gives C4=4 on the extra line of each even frame, so status bit 5
+  changes there (§21.3.3 p.247) and VSYNC starts (§16.1 p.160). The ordinary
+  count never reaches C4=4. R5=8 is the positive control for both.
 
 ### C1-ADJ-RESTART
 
