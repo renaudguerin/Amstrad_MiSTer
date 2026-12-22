@@ -147,8 +147,9 @@ reg [4:0] addr;
 wire sna_seed = SNA_LOAD & SNA_V3;
 
 // SNA v3 has no address history. Restart both pointers at R12/R13.
-// MODEL LIMIT [CRTC-SNA-LATCHES]: engine-private latches and pending register
-// writes restart idle.
+// MODEL LIMIT [CRTC-SNA-LATCHES]: the type 0 line-end comparisons are made again
+// on the restored line. Other engine-private latches and pending register writes
+// restart idle.
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
 wire        sna_hde    = SNA_HCC < SNA_REGS[8 +: 8];
 wire        sna_vde    = !SNA_ADJ && (SNA_ROW < SNA_REGS[48 +: 7]);
@@ -162,9 +163,6 @@ wire        sna_field  = sna_ivm && SNA_REGS[72] && !SNA_ADJ && (SNA_LINE > {1'b
 wire        sna_pf     = sna_field && SNA_ROW[0];
 wire        sna_pr6    = sna_field && (SNA_ROW[0] == sna_vde);
 wire        sna_pc9    = sna_ivm && (sna_pf ^ (SNA_REGS[72] && SNA_ROW[0]));
-wire  [5:0] sna_limit  = SNA_REGS[72 +: 5] + (sna_ivm && (sna_pc9 ^ SNA_REGS[72]));
-wire        sna_ll     = {1'b0, sna_ivm ? {SNA_LINE[3:0], sna_pc9} : SNA_LINE} == sna_limit;
-wire        sna_rl     = SNA_ROW == SNA_REGS[32 +: 7];
 wire        sna_t1_hs  = CRTC_TYPE && SNA_HS;
 
 always @(*) begin
@@ -334,9 +332,6 @@ reg  [4:0] line;
 reg  [6:0] row;
 reg  [4:0] c5;
 reg        crtc1_adj_from_row0;
-reg        line_last_r;
-reg        row_last_r;
-reg        frame_adj_r;
 reg        field;
 
 // Interlace parity state (ACCC ch.19). The flops are shared so that a live
@@ -357,10 +352,9 @@ reg        parity_r6;
 // Per-type engines
 // ------------------------------------------------------------------
 wire       e0_r0_frozen, e0_line_new, e0_row_frame_last, e0_row_new, e0_frame_adj;
-wire       e0_c0_line_last, e0_c0_row_last, e0_c1_last_line_validate;
 wire       e0_in_adj_route, e0_frozen_row_advance;
-wire       e0_r0_widen_step;
-wire       e0_frame_adj_keep, e0_reload, e0_row_addr_save, e0_field_count_tick;
+wire       e0_r0_widen_row_step;
+wire       e0_reload, e0_row_addr_save, e0_field_count_tick;
 wire       e0_hsync_off, e0_vsync_line_fire, e0_r7_write_fire, e0_vsync_holdoff;
 wire       e0_vsync_c0_2_qualified, e0_vsync_line_blocked;
 wire       e0_vsync_delay_suppress, e0_vsync_delay_half;
@@ -389,7 +383,6 @@ crtc_type0_engine crtc_type0_engine
 	.R8_skew(R8_skew), .R8_interlace(R8_interlace), .R9_v_max_line(R9_v_max_line),
 	.hcc(hcc), .hcc_next(hcc_next), .hcc_last(hcc_last), .line(line), .row(row),
 	.in_adj(in_adj), .vsync_mid_phase(vsync_tick_mid),
-	.line_last_r(line_last_r), .row_last_r(row_last_r), .frame_adj_r(frame_adj_r),
 	.row_r6_landing(row_r6_landing),
 	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow), .hsc(hsc),
 	.parity_frame(parity_frame), .parity_c9(parity_c9), .parity_r6(parity_r6),
@@ -398,11 +391,8 @@ crtc_type0_engine crtc_type0_engine
 	.line_next(e0_line_next), .c5_next(e0_c5_next),
 	.row_frame_last(e0_row_frame_last), .row_next(e0_row_next), .row_new(e0_row_new),
 	.frame_adj(e0_frame_adj),
-	.c0_line_last(e0_c0_line_last), .c0_row_last(e0_c0_row_last),
-	.c1_last_line_validate(e0_c1_last_line_validate),
 	.in_adj_route(e0_in_adj_route), .frozen_row_advance(e0_frozen_row_advance),
-	.frame_adj_keep(e0_frame_adj_keep),
-	.r0_widen_step(e0_r0_widen_step),
+	.r0_widen_row_step(e0_r0_widen_row_step),
 	.reload(e0_reload), .row_addr_save(e0_row_addr_save),
 	.field_count_tick(e0_field_count_tick), .hsync_off(e0_hsync_off), .de_index(e0_de_index),
 	.spurious_border_off(e0_spurious_border_off),
@@ -418,7 +408,7 @@ crtc_type0_engine crtc_type0_engine
 	.address_ra(e0_address_ra)
 );
 
-wire       e1_line_last, e1_line_new, e1_row_last, e1_row_frame_last, e1_row_new, e1_frame_adj;
+wire       e1_line_new, e1_row_frame_last, e1_row_new, e1_frame_adj;
 wire       e1_adj_from_row0;
 wire       e1_reload, e1_row0_reload, e1_row_addr_save, e1_field_count_tick, e1_hsync_off;
 wire       e1_vsync_line_fire, e1_r7_write_fire;
@@ -451,9 +441,9 @@ crtc_type1_engine crtc_type1_engine
 	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow), .hsc(hsc), .vde_r(vde_r),
 	.parity_frame(parity_frame), .parity_c9(parity_c9), .vsync_mid(vsync_mid),
 
-	.line_last(e1_line_last), .line_new(e1_line_new), .line_next(e1_line_next),
+	.line_new(e1_line_new), .line_next(e1_line_next),
 	.c5_next(e1_c5_next),
-	.row_last(e1_row_last), .row_frame_last(e1_row_frame_last), .row_next(e1_row_next),
+	.row_frame_last(e1_row_frame_last), .row_next(e1_row_next),
 	.row_new(e1_row_new), .frame_adj(e1_frame_adj),
 	.adj_from_row0(e1_adj_from_row0),
 	.reload(e1_reload), .row0_reload(e1_row0_reload), .row_addr_save(e1_row_addr_save),
@@ -485,8 +475,6 @@ wire       row_frame_last = CRTC_TYPE ? e1_row_frame_last : e0_row_frame_last;
 wire [6:0] row_next       = CRTC_TYPE ? e1_row_next   : e0_row_next;
 wire       row_new        = CRTC_TYPE ? e1_row_new    : e0_row_new;
 wire       frame_adj      = CRTC_TYPE ? e1_frame_adj  : e0_frame_adj;
-wire       line_last_at_c0 = CRTC_TYPE ? e1_line_last : e0_c0_line_last;
-wire       row_last_at_c0  = CRTC_TYPE ? e1_row_last  : e0_c0_row_last;
 wire       pf_write       = CRTC_TYPE ? e1_pf_write   : e0_pf_write;
 wire       pf_value       = CRTC_TYPE ? e1_pf_value   : e0_pf_value;
 wire       pc9_write      = CRTC_TYPE ? e1_pc9_write  : e0_pc9_write;
@@ -500,9 +488,7 @@ wire       adj_entry = frame_adj && (CRTC_TYPE ? line_new : row_new);
 // Single C4 write port. row_new has priority over the frozen or widening
 // increment, and both engines return row_next=0 on frame_new. A commit counts
 // even when the value is unchanged.
-wire       type0_widen_row_step = e0_r0_widen_step &&
-                                  (frame_adj_r || (hcc == 1 && hcc_next == 2));
-wire       row_commit = row_new || e0_frozen_row_advance || type0_widen_row_step;
+wire       row_commit = row_new || e0_frozen_row_advance || e0_r0_widen_row_step;
 wire [6:0] row_increment = row + 7'd1;
 wire [6:0] row_commit_value = row_new ? row_next : row_increment;
 // HARDWARE VERIFIED [C0-R6-PARITY-ROW]: C4 reaching R6 through an R0 widening
@@ -545,43 +531,7 @@ always @(posedge CLOCK) begin
 			line <= {line[4:1], e1_line_poke_bit};
 		c5 <= c5_next;
 		if(row_commit) row <= row_commit_value;
-		if(hcc == 0 && !r0_frozen) begin
-			line_last_r <= line_last_at_c0;
-			row_last_r  <= row_last_at_c0;
-			frame_adj_r <= line_last_at_c0 & row_last_at_c0 & ~in_adj;
-		end
-		else if(e0_c1_last_line_validate) begin
-			// Type 0 can also validate Last Line at C0=1 (ACCC §12.2
-			// pp.94-95).
-			line_last_r <= 1;
-			row_last_r <= 1;
-			frame_adj_r <= 1;
-		end
-		// Only the opening Last Line samples above can arm adjustment.
-		else if(!e0_frame_adj_keep) frame_adj_r <= 0;
-		if(e0_in_adj_route)
-			in_adj <= 1;
-		// On the first repeated C0=0, C9 freezes but a C9/R9 match still
-		// consumes the pending C4 increment once. A simultaneous C4/R4 match
-		// enters the short-R0 default adjustment (ACCC v1.10 §11.2.2,
-		// §13.2.1, §13.2.6).
-		if(e0_frozen_row_advance) begin
-			if(row == R4_v_total) in_adj <= 1;
-		end
-		// Widening R0=1 on type 0 reaches C0=2 with the raster-terminal C4
-		// increment and C9 unchanged, even without a frame-terminal match
-		// (ACCC §13.7.2 p.127, §13.7.2.2 p.128). Adjustment continues only if
-		// the frame end was armed.
-		if(type0_widen_row_step) begin
-			if(frame_adj_r) begin
-				in_adj <= 1;
-				// The frame-end match is consumed by adjustment, so the rest
-				// of the widened line uses the live adjustment comparison.
-				line_last_r <= 0;
-				row_last_r <= 0;
-				frame_adj_r <= 0;
-			end
-		end
+		if(e0_in_adj_route) in_adj <= 1;
 
 		if(adj_entry) begin
 			in_adj <= 1;
@@ -614,9 +564,6 @@ always @(posedge CLOCK) begin
 			parity_frame <= sna_pf;
 			parity_c9    <= sna_pc9;
 			parity_r6    <= sna_pr6;
-			line_last_r  <= sna_ll;
-			row_last_r   <= sna_rl;
-			frame_adj_r  <= sna_ll && sna_rl && !SNA_ADJ;
 		end
 	end
 end

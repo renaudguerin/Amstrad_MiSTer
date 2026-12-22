@@ -17,6 +17,10 @@ is never evidence of what the chip does.
 - **Rule:** After a snapshot load, latches private to the CRTC engines and
   pending register writes start idle. SNA v3 has no address history, so both
   address pointers restart at R12/R13.
+- **Type 0 line end:** Last Line, armed adjustment, the comparisons with R5,
+  C9=R9 of the character before and the R0=0 freeze are not in the file. On the
+  clock after the load each takes its ordinary comparison from the restored
+  counters and registers. A line in adjustment counts C9 against R5.
 - **Type 0 in IVM:** A line restored with R8=3 is already doubled. V3 holds no
   field. With odd R9 a raster past C9=R9/2 belongs to a row whose ParityC9 is 0
   (ACCC §19.5.2 p.207 table). ParityFrame is then C4.0, and ParityR6 its inverse
@@ -31,7 +35,10 @@ is never evidence of what the chip does.
   - A save on the additional interlace line, or on the single additional line of
     R0<2 with R5=0, restarts as an R5 line. C9 has already reached R5, so
     adjustment goes on for up to 32 lines.
-- **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`.
+  - R4, R5 or R9 written after C0=1 of the saved line: the comparisons use the
+    registers as saved, not the ones that decided at C0<2.
+- **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`,
+  `type0_line_end_snapshot`.
 
 ### CRTC-R2-HELD-WRITE
 
@@ -112,10 +119,7 @@ is never evidence of what the chip does.
   `local/captures/hardware-session-2026-12-19/664/phone/`.
 - **Open:** Z1 rules out holding the equality from C0=1, as adjustment entry
   does (§13.2.1 p.106). It cannot separate a comparison at the line end from
-  one taken earlier on the line, after the write. The rematch is also disabled
-  in two cases that are not measured: on a line where an R9 write at C0=R0
-  selected the comparison, and during IVM or an R8 toggle. SHAKER E6 (page
-  0409) exercises neither.
+  one taken earlier on the line, after the write.
 
 ### C0-ADJ-R5-CANCEL
 
@@ -129,32 +133,70 @@ is never evidence of what the chip does.
 - **Replayed by:** `classic-r4-aperture-test`.
 - **Source:** `IMG_4565` (stock), `IMG_4569` (Z3) and `IMG_4577.jpg` (Z3S) in
   `local/captures/hardware-session-2026-12-19/664/phone/`.
-- **Open:** Sampling once per character is inferred. Forced entry and switched
-  R4/R9 comparisons keep their own C9 rules.
+- **Open:** Sampling once per character is inferred. If an R4 or R9 write has
+  broken the last line, R5=0 does not cancel the adjustment, and the calculated
+  C9 decides (C0-LINE-END-COMPARE).
 
-### C0-ADDED-LINE-REMATCH
+### C0-LINE-END-COMPARE
 
-- **Rule:** The additional interlace line holds C4 (ACCC §19.6.1 p.217).
-- **Open:** The same hold is used when an R9 match during adjustment ends into
-  the additional line. This collision is not measured on a CRTC 0.
-
-### C0-FREEZE-R5
-
-- **Rule:** When C0 leaves the R0=0 freeze, the calculated C9 is compared with
-  R5 (ACCC §13.2.6 p.110).
-- **Replayed by:** `live_freeze_r5_rollover`.
-- **Open:** How late an R5 write can arrive follows the CAPS 01CF program run
-  in the AmSpirit emulator. Its R5=24 write at C0=16 on C9=23 opens the next
-  caption, which uses bank zero. No original machine has measured the limit.
+- **Rule:** At C0=R0 one next C9 is calculated: 0 when C9=R9 ends the row,
+  C9+1 otherwise. C9=R9 counts outside adjustment, and in adjustment while
+  C4=R4. Adjustment ends when the calculated C9 equals R5 and C4 has left R4,
+  or leaves it on this line (ACCC §11.2.2 pp.82-83, §11.3 p.87, §13.2.4 p.108,
+  §13.2.6 p.110). C4 also steps when C9=R9 held one character earlier, so an R9
+  write on the last character moves both counters (§10.3.1.2 p.77, §11.2.2
+  p.83).
+- **Measured:** the entries C0-ADJ-R4-REMATCH, C0-ADJ-R5-CANCEL and
+  C0-R9-TERMINAL-R4.
+- **Replayed by:** `e0_type0_ordinary_terminal_r9_row_step`,
+  `type0_03fd_r9_write_spans_terminal_character`, `live_freeze_r5_rollover`,
+  `type0_ivm_entry_on_last_line`, the `t16` vectors.
+- **Open:** The rule also decides these cases, and none is measured on a
+  CRTC 0.
+  - R4 broken and restored on the last line, without an R9 write on the last
+    character: C9=R9 ends the row. ACCC §13.2.1 p.106 describes C4=R4+1 only
+    for an R4 that stayed equal to C4 during the line. Z4 (C0-R9-TERMINAL-R4)
+    shows C4 stepping after such a break, but with an R9 write on the last
+    character.
+  - R4 restored on the additional line where C9+1=R5 and C9=R9. The R5 match is
+    given priority whenever R4 was restored. ACCC §11.3.1 p.87 protects a match
+    only against a later R5 write. A CRTC that gives priority to C9=R9 would
+    advance C4 and count R5 again from 0.
+  - An R9 write on the last character with R5>0, in interlace or IVM, on a
+    line where R9 was already written, or on an additional line with C4=R4:
+    C4 steps if C9=R9 held one character earlier. Writing the value R9 already
+    has changes nothing. With R0=1 the write is at C0=1 and holds C4 (§12.2
+    p.95).
+  - On the frame's last line, R4 changed, or R9 written on the last character,
+    when C9+1=R5: the frame ends without an additional line, as in the examples
+    of §11.2.2 p.83.
+  - R5=C9+1 written after C0=2 of an additional line ends the adjustment
+    (§11.3 p.87). An AmSpirit run of CAPS 01CF does this after an R0=0 freeze,
+    with R5=24 at C0=16 on C9=23.
+  - R4 restored during adjustment in IVM, on a line with an R8 toggle, or on
+    the line after an R9 write at C0=R0: C9=R9 ends the row as on any other
+    line. ParityC9 (odd R9) and ParityR6 then follow the new C4.
+  - An adjustment that ends into the additional interlace line: that line holds
+    C4, starts at the calculated C9 and always ends the frame, whatever R5 then
+    holds.
+  - R8 written on the frame's last line: Last Line is compared with the target
+    of C0<2, and R8 does not matter to it after that. When an odd R9 written at
+    C0<2 makes the line the last one and R8=3 follows, the row ends in both
+    fields. On an ordinary row that pair holds the row in one field
+    (C0-IVM-ODD-R9-ENTRY).
+  - R9 written after C0=1 of the last line: it takes Last Line back if C9 differs
+    from the target valid at the write. In IVM a new R9 can keep the same target,
+    and a later R8 write then changes nothing.
 
 ### C0-R9-TERMINAL-R4
 
 - **Rule:** An unequal R4 selects the C9/R5 comparison (ACCC §11.2.2 p.83). An
-  R9 write on the last character then holds C4 while R4 stays unequal. If R4 is
-  restored earlier on the line, C4 advances.
+  R9 write on the last character then holds C4 while R4 is unequal, and lets it
+  advance when R4 has been restored. The break is not remembered.
 - **Measured:** CPC 664, CRTC 0, SHAKER E 03FC, stock and program Z4,
   2026-12-19. Z4 breaks R4 and restores it before the R9 write. All 12 words
-  agree between the two; rows 9 and 12 read `0001` and `081D`.
+  agree between the two; rows 9 and 12 read `0001` and `081D`. Row 9 at `0015`
+  would mean that the break is remembered.
 - **Replayed by:** `classic-r4-aperture-test` (the caller's writes and poll loop
   of both programs on the production T80, all 12 words each),
   `type0_03fc_terminal_r9_after_r4_break` (C4, C9 and VSYNC at the pins).
@@ -162,25 +204,6 @@ is never evidence of what the chip does.
   `local/captures/hardware-session-2026-12-19/664/phone/`.
 - **Open:** An R4 write at the same line end, and the interaction with IVM, are
   not measured.
-
-### C0-R9-TERMINAL-STEP
-
-- **Rule:** On an ordinary line where C9=R9 already matched, an R9 write on the
-  last character keeps the C4 step, even when the new R9 makes C9 increment
-  (ACCC §10.3.1.2 pp.76-77). Last Line keeps its own frame reset
-  (§12.2 pp.94-95).
-- **Replayed by:** `e0_type0_ordinary_terminal_r9_row_step`.
-- **Open:** The rule is limited to progressive mode with R5=0 and to the first
-  clock of the write, the only demonstrated case.
-
-### C0-R9-WRITE-SPAN
-
-- **Rule:** ACCC §11.2.2 p.83 separates an R9 update up to C0=R0-1 from one at
-  C0=R0.
-- **Replayed by:** `type0_03fd_r9_write_spans_terminal_character`.
-- **Open:** One OUT can span both characters. The write keeps its earlier
-  classification until the strobe ends. The exact instant on the chip is not
-  measured.
 
 ### C0-IVM-FROZEN-TOGGLE
 
@@ -271,14 +294,6 @@ is never evidence of what the chip does.
 - **Replayed by:** `t35c_type0_r0_one_midline_row_keeps_r6_border`,
   `t35e_type0_frozen_row_keeps_r6_border`,
   `t35g_type0_last_row_keeps_r6_border`.
-
-### C0-R6-ADJ-PARITY
-
-- **Rule:** A C4 landing on R6 captures ParityR6, independently of display
-  enable (ACCC §19.5.2 p.206). During adjustment this applies to a rematch that
-  advances C4 (§13.2.4 p.108). A rematch that ends into the added line holds C4.
-- **Open:** Extending the exception to other adjustment or IVM landings is not
-  proven.
 
 ### C0-R6-FROZEN-BORDER
 

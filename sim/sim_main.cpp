@@ -335,18 +335,16 @@ public:
         // ...and the type-0 engine's private arbitration latches. The hashed
         // values are unchanged by the type split; only the hierarchy paths
         // moved.
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r4_adjust_switch);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_live_compare);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_at_r0_pending);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_write_seen);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_row_step_pending);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_c0_1_adjust);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r0_zero_entry_consumed);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_zero_adj_entry);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_adjust_override);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_adjust_target);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_single_line);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__last_line);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__adj_armed);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_selected);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_next_kept);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_zero_kept);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_match);
         // Track the pending odd-R9/IVM pair and its deferred live compare.
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_changed_odd_r9);
+        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_changed);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_paired_entry);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_extra_raw_compare);
         // IA-6 / BL-018-BL-020: the one-character R0-widening action is
@@ -524,37 +522,10 @@ public:
         expect_low(expectation, dut_->rootp->CRTC__DOT__in_adj);
     }
 
-    void expect_type0_arbitration_latches(const std::string& expectation,
-                                          bool r4_switch,
-                                          bool r9_live,
-                                          bool r9_at_r0,
-                                          bool c0_1_adjust = false,
-                                          bool r0_zero_consumed = false,
-                                          bool r5_override = false) const {
-        expect_byte(expectation + " R4 switch", r4_switch,
-                    dut_->rootp->CRTC__DOT__crtc_type0_engine__DOT__type0_r4_adjust_switch);
-        expect_byte(expectation + " live R9 compare", r9_live,
-                    dut_->rootp->CRTC__DOT__crtc_type0_engine__DOT__type0_r9_live_compare);
-        expect_byte(expectation + " exact-R0 R9", r9_at_r0,
-                    dut_->rootp->CRTC__DOT__crtc_type0_engine__DOT__type0_r9_at_r0_pending);
-        expect_byte(expectation + " C0=1 adjustment", c0_1_adjust,
-                    dut_->rootp->CRTC__DOT__crtc_type0_engine__DOT__type0_c0_1_adjust);
-        expect_byte(expectation + " R0=0 entry consumed", r0_zero_consumed,
-                    dut_->rootp->CRTC__DOT__crtc_type0_engine__DOT__type0_r0_zero_entry_consumed);
-        expect_byte(expectation + " R5 adjust override", r5_override,
-                    dut_->rootp->CRTC__DOT__crtc_type0_engine__DOT__type0_r5_adjust_override);
-    }
-
-    void expect_type0_r5_adjust_override(const std::string& expectation,
-                                         bool expected) const {
-        expect_byte(expectation, expected,
-                    dut_->rootp->CRTC__DOT__crtc_type0_engine__DOT__type0_r5_adjust_override);
-    }
-
     void expect_type0_zero_adj_entry(const std::string& expectation,
                                      bool expected) const {
         expect_byte(expectation, expected,
-                    dut_->rootp->CRTC__DOT__crtc_type0_engine__DOT__type0_zero_adj_entry);
+                    dut_->rootp->CRTC__DOT__crtc_type0_engine__DOT__type0_single_line);
     }
 
     void expect_saved_address(const std::string& label, unsigned value) const {
@@ -2723,7 +2694,10 @@ void test_type0_03fd_r9_write_spans_terminal_character(TestBench& test) {
 // SHAKER 2.7 Module E 03FC last group. R4 breaks equality at C0=49,
 // fourteen characters before the terminal R9 write. French ACCC v1.11
 // §11.2.2 p83 describes the R4 switch and exact-terminal R9 exception.
-// The AmSpirit probe restores R4 before the same R9 OUT as a control.
+// HARDWARE VERIFIED [C0-R9-TERMINAL-R4]: CPC 664, stock 03FC and Z4, which
+// breaks R4 and restores it before the same R9 OUT. classic-r4-aperture-test
+// replays the twelve photographed VSYNC words of each. This checks the counters
+// behind two of the cases at the pins.
 void test_type0_03fc_terminal_r9_after_r4_break(TestBench& test) {
     for (bool restored : {false, true}) {
         test.set_crtc_type(0);
@@ -3131,7 +3105,7 @@ void test_type0_c0_r4_write_immediate_clears_last_line(TestBench& test) {
     test.run_characters(64);                          // Consume the scanline to rollover.
 
     // ACCC v1.11 §12.2 p.93: Updated R4=10 is used immediately at C0=0 (C4=38 != 10),
-    // so Last Line is FALSE at C0=0 (frame_adj_r not armed).
+    // so Last Line is FALSE at C0=0 (adjustment not armed).
     // At line end, C9=7==R9=7 wraps C9 to 0 and increments C4 to 39, without
     // entering adjustment.
     test.expect_adjustment_inactive("t12e C0=0 R4 write evaluates updated R4 so Last Line is false and does not enter adjustment");
@@ -3541,15 +3515,11 @@ void test_type0_adjustment_latches_clear_on_snapshot_load(TestBench& test) {
     test.run_characters(11 * 8);
     test.run_characters(2);
     test.write_selected_register_at_nclken(1);
-    test.expect_type0_arbitration_latches(
-        "type 0 R4 write arms only the R4 comparator latch", true, false, false);
 
     const std::array<std::uint8_t, 10> snapshot_registers = {{
         7, 4, 5, 0x11, 2, 5, 2, 1, 0, 3,
     }};
     test.load_snapshot_registers(snapshot_registers);
-    test.expect_type0_arbitration_latches(
-        "snapshot load clears type 0 arbitration state", false, false, false);
 
     // French §13.2.1 p106: unmodified R0=1 arms the one-extra-line
     // flag; verify snapshot load clears that state.
@@ -3588,13 +3558,9 @@ void test_type0_adjustment_latches_clear_on_type_roundtrip(TestBench& test) {
     test.run_characters(11 * 8);
     test.run_characters(2);
     test.write_selected_register_at_nclken(4);
-    test.expect_type0_arbitration_latches(
-        "type 0 mid-line R9 write arms the live comparator latch", false, true, false);
 
     test.set_crtc_type(1);
     test.run_clock_ticks(1);
-    test.expect_type0_arbitration_latches(
-        "type 1 clears type 0 live-comparator state", false, false, false);
 
     test.set_crtc_type(0);
     test.write_register(9, 3);
@@ -3603,14 +3569,10 @@ void test_type0_adjustment_latches_clear_on_type_roundtrip(TestBench& test) {
     test.run_characters(11 * 8);
     test.run_characters(6);
     test.write_selected_register_at_nclken(4);
-    test.expect_type0_arbitration_latches(
-        "type 0 exact-R0 R9 write arms the boundary latch", false, false, true);
 
     test.set_crtc_type(1);
     test.run_clock_ticks(1);
     test.set_crtc_type(0);
-    test.expect_type0_arbitration_latches(
-        "live type round-trip clears exact-R0 state", false, false, false);
 
     // French §13.2.1 p106: use unmodified R0=1 to arm the
     // one-extra-line flag before checking the live-type lifecycle.
@@ -3815,9 +3777,6 @@ void test_type0_r4_write_at_c0_1_enters_zero_adjustment(TestBench& test) {
     test.expect_adjustment_active("type 0 C0=1 R4 break enters adjustment with R5=0");
     test.expect_c4("type 0 C0=1 R4 break keeps C4", 0);
     test.expect_ra("type 0 C0=1 R4 break increments C9", 1);
-    test.expect_type0_arbitration_latches(
-        "type 0 C0=1 entry latch clears at the line boundary", false, false,
-        false);
     // French §13.2.4 p108: this forced route counts C9 to R5=0;
     // p106's short-R0 one-extra-line flag does not describe this entry.
     for (unsigned line = 1; line < 32; ++line) {
@@ -4065,10 +4024,10 @@ void check_type0_adjustment_r4_rematch_r5_zero_exit(TestBench& test) {
     test.expect_adjustment_inactive("R9-generated C9=0 equal to R5=0 ends management");
 }
 
-// Review of 0c929ce: an exact-R0 R9 write (FR §11.2.2 p83) selects the
-// latched Last Line for the next line's C4 step. With R5=22 the straddle
-// gives C4=39, C9=8 (t12). Restoring R4=39 on that line must not reset C9
-// apart from C4: the excluded rematch leaves C9 counting to 9 at C4=39.
+// An R9 write at C0=R0 of the last line steps both C4 and C9 (FR §11.2.2
+// p83): with R5=22 the next line is C4=39, C9=8 (t12). C4 no longer equals
+// R4=38 there. Restoring R4=39 makes C9==R9=8 end the row like any other
+// rematch in adjustment (§13.2.4 p108), with both counters.
 void check_type0_adjustment_r4_rematch_exact_r0_owner(TestBench& test) {
     test.set_crtc_type(0);
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
@@ -4082,44 +4041,14 @@ void check_type0_adjustment_r4_rematch_exact_r0_owner(TestBench& test) {
     test.write_selected_register_at_clken(8);
     test.expect_c4("exact-R0 straddle leaves C4=39", 39);
     test.expect_ra("exact-R0 straddle leaves C9=8", 8);
-    test.write_register(4, 39);  // Restore R4 at C0=0 of the exact-R0 owner line.
+    test.write_register(4, 39);  // R4=C4 from C0=0 of the following line.
     test.run_characters(32);
     test.expect_c4("exact-R0 owner line keeps C4=39", 39);
     test.expect_ra("exact-R0 owner line keeps C9=8", 8);
     test.run_characters(64);
-    test.expect_c4("exact-R0 owner line does not advance C4", 39);
-    test.expect_ra("exact-R0 owner line does not split a C9 reset from C4", 9);
-    test.expect_adjustment_active("exact-R0 owner line stays additional");
-}
-
-// Review of 0c929ce: with IVM (R8=3) the rematch is excluded (MODEL LIMIT
-// in the engine), so restoring R4=C4 during adjustment never reaches C4=40.
-void check_type0_adjustment_r4_rematch_ivm_excluded(TestBench& test) {
-    test.set_crtc_type(0);
-    const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
-        {0, 63}, {1, 40}, {2, 46}, {3, 0x11}, {4, 38},
-        {5, 22}, {6, 25}, {7, 63}, {8, 3},    {9, 7},
-    }};
-    for (const auto& [address, value] : registers) test.write_register(address, value);
-    test.reset();
-    unsigned lines = 0;
-    while (!(test.adjustment_active() && test.c4() == 39)) {
-        test.run_characters(64);
-        if (++lines > 2000) {
-            test.expect_adjustment_active("IVM frame reaches adjustment");
-            test.expect_c4("IVM frame reaches C4=39", 39);
-        }
-    }
-    test.expect_byte("IVM rematch starts at C0=0", 0, test.c0());
-    test.write_register(4, 39);
-    test.run_characters(26);
-    test.write_register(9, 3);
-    test.run_characters(6);
-    for (unsigned line = 0; line < 23; ++line) {
-        if (test.c4() != 39 && test.c4() != 0)
-            test.expect_c4("IVM adjustment keeps C4=39 until origin", 39);
-        test.run_characters(64);
-    }
+    test.expect_c4("restored R4 lets C9=R9 advance C4", 40);
+    test.expect_ra("restored R4 lets C9=R9 reset C9", 0);
+    test.expect_adjustment_active("the rematched line stays additional");
 }
 
 // Re-review of a8f6171: a rematch landing on R6 captures ParityR6
@@ -4187,7 +4116,8 @@ void check_type0_adjustment_rematch_zero_add_line(TestBench& test,
     test.select_register(5);
     if (late_r5) {
         // The C0<=2 write selects R5=0 for this rollover. A later write
-        // supplies the stored R5 used by the separate added-line selector.
+        // cannot take it back (French §11.3.1 p87), and the added line
+        // starts at the calculated C9 whatever R5 then holds.
         test.run_characters(3u * 64u + 1u - test.c0());
         test.expect_byte("early R5=0 write at C0=1", 1, test.c0());
         test.expect_ra("early R5=0 write on the rematch line", 3);
@@ -4205,7 +4135,7 @@ void check_type0_adjustment_rematch_zero_add_line(TestBench& test,
     else test.write_selected_register_at_clken(0);
 
     test.expect_c4("zero-end interlace line holds C4", 39);
-    test.expect_ra("zero-end interlace line starts at the effective added-line count", late_r5);
+    test.expect_ra("zero-end interlace line starts at the calculated C9", 0);
     test.run_characters(64);
     test.expect_c4("one interlace line then origin C4", 0);
     test.expect_ra("one interlace line then origin C9", 0);
@@ -4250,10 +4180,10 @@ void test_type0_adjustment_r4_rematch_reenables_r9(TestBench& test) {
     check_type0_adjustment_r4_rematch(test, 3);
     check_type0_adjustment_r4_rematch(test, 3, R4RematchTiming::MatchLine);
     check_type0_adjustment_r4_rematch(test, 21);
+    check_type0_adjustment_r4_rematch(test, 21, R4RematchTiming::MatchLine);
     check_type0_adjustment_r4_rematch(test, 3, R4RematchTiming::NoRematch);
     check_type0_adjustment_r4_rematch_r5_zero_exit(test);
     check_type0_adjustment_r4_rematch_exact_r0_owner(test);
-    check_type0_adjustment_r4_rematch_ivm_excluded(test);
     check_type0_adjustment_rematch_zero_add_line(test, false);
     check_type0_adjustment_rematch_zero_add_line(test, true);
     check_type0_adjustment_rematch_zero_add_line(test, false, 5);
@@ -4337,9 +4267,6 @@ void test_type0_r0_zero_starts_default_zero_adjustment(TestBench& test) {
     test.expect_adjustment_active("type 0 R0=0 enters default adjustment");
     test.expect_c4("type 0 R0=0 consumes one C4 increment", 1);
     test.expect_ra("type 0 R0=0 freezes C9", 0);
-    test.expect_type0_arbitration_latches(
-        "type 0 R0=0 records that its entry increment was consumed", false,
-        false, false, false, true);
 
     test.run_characters(3);
     test.expect_c4("type 0 R0=0 does not repeat the C4 increment", 1);
@@ -4352,8 +4279,6 @@ void test_type0_r0_zero_starts_default_zero_adjustment(TestBench& test) {
     test.expect_adjustment_active("first recovered raster continues adjustment");
     test.expect_c4("first recovered raster keeps the adjustment row", 1);
     test.expect_ra("first recovered raster advances C9", 1);
-    test.expect_type0_arbitration_latches(
-        "type 0 R0=0 entry guard rearms after recovery", false, false, false);
     test.run_characters(31 * 4);
     test.expect_adjustment_inactive("adjustment completes when C9 wraps to R5=0");
     test.expect_c4("adjustment completion resets C4", 0);
@@ -4412,9 +4337,6 @@ void test_type0_r0_one_c0_1_break_is_consumed_at_rollover(TestBench& test) {
     test.expect_adjustment_active("type 0 R0=1 C0=1 break enters adjustment");
     test.expect_c4("type 0 R0=1 C0=1 break keeps C4", 0);
     test.expect_ra("type 0 R0=1 C0=1 break advances C9", 1);
-    test.expect_type0_arbitration_latches(
-        "type 0 R0=1 consumes the C0=1 entry latch at rollover", false, false,
-        false);
 
     // French §12.2 p95 and §13.2.4 p108: consuming the transient
     // C0=1 entry latch does not end the forced R5=0 adjustment. This
@@ -4584,8 +4506,6 @@ void test_type0_adjustment_last_line_r5_zero_retargets_to_31(TestBench& test) {
     // Write R5=0 at C0=2.
     test.run_characters(2);
     test.write_selected_register_at_clken(0);
-    test.expect_type0_r5_adjust_override(
-        "type 0 R5 write at C0=2 arms adjustment override latch", true);
     test.run_characters(line_characters - 3);
 
     // Adj line 4..31: C9 must retarget to 31 instead of ending at line 3.
@@ -4599,9 +4519,6 @@ void test_type0_adjustment_last_line_r5_zero_retargets_to_31(TestBench& test) {
         test.expect_type0_zero_adj_entry(
             "ordinary R5-to-zero write leaves zero adjustment latch false at C9=" + std::to_string(adj_line),
             false);
-        test.expect_type0_r5_adjust_override(
-            "R5 adjustment override latch clears at line rollover at C9=" + std::to_string(adj_line),
-            false);
         test.run_characters(line_characters);
     }
 
@@ -4613,13 +4530,14 @@ void test_type0_adjustment_last_line_r5_zero_retargets_to_31(TestBench& test) {
         "zero adjustment latch remains unset after frame reset", false);
 }
 
-void test_type0_r5_same_line_rejected_write_does_not_retarget(TestBench& test) {
+void test_type0_late_r5_write_ends_adjustment(TestBench& test) {
     test.set_crtc_type(0);
 
-    // An accepted R5=0 write at C0=2 latches target 31 for the current
-    // adjustment line. A second R5=4 write at C0=3 updates the register but
-    // is outside the arbitration window; it must not replace that target
-    // before the line rolls over.
+    // French ACCC v1.11 §11.3 p87: writing R5=C9+1 on an additional line
+    // stops the adjustment after it. On the C9=3 line, R5=0 at C0=2 removes
+    // the C9+1=R5=4 match and R5=4 at C0=3 creates it again. §11.3.1 keeps a
+    // match reached by C0=2 from being taken back later; it does not say that
+    // a later write cannot create one. That case is not measured.
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
         {0, 7}, {1, 4}, {2, 5}, {3, 0x11}, {4, 2},
         {5, 4}, {6, 2}, {7, 1}, {8, 0},    {9, 3},
@@ -4642,10 +4560,9 @@ void test_type0_r5_same_line_rejected_write_does_not_retarget(TestBench& test) {
     test.write_selected_register_now(4);
     test.run_characters(line_characters - 3);
 
-    test.expect_adjustment_active(
-        "rejected C0=3 R5 write does not complete accepted R5=0 adjustment");
-    test.expect_c4("accepted R5=0 target keeps C4 in adjustment", 3);
-    test.expect_ra("accepted R5=0 target advances to C9=4", 4);
+    test.expect_adjustment_inactive("R5 rewritten to C9+1 ends the adjustment");
+    test.expect_c4("completed adjustment resets C4", 0);
+    test.expect_ra("completed adjustment resets C9", 0);
 }
 
 void test_type0_r5_same_line_rejected_zero_does_not_retarget(TestBench& test) {
@@ -4712,16 +4629,12 @@ void test_type0_forced_zero_adjustment_r5_write_window(TestBench& test) {
     test.select_register(5);
     test.run_characters(2);
     test.write_selected_register_at_clken(4);
-    test.expect_type0_r5_adjust_override(
-        "positive R5 write at C0=2 arms adjustment override latch", true);
     test.run_characters(line_characters - 3);
 
     // Accepted R5=4 keeps adjustment active as C9 advances from1 to2.
     test.expect_adjustment_active("accepted positive R5 retains adjustment until its target");
     test.expect_c4("type 0 C4 remains 0 during extended adjustment", 0);
     test.expect_ra("accepted R5=4 counts C9 to2", 2);
-    test.expect_type0_r5_adjust_override(
-        "R5 adjustment override latch clears after line rollover", false);
 
     // Line 2: C9 counts to 3 (which is R5-1 = 3).
     test.run_characters(line_characters);
@@ -4751,8 +4664,6 @@ void test_type0_forced_zero_adjustment_r5_write_window(TestBench& test) {
     test.select_register(5);
     test.run_characters(3);
     test.write_selected_register_at_clken(4);
-    test.expect_type0_r5_adjust_override(
-        "late R5 write at C0=3 does NOT arm adjustment override latch", false);
     test.run_characters(line_characters - 4);
 
     // The forced zero route has no one-line shortcut. Current C9=1
@@ -4767,17 +4678,16 @@ void test_type0_forced_zero_adjustment_r5_write_window(TestBench& test) {
     test.expect_ra("type 0 late R5 write resets C9", 0);
 }
 
-void test_type0_r4_unequal_history_retains_switch(TestBench& test) {
+void test_type0_r4_restored_on_last_line_reenables_r9(TestBench& test) {
     test.set_crtc_type(0);
 
-    // French ACCC v1.11 section 13.2.1 p.106 specifies that vertical
-    // adjustment with ordinary increment to C4=R4+1 on the following line
-    // occurs only if R4 remained equal to C4 throughout the line ("et que R4
-    // est resté égal à C4 durant la ligne").
-    // If R4 was modified away from C4 within the C0 in [2, R0] window, section
-    // 11.2.2 switches the line-end comparison from C9/R9 to C9/R5, keeping C4
-    // at R4 and advancing C9 toward R5, even if R4 is restored to equal C4
-    // before the line completes.
+    // French ACCC v1.11 §11.2.2 pp82-83: writing R4!=C4 after C0=1 of the
+    // last line turns it into an additional line, where C9 is compared with
+    // R5, and with R9 while C4=R4. Restoring R4 before the line ends makes
+    // C9=R9 end the row again. CPC 664 Z4 measured the C4 step after such a
+    // break and restore, with an R9 write on the last character. Without that
+    // R9 write the case is not measured, and §13.2.1 p106 describes C4=R4+1
+    // only for an R4 that stayed equal to C4 during the line.
     //
     // Geometry: R0=7 (8 chars/line), R4=2 (3 rows), R9=3 (4 lines/row).
     // Total lines before the final line (C4=2, C9=3): 4 + 4 + 3 = 11 lines.
@@ -4812,12 +4722,8 @@ void test_type0_r4_unequal_history_retains_switch(TestBench& test) {
     test.expect_ra("control: untouched R4 resets C9 to 0", 0);
 
     // --- Transient arm: R4 written 2 -> 1 at C0=3, then 1 -> 2 at C0=4 ---
-    // R4 becomes unequal to C4 at C0=3. Restoring R4=2 at C0=4 must not clear
-    // the history of the inequality.
-    // Per French ACCC v1.11 section 13.2.1 p.106 and section 11.2.2:
-    // The comparator switch to C9/R5 remains active.
-    // C9 (3) does not match R5-1 (4), so C9 advances to 4, C4 stays at 2,
-    // and vertical adjustment is active.
+    // R4=C4 again at the line end, so C9=R9=3 ends the row: C4 advances to 3,
+    // C9 resets, and the R5 count continues from there.
     for (const auto& [address, value] : registers) {
         test.write_register(address, value);
     }
@@ -4832,15 +4738,14 @@ void test_type0_r4_unequal_history_retains_switch(TestBench& test) {
     test.write_selected_register_at_clken(2);  // Write R4=2 at C0=4 (1 -> 2).
     test.run_characters(line_characters - 5);  // Complete C0=5..7 (3 chars) to next line.
 
-    test.expect_adjustment_active("transient: type 0 unequal R4 history enters vertical adjustment");
-    test.expect_c4("transient: unequal R4 history keeps C4 at 2 (French v1.11 §13.2.1 p.106)", 2);
-    test.expect_ra("transient: unequal R4 history advances C9 toward R5 (C9=4)", 4);
+    test.expect_adjustment_active("transient: type 0 R4 break enters vertical adjustment");
+    test.expect_c4("transient: restored R4 lets C9=R9 advance C4", 3);
+    test.expect_ra("transient: restored R4 lets C9=R9 reset C9", 0);
 
-    // French ACCC v1.11 section 11.2.2 p.83 examples 2/3 and section
-    // 13.2.1 p.106: switching R4 during pending R9 counting selects R5
-    // for this line's rollover, even if R4 is subsequently restored.
-    // Exercise both comparator disagreements: C9=R9=6 (not R5-1), and
-    // C9=R5-1=4 (not R9). The seam's old R9 result cannot decide either.
+    // After R9 changed on the last line, C9 counts on at C4=R4 without being
+    // compared with R5. An R4 break starts that comparison for good (French
+    // §11.2.2 p83 example 2), and restoring R4 re-enables C9=R9.
+    // C9=R9=6 then ends the row, and C9+1=R5=5 ends the adjustment.
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 2> switches = {{
         {6, 7}, {4, 0},
     }};
@@ -4862,9 +4767,9 @@ void test_type0_r4_unequal_history_retains_switch(TestBench& test) {
         test.write_selected_register_at_clken(1);
         test.write_selected_register_at_clken(2);
         test.run_characters(3);  // Complete C0=5..7.
-        test.expect_ra("pending R4 history uses current R5 comparison", next_c9);
-        test.expect_c4("pending R4 history resets C4 only at R5 completion",
-                       next_c9 ? 2 : 0);
+        test.expect_ra("R4 break and restore resets C9", 0);
+        test.expect_c4("R4 break and restore resets C4 only at R5 completion",
+                       next_c9 ? 3 : 0);
         if (next_c9) {
             test.expect_adjustment_active("pending R4 switch continues R5 count");
         } else {
@@ -10205,6 +10110,74 @@ void test_type0_steady_ivm_snapshot_round_trip(TestBench& test) {
     }
 }
 
+// Last Line is decided at C0=0 and C0=1 with the R9 written so far (ACCC §12.2
+// pp.94-95). After that an R8=3 write moves the C9 target of the line (§19.8.1
+// p.220) but does not change R4 or R9, so the row still ends. R9=6 at C0=0 of
+// C9=6 makes the line the last one. On an odd frame R8=3 then moves the target
+// to R9+1.
+void test_type0_ivm_entry_keeps_last_line(TestBench& test) {
+    test.set_crtc_type(0);
+    const std::array<std::uint8_t, 10> registers = {{63, 40, 46, 0x1e, 1, 3, 1, 2, 0, 7}};
+    for (std::uint8_t address = 0; address < registers.size(); ++address)
+        test.write_register(address, registers[address]);
+    test.reset();
+    // One frame has 2 x 8 + 3 lines, and the second one is odd.
+    test.run_characters((19 + 14) * 64);
+    test.expect_parity_frame("second frame is odd", true);
+    test.expect_c4("R9 is written on the last row", 1);
+    test.expect_ra("R9 is written at C9=6", 6);
+    test.write_register(9, 6);
+    test.run_to_c0(14);
+    test.write_register(8, 3);
+    test.run_to_c0(0);
+    test.expect_adjustment_active("Last Line leads into the R5 lines");
+    test.expect_c4("Last Line advances C4", 2);
+    test.expect_line("Last Line resets C9", 0);
+    test.run_characters(1);
+    test.expect_vsync_high("C4 reaches R7=2");
+}
+
+// The comparisons a line has already made are not in a snapshot. The restored
+// line makes them again from its counters and registers, so that it ends like
+// the uninterrupted one (CRTC-SNA-LATCHES).
+void test_type0_line_end_snapshot_round_trip(TestBench& test) {
+    (void)test;
+    const auto start = [](TestBench& bench, std::uint8_t r5, std::uint8_t r7) {
+        bench.set_crtc_type(0);
+        const std::array<std::uint8_t, 10> registers = {{63, 40, 46, 0x1e, 38, r5, 127, r7, 0, 7}};
+        for (std::uint8_t address = 0; address < registers.size(); ++address)
+            bench.write_register(address, registers[address]);
+        bench.reset();
+    };
+    // CPC 664 Z1: R9=21 and R4=C4=39 on the first additional line. On C9=21 both
+    // C9=R9 and C9+1=R5 hold, and the frame ends (C0-ADJ-R4-REMATCH). A later R5
+    // write does not take the match back (ACCC §11.3.1 p.87).
+    for (const bool late_r5 : {false, true}) {
+        TestBench saved("");
+        start(saved, 22, 40);
+        saved.run_characters(39 * 8 * 64 + 12);
+        saved.write_register(9, 21);
+        saved.run_characters(15);
+        saved.write_register(4, 39);
+        saved.run_characters(20 * 64);
+        saved.run_to_c0(10);
+        saved.expect_c4("Z1 save point", 39);
+        saved.expect_line("Z1 save point", 21);
+        expect_restored_run(saved, late_r5 ? "Z1, then R5=23" : "Z1", 2 * 320 * 64,
+                            [&](TestBench& bench) { if (late_r5) bench.write_register(5, 23); });
+    }
+    // ACCC §10.3.1.2 p.77: C9=R9 one character before an R9 write at C0=R0
+    // still advances C4.
+    TestBench saved("");
+    start(saved, 0, 4);
+    saved.run_characters(31 * 64);
+    saved.run_to_c0(63);
+    saved.expect_c4("save point before a terminal R9 write", 3);
+    saved.expect_line("save point before a terminal R9 write", 7);
+    expect_restored_run(saved, "R9=10 at C0=R0", 2 * 320 * 64,
+                        [](TestBench& bench) { bench.write_register(9, 10); });
+}
+
 // Direct pins exercise an R8 write on the actual rollover and context
 // replacement while an address for the first C0 has already been selected.
 void test_type0_ivm_first_address_context(TestBench& test) {
@@ -11861,18 +11834,18 @@ int main(int argc, char** argv) {
         {"t16v_type0_adjustment_last_line_r5_zero_retargets_to_31",
          "ACCC v1.10 sections 10.3.1, 11.2.1, and 11.2.2; F4/F12 zero-R5 retarget",
          test_type0_adjustment_last_line_r5_zero_retargets_to_31},
-        {"t16x_type0_r5_same_line_rejected_write_does_not_retarget",
-         "ACCC v1.10 sections 10.3.1 and 11.2.2; F4/F12 R5 target latch",
-         test_type0_r5_same_line_rejected_write_does_not_retarget},
+        {"t16x_type0_late_r5_write_ends_adjustment",
+         "French ACCC v1.11 §11.3 p87; R5=C9+1 written after C0=2 of an additional line",
+         test_type0_late_r5_write_ends_adjustment},
         {"t16y_type0_r5_same_line_rejected_zero_does_not_retarget",
          "ACCC v1.10 sections 10.3.1 and 11.2.2; F4/F12 inverse R5 target latch",
          test_type0_r5_same_line_rejected_zero_does_not_retarget},
         {"t16w_type0_forced_zero_adjustment_r5_write_window",
          "French ACCC v1.11 §11.2.2 pp82–83, §12.2 p95, §13.2.4 p108; forced-entry R5 window",
          test_type0_forced_zero_adjustment_r5_write_window},
-        {"t16z_type0_r4_unequal_history_retains_switch",
-         "ACCC v1.11 French section 13.2.1 p.106 and section 11.2.2; IA-4/BL-017 R4 history",
-         test_type0_r4_unequal_history_retains_switch},
+        {"t16z_type0_r4_restored_on_last_line_reenables_r9",
+         "French ACCC v1.11 §11.2.2 pp82-83; CPC 664 Z4 (C0-R9-TERMINAL-R4)",
+         test_type0_r4_restored_on_last_line_reenables_r9},
         {"t07a_type1_c9_counts_through_31_and_wraps",
          "ACCC v1.10 sections 10.3 and 10.3.2; F4",
          test_type1_c9_counts_through_31_and_wraps},
@@ -12256,6 +12229,10 @@ int main(int argc, char** argv) {
          test_type0_ivm_first_address_context},
         {"t22_type0_steady_ivm_snapshot", "French §19.8.1 p.220, SNA v3 restore keeps the doubled count and VSYNC line",
          test_type0_steady_ivm_snapshot_round_trip},
+        {"type0_line_end_snapshot", "French §10.3.1.2 p.77 and §11.2.2 pp82-83, SNA v3 restore keeps the line-end comparisons",
+         test_type0_line_end_snapshot_round_trip},
+        {"type0_ivm_entry_on_last_line", "French §12.2 pp.94-95 and §19.8.1 p.220, an R8 write does not take Last Line back",
+         test_type0_ivm_entry_keeps_last_line},
         {"b1_type0_ivm_real_rollover_before_freeze", "French §19.8.1 and §13.2.6; actual rollover ownership before two freeze apertures",
          [](TestBench& t) {
              test_type0_ivm_real_rollover_before_freeze(t, true);

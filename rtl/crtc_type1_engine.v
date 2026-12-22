@@ -72,11 +72,9 @@ module crtc_type1_engine
 	input            vsync_mid,
 
 	// Counter next-state contributions.
-	output           line_last,
 	output           line_new,
 	output     [4:0] line_next,
 	output reg [4:0] c5_next,
-	output           row_last,
 	output           row_frame_last,
 	output     [6:0] row_next,
 	output           row_new,
@@ -237,7 +235,6 @@ wire       crtc1_adj_end = CRTC_TYPE & in_adj & ({1'b0, c5} + 6'd1 == {1'b0, crt
 
 // Outside adjustment C4 is also compared by equality (ACCC v1.10 §12).
 wire       row_last_w = (row == R4_v_total);
-assign     row_last = row_last_w;
 
 // C9 is compared by equality only (ACCC v1.10 §10.3). If R9 becomes 0 while
 // C9>0, C9 runs to 31 and wraps, so there is no shortcut for a zero limit.
@@ -293,15 +290,12 @@ end
 // RFD ("Rupture For Dummies"): R5 goes from zero to nonzero on C0=R0.
 wire rfd_arm = CRTC_TYPE && CLKEN && hcc_last && r5_was_zero && rollover_r5_positive;
 
-wire       line_limit_match = type1_add_line_active ? 1'b1 : in_adj ? crtc1_adj_end_eff :
-                                ordinary_row_last;
 wire       type1_adj_counter_end = crtc1_adj_end_eff &&
                                   (!type1_add_intercept || type1_add_cond);
 wire       line_row_event = type1_add_line_active ? 1'b1 :
                            in_adj ? (ordinary_row_last | type1_adj_counter_end) :
                                     ordinary_row_last;
-wire       line_row_structure_last = in_adj ? ordinary_row_last : line_limit_match;
-assign     line_last = line_limit_match;
+wire       line_row_structure_last = ordinary_row_last || (type1_add_line_active && !in_adj);
 assign     line_new = hcc_end;
 
 // A terminal R9 write can admit adjustment while the new R9 delays the first
