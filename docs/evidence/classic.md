@@ -477,26 +477,26 @@ is never evidence of what the chip does.
 - **Rule:** Every even interlace frame gains one physical line after its R5
   lines, if any. The line continues the ordinary C9/C4 count: "le CRTC complète
   les lignes C4/C9 selon le mode de comptage en vigueur" (ACCC §19.6.2 p.217).
-- **Replayed by:** `t28a_type1_addline_basic`, `t28b_type1_addline_nondivisible`,
-  `t28c_type1_addline_interlace_sync`, and `t28d` to `t28i` for the duration and
-  VSYNC.
-- **Open:** p.217, and p.218 for CRTC 2, also say that C4 advances once more
-  when R9+1 is a multiple of R5. ACCC §11.2.3 p.85 counts the extra line as if
-  it were appended to R5, which agrees with ordinary counting. C4/C9 on the
-  extra line with R4=2:
+  C4 does not advance once more when R9+1 is a multiple of R5.
+- **Measured:** CPC 6128, CRTC 1, probe disk V2, Q10, 2026-12-22. R4=38, R9=7,
+  R8=1. With R6=40, status bit 5 is 1 only if the additional line has C4=40. It
+  reads `0000` for R5=2, 3 and 4, and `0C00` for R5=8, where the last R5 line ends
+  a row. The next VSYNC is on lines `013B`, `013C`, `013D` and `0141`, one line
+  more than R5 alone gives.
+- **Replayed by:** `classic-crtc1-probe-test`. `t28a` to `t28j` test the count,
+  duration and VSYNC at the CRTC pins, also in IVM.
+- **Source:** `IMG_5088.jpeg` in `local/captures/crtc-probe-batch-20261222/`.
+- **Open:** IVM and even R9 are not measured. ACCC p.217, and p.218 for CRTC 2,
+  say that C4 advances once more when R9+1 is a multiple of R5. C4/C9 on the
+  additional line with R4=2 and R8=3:
 
-  | R8 | R9 | R5 | Ordinary count (used) | Literal condition, C9 forced to 0 |
-  |---:|---:|---:|---|---|
-  | 1 | 7 | 4 | 3/4 | 4/0 |
-  | 1 | 7 | 8 | 4/0 | 4/0 |
-  | 3 | 7 | 4 | 4/0 | 4/0 |
-  | 3 | 5 | 2 | 3/4 | 4/0 |
-  | 3 | 6 | 7 | 5/1 | 5/0 |
+  | R9 | R5 | Ordinary count (used) | Literal condition, C9 forced to 0 |
+  |---:|---:|---|---|
+  | 5 | 2 | 3/4 | 4/0 |
+  | 6 | 7 | 5/1 | 5/0 |
 
-  To settle it on a UM6845R, use R8=1, R4=2, R9=7, R5=4, R6=4, R7=4. The literal
-  condition gives C4=4 on the extra line of each even frame, so status bit 5
-  changes there (§21.3.3 p.247) and VSYNC starts (§16.1 p.160). The ordinary
-  count never reaches C4=4. R5=8 is the positive control for both.
+  Q10 with R8=3, R9=5 and R5=2 would settle it: status bit 5 is 1 only for the
+  literal condition.
 
 ### C1-ADJ-MATCH
 
