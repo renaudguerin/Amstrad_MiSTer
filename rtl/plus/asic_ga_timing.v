@@ -126,7 +126,7 @@ module asic_ga_timing
 
 	// ---- Snapshot restore ----
 	//
-	// SNA_LOAD is the sna_apply pulse and every input is a settled header
+	// SNA_LOAD is the sna_apply pulse and every input is a settled snapshot
 	// value. A restore does not raise LEGACY_PAL_WR, so a restored 12-bit
 	// palette survives it.
 	//

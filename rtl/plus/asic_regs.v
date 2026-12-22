@@ -500,8 +500,8 @@ module asic_regs
 		end
 
 		// Plain-snapshot palette. It is last because the restored value is
-		// final. No legacy write can coincide with it, since the CPU is still
-		// held in reset.
+		// final. No legacy write can coincide with it, since the CPU clock
+		// enable is still held.
 		if (!reset && sna_pal_load && sna_pal_plain) begin
 			for (k = 0; k < 17; k = k + 1)
 				pal[k] <= legacy_colour_gbr(sna_pal_hdr[k*8 +: 5]);
