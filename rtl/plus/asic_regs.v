@@ -337,8 +337,6 @@ module asic_regs
 		end
 	endfunction
 
-	reg [79:0] leg_inkr_q;
-	reg [4:0]  leg_border_q;
 	// Reset import pending. Set by reset and by the power-up value, cleared on
 	// the first clock after reset once the import below has run.
 	reg import_pending;
@@ -403,8 +401,6 @@ module asic_regs
 			// The import below sets entries 0-16 on the first clock after
 			// reset. Sprite entries stay 0.
 			for (k = 0; k < 32; k = k + 1) pal[k] <= 12'd0;
-			leg_inkr_q     <= {80{1'b1}}; // differs from the reset INKR, so the first import runs
-			leg_border_q   <= 5'b11111;   // differs from the reset border 16
 			import_pending <= 1'b1;
 		end
 		// Reset dominates page writes. Without this gate a write that
@@ -501,16 +497,13 @@ module asic_regs
 		// The order of the blocks sets the priority. The import wins over a
 		// page write on the same edge. A legacy write on the same edge wins
 		// over the import, because its colour is newer.
-		// The comparison registers reset to all ones, so a retained colour 31
-		// is not imported and the entry stays 0 instead of 66F.
+		// A retained colour 31 is not imported: its entry stays 0, not 66F.
 		if (!reset && import_pending) begin
 			for (k = 0; k < 16; k = k + 1)
-				if (leg_inkr[k*5 +: 5] != leg_inkr_q[k*5 +: 5])
+				if (leg_inkr[k*5 +: 5] != 5'd31)
 					pal[k] <= legacy_colour_gbr(leg_inkr[k*5 +: 5]);
-			if (leg_border != leg_border_q)
+			if (leg_border != 5'd31)
 				pal[16] <= legacy_colour_gbr(leg_border);
-			leg_inkr_q     <= leg_inkr;
-			leg_border_q   <= leg_border;
 			import_pending <= 1'b0;
 		end
 
@@ -724,8 +717,6 @@ module asic_regs
 		pri_r = 8'd0; splt_r = 8'd0; sscr_r = 8'd0;
 		ivr_r = 8'b00000001; ssa_hi_r = 8'd0; ssa_lo_r = 8'd0;
 		dcsr_stat = 1'b0; dcsr_flags = 3'd0; dcsr_ena = 3'd0;
-		leg_inkr_q = {80{1'b1}};
-		leg_border_q = 5'b11111;
 		import_pending = 1'b1;
 		pal_r = 12'd0;
 		sar_wr_q = 3'd0;
