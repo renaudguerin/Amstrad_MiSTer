@@ -80,7 +80,7 @@ localparam CONF_STR = {
 	"P2,Expansions;",
 	"P2-;",
 	"P2OO,Playcity,Disabled,Enabled;",
-	"P2OEF,Multiface 2,Disabled,Enabled,Hidden;",
+	"P2OEF,Multiface 2,Enabled,Hidden,Disabled;",
 	"P2OJ,Mouse (Kempston/SF2/MP),On,Off;",
 	"P2OL,AMX Mouse,Disabled,Joystick 1;",
 	"P2-;",
@@ -1187,9 +1187,9 @@ always @(posedge clk_sys) begin
 	else mf2_ram_out <= mf2_ram[mf2_ram_a];
 end
 
-// status[15:14]: 0 Disabled (default), 1 Enabled, 2 Hidden; 3 is unused.
-wire mf2_disabled = status[15] == status[14];
-wire mf2_start_hidden = status[15:14] != 2'b01;
+// status[15:14]: 0 Enabled (default), 1 Hidden, 2 Disabled; 3 is unused.
+wire mf2_disabled = status[15];
+wire mf2_start_hidden = |status[15:14];
 
 always @(posedge clk_sys) begin
 	reg old_key_nmi, old_m1, old_io_wr;
