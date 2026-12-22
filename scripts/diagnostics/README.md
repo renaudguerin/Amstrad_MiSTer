@@ -36,7 +36,9 @@ The script builds `CRTCPROB.DSK` from
 [crtc_probe_batch.asm](crtc_probe_batch.asm) with sjasmplus. `RUN"C` starts it
 on an original CPC. It finds the CRTC type, measures for up to two minutes, and
 prints two pages for CRTC 0 or one page for CRTC 1. An original CPC 664 and an
-original CPC 6128 ran it on 2026-12-22.
+original CPC 6128 ran it on 2026-12-22. The results are in
+[the evidence notes](../../docs/evidence/classic.md), listed for CRTC 0 under
+`C0-PROBE-BATCH`.
 
 Each row shows 16 VSYNC samples, the line of the next VSYNC, the number of
 repeats that differed, and a match letter. The samples are 32 µs apart, two per
@@ -66,19 +68,22 @@ versions agree.
 | Q14 | Whether R9 written at C0=1 of the last IVM line ends the frame or starts an adjustment. |
 
 The two versions differ in Q1 to Q4, Q6, Q8 and Q12 to Q14. They agree on Q5,
-Q7 and Q9 to Q11, which check an inference that both share.
+Q7 and Q9 to Q11, which check an inference that both share. On a CPC 664 both
+are wrong in some rows of Q4 to Q7 and Q12 to Q14.
 
 The C0 labels give the third microsecond of the `OUT`, as the ACCC does. The
 R4 store in the RTL comes one character later
 (`C0-R4-STORE` in [the evidence notes](../../docs/evidence/classic.md)).
 
-Two benches replay the disk program on the production T80:
+Two benches replay the disk program on the production T80. They fail when the
+number of rows or a value differs from the original machine. The match letter on
+the screen always refers to the two recorded RTL versions.
 
-- `make -C sim classic-crtc1-probe-test` runs the CRTC 1 page. Each row must give
-  the value that the original CPC 6128 showed.
-- `make -C sim classic-crtc-probe-batch-test` runs the CRTC 0 pages. Each row must
-  match one of the two recorded RTL versions. After a rule changes on purpose,
-  record the new values with `--predict`. This changes the disk image.
+- `make -C sim classic-crtc-probe-batch-test` runs the CRTC 0 pages, measured on a
+  CPC 664. A row listed as a known mismatch may instead give the wrong value
+  recorded for it.
+- `make -C sim classic-crtc1-probe-test` runs the CRTC 1 page, measured on a CPC
+  6128.
 
 ## CPC 664 interlace parity and IVM entry
 

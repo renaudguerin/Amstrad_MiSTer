@@ -125,9 +125,9 @@ classic-parity-ivm-test: $(PARITY_IVM_BIN)
 	cd $(PARITY_IVM) && shasum -a 256 -c $(abspath $(PARITY_IVM_SRC)/session_parity_ivm.sha256)
 	$< $(PARITY_IVM)/Z8.bin $(PARITY_IVM)/Z9.bin $(PARITY_IVM)/Z9V.bin
 
-# CRTC probe disk for original machines. The CRTC 0 pages pass while every value
-# matches one of the two recorded RTL versions. The CRTC 1 page must give the
-# values of the original CPC 6128.
+# CRTC probe disk for original machines. The CRTC 0 pages must give the values of
+# the original CPC 664, except the listed known mismatches. The CRTC 1 page must
+# give the values of the original CPC 6128.
 PROBE_BATCH_SRC := ../scripts/diagnostics
 PROBE_BATCH := $(OBJ_DIR)/classic_crtc_probe_batch
 PROBE_BATCH_BIN := $(PROBE_BATCH)/classic_crtc_probe_batch_tests

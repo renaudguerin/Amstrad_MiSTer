@@ -277,7 +277,7 @@ module p1_video_test_top (
 		.ENABLE(vid_enable), .WRITE_HELD(1'b0), .nCS(vid_nCS), .R_nW(vid_R_nW), .RS(vid_RS),
 		.DI(vid_di), .DO(c_crtc_dout),
 		.SNA_LOAD(1'b0), .SNA_ADDR(5'b0), .SNA_REGS(144'b0),
-		.SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0),
+		.SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_VS_PIN(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0),
 		.VSYNC(c_crtc_vs), .HSYNC(c_crtc_hs), .HSYNC_RESTART(c_crtc_hsync_restart), .DE(c_crtc_de),
 		.FIELD(c_field), .CURSOR(c_cursor),
 		.MA(c_ma), .RA(c_ra)

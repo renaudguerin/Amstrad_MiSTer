@@ -497,6 +497,10 @@ wire  [7:0] crtc_dout_sel = plus_mode ? plus_crtc_dout :
 
 wire classic_crtc_enable = (io_rd | io_wr) & ~crtc_wr_deferred;
 wire [7:0] classic_crtc_di = ~RD_n ? 8'hFF : D;
+// SNA v3 records the logical VSYNC in B0. In interlace (R8 bit 0) the type 0 pin
+// shows it later (rtl/CRTC.v), and PPI port B bit 0 holds the pin. Elsewhere the
+// two agree, and B0 does not depend on what another program wrote for port B.
+wire sna_vs_pin = (crtc_type == 2'd0 && sna_crtc_regs[64]) ? sna_ppi_b[0] : sna_crtc_vs;
 CRTC crtc
 (
 	.CLOCK(clk),
@@ -522,7 +526,7 @@ CRTC crtc
 	.SNA_VTA(sna_crtc_vta),
 	.SNA_HSC(sna_crtc_hsw),
 	.SNA_VSW(sna_crtc_vsw),
-	.SNA_VS(sna_crtc_vs),
+	.SNA_VS(sna_crtc_vs), .SNA_VS_PIN(sna_vs_pin),
 	.SNA_HS(sna_hsync),
 	.SNA_ADJ(sna_crtc_adj),
 	.SNA_V3(sna_v3),
@@ -1613,7 +1617,7 @@ ga40010 GateArray (
 	.SNA_CONFIG(sna_ga_config),
 	.SNA_V3(sna_v3),
 	.SNA_HS(sna_hsync),
-	.SNA_VS(sna_crtc_vs),
+	.SNA_VS(sna_vs_pin),
 	.SNA_VSDELAY(sna_ga_vsdelay),
 	.SNA_INTCNT(sna_ga_intcnt),
 	.SNA_INT_PENDING(sna_int_pending),

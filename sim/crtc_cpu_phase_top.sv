@@ -84,7 +84,7 @@ module crtc_cpu_phase_top(
    .ENABLE(selected_write), .WRITE_HELD(1'b0), .nCS(1'b0), .R_nW(1'b0), .RS(bus_rs),
    .DI(selected_data), .DO(),
    .SNA_LOAD(sna_load), .SNA_ADDR(sna_addr), .SNA_REGS(sna_regs),
-   .SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0),
+   .SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_VS_PIN(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0),
    .VSYNC(vs), .HSYNC(hs), .HSYNC_RESTART(hs_restart), .DE(de), .FIELD(), .CURSOR(), .MA(ma), .RA()
  );
 endmodule
