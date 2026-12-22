@@ -498,15 +498,14 @@ is never evidence of what the chip does.
   changes there (§21.3.3 p.247) and VSYNC starts (§16.1 p.160). The ordinary
   count never reaches C4=4. R5=8 is the positive control for both.
 
-### C1-ADJ-RESTART
+### C1-ADJ-MATCH
 
-- **Rule:** A new C4=R4 and C9=R9 match during adjustment restarts C5.
-- **Measured:** SHAKER CE 02C9, photographed, reads `0080`. This supports the
-  restart after adjustment has been kept active.
-- **Replayed by:** `t08s_type1_positive_r5_reentry_origin_delay`.
-- **Open:** Which matches qualify, beyond the deferred first row that the ACCC
-  documents, is provisional. The row end during IVM follows ACCC §11.8 p.93 and
-  §19.8.2 p.226.
+- **Rule:** With R5>0, a C4=R4, C9=R9 match during adjustment does not affect
+  C5. C4 advances "sans tenir compte de R4" (ACCC §11.2.4 p.85).
+- **Replayed by:** `t08s_type1_positive_r5_reentry_origin_delay` for IVM.
+- **Open:** Not measured. To settle it on CRTC 1, use R4=38, R9=7, R5=12, R8=0 and
+  write R4=39 on the first additional line. The match comes at C5=7. The next
+  VSYNC is 8 lines later if C5 restarts there.
 
 ### C1-R5-ZERO-MATCH
 

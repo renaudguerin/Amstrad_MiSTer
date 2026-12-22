@@ -75,7 +75,7 @@ module crtc_type1_engine
 	output           line_last,
 	output           line_new,
 	output     [4:0] line_next,
-	output reg [4:0] c5_next,
+	output     [4:0] c5_next,
 	output           row_last,
 	output           row_frame_last,
 	output     [6:0] row_next,
@@ -300,22 +300,6 @@ wire       line_row_structure_last = in_adj ? ordinary_row_last : line_limit_mat
 assign     line_last = line_limit_match;
 assign     line_new = hcc_end;
 
-// A terminal R9 write can admit adjustment while the new R9 delays the first
-// C4 advance (ACCC §11.2.4 p.85). The lines before that advance already count
-// toward R5. Remember that the row end is outstanding, so that its match does
-// not restart the adjustment. R5=0 clears the flag.
-reg adj_entry_row_pending;
-always @(posedge CLOCK) begin
-    if(!nRESET || SNA_LOAD || !CRTC_TYPE || !(|R5_v_total_adj))
-        adj_entry_row_pending <= 0;
-    else if(CLKEN && line_new) begin
-        if(!in_adj)
-            adj_entry_row_pending <= frame_adj && !ordinary_row_last;
-        else if(ordinary_row_last || crtc1_adj_end_eff)
-            adj_entry_row_pending <= 0;
-    end
-end
-
 // Second RFD trigger on CRTC 1 (ACCC §13.7.1.2 p.126). An OUT(C),reg8 that
 // widens R0 on C0=R0 of the frame's last line (C9=R9, C4=R4, R5=0, no
 // adjustment) does not end that line, because the new total already applies
@@ -342,23 +326,10 @@ wire rfd_r0_arm = rfd_r0_pending & CLKEN & hcc_end & rfd_r0_cancelled;
 
 // CRTC 1 counts adjustment lines in a separate C5 (ACCC v1.10 §11.1),
 // whatever the C9/C4 row shape is (§11.8 p.93, §19.8.2 p.226).
-always @(*) begin
-	if(line_new) begin
-		if(in_adj) begin
-			if(crtc1_adj_end_eff) c5_next = 5'd0;
-			// MODEL LIMIT [C1-ADJ-RESTART]: when C4=R4 and C9=R9 match again
-			// during adjustment, C5 restarts. A photographed poll result
-			// supports the restart after R5=0. Other cases beyond the
-			// deferred first row are provisional.
-			else if(!adj_entry_row_pending && ordinary_frame_match &&
-			        rollover_r5_positive && !type1_add_line_active)
-				c5_next = 5'd0;
-			else c5_next = c5 + 1'd1;
-		end
-		else c5_next = 5'd0;
-	end
-	else c5_next = c5;
-end
+// MODEL LIMIT [C1-ADJ-MATCH]: a C4=R4, C9=R9 match with R5>0 does not affect
+// the count, because C4 advances "sans tenir compte de R4" (§11.2.4 p.85).
+assign c5_next = !line_new                      ? c5 :
+                 (!in_adj || crtc1_adj_end_eff) ? 5'd0 : c5 + 5'd1;
 
 // The added line always ends the frame. Exclude adjustment entry there, even
 // if live R4/R5 writes now match, or the wrapper would give adjustment

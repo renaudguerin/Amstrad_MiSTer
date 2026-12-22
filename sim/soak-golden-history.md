@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0x5549eb4c3354c595` | 2026-12-22 | CRTC1 no longer restarts C5 on a C4=R4, C9=R9 match during adjustment with R5>0 (French ACCC v1.11 §11.2.4 p.85). The projection loses `adj_entry_row_pending`, which is gone. The previous engine gives `0x5d972ecfdccdd9a8` with this projection. |
 | `0xd133c2e0cc0f345b` | 2026-12-22 | CRTC1 ends the frame when a line ends with C4=R4, C9=R9 and R5=0, also during adjustment (French ACCC v1.11 §11.3.2 p.87), measured on a CPC 6128 with probe Q9 and Q11. The moment when R5 became 0 no longer matters. |
 | `0xb14fb8196f5316dd` | 2026-12-22 | CRTC1 starts VSYNC at the half-line only while R8 is 1 or 3 (French ACCC v1.11 §19.7.2 p.219), measured on a CPC 6128 with probe Q10. With R8=0 it no longer follows the field left by an earlier interlace frame. |
 | `0xffebdbd37fd2b976` | 2026-12-22 | CRTC1 interlace additional line continues the ordinary C9/C4 count (French ACCC v1.11 §19.6.2 p.217) instead of forcing a C4 step whenever R5 divides R9+1. |

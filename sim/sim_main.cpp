@@ -364,8 +364,6 @@ public:
         // Review N-10 (2026-08-25): the toggle direction latches complete
         // the stage machinery's sampled state.
         mix(r.CRTC__DOT__crtc_type1_engine__DOT__tog_enter);
-        // A deferred first adjustment row can still suppress a later C5 restart.
-        mix(r.CRTC__DOT__crtc_type1_engine__DOT__adj_entry_row_pending);
         // F10 type-0 behavior commit: the seam-latched IVM mode and the
         // line-scoped toggle status join the projection with their
         // behavior; random R8 traffic now reaches the type-0 seams too.
@@ -5462,7 +5460,8 @@ void check_type1_ivm_adjustment_r4_boundary(TestBench& test, bool zero_r5) {
     test.run_characters(4 * 64); // even IVM row: 0,2,4,6 then0
     test.expect_c4("IVM row end advances C4", 77);
     test.expect_ra("IVM row end restarts C9", 0);
-    test.expect_c5("IVM R4 match restarts C5", 0);
+    test.expect_c5("R5=0 ends the count, R5>0 does not (§11.2.4 p.85)",
+                   zero_r5 ? 0 : 4);
     test.expect_adjustment_active("IVM R4 match is still inside the frame");
     if (zero_r5) {
         // R5=0 ends the frame at the match. The frame is even, so this line is
