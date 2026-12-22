@@ -63,15 +63,19 @@ is never evidence of what the chip does.
   to C0 acts as if R2 had been written before C0=R2. HSYNC starts 0.25 us
   sooner than with `OUT (C),r8` (ACCC §14.7.1 p.143). ACCC §14.9 p.146 draws
   it on the R2-NJIT timeline for CRTC 0, 1 and 2.
-- **Replayed by:** `crtc2-mode-split-test`; `t09p_type1_held_r2_end_character`
+- **Measured:** Group N of C0-PROBE-2 and C1-PROBE-2, CRTC 0 and 1, R2 moved from 46 to
+  70 on one line. The interrupt that counts 52 HSYNC is late, so the HSYNC is lost,
+  with OUTI at C0=44 or 45 and with `OUT (n),A` at C0=45. It is on time with OUTI or
+  `OUT (C),r8` at C0=46. A held write that moves R2 away from the incoming C0 thus
+  cancels the pulse on both types.
+- **Replayed by:** `classic-crtc-probe2-test`; `crtc2-mode-split-test`;
+  `t09p_type1_held_r2_end_character`
   for the end-character test of ACCC §15.3.4 p.152.
 - **Open:** The ACCC states the rule for OUTI only. It is applied to every
   write whose strobe starts before CLKEN: OUTI, OUTD, OTIR, OTDR and
   `OUT (n),A` share that phase (ACCC §4.4.4 Diagrams A p.30 and B p.31).
-  `OUT (C),r` is held only with the no_wait speed option. A held write that
-  moves R2 away from the incoming C0 cancels that pulse. This is an inferred
-  consequence that the ACCC does not state. The acceptance window on the chip
-  is not measured.
+  `OUT (C),r` is held only with the no_wait speed option. The cancellation is
+  inferred for CRTC 2. The exact acceptance window on the chip is not measured.
 
 ## CRTC type 0
 
@@ -91,8 +95,44 @@ is never evidence of what the chip does.
   |---|---|---|---|
   | 39, Q6: C9=6, odd frame, R8=3 at C0=12 | `0000 0137` | `0000 0136` | C0-IVM-ODD-R9-ENTRY |
   | 50, Q6: C9=7, even frame, R8=3 at C0=1 | `0000 0150` | `0000 0168` | C0-IVM-ODD-R9-ENTRY |
+
+  Trials 002 and 040 of C0-PROBE-2 repeat them with the same result.
 - **Source:** `IMG_5089.jpeg` (Q1 to Q5) and `IMG_5090.jpeg` (the rest) in
   `local/captures/crtc-probe-batch-20261222/`.
+
+### C0-PROBE-2
+
+- **Program:** `scripts/diagnostics/crtc_probe2.asm`, trials 000 to 154 in groups
+  A to G, Q, N and S, and picture pages V1 to V5. The
+  [row guide](../../scripts/diagnostics/README.md#second-counter-and-sync-disk-for-the-cpc-664-and-6128)
+  describes each group. In the pages the left bar marks RA, the right bar marks the
+  memory row, and the first word is lit only when the line starts with RA 2.
+- **Measured:** The CPC 664 of C0-PROBE-BATCH, CRTC 0, 2026-12-22. All four passes of
+  every row agree. Two photographs of each page show the same lines. The positions
+  of the bars were fitted to a grid of lines: no bar is more than 0.2 line away.
+- **Replayed by:** `classic-crtc-probe2-test`, which holds all 155 values and the
+  lines of the five pages.
+- **Known mismatches:** The RTL gives another value in 68 rows and shows other lines
+  on four pages. The test records what it gives and fails on anything else.
+
+  | Group | Rows | What the machine does | Entry |
+  |---|---|---|---|
+  | A | 000 to 004, 006, 020, 022, 023 | R8=3 at C0=2 to 15 of the last line, odd frame: one more line with R9=6, none with R9=5 or 7 | C0-IVM-ODD-R9-ENTRY |
+  | B | 026, 040 | As A, and C9=7 on an even frame | C0-IVM-ODD-R9-ENTRY |
+  | C | 047 | The next VSYNC comes 3 lines earlier | C0-IVM-ODD-R9-ENTRY |
+  | D | 051 to 055, 057 to 060, 062 to 067, 069 to 072 | A new R9 parity on an odd row works the other way round | C0-IVM-ODD-R9-EXIT |
+  | E | 076 to 078, 081 to 084 | R8 still adds or removes the additional line late in the last line | C0-ADD-LINE-DECISION |
+  | G | 089 to 093 | R5=0 on an adjustment line that ends a row ends the frame | C0-LINE-END-COMPARE |
+  | F | 098 to 101, 107 to 109, 112 to 123, 125, 127 | After an R7 write in IVM the pin rises one line later | C0-VSYNC-PIN-DELAY |
+  | F | 126, 127 | R8=0 on the last adjustment line removes the additional line | C0-ADD-LINE-DECISION |
+  | S | 142, 143, 145 | The next VSYNC comes one line earlier | C0-IVM-ODD-R9-ENTRY |
+  | V1 | line 143 | The extra line of A has RA 7 and already shows the first memory row | C0-IVM-ODD-R9-ENTRY |
+  | V2, V3 | line 106 | RA follows R8=3 within C0=0 | C0-IVM-MODE-LATCH |
+  | V4 | from line 150 | No additional line in IVM on an odd frame | C0-ADD-LINE-DECISION |
+- **Source:** `IMG_5163` to `IMG_5177` in
+  `local/captures/crtc-probe-disk-2/664/`.
+- **Open:** The entries above state measured results that the RTL does not follow
+  yet. The rules that explain them together are not settled.
 
 ### C0-R0-LATE-WRITE
 
@@ -150,8 +190,10 @@ is never evidence of what the chip does.
   comparison wins when C9+1=R5 holds on the same line.
 - **Measured:** CPC 664, CRTC 0, programs Z1 and Z1L, 2026-12-19. Restoring R4
   on the previous line or on the matching line gives VSYNC samples `111`.
-  Restoring it after C9 has passed R9 leaves the exit at `100`.
-- **Replayed by:** `classic-r4-rematch-test`.
+  Restoring it after C9 has passed R9 leaves the exit at `100`. Trials 128 to 133
+  of C0-PROBE-2: `OUT (C),r8` making R4 equal to C4 is in time up to C0=62 of the
+  line with C9=R9 (`FFFF 0152`) and too late at C0=63 (`0000 014E`).
+- **Replayed by:** `classic-r4-rematch-test`, `classic-crtc-probe2-test`.
 - **Source:** `IMG_4551.HEIC` and `IMG_4552.HEIC` in
   `local/captures/hardware-session-2026-12-19/664/phone/`.
 
@@ -187,6 +229,8 @@ is never evidence of what the chip does.
 
   C4 also steps when C9=R9 held one character earlier, so an R9 write on the
   last character moves both C4 and C9 (§10.3.1.2 p.77).
+
+  These rules do not give the result of trials 089 to 093 below (known mismatch).
 - **Measured:** CPC 664, CRTC 0, probe batch (C0-PROBE-BATCH). Masks of `FFFF`
   or `FFFC` mean that C4 reached the row of VSYNC, and `0000` that it did not.
   - Q1, last line with R5=20: R4 broken at C0=35 and restored at C0=45 gives
@@ -204,16 +248,18 @@ is never evidence of what the chip does.
     steps (`FFFC 0164`), from C0=2 on the frame ends (`0000 014E`).
   - Q14, last line in IVM, R5=0, R9=3 at C0=1: C9 counts on to 31 at C4=38 and
     the frame ends at the wrap (`0000 0150`), in both fields.
-- **Replayed by:** `classic-crtc-probe-batch-test`,
+  - Trials 089 to 093 of C0-PROBE-2, additional line that ends a row, R5=0 at C0=0, 1,
+    2, 3 and 12, then R4=C4 at C0=27 and R5=12 at C0=45: the frame ends with that line
+    (`0000 0140`). The RTL steps C4 and goes on to the wrap of C9 (`FFFF 0160`).
+- **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`,
   `e0_type0_ordinary_terminal_r9_row_step`,
   `type0_03fd_r9_write_spans_terminal_character`, `live_freeze_r5_rollover`,
   `type0_ivm_entry_on_last_line`, the `t16` vectors.
 - **Source:** `IMG_5089.jpeg` and `IMG_5090.jpeg` (C0-PROBE-BATCH).
 - **Open:** An adjustment that ends into the additional interlace line: that line
   holds C4, starts at the calculated C9 and always ends the frame, whatever R5
-  then holds. This is not measured on a CRTC 0. Nor is R5 cleared by C0=2 and
-  written again later on an additional line that also ends its row at C9=R9. The
-  RTL then compares the new C9=0 with the last R5 only.
+  then holds. Trials 086 to 088 of C0-PROBE-2 agree with that for R9=7: R5=12
+  written on the line does not prolong the frame, and C4 is 39, not 40.
 
 ### C0-R9-TERMINAL-R4
 
@@ -244,17 +290,21 @@ is never evidence of what the chip does.
   of the line before (`0000 0168`): C9.VMA no longer matches and C9 runs on. With
   C9=7=R9+1 in an odd frame, C0=0 gives `0000 0168` and C0=1 gives `FFFC 0138`:
   at C0=1 the line still compares C9.
-- **Replayed by:** `classic-crtc-probe-batch-test`, the `t22` vectors for the
+- **Measured, RA:** Pages V2 and V3 of C0-PROBE-2 write R8=3 at C0=0 of raster 2,
+  outside a last line. The first word of that line is dark on all four photographs,
+  so RA is no longer 2 when the Gate Array reads the two bytes of C0=0. The bars from
+  C0=3 on show RA 5 in an odd frame and RA 4 in an even one. The RTL changes RA from
+  C0=1 on and lights that word (known mismatch).
+- **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`, the
+  `t22` vectors for the
   worked tables of pp.221-225, `b1_type0_r8_at_next_raster`,
   `b1_type0_ivm_first_address_context`,
   `b1_type0_ivm_real_rollover_before_freeze`, and `t22_type0_steady_ivm_snapshot`
   for a line restored from a snapshot.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
 - **Open:** The measurement covers the counters, with writes at C0=63, 0 and 1. The
-  exact switching instant inside C0=0 is a model. RA takes a mode written during
-  C0=0 from C0=1 on, which is inferred. The first two bytes of such a line would
-  settle it. C0 wrapping from 255 to 0 latches the mode like a line start, also
-  inferred.
+  exact switching instant inside C0=0 is a model. C0 wrapping from 255 to 0 latches the
+  mode like a line start, also inferred.
 
 ### C0-IVM-ODD-R9-ENTRY
 
@@ -271,29 +321,34 @@ is never evidence of what the chip does.
     settled by then. With C9=4 the frame ends on the next line in an even frame
     (`0000 0134`), where the first line in IVM matches C9=5. In an odd frame C9
     runs on (`0000 0178`).
+  - Trials 046 to 049 of C0-PROBE-2 write R9=5 and R8=3 on raster 4 of row 36 or 37
+    and mark the next row with VSYNC. It is seen after row 36 in the even frame
+    (`7FFF`) and after row 37 in the odd one (`FFFF`), and not in the two other cases
+    (`0000`). ParityFrame alone cannot give this, ParityC9 does.
   - The stock SHAKER B1 test with R9E57 covers the later write at C0=21.
 - **Replayed by:** `classic-parity-ivm-test`, `classic-crtc-probe-batch-test`,
+  `classic-crtc-probe2-test`,
   `t29d_type0_odd_r9_switch_line`, the `b1_type0` entry vectors.
 - **Source:** `IMG_4558.HEIC` and `IMG_4574.MOV` in
   `local/captures/hardware-session-2026-12-19/664/phone/`, `IMG_5090.jpeg`
-  (C0-PROBE-BATCH).
+  (C0-PROBE-BATCH), and C0-PROBE-2.
 - **Open:**
   - The program shows where rows and frames end. The comparisons that lead there
-    are a model. All measurements are on even C4, where ParityC9 equals
-    ParityFrame. That ParityC9 decides on odd C4 is inferred. Z9 on row 7 would
-    settle it.
-  - Row 39 of Q6 (even R9=6, C9=6, odd frame, R8=3 at C0=12) reads `0000 0137`
-    and the RTL gives `0000 0136`. The frame has one line more than expected,
-    and C4 does not reach 39. It may be a second line at C4=38, a repeated first
-    line, or an additional interlace line that keeps C4. To settle it, read C4
-    and RA right after the late R8 write. Repeat with R8=3 at C0=2, 3, 12 and 15,
-    with R9=5, 6 and 7, and with ParityR6 set to each value.
-  - Row 50 of Q6 (even R9=6, C9=7, even frame, R8=3 at C0=1) reads `0000 0150`
-    and the RTL gives `0000 0168`. An adjustment starts, although C9=7 is not the
-    limit 6 of an even frame. The program had been in IVM for two lines just
-    before, to bring C9 to 7. To settle it, run that first stay in IVM without
-    the last R8 write, and the last R8 write without the first stay. Then write
-    R8=3 at C0=0, 1 and 2 with C9=6 and 7 in both fields.
+    are a model.
+  - Known mismatch, even R9, late entry in an odd frame (row 39 of C0-PROBE-BATCH,
+    trials 000 to 023 and 026 of C0-PROBE-2). R8=3 on the last line C9=R9=6, at C0=2,
+    3, 12 or 15, gives one more line. It does not come when R6 was reached on row 37
+    (008 to 011), which points to ParityR6. Nor does it with R9=5 or 7 at C0=2 or 15.
+    C4 is still 38 on that line (022, 023). On page V1, with the last row at 8, it
+    shows RA 7 and already the first memory row of the next frame (line 143).
+  - Known mismatch, C9=7 with even R9=6 in an even frame (row 50 of C0-PROBE-BATCH,
+    trial 040 of C0-PROBE-2). `0000 0150` fits a frame that ends at the wrap of C9. It
+    comes only with R8=3 at C0=1 and a stay in IVM that ended on the line before.
+    Without the last write (038) or at C0=0 or 2 (039, 041) the result is `0000 0168`,
+    as in 042 to 045 without the earlier stay. Those four also hold R9=8 until C0=18 of
+    the line, so the two causes are not separated.
+  - Known mismatch, IVM entered after an R9 change in the same row: trials 047, 142,
+    143 and 145 of C0-PROBE-2 reach the next VSYNC 1 to 3 lines before the RTL.
 
 ### C0-IVM-PARITY-SEED
 
@@ -302,35 +357,44 @@ is never evidence of what the chip does.
   the next frame shows the other rasters (§19.3.2.2 p.201). A row in IVM keeps
   the R9 parity it started with (§19.8.1 p.220). Outside IVM the R9 of the moment
   counts, so the first doubled line has its parity ready.
-- **Replayed by:** `t29f_type0_odd_r9_ivm_entry_on_odd_row`, from SHAKER 02DD.
+- **Measured:** C0-PROBE-2. In steady IVM with R9=6 every row shows RA 1, 3, 5, 7
+  in an odd frame (V2) and 0, 2, 4, 6 in an even one (V3). With R9=7 the ten R5
+  lines after row 8 show RA 0, 2, 4, 6, 0 / 2, 4, 6, 0, 2 in an odd frame (V4) and
+  1, 3, 5, 7 / 1, 3, 5, 7, 1, then an additional line with RA 3, in an even one (V5).
+- **Replayed by:** `classic-crtc-probe2-test`.
+  `t29f_type0_odd_r9_ivm_entry_on_odd_row`, from SHAKER 02DD.
   `t29a`, `t29b` and `t29g_type0_even_r9_fields_alternate` check the rasters of
   both fields against the ACCC.
-- **Open:** The worked example covers ordinary rows. The same rule is applied to
-  vertical adjustment and to the added line, which is not measured. No photo or
-  probe shows the rasters of steady IVM with even R9 field by field on a CRTC 0.
-  Two frames of the first raster with R9=6 would settle it.
+- **Open:** Vertical adjustment and the additional line are measured with R9=7 only.
+  That a row keeps the R9 parity it started with is in doubt (C0-IVM-ODD-R9-EXIT).
 
 ### C0-IVM-ODD-R9-EXIT
 
 - **Rule:** An R8 write that ends IVM leaves C9.VMA in place for the rest of the
   line. The limit keeps the extra one in a row that started with odd R9 and drops
   it in any other row (C0-IVM-PARITY-SEED).
-- **Measured:** CPC 664, CRTC 0, probe batch (C0-PROBE-BATCH), even frames.
+- **Measured:** CPC 664, CRTC 0. Q7 and Q13 of C0-PROBE-BATCH are in even frames.
   - Q7, R9=7: R8=0 at C0=30 of a line with C9.VMA=8 ends the row, so the limit
     is still R9+1 (`FFFE 025B`).
   - Q13, last line with R5=3, C9.VMA=6 and R9=6: R8=0 alone ends the row
     (`FFFC 0136`). With R9=5 at C0=12 before it, C9 counts on for two more lines
     (`3FFF 0139`).
-- **Replayed by:** `classic-crtc-probe-batch-test`,
+  - Trials 050 to 073 of C0-PROBE-2 lower R9 from 6 to 5 or from 7 to 6 around odd
+    row 37 and write R8=0 on raster 2 or 3 of that row. A mask of `FFFF` means that
+    row 38 had started by the first sample. With the R9 write at C0=0, 1, 2 or 12 of
+    the first line of row 37, the odd frame gives `03FF` and the even frame `FFFF`,
+    for both pairs of R9. The RTL gives the reverse (known mismatch). With the write
+    on the line before (050, 056, 062, 068) only 062 differs.
+  - 055, 061, 067 and 073 stay in IVM after the same R9 write at C0=12. The RTL
+    differs in 055 and 067, both from 6 to 5.
+- **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`,
   `type0_b1_odd_r9_ivm_exit`, from SHAKER 0138 and 013A with the 03ED
   calibration.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
-- **Open:** Both programs were measured in an even frame, with R8=0 at C0=30 and
-  26. They show where the row ends. That the row holds the R9 parity it started
-  with, and when it takes it, is inferred from Q13. R9=6 to 5 and 7 to 6 on the
-  line before and at C0=0, 1, 2 and 12, with a control that stays in IVM, would
-  settle it. The drop for an even R9 follows the exit diagrams of ACCC §19.8.1
-  pp.221 and 224-225.
+- **Open:** That a row holds the R9 parity it started with, and when it takes it, was
+  inferred from Q13. Trials 050 to 073 contradict the way the RTL applies it on an
+  odd row. The drop for an even R9 follows the exit diagrams of ACCC §19.8.1 pp.221
+  and 224-225.
 
 ### C0-ADD-LINE-DECISION
 
@@ -339,11 +403,19 @@ is never evidence of what the chip does.
 - **Measured:** CPC 664, CRTC 0, probe batch (C0-PROBE-BATCH), odd frame with
   R5=0. R8=3 at C0=1 adds the line, and C4 reaches 39 on it (Q6, C9=7,
   `FFFC 0138`). R8=3 at C0=15 does not (Q12, C9=5, `0000 0134`).
-- **Replayed by:** `classic-crtc-probe-batch-test`.
-- **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
-- **Open:** The limit lies between C0=1 and C0=15. C0=2 follows the ACCC. That
-  R8=0 after it does not remove the line is inferred. Q6 with R8=3 at C0=12
-  has one line too many, which may belong here (C0-IVM-ODD-R9-ENTRY).
+- **Measured, contradicts the rule:** C0-PROBE-2, odd frame.
+  - Trials 074 to 084 keep the frame out of IVM. R8=1 written at C0=1, 2, 3, 8 or 15
+    of the last line adds the line (`FFFF 0139`). R8=0 written at C0=1, 2, 3, 8, 15
+    or 50 removes it (`0000 0138`). The RTL ignores both from C0=3 on.
+  - 126 and 127 clear R8 on the last adjustment line. The line does not come (`013C`).
+  - R8=3 on the last line with R9=5 or 7 adds no line even at C0=2 (004, 006), where
+    R8=1 at C0=1 with R9=6 does (017). In page V4, in IVM with R9=7, the ten R5 lines
+    lead straight to the frame origin. The RTL adds a line in all these cases.
+- **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`.
+- **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH), C0-PROBE-2.
+- **Open:** R8=1 still counts at C0=15 and R8=0 at C0=50. Later writes are not
+  measured. Why an odd frame in IVM has no additional line, although Q6 with C9=7
+  reads C4=39 on one, is not explained.
 
 ### C0-R6-PARITY-ROW
 
@@ -501,23 +573,28 @@ is never evidence of what the chip does.
   `FFFC`. The pulse then ends one line earlier than the delayed one of an odd
   frame and half a line earlier than that of an even frame, so its line count
   started with the row in both.
-- **Replayed by:** `classic-crtc-probe-batch-test`,
+- **Measured, writes in the row:** Group F of C0-PROBE-2, IVM with R9=7, on the first
+  line of the row, called line n here. The first read of VSYNC comes about 13 µs
+  after the write, the next ones every 7 µs. For the write at C0=12, trials 112 to
+  123 shift them, which gives one reading per µs.
+  - R8=0 at C0=2, 12, 29 or 40: the pin is high from the first read on in both fields
+    (094 to 097, 103 to 106), as in the RTL.
+  - R7=C4 at C0=12: the pin rises between 94 and 95 µs after the start of line n in
+    an even frame, and between 126 and 127 µs in an odd one. The writes at C0=2, 29
+    and 40 agree within their 7 µs steps. 098 only shows that the pin is still low
+    after 120 µs. The RTL raises it one line earlier, except in 110 (known mismatch).
+  - R7=C4 at C0=15 of the line after the last one, odd frame: high from the first read
+    on with R8=1 (124, 126). With R8=3 (125, 127) it rises between 126 and 133 µs
+    after the start of that line.
+- **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`,
   `t02i_type0_interlace_count_boundaries`, `t29c_type0_odd_r9_vsync_delay`,
   `t29h_type0_odd_r9_vsync_write`, `type0_live_vsync_width`.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
-- **Open:** Only the sampled pin levels are measured, 32 µs apart. The rest is a
-  model:
-  - The pin takes one of three copies of the pulse: undelayed, half a line late,
-    or one line late.
-  - When R8 is written while two copies differ, the pin changes at once.
-  - An R7=C4 write within a line of an interlaced frame starts the pulse at
-    once. The pin follows at the next midpoint in an even frame, and at the next
-    line start in a delayed row of an odd frame.
-  - The one-line delay also applies to such a write on an adjustment line and on
-    the additional interlace line. A PPI read later on that line sees VSYNC low.
-
-  R8=0 and R7=C4 at several C0 on the first line of the row, with VSYNC sampled
-  every microsecond, would settle the last two.
+- **Open:** The pin takes one of three copies of the pulse: undelayed, half a line
+  late, or one line late. When R8 is written while two copies differ, the pin changes
+  at once. This is a model. The onsets after an R7 write fit the midpoint of line n+1
+  and the start of line n+2, one line later than this model gives. What happens in the
+  first 13 µs after a write is not observed.
 
 ### C0-VSYNC-WIDTH
 
@@ -532,25 +609,62 @@ is never evidence of what the chip does.
 
 ## CRTC type 1
 
+### C1-PROBE-2
+
+- **Program:** `scripts/diagnostics/crtc_probe2.asm`, trials 000 to 065 in groups H,
+  J to N and P, and picture pages V1 to V7. See C0-PROBE-2 for how to read them.
+- **Measured:** The CPC 6128 of C1-R5-ZERO-MATCH, CRTC 1, 2026-12-22. All four
+  passes of every row agree, and so do both photographs of each page.
+- **Replayed by:** `classic-crtc-probe2-test`, which holds all 66 values and the
+  lines of the seven pages.
+- **Known mismatches:** The RTL gives another value in nine rows and shows other
+  lines on every page. The test records what it gives and fails on anything else.
+
+  | Where | What the machine does | Entry |
+  |---|---|---|
+  | 019, 020 | R8=0 at C0=31 or 32 still loses the VSYNC of an even frame | C1-MID-VSYNC-R8 |
+  | 031, 043, 046, 049, 050 | OUTI at the line end | C1-HELD-ROLLOVER |
+  | 060, 061 | R0=0 does not hold VSYNC | C1-VSYNC-R0-ZERO |
+  | V1, V3, V4: line 115 | RA 3 is shown twice after IVM is left on an odd raster | C1-RFD-PARITY |
+  | V2, V3: line 113. V4: line 117 | RFD shows the new address one line later | C1-RFD-PARITY |
+  | V4: from line 120 | The new address is kept for the following rows | C1-RFD-PARITY |
+  | V5: line 119 | R1=70 by OUTI at C0=39 leaves the display open after C0=40. The same write at C0=40 or 41 does not | measured here only |
+  | V6: line 141. V7: line 147 | The additional line already shows the first memory row | C1-ADDED-LINE-COUNT |
+- **Source:** `IMG_5135` to `IMG_5150` in
+  `local/captures/crtc-probe-disk-2/6128/`.
+
 ### C1-HELD-ROLLOVER
 
-- **Rule:** A type 1 CRTC accepts an OUTI to R0 or R5 in its fifth microsecond
-  before the C0=R0 decision (R0: ACCC §13.3 p.115, §13.6.2 p.124,
-  §13.7.1.1 p.126; R5: §11.6 pp.89-90).
+- **Rule:** An R5 OUTI from 0 whose fifth microsecond is on C0=R0 arms RFD on type 1
+  (ACCC §11.6 pp.89-90). The ACCC gives early acceptance for R0 too (§13.3 p.115,
+  §13.6.2 p.124, §13.7.1.1 p.126). The RTL applies it to every held R0 and R5 write,
+  which the table below contradicts.
 - **Measured:** CPC 6128, CRTC 1, programs RFDTEST (5506) and RFD1 (5505),
   2026-12-21. The strobe of 5506 starts 7 clocks before the CLKEN of the C0=R0
   line end and arms RFD on 24 of 24 trial frames. The strobe of 5505 starts one
   character earlier and arms on 0 of 162 frames.
-- **Replayed by:** `classic-rfd-aperture-test`, `crtc-t80-test`. For R0, the
-  short-line and zero-total cases of SHAKER B6.
+- **Measured, other writes:** Group M of C1-PROBE-2, one OUTI each, with the C0 of its
+  data strobe. "Early" is the result of a write one character before the line end.
+
+  | Write | C0=62 | C0=63 | C0=64 |
+  |---|---|---|---|
+  | R0=87 | `03FF 0139`, line extended | `FFFF 0138` | `3FFF 0138`, too late |
+  | R4, R7, R9 | early | too late | too late |
+  | R5 from 4 to 1 | early `0139` | too late `0159` | too late |
+  | R5 from 1 to 0 | early `013E` | too late `0139` | too late |
+  | R6 | early | early | early |
+  | R8=3 | `0137` | `3FFF 0139` | not tested |
+
+  Neither R5 write is thus accepted at C0=63, unlike the one from 0 that arms RFD. R0 at
+  C0=63 gives a result of its own. The RTL accepts both R5 writes and R0 at C0=63, and
+  refuses R6 at C0=63 and 64 (known mismatches 031, 043, 046, 049 and 050).
+- **Replayed by:** `classic-rfd-aperture-test`, `classic-crtc-probe2-test`,
+  `crtc-t80-test`. For R0, the short-line and zero-total cases of SHAKER B6.
 - **Source:** `IMG_4592.MOV` (5506) and `IMG_4591.MOV` (5505) in
   `local/captures/crtc1-ctm644-20261221/`.
-- **Open:** The measurement settles the RFD outcome per character. The exact
-  storage instant, 7 clocks before CLKEN, is inferred. So is early storage of
-  held R5 writes that do not arm RFD, such as R5=0 or one nonzero value to
-  another. Other registers wait for ENABLE. R7 is verified to do so by B6C1
-  (`IMG_4587.jpeg`) and SHAKER 019D. R2 has its own rule. OUTI timing for R1,
-  R4, R6, R8 and R9 on CRTC 1 is not measured.
+- **Open:** The storage instant, 7 clocks before CLKEN, is inferred from the RFD
+  outcome. R2 has its own rule (CRTC-R2-HELD-WRITE). B6C1 (`IMG_4587.jpeg`) and SHAKER
+  019D also show that a held R7 write waits.
 
 ### C1-HSYNC-INFINITE
 
@@ -579,14 +693,19 @@ is never evidence of what the chip does.
 - **Measured:** SHAKER AI 008D on an original CRTC 1. VSYNC is high in all four
   PPI port B bit 0 samples, in both the R0=0 and the R0=1 group. It stays high
   after R0 is widened.
-- **Replayed by:** `t02n1_type1_ai_short_line_vsync_samples`. The control is
+- **Measured, contradicts the rule:** C1-PROBE-2. R0=0 for 32 µs from C0=0 of line 4
+  of VSYNC ends the pulse before line 9 (060, `0000`; `FFFC` without the write).
+  R0=0 at C0=10, so that C0 wraps from 255, shortens it too (061, `FE00`). The RTL
+  keeps VSYNC high in both (`FFFE`, `FFFF`). The line counts agree.
+- **Replayed by:** `classic-crtc-probe2-test`,
+  `t02n1_type1_ai_short_line_vsync_samples`. The control is
   `t02n2_type1_r0_one_vsync_expires`.
 - **Source:** `images/cpc/CPC/AI_CRTC1_A.webp` on the SHAKER site.
 - **Open:** Holding the width fits these samples and the VSCLK results of peer
   emulators, but does not prove the clocking inside the chip. ACCC §13.3 p.115
   and §16.4.2 p.171 keep the C4/C9 progression and the VSYNC onset, and do not
-  describe this hold. R0 changes in mid-line, interlace and a pulse that was
-  already active need tests on an original CPC.
+  describe this hold. A rule that gives both AI 008D and trials 060 and 061 is not
+  known. Interlace is not measured.
 
 ### C1-VSYNC-DELAY
 
@@ -595,8 +714,9 @@ is never evidence of what the chip does.
   64 MHz clocks later, so the width is unchanged.
 - **Replayed by:** `ga40010-test`.
 - **Open:** This places the visible edges and does not claim a physical delay
-  line. The absolute onset of R7.JIT, and acceptance of an R7 write on the last
-  line of a row, are not settled.
+  line. The absolute onset of R7.JIT is not settled. On the last line of a row, R7=C4
+  by `OUT (C),r8` starts VSYNC up to C0=63 and not at C0=64 (trials 023 to 026 of
+  C1-PROBE-2). By OUTI it does at C0=62 and not at C0=63 (033, 034).
 
 ### C1-MID-VSYNC-R8
 
@@ -607,11 +727,14 @@ is never evidence of what the chip does.
   is seen on line `013C` for R5=3, `013D` for R5=4, `013B` for R5=2 and `0141`
   for R5=8. A half-line start gives one line more in each row. With R5=4 and R8=0
   throughout, it is seen on line `013C`.
-- **Replayed by:** `classic-crtc1-probe-test`. `t28k_type1_vsync_after_interlace_off`
+- **Replayed by:** `classic-crtc1-probe-test`, `classic-crtc-probe2-test`.
+  `t28k_type1_vsync_after_interlace_off`
   tests the rule at the CRTC pins.
 - **Source:** `IMG_5088.jpeg` in `local/captures/crtc-probe-batch-20261222/`.
-- **Open:** R8=0 written after C4 has reached R7 and before the half-line of the
-  same line is not measured. In the RTL that VSYNC does not start.
+- **Measured, R8=0 on the line where C4 reaches R7:** Trials 015 to 022 of C1-PROBE-2,
+  even frame. At C0=1, 12, 29, 31 and 32 there is no VSYNC (`0000`). At C0=40 there is
+  (`FFFF`). The RTL already starts it for C0=31 and 32 (known mismatch).
+- **Open:** The limit lies between C0=32 and C0=40.
 
 ### C1-R7-IMMEDIATE
 
@@ -645,31 +768,35 @@ is never evidence of what the chip does.
   reads `0000` for R5=2, 3 and 4, and `0C00` for R5=8, where the last R5 line ends
   a row. The next VSYNC is on lines `013B`, `013C`, `013D` and `0141`, one line
   more than R5 alone gives.
-- **Replayed by:** `classic-crtc1-probe-test`. `t28a` to `t28j` test the count,
+- **Replayed by:** `classic-crtc1-probe-test`, `classic-crtc-probe2-test`. `t28a` to
+  `t28j` test the count,
   duration and VSYNC at the CRTC pins, also in IVM.
 - **Source:** `IMG_5088.jpeg` in `local/captures/crtc-probe-batch-20261222/`.
-- **Open:** C9 on the additional line was not observed. With R5=2 or 4 the
-  readings fit C9 continuing and C9 restarting at 0 with C4 held. IVM and even R9
-  are not measured. ACCC p.217, and p.218 for CRTC 2,
+- **Measured in IVM:** Trials 002 to 005 and pages V6 and V7 of C1-PROBE-2. With R9=5
+  and R5=2, C4 does not reach 40 on the additional line (002, `0000`) and RA is 4
+  there. With R9=6 and R5=7, C4 has reached 40 before it (005, `FC00`) and RA is 1.
+  Both fit the ordinary count of the table below. The line already shows the first
+  memory row of the next frame. The RTL still shows the row before it (known mismatch).
+- **Open:** C9 on the additional line outside IVM. ACCC p.217, and p.218 for CRTC 2,
   say that C4 advances once more when R9+1 is a multiple of R5. C4/C9 on the
-  additional line with R4=2 and R8=3:
+  additional line, computed for R4=2 and R8=3 (the probes use R4=38 and R4=8):
 
   | R9 | R5 | Ordinary count (used) | Literal condition, C9 forced to 0 |
   |---:|---:|---|---|
   | 5 | 2 | 3/4 | 4/0 |
   | 6 | 7 | 5/1 | 5/0 |
 
-  Q10 with R8=3, R9=5 and R5=2 would settle it: status bit 5 is 1 only for the
-  literal condition.
+  The measurements exclude the literal condition for R9=5, R5=2 (002 and V6).
 
 ### C1-ADJ-MATCH
 
 - **Rule:** With R5>0, a C4=R4, C9=R9 match during adjustment does not affect
   C5. C4 advances "sans tenir compte de R4" (ACCC §11.2.4 p.85).
-- **Replayed by:** `t08s_type1_positive_r5_reentry_origin_delay` for IVM.
-- **Open:** Not measured. To settle it on CRTC 1, use R4=38, R9=7, R5=12, R8=0 and
-  write R4=39 on the first additional line. The match comes at C5=7. The next
-  VSYNC is 8 lines later if C5 restarts there.
+- **Measured:** C1-PROBE-2, R4=38, R9=7, R5=12, R8=0. R4=39 written at C0=12 or 63 of
+  the first additional line (007, 008) gives the next VSYNC on line `0144`, as
+  without the write (006). It would be `014C` if C5 restarted at the match.
+- **Replayed by:** `classic-crtc-probe2-test`.
+  `t08s_type1_positive_r5_reentry_origin_delay` for IVM.
 
 ### C1-R5-ZERO-MATCH
 
@@ -708,9 +835,14 @@ is never evidence of what the chip does.
   `shaker-q20-stock-readouts-20261129` and `shaker-q20-r5-10-20261129`.
   `IMG_4585.jpeg` (ARM2) and `IMG_4586.jpeg` (ARM3) in
   `local/captures/crtc1-ctm644-20261221/`.
-- **Open:** Interlace and IVM are not measured. In the RTL the same match ends the
-  frame there, after the additional line if the frame is even. Q9 with R8=1 and
-  with R8=3 would settle it.
+- **Measured in interlace:** Trials 009 to 014 of C1-PROBE-2, even frames. The match
+  ends the frame with R8=0 (`013C`), with R8=1 one line later, which fits the
+  additional line (`013D`), and with R8=3 (`0138`). R5=9 written after the match does
+  not bring adjustment back.
+- **Measured with a later R5:** Trials 062 to 065 of C1-PROBE-2, R8=0. R5=10 or 1 is
+  cleared on the first additional line, and R5=13 written after the match does not
+  bring adjustment back either (`0140`).
+- **Also replayed by:** `classic-crtc-probe2-test`.
 
 ### C1-RFD-PARITY
 
@@ -720,12 +852,26 @@ is never evidence of what the chip does.
 - **Measured:** CPC 6128, CRTC 1, program RFDTEST, 2026-12-21. Arming in an odd
   frame reloads MA=3000 at once and still saves VMA'=3028 at C0=R1, even when
   R8=3 then 0 on row 4 line 2 makes ParityFrame even before the save.
-- **Replayed by:** `t13r_type1_rfd_arm_parity_survives_mid_frame_ivm_toggle`,
+- **Replayed by:** `classic-crtc-probe2-test`,
+  `t13r_type1_rfd_arm_parity_survives_mid_frame_ivm_toggle`,
   `classic-rfd-aperture-test`.
 - **Source:** `IMG_4592.MOV` in `local/captures/crtc1-ctm644-20261221/`, control
   frames `f_0100` and `f_0119`, test frames `f_0038`, `f_0086`, `f_0134` and
   `f_0153`.
-- **Open:** Three points are inferred. Arming in an even frame keeps the save
+- **Measured, contradicts the RTL:** Pages V1 to V4 of C1-PROBE-2. Row 2 is even. V1,
+  V3 and V4 enter IVM on row 5 with R9=6 and leave it on raster 3 with R9=7, which
+  makes the frame odd according to ACCC §19.5.3 p.210.
+  - After that exit RA 3 is shown on the next line too, with or without RFD. The RTL
+    goes on to RA 4.
+  - R5=1 at C0=63 of line 112 (V2, V3) or 116 (V4) shows the first memory row from line
+    114 or 118 on. The line in between still shows the old one. The RTL shows the
+    first memory row on that line.
+  - All following rows show the first memory row on V2, V3 and V4, so also when RFD is
+    armed after the exit (V4). The RTL counts memory rows again there.
+- **Open:** Whether that exit makes the frame odd at all. If it does not, V4 is an even
+  arm, and V3 and V4 say nothing about an odd frame. That the save of VMA' is
+  suppressed is one explanation of the constant memory row, a repeated reload is
+  another. Three more points are inferred. Arming in an even frame keeps the save
   suppressed if the parity later turns odd. The same rule applies when an R0
   widening arms RFD. The parity taken at arming has priority over a frame
   origin on the same edge, which can happen only in stuck adjustment or on the
@@ -749,9 +895,11 @@ is never evidence of what the chip does.
   line. At the real line end, RFD arms if C9 differs from R9. If only C4 differs
   from R4, it arms on an even ParityFrame only (ACCC §13.7.1.2 p.126, §13.6.2
   p.124).
-- **Replayed by:** `t13e` to `t13m` and `t13o` in `crtc-test`.
-- **Open:** Only the last-line case is described. Whether the same write on
-  another line extends that line is unknown.
+- **Measured on another line:** Trials 027 to 029 of C1-PROBE-2. R0=87 by
+  `OUT (C),r8` at C0=62 or 63 extends an ordinary line of a row (`03FF 0139`). At C0=64
+  it is too late (`3FFF 0138`).
+- **Replayed by:** `t13e` to `t13m` and `t13o` in `crtc-test`,
+  `classic-crtc-probe2-test`.
 
 ## CRTC type 2
 
@@ -816,10 +964,13 @@ is never evidence of what the chip does.
 - **Rule:** The mode follows the requested bits while shaped HSYNC is high and
   is held when it falls.
 - **Measured:** CPC 664 with a 40010 marked 37AA, R3=6, one source bit set at a
-  time. D6 shows red, D4 blue, D2 green and D0 yellow, for both PRE and IN.
+  time. D6 shows red, D4 blue, D2 green and D0 yellow, for both PRE and IN. A second
+  CPC 664, whose Gate Array marking has not been read, gives the same colours as the
+  first in SHAKER BI 01E5 with R3=3 and R3=6, 2026-12-22.
 - **Replayed by:** `ga40010-test`, `classic-mode-boundary-test` (SHAKER BI 01E1
   and 01E5).
-- **Source:** `local/captures/shaker-40010-onehot-disk-20261129`. The contact
+- **Source:** `local/captures/shaker-40010-onehot-disk-20261129`, and `IMG_5178` to
+  `IMG_5185` in `local/captures/crtc-probe-disk-2/664/`. The contact
   trace of the 36AA die is in [the Gate Array notes](../ga40010.md).
 
 ### GA-PEN-DELAY
