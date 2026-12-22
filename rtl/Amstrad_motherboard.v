@@ -24,28 +24,26 @@ module Amstrad_motherboard #(
 	input         clk,
 	input         ce_16,
 
-	// Plus model capability inputs.  They are inactive in classic mode.
+	// Plus model inputs, inactive in classic mode.
 	input         plus_mode,
-	// Authoritative ASIC lock state from plus_mmu.  This is consumed by the
-	// Plus Gate Array register file to split the 101xxxxx MRER alias from
-	// unlocked RMR2 writes.
+	// ASIC lock state from plus_mmu. The Plus Gate Array registers use it to
+	// separate RMR2 writes from the MRER writes that share the 101xxxxx
+	// pattern.
 	input         plus_unlocked,
 	input         plus_has_tape,
 
-	// Active-high extra WAIT for Plus cartridge-window memory reads. The
-	// cartridge fetch path drives it; it is constant 0 in classic mode, so
-	// the wait expression is unchanged there.
+	// Extra WAIT for Plus cartridge-window reads, active high. It is 0 in
+	// classic mode.
 	input         plus_mem_wait,
 
-	// Plus ASIC register page enable (RMR2 position 11, unlock-gated,
-	// captured by plus_mmu). While high, memory accesses at &4000-&7FFF
-	// are answered by the on-chip asic_regs page and MUST be suppressed
-	// against main memory by the caller (no write-through, reference §2);
-	// the caller also owns the CPU data mux for the answered reads.
+	// Plus ASIC register page enable (from RMR2, captured by plus_mmu). While
+	// high, the on-chip register page answers accesses at &4000-&7FFF. The
+	// caller must keep them away from main memory, writes included, and owns
+	// the CPU data mux for the reads.
 	input         plus_aspage_on,
-	output [7:0]  plus_asic_dout, // wired-AND-neutral page read data
+	output [7:0]  plus_asic_dout, // page read data, neutral on the wired-AND bus
 	output        plus_asic_rd,   // page answering a read this cycle
-	output [7:0]  plus_vec_byte,  // INT-acknowledge vector (P3, reference §7)
+	output [7:0]  plus_vec_byte, // interrupt acknowledge vector
 	output        plus_vec_valid, // high during the acknowledge cycle
 
 	input   [6:0] joy1,
@@ -64,8 +62,8 @@ module Amstrad_motherboard #(
 	input   [1:0] sync_filter,
 	input         no_wait,
 
-	// All owners apply on the selected character edge. V1/v2 images
-	// leave the classic CRTC and GA counters running.
+	// All owners apply the snapshot on the selected character edge. V1/v2
+	// files leave the classic CRTC and Gate Array counters running.
 	input         sna_load,
 	input         sna_v3,
 	input [211:0] sna_cpu_dir,
@@ -83,12 +81,11 @@ module Amstrad_motherboard #(
 	input   [3:0] sna_psg_addr,
 	input [127:0] sna_psg_regs,
 
-	// B8-5 slice A: snapshot CPU execution hold (high through the apply
-	// pulse) and settled CPC+/header DMA payload. sna_hold gates both T80
-	// CEN enables: T80 RESET has priority over DIRSet while DIRSet loads
-	// independently of CEN (rtl/T80/T80pa.vhd, T80.vhd, T80_Reg.vhd), so
-	// the CPU cannot execute until the owners settle yet the register
-	// load still lands. Non-SNA fixtures tie all of these to zero.
+	// Snapshot CPU hold (high through the apply pulse) and the DMA state of
+	// the CPC+ chunk. sna_hold gates both T80 clock enables: T80 reset has
+	// priority over DIRSet, and DIRSet loads without a clock enable. The CPU
+	// therefore cannot run until the owners settle, but the register load
+	// still lands.
 	input         sna_hold,
 	input         save_hold,
 	input         sna_hsync,
@@ -105,9 +102,8 @@ module Amstrad_motherboard #(
 	input   [7:0] sna_dma_pause_presc1,
 	input   [7:0] sna_dma_pause_presc2,
 
-	// B8-5 slice B: settled SNA v3 header state for the selected video and
-	// Gate Array owners (plus_sna_header decodes it; zero for v1/v2 files).
-	// sna_hsync above is the same B0 bit 1 these use.
+	// Settled SNA v3 header state for the video and Gate Array owners,
+	// decoded by plus_sna_header. It is zero for v1/v2 files.
 	input   [7:0] sna_crtc_hcc,
 	input   [6:0] sna_crtc_line,
 	input   [4:0] sna_crtc_raster,
@@ -119,9 +115,8 @@ module Amstrad_motherboard #(
 	input   [1:0] sna_ga_vsdelay,
 	input   [5:0] sna_ga_intcnt,
 	input         sna_int_pending,
-	// High when the snapshot carried a CPC+ chunk, so the ASIC palette was
-	// restored at full 12-bit depth and must not be overwritten by the
-	// header's 5-bit hardware colours.
+	// High when the snapshot had a CPC+ chunk. The ASIC palette then holds
+	// full 12-bit entries, which the 5-bit header colours must not overwrite.
 	input         sna_plus_chunk,
 
 	input         plus_sna_wr,
@@ -138,16 +133,14 @@ module Amstrad_motherboard #(
 
 	output  [1:0] mode,
 
-	// 4-bit-per-channel video (P2 widening). In Plus mode these carry the
-	// ASIC palette's native 4-bit levels. In classic mode the low two bits
-	// hold the netlist's raw {level, OE_N} pair unchanged — the consumption
-	// point (color_mix) keeps its exact GA-DAC behaviour; the upper bits
-	// are zero there.
+	// Four bits per channel. In Plus mode these are the ASIC palette levels.
+	// In classic mode the low two bits are the Gate Array {level, OE_N} pair
+	// for the DAC table in color_mix, and the upper bits are zero.
 	output  [3:0] red,
 	output  [3:0] green,
 	output  [3:0] blue,
-	// Passive opcode-fetch tap for the SSM marker detector (rtl/ssm_marker.v).
-	// CPU-qualified read level and resolved bus data. The detector owns
+	// Passive opcode-fetch tap for the marker detector (ssm_marker.v): the
+	// CPU-qualified read level and the resolved bus data. The detector owns
 	// fetch completion and the byte latch.
 	output        ssm_m1_fetch,
 	output  [7:0] ssm_bus_data,
@@ -162,13 +155,11 @@ module Amstrad_motherboard #(
 	output        full_phase_valid,
 	output [11:0] full_phase_rgb,
 
-	// B6 applied output policy
-	// (hardware observations).  raw_crt is
-	// the committed Raw CRT selection; the core uses it to force native cadence
-	// and drop its post-processing.  pixel_vblank is the dot-sampled raw
-	// vertical blank tag that travels with the pixel it belongs to and is
-	// consumed as an exact-zero mask after colour conversion. Plus also
-	// uses the sampled blank tag in Full.
+	// Applied output policy. raw_crt is the committed Raw CRT selection; the
+	// core uses it to force native cadence and drop its post-processing.
+	// pixel_vblank is the raw vertical blank sampled beside its pixel, used
+	// as an exact-zero mask after colour conversion. Plus also uses it in
+	// Full.
 	output        raw_crt,
 	output        pixel_vblank,
 	output        native_cadence,
@@ -205,7 +196,7 @@ module Amstrad_motherboard #(
 	input         nmi,
 	output        cursor,
 
-	// B18 SNA save observation ports (running video owner)
+	// Snapshot save: state of the running video owner.
 	output  [4:0] snap_ga_inksel,
 	output  [4:0] snap_ga_border,
 	output [79:0] snap_ga_inkr,
@@ -248,15 +239,16 @@ module Amstrad_motherboard #(
 
 	output  [7:0] snap_printer_data,
 
-	// Plus CPC+ observations. The 1024-bit register/DMA bundle excludes
-	// MMU state (owned at top level) and pixel RAM (read through Port A).
+	// Plus state for the CPC+ chunk. The 1024-bit bundle excludes the MMU
+	// state (owned at top level) and the sprite pixel RAM (read through this
+	// port).
 	input         snap_spr_rd,
 	input  [10:0] snap_spr_addr,
 	output  [7:0] snap_spr_rdata,
 	output        snap_dma_idle,
 	output [1023:0] snap_asic,
 
-	// B18 slice 4a CPU observation ports
+	// Snapshot save: CPU state.
 	output [211:0] cpu_reg,
 	output        cpu_insn_start,
 	output        cpu_halt_n
@@ -280,15 +272,11 @@ wire [3:0] type2_snap_crtc_hsc, type2_snap_crtc_vsw_elapsed;
 wire crtc_shift;
 wire crtc_extra_byte, crtc_start_gen, crtc_end_gen;
 
-// B6 applied output policy.  One register owns the timing tuple, the byte
-// policy, the pixel mask and the top-level Raw CRT restrictions, so a mode
-// change cannot be seen at different times by different consumers
-// (hardware observations, "Mode and
-// transition contract"). Reserved3 remains Full unless the private profile
-// is explicitly compiled in. The commit
-// condition itself lives next to crt_filter, where the Full vertical blank
-// and the selected CPU phase are in scope.
-// Private admission is off by default: saved reserved3 remains Full.
+// One register owns the applied output policy: the timing tuple, the byte
+// policy, the pixel mask and the Raw CRT restrictions. Consumers therefore
+// all see a mode change at the same time. The commit condition is next to
+// crt_filter. The reserved value 3 means Full unless the CRT response
+// renderer is compiled in.
 wire [1:0] sync_filter_req = ((sync_filter == 2'd3) && !ENABLE_CRT_RESPONSE) ? 2'd0 : sync_filter;
 reg  [1:0] sync_filter_applied;
 wire       sync_filter_commit;
@@ -296,7 +284,7 @@ assign raw_crt = (sync_filter_applied == 2'd2);
 wire crt_response_active = ENABLE_CRT_RESPONSE && (sync_filter_applied == 2'd3);
 assign native_cadence = raw_crt | crt_response_active;
 
-// Declare response wires before any continuous/instance use (Verilog-2001).
+// Declared before any use, as Verilog-2001 requires.
 wire [11:0] crt_rgb;
 wire crt_raw_vblank, crt_response_available, crt_source_missing;
 wire crt_hs, crt_vs, crt_hbl, crt_vbl, crt_field, crt_frame_field;
@@ -307,10 +295,11 @@ wire crt_vs_acquisition, crt_vbl_acquisition, crt_synthetic_busy;
 wire crt_field_aligned, crt_frame_field_aligned;
 reg [5:0] crt_tuple_alignment [0:3];
 integer crt_align_i;
-// The renderer's RGB is held until the next native converter edge. Raw
-// pixels also crosses that converter, so RGB's relative lag is 260 clocks.
-// Add one native dot to all six timing tags to keep the same common lag.
-// Continue transport through every reset/context/owner clear, like receiver.
+// The renderer holds RGB until the next native converter edge. Raw pixels
+// also crosses that converter, so the relative lag of RGB is 260 clocks. Add
+// one native dot to all six timing tags to keep the same common lag. The
+// transport keeps running through every reset and context clear, like the
+// receiver.
 always @(posedge clk) begin
     crt_tuple_alignment[0] <= {crt_hs,crt_vs,crt_hbl,crt_vbl,crt_field,crt_frame_field};
     for (crt_align_i=1; crt_align_i<4; crt_align_i=crt_align_i+1)
@@ -321,23 +310,18 @@ assign {crt_hs_aligned,crt_vs_aligned,crt_hbl_aligned,crt_vbl_aligned,
 
 // CPC Plus CPU schematic: IC116 G3/G2/G1 and D201/D202/R210.
 // https://oldwiki.cpcwiki.eu/imgs/8/84/CPC_Plus_CPU_Schematic.jpg
-// G3 senses physical READY at Original speed and on interrupt acknowledge.
-// Keep raw IORQ at the CPU; Plus board-side decoders see the shaped signal.
-// HARDWARE VERIFIED: original CPC 6128 Plus, PA8-B IC116 acknowledge split
-// (page 2), PRI=FF pending under DI, IVR=0, I=&B8. Sonic's EI; LD A,&97;
-// LD (&B803),A acknowledged at &9831 (A13=0) takes empty vector 04 at each
-// of five 1 µs steps across L255/C63-L256/C0. At &A831 (A13=1) it takes
-// raster vector 06. An LD (DE),A control splits at A13=0; A13=1, HALT and
-// NOP take 06. DCSR reads 80 in every handler. Eight identical repetitions
-// per row. Evidence: photograph IMG_4390 of 2026-12-05 in the private
-// capture folder local/captures/pa8-dma-aperture-probe/hardware-6128plus-2026-12-05/;
-// regression sim/plus pa8-dma-aperture.
-// Fast is a MiSTer option. When bypassing READY, bypass it on both
-// sides of IC116: an ordinary 40-clock T80pa I/O cycle can fit entirely
-// between READY windows, and IN needs the responder through T3. Keep
-// low-A13 interrupt acknowledges on physical READY for both the CPU and
-// IC116 so the vector is driven at M1/T2 and a split remains possible.
-// Qualify with raw IORQ: opcode fetches also assert M1.
+// G3 uses the physical READY signal at original speed and on interrupt
+// acknowledge. Raw IORQ goes to the CPU; the Plus board decoders see the
+// shaped signal.
+// HARDWARE VERIFIED [ASIC-BOARD-IACK-SPLIT]: an interrupt acknowledged at an
+// address with A13=0 can lose IORQ before the ASIC drives its vector and take
+// the empty vector 04. With A13=1 it takes the raster vector 06.
+// no_wait is a MiSTer option. It must bypass READY on both sides of IC116,
+// because an ordinary 40-clock T80pa I/O cycle can fit entirely between READY
+// windows, and IN needs the responder through T3. Acknowledges with A13=0
+// stay on physical READY for the CPU and IC116, so that the vector is driven
+// at M1/T2 and the split remains possible. Qualify with raw IORQ, because
+// opcode fetches also assert M1.
 wire fast_ready = no_wait & ~(plus_mode & ~A[13] & ~M1_n & ~IORQ_n);
 wire board_iorq_n = IORQ_n | (plus_mode & ((~(plus_ready | fast_ready) & ~A[13]) | reset));
 wire io_rd = ~(RD_n | board_iorq_n);
@@ -369,44 +353,30 @@ wire integrated_timing = plus_mode || classic_crtc4;
 wire classic_crtc2 = !plus_mode && (crtc_type == 2'd2);
 wire classic_type1 = crtc_type == 2'd1;
 
-// HARDWARE VERIFIED: original CPC 664 with CRTC0 running B25 V1
-// (output_files/classic-b25/classic-b25.dsk, sha 90111197...4db5; evidence:
-// local/captures/hardware-session-2026-12-06/classic-b25/, IMG_4401/4402)
-// gives identical values across 8 trials in all 9 groups: NOP 0CE2,
-// HALT 0001, RET NC pad0/1 0672/0671, INC HL pad0/1 0672/0671,
-// ADD HL,DE pad0/1/2 044C/044B/044B (HL=0 for NOP/HALT/RET, HL=PC-4000
-// for INC/ADD); regression sim classic-b25-test. On CRTC0, raw ga_int_n
-// falls 6 master clocks before INC HL T6 rising (N), so classic /INT must
-// arrive after N (INC HL pad0=0672) and before N+16 (ADD HL,DE pad1=044B;
-// French ACCC v1.11 §27.7.2 pp288-290). Stock SHAKER DEC DE tables on
-// CRTC0 and CRTC1 (02E3=59, 02E6 phase 0=0759) establish the same window.
-// MODEL LIMIT (B26): Delay assertion on the classic GA-to-Z80 path by
-// eight 64 MHz clocks (two GA periods). The software probes settle the
-// acceptance window (6..21 clocks on CRTC0, 2..17 on CRTC1 from Logon
-// System photos) but leave the sub-250 ns physical split between discrete
-// CRTC edge delay, GA40010 ripple propagation and Z80A /INT setup
-// unmeasured. Keep the raw request with the GA counter and acknowledge
-// logic. A second CPC 6128 CRTC1 unit running B25 V1 (local/captures/
-// crtc1-ctm644-20261221/IMG_4582.jpeg, IMG_4583.jpeg) reads ADD HL,DE
-// pad1=044C (~18 master clocks), outside Logon's 2..17 window and
-// consistent with §27.7.2 p290 unit-to-unit variation; keep shared +8
-// without an asserting regression for that single-unit reading.
+// HARDWARE VERIFIED [BOARD-IRQ-DELAY]: the classic Z80 sees /INT 6 to 21
+// master clocks after the Gate Array raises it on CRTC 0 (ACCC §27.7.2
+// pp.288-290).
+// MODEL LIMIT [BOARD-IRQ-DELAY]: assertion is delayed by eight 64 MHz clocks.
+// The probes do not show how the delay divides between the CRTC edge, the
+// Gate Array and the Z80 setup time. The raw request stays with the Gate
+// Array counter and acknowledge logic.
 reg [7:0] classic_irq_assertion;
 reg classic_irq_crtc_type;
 wire classic_irq_clear = reset || sna_load || integrated_timing ||
                          (classic_type1 != classic_irq_crtc_type);
 always @(posedge clk) begin
 	classic_irq_crtc_type <= classic_type1;
-	// Restore contract: the GA seeds INT_N from header B4 on the same edge,
-	// so seed the delay as a request already asserted for its full window
-	// (header B4 reads zero without v3: the delay clears).
+	// A snapshot load sets the Gate Array's INT_N on this edge, so load the
+	// delay as a request already asserted for its full window. Without v3
+	// state the request reads zero and the delay clears.
 	if (sna_load && !integrated_timing)
 		classic_irq_assertion <= sna_int_pending ? 8'h00 : 8'hFF;
 	else if (classic_irq_clear || ga_int_n) classic_irq_assertion <= 8'hFF;
 	else classic_irq_assertion <= {classic_irq_assertion[6:0], 1'b0};
 end
 
-// The live GA deassertion releases /INT immediately, including after IACK.
+// Deassertion by the Gate Array releases /INT at once, also after an
+// acknowledge.
 wire classic_cpu_int_n = classic_irq_clear || ga_int_n || classic_irq_assertion[7];
 wire INT_n = sna_load ? ~sna_int_pending :
              plus_mode ? plus_int_n :
@@ -415,13 +385,12 @@ wire M1_n;
 wire [7:0] ppi_dout;
 wire [7:0] ppi_cpu_dout;
 
-// HARDWARE VERIFIED: 6128 Plus D6READ V1, 2026-12-19, IMG_4514 and
-// IMG_4541 in local/captures/hardware-session-2026-12-19/6128-plus/phone/.
-// All 112 D6 (PPI C) and 9F (CRTC R15) reads per run return the written
-// byte. DF and FF return 78/50/00/A5/A2 for ED78/ED50/DB00/DBA5/EDA2.
-// MODEL LIMIT (B26): the photos cannot distinguish continued drive from
-// charge retention. Keep the last PPI/CRTC response across IC116 gaps
-// within one raw IN. Leave the shaped enables and DMA arbitration intact.
+// HARDWARE VERIFIED [ASIC-BOARD-READ-HOLD]: on the 6128 Plus, D6 (PPI port C)
+// and 9F (CRTC R15) reads return the written byte in every sample.
+// MODEL LIMIT [ASIC-BOARD-READ-HOLD]: the photos cannot separate continued
+// drive from charge retention. Keep the last PPI/CRTC response across IC116
+// gaps within one raw IN. The shaped enables and the DMA arbitration do not
+// change.
 wire plus_in = plus_mode & M1_n & ~IORQ_n & ~RD_n;
 wire [7:0] board_read_data = crtc_dout_sel & ppi_cpu_dout;
 reg [7:0] plus_read_hold;
@@ -430,34 +399,35 @@ always @(posedge clk) begin
 	else if (io_rd) plus_read_hold <= board_read_data;
 end
 
-// Unserved reads use the last memory byte, including immediate operands
-// (PA1 V4 screen 26, IMG_3968, GA reads 78/40/50/58/60/68). A14 and A11
-// exclude CRTC and PPI. Reserve A10 low for FDC, Kempston, Multiplay and PlayCity,
-// and FD10 for Symbiface even when disabled. Never infer drive from FF.
+// HARDWARE VERIFIED [ASIC-BOARD-IO-OPEN-READ]: a Plus read that no device
+// serves returns the last memory byte, immediate operands included. A14 and
+// A11 exclude the CRTC and the PPI. A10 low is left to the FDC, Kempston,
+// Multiplay and PlayCity, and FD10 to Symbiface, even when they are disabled.
+// FF never proves that a device is absent.
 wire plus_bus_read = plus_in & A[10] & (A != 16'hFD10);
 wire plus_open_read = plus_bus_read & A[14] & A[11];
 wire [7:0] cpu_data_bus = plus_open_read ? memory_bus_byte :
 	cpu_din & ((plus_bus_read & ~io_rd) ? plus_read_hold : board_read_data);
 wire [7:0] plus_io_data = io_rd ? io_bus_byte : D;
 
-// Write-only Plus ports see the byte left by the final opcode fetch of the
-// current instruction, not T80's undriven/stale DO value ([KT] Ports). This
-// is the ASIC's open-bus source for IN-performs-write traps.
+// Write-only Plus ports see the byte left by the last opcode fetch of the
+// current instruction, not the T80 data output. An IN on such a port performs
+// a write with this byte.
 wire m1_fetch = ~M1_n & ~MREQ_n & ~RD_n;
 always @(posedge clk) begin
 	if (reset) io_bus_byte <= 8'hFF;
 	else if (m1_fetch) io_bus_byte <= cpu_data_bus;
 end
 
-// Passive tap for the SSM marker detector. The CPU owns validity across
-// the complete memory read, including prefix bytes and initial HALT, while
-// excluding repeated halted reads and both NMI acknowledge dummy cases.
-// Physical m1_fetch continues to drive Plus open-bus handling above.
+// Passive tap for the marker detector. The CPU qualifies the complete memory
+// read, prefix bytes and the first HALT included. It excludes repeated halted
+// reads and both dummy NMI acknowledge cases. m1_fetch itself drives the Plus
+// open-bus logic above.
 wire cpu_opcode_valid;
 assign ssm_m1_fetch = m1_fetch & cpu_opcode_valid;
 assign ssm_bus_data = cpu_data_bus;
 
-// Passive tap for printer data (I/O write with ~A[12], port EFxx).
+// Printer data tap: I/O write with A12 low, port EFxx.
 wire printer_wr = io_wr & ~A[12];
 reg [7:0] printer_data;
 reg old_printer_wr;
@@ -497,10 +467,9 @@ assign snap_printer_data = printer_data;
 	.busrq_n(1),
 	.int_n(INT_n & ~irq),
 	.nmi_n(~nmi),
-	// plus_mem_wait stretches cartridge-window read cycles beyond the
-	// no_wait fast-timing option: correctness outranks the speed hack.
-	// dma_ppi_wait stalls the CPU when accessing PPI/PSG during DMA LOAD.
-	.wait_n((ready | (IORQ_n & MREQ_n) | fast_ready) & ~plus_mem_wait & ~dma_ppi_wait), // workaround a bug in T80pa: should wait only in memory or io cycles
+	// plus_mem_wait also applies with no_wait: the cartridge read must
+	// complete. dma_ppi_wait stalls a PPI/PSG access during a DMA LOAD.
+	.wait_n((ready | (IORQ_n & MREQ_n) | fast_ready) & ~plus_mem_wait & ~dma_ppi_wait), // T80pa workaround: wait only in memory or I/O cycles
 	.REG(cpu_reg),
 	.INSN_START(cpu_insn_start),
 	.OPCODE_VALID(cpu_opcode_valid),
@@ -531,20 +500,18 @@ wire  [4:0] RA = classic_crtc2 ? type2_ra : legacy_ra;
 wire  [7:0] crtc_dout = classic_crtc2 ? type2_crtc_dout : legacy_crtc_dout;
 assign cursor = !classic_crtc2 && !classic_crtc4 && legacy_cursor;
 wire  [7:0] plus_crtc_dout;
-// Only the selected machine's CRTC may participate in the wired-AND CPU
-// data bus. The explicit mux also keeps plus_mode=0 invariant.
+// Only the selected machine's CRTC may drive the wired-AND CPU data bus.
 wire  [7:0] crtc_dout_sel = plus_mode ? plus_crtc_dout :
                             classic_crtc4 ? type4_crtc_dout : crtc_dout;
 
-// HARDWARE VERIFIED: the 2026-11-29 CPC 664 CRTC0 SHAKER 03FB
-// base and R4-only-later photos change counts one character before
-// the early-store model (shaker-c0-more-664-20261129).
-// MODEL LIMIT (B26): keep a single store at strobe release. The Type 0
-// Last Line comparator can also sample the registered byte before release
-// (SHAKER 03AD, French ACCC v1.11 §12.2 pp.94–95). The adjustment
-// comparator retains its inclusive window (§11.2.2 pp.82–83).
+// HARDWARE VERIFIED [BOARD-R4-STORE]: on CRTC 0 an R4 write takes effect when
+// its strobe ends.
+// MODEL LIMIT [BOARD-R4-STORE]: the write is stored once, at strobe release.
+// The Type 0 last-line comparison can also sample the registered byte before
+// release (ACCC §12.2 pp.94-95). The adjustment comparison keeps its
+// inclusive window (§11.2.2 pp.82-83).
 //
-// Owner reset holds through the drain. The CPU starts at M1/T1 on apply.
+// Reset holds through the snapshot drain. The CPU starts at M1/T1 on apply.
 reg crtc_wr_hold;
 wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset;
 wire classic_r4_bus_write = io_wr && !A[14] && !A[9] && A[8] &&
@@ -571,8 +538,8 @@ CRTC crtc
 	.ENABLE(classic_r4_store || (classic_crtc_enable && !classic_crtc2 &&
 	                          !classic_crtc4 && !classic_r4_write)),
 	.WRITE_HELD(crtc_wr_deferred && !classic_crtc2 && !classic_crtc4),
-	// A pending strobe already set crtc_wr_d, so only the held phase
-	// can defer it. At release ENABLE owns the write unconditionally.
+	// A pending strobe has already set crtc_wr_d, so only the held phase can
+	// defer it. At release ENABLE owns the write.
 	.R4_PENDING(classic_r4_pending && !crtc_wr_hold),
 	.nCS(!classic_r4_store && A[14]),
 	.R_nW(!classic_r4_store && A[9]),
@@ -665,13 +632,8 @@ crtc_type2 crtc2 (
 	.RA(type2_ra)
 );
 
-// -----------------------------------------------------------------------
-// Plus ASIC video/timing path (plus_mode == 1). Both subsystems always
-// instantiate (the house pattern here is capability muxes, no generate);
-// in classic mode their outputs are muxed away and the classic CRTC +
-// ga40010 path is untouched bit-for-bit, which the classic suites and the
-// soak hash pin. See the Plus architecture contract §2/§5 Risk 1.
-// -----------------------------------------------------------------------
+// Plus ASIC video and timing (plus_mode = 1). Both paths are always present,
+// and the outputs are selected by multiplexers.
 wire [4:0] classic_snap_ga_inksel, classic_snap_ga_border, classic_snap_ga_hcnt;
 wire [79:0] classic_snap_ga_inkr;
 wire classic_snap_ga_hromen, classic_snap_ga_lromen;
@@ -713,8 +675,7 @@ wire [4:0]  leg_pal_data;
 wire [1:0]  plus_gamode;
 wire [3:0]  plus_rgb_r, plus_rgb_g, plus_rgb_b;
 reg  [15:0] plus_vidword;
-// P4 sprite engine plumbing (asic_video seam + composited plane, and the
-// asic_regs video services it consumes).
+// Sprite engine signals.
 wire         plus_hwrap;
 wire         plus_spr_en;
 wire  [11:0] plus_spr_rgb;
@@ -728,27 +689,25 @@ wire [159:0] plus_spr_x;
 wire [143:0] plus_spr_y;
 wire  [63:0] plus_spr_mag;
 wire [179:0] plus_spr_pal;
-// Video-side 12-bit palette port: asic_video names the entry, asic_regs
-// answers one clock later (reference §6 secondary/dual port).
+// 12-bit palette port: asic_video names the entry, and asic_regs answers one
+// clock later.
 wire   [4:0] plus_pal_raddr;
 wire  [11:0] plus_pal_rdata;
 
-// The cost-reduced classic board has integrated video and timing while
-// retaining the classic MMU and peripherals (French ACCC §29.1 pp.294–295).
+// The cost-reduced classic board integrates video and timing but keeps the
+// classic MMU and peripherals (ACCC §29.1 pp.294-295).
 wire [13:0] ma_sel = plus_mode ? plus_ma : classic_crtc4 ? type4_ma : MA;
 wire [4:0]  ra_sel = plus_mode ? plus_ra : classic_crtc4 ? type4_ra : RA;
 wire        plus_hs_wrap_rearm;
 wire        hs_sel = plus_mode ? plus_crtc_hs : classic_crtc4 ? type4_crtc_hs : crtc_hs;
 wire        vs_sel = plus_mode ? plus_crtc_vs : classic_crtc4 ? type4_crtc_vs : crtc_vs;
 wire        de_sel = plus_mode ? plus_crtc_de : classic_crtc4 ? type4_crtc_de : crtc_de;
-// B8-2: raw FIELD belongs to the selected machine.
-// Classic FIELD stays with the classic CRTC; Plus FIELD comes from the ASIC's
-// own frame parity (see asic_video FIELD). Unselected-engine perturbation must
-// not reach the pin.
+// FIELD belongs to the selected machine. The Plus value comes from the ASIC's
+// own frame parity (see asic_video).
 wire        plus_field, plus_frame_field, plus_progressive;
 wire source_field = plus_mode ? plus_field : classic_crtc4 ? type4_field : crtc_field;
 assign field = crt_response_active ? crt_field_aligned : source_field;
-// Platform F1 uses frame identity from the selected CRTC.
+// F1 output uses the frame identity of the selected CRTC.
 wire source_frame_field = plus_mode ? plus_frame_field : classic_crtc4 ? type4_field : crtc_frame_field;
 assign frame_field = crt_response_active ? crt_frame_field_aligned : source_frame_field;
 
@@ -763,8 +722,9 @@ asic_ga_timing asic_ga
 	.RESET_N(~reset),
 
 	.A(A[15:14]),
-	// AmSpirit's 40226 returns FF on a legacy GA read and keeps the
-	// selected ink. Use the classic bus convention pending stock tests.
+	// MODEL LIMIT [BOARD-TYPE4-GA-READ]: an I/O read of the Gate Array port
+	// on a Type 4 board presents FF and keeps the selected ink. The rule
+	// follows an emulator and the classic bus convention.
 	.D(classic_crtc4 ? classic_crtc_di : plus_io_data),
 	.MREQ_N(MREQ_n),
 	.M1_N(M1_n),
@@ -774,8 +734,8 @@ asic_ga_timing asic_ga
 	.HSYNC_I(classic_crtc4 ? type4_crtc_hs : plus_crtc_hs),
 	.VSYNC_I(classic_crtc4 ? type4_crtc_vs : plus_crtc_vs),
 
-	// P3 programmable raster interrupt: {VC5..VC0, RC2..RC0} per the
-	// reference comparison; the shaped-monitor trailing edge fires.
+	// Programmable raster interrupt: compares with {VC5..VC0, RC2..RC0} and
+	// fires on the trailing edge of the shaped HSYNC.
 	.pri(classic_crtc4 ? 8'd0 : asic_pri),
 	.crtc_line({plus_vc[5:0], plus_rc[2:0]}),
 	.crtc_adj(plus_adj),
@@ -795,9 +755,9 @@ asic_ga_timing asic_ga
 	.CPU_N(plus_cpu_n),
 	.MWE_N(),
 	.E244_N(),
-	// The Plus MMU owns cartridge ROM windows.  Its lock state is shared
-	// with the GA register decoder so an unlocked RMR2 byte cannot alter
-	// this legacy control register.
+	// The Plus MMU owns the cartridge ROM windows. The GA register decoder
+	// shares its lock state, so an RMR2 byte written while unlocked cannot
+	// change this register.
 	.plus_unlocked(plus_unlocked && !classic_crtc4),
 	.ROMEN_N(integrated_romen_n),
 	.RAMRD_N(),
@@ -811,20 +771,19 @@ asic_ga_timing asic_ga
 	.MODE_SYNC_EN(),
 	.ASIC_MODE_SYNC_EN(plus_mode_update_en),
 
-	// MODE and GAMODE_O alias the same RMR bits inside the module; the
-	// motherboard consumes GAMODE_O, so MODE stays unconnected here.
+	// MODE and GAMODE_O are the same RMR bits. The motherboard uses GAMODE_O.
 	.MODE(),
 	.BORDER_O(asic_border),
 	.INKR_O(asic_inkr),
 	.GAMODE_O(plus_gamode),
 
-	// B8-3 accepted legacy palette write event to the palette owner.
+	// Accepted classic palette write, passed to the palette owner.
 	.LEGACY_PAL_WR(leg_pal_wr),
 	.LEGACY_PAL_ADDR(leg_pal_addr),
 	.LEGACY_PAL_DATA(leg_pal_data),
 
-	// B8-5 snapshot apply: settled header register file plus sync/interrupt
-	// phase. Restoring the shadows here never raises LEGACY_PAL_WR.
+	// Snapshot apply: header registers plus sync and interrupt phase.
+	// Restoring them never raises LEGACY_PAL_WR.
 	.SNA_LOAD(sna_load),
 	.SNA_INKSEL(sna_ga_inksel),
 	.SNA_PALETTE(sna_ga_palette),
@@ -841,23 +800,18 @@ asic_ga_timing asic_ga
 	.SNAP_HCNT(plus_snap_ga_hcnt)
 );
 
-// Header B4 attribution (B8-5). The field is a single aggregate "an interrupt
-// is pending" flag, but on a Plus two independent sources feed INT_n: this
-// Gate Array and the ASIC DMA channels through DCSR. The CPC+ chunk restores
-// DCSR separately and its pending flags already assert plus_dma_int_req, so
-// crediting B4 to the DMA whenever DCSR explains it keeps the interrupt VECTOR
-// source right; only an otherwise-unexplained pending flag is held by the GA.
-// The aggregate LEVEL on INT_n is preserved either way. What the format cannot
-// encode is a simultaneous GA-and-DMA pending pair: that restores as DMA-only.
-// Later GA interrupts follow the restored counter and runtime rules; recovery
-// of the omitted pending GA interrupt is not guaranteed. DCSR is settled before
-// the apply pulse (it retires during the drain), so this is not a same-edge sample.
+// The header's interrupt byte is one flag, but on a Plus both the Gate Array
+// and the DMA channels can drive INT_n. The CPC+ chunk restores DCSR
+// separately, and its pending flags already assert plus_dma_int_req. Give the
+// header flag to the Gate Array only when DCSR does not explain it. This
+// keeps the vector source right, and the level on INT_n is preserved either
+// way. The format cannot hold a simultaneous Gate Array and DMA request: it
+// restores as DMA only. DCSR settles before the apply pulse.
 wire sna_ga_int_pending = sna_int_pending & ~(plus_mode && plus_dma_int_req);
 
-// Locked-ASIC CRTC type 3 + pixel pipeline. Register accesses share the
-// classic CRTC sparse decode. On Plus hardware an IN on either write port
-// performs the corresponding write with the live bus byte ([KT] Ports;
-// asic-reference sections 4/13), so DI remains D during read cycles too.
+// Type 3 CRTC and pixel pipeline of the ASIC, on the same sparse decode as
+// the classic CRTC. On a Plus, an IN on either write port performs the write
+// with the live bus byte, so DI stays connected during reads.
 asic_video asic_vid
 (
 	.CLOCK(clk),
@@ -905,16 +859,14 @@ asic_video asic_vid
 	.SPR_EN(plus_spr_en),
 	.SPR_RGB(plus_spr_rgb),
 
-	// Plus hardware always renders through the 12-bit ASIC palette; legacy
-	// PENR/INKR programs still work because asic_regs shadows them into
-	// entries 0-16.
+	// The Plus always renders through the 12-bit ASIC palette. Classic
+	// palette writes work because asic_regs copies them to entries 0-16.
 	.PAL_EN(1'b1),
 	.PAL_ADDR(plus_pal_raddr),
 	.PAL_RGB(plus_pal_rdata),
 
-	// B8-5 snapshot apply: settled header register file and v3 counters.
-	// SNA_MODE comes from the header RMR, not from plus_gamode, because the
-	// Gate Array restores that shadow on this very edge.
+	// Snapshot apply. SNA_MODE comes from the header, not from plus_gamode,
+	// because the Gate Array loads that register on this same edge.
 	.SNA_LOAD(sna_load),
 	.SNA_ADDR(sna_crtc_addr),
 	.SNA_REGS(sna_crtc_regs),
@@ -934,7 +886,8 @@ asic_video asic_vid
 	.SNAP_VSC(plus_snap_crtc_vsc)
 );
 
-// The cost-reduced 40226 uses the integrated GA timing and legacy palette.
+// The cost-reduced 40226 uses the integrated GA timing and the classic
+// palette.
 asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 	.CLOCK(clk),
 	.CLKEN(plus_cclk_en_n && classic_crtc4),
@@ -989,11 +942,9 @@ asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 	.SNAP_VSC(type4_snap_crtc_vsc)
 );
 
-// ASIC register page (P2). The accepted legacy palette write event comes
-// straight from asic_ga_timing, so PENR/INKR writes land in the 12-bit
-// palette exactly as on hardware (Arnold V §2.2 secondary port, reference §6).
-// The GA colour shadows feed the asic_video fallback path AND the one-shot
-// reset import only; they are not runtime write provenance (B8-3).
+// ASIC register page. asic_ga_timing sends each accepted classic palette
+// write to the 12-bit palette. The classic colour registers feed only the
+// asic_video fallback path and the import at reset.
 wire [7:0] asic_regs_dout;
 wire [7:0] asic_pri;
 wire [7:0] asic_splt;
@@ -1006,12 +957,12 @@ wire [7:0] snap_dcsr_sources;
 wire [15:0] snap_dma_sar0, snap_dma_sar1, snap_dma_sar2;
 wire [143:0] snap_dma_phase;
 wire       asic_int_last_raster;
-// The page answers only under Plus mode: plus_mmu captures RMR2 without a
-// mode gate, so a classic program emitting the unlock sequence could
-// otherwise hijack the &4000-&7FFF data bus (review finding 5).
+// plus_mmu captures RMR2 without checking the mode, so gate the page here. A
+// classic program that emits the unlock sequence must not take over
+// &4000-&7FFF.
 wire asic_page_active = plus_mode & plus_aspage_on;
 
-// P7 3-channel DMA sound engine signals
+// Three-channel DMA sound engine signals.
 wire [7:0] dma_sar0_lo, dma_sar0_hi, dma_ppr0;
 wire       dma_sar0_wr, dma_ppr0_wr;
 wire [7:0] dma_sar1_lo, dma_sar1_hi, dma_ppr1;
@@ -1024,8 +975,8 @@ wire [2:0] dma_int_set;
 wire       dma_exec;
 wire [15:0] dma_ram_addr;
 wire        dma_ram_req;
-// One register breaks the 64 MHz path from the SDRAM tag compare through
-// the DMA address compare into asic_dma. ready, data and address are one
+// One register breaks the 64 MHz path from the SDRAM tag comparison through
+// the DMA address comparison into asic_dma. ready, data and address are one
 // sample, so a late word cannot be paired with a newer address.
 reg         dma_ram_ready;
 reg  [15:0] dma_ram_data;
@@ -1035,11 +986,11 @@ wire        psg_dma_bc1;
 wire [7:0]  psg_dma_dout;
 wire        psg_dma_active;
 
-// PA4: V4 screen29 on an original 6128 Plus (IMG_3971) returns the
-// last memory-read byte: LD A,(5000/6800) -> 50/68, LD A,(HL) -> 7E.
-// Keep this separate from the M1-only decoder-write source above. Retain
-// driven reads through their full cycle (including cartridge WAIT), and
-// hold across unclaimed page reads rather than feeding the fallback back.
+// HARDWARE VERIFIED [ASIC-BOARD-PAGE-OPEN-READ]: an undriven read of the ASIC
+// page returns the last byte read from memory. This is separate from the
+// opcode-only source above. Keep driven reads for their full cycle, WAIT
+// included, and hold the byte across undriven page reads instead of feeding
+// the fallback back.
 wire asic_read_driven;
 reg [7:0] memory_bus_byte;
 always @(posedge clk) begin
@@ -1075,9 +1026,9 @@ asic_regs asic_page
 	.ssa_hi(asic_ssa_hi), .ssa_lo(asic_ssa_lo), .dcsr(),
 	.intack_raster(asic_int_last_raster),
 	.intack_m1(plus_mode & ~M1_n),
-	// Acknowledge cycle (M1 low with IORQ asserted), gated to Plus mode:
-	// classic machines deliver the stale wired-AND bus byte on ack, and
-	// the review found the ungated form hijacking classic cpu_din.
+	// Acknowledge cycle: M1 low with IORQ asserted. It must be gated with
+	// plus_mode, because a classic machine leaves the bus undriven on
+	// acknowledge.
 	.intack(plus_mode & ~M1_n & asic_iorq),
 	.int_pending(~plus_ga_int_n),
 	.dma_int_set(dma_int_set),
@@ -1115,8 +1066,8 @@ asic_regs asic_page
 	.sna_addr(plus_sna_addr),
 	.sna_data(plus_sna_data),
 
-	// B8-5 palette provenance: a plain SNA has only the header's 5-bit
-	// hardware colours, a CPC+ snapshot already restored 12-bit entries.
+	// A plain SNA has only the header's 5-bit hardware colours. A CPC+
+	// snapshot has already restored 12-bit entries.
 	.sna_pal_load(sna_load),
 	.sna_pal_plain(~sna_plus_chunk),
 	.sna_pal_hdr(sna_ga_palette)
@@ -1128,13 +1079,13 @@ wire plus_spr_wr_en;
 wire [11:0] plus_spr_wr_addr;
 wire [3:0] plus_spr_wr_data;
 
-// P7 3-channel DMA sound engine
+// Three-channel DMA sound engine.
 wire dma_load_owner;
 wire cpu_ppi_access = plus_mode & ~A[11] & (io_rd | io_wr);
 wire cpu_ppi_write = cpu_ppi_access & io_wr;
-// A CPU PPI cycle which was accepted before registered DMA ownership rises
-// must retire without being gated low and replayed afterwards. New accesses
-// which begin while the DMA owns the integrated PPI/PSG still wait normally.
+// A CPU PPI cycle accepted before the DMA takes ownership must finish. It
+// must not be gated low and replayed. Accesses that begin while the DMA owns
+// the PPI/PSG wait.
 reg cpu_ppi_started;
 reg cpu_ppi_stolen;
 reg [7:0] cpu_ppi_read_latch;
@@ -1157,17 +1108,16 @@ always @(posedge clk) begin
 			cpu_ppi_read_latch <= ppi_dout;
 	end
 end
-// A read accepted before DMA ownership must keep the byte sampled from the
-// CPU-selected AY/PPI path. DMA may replace the live AY bus before T80's
-// PHI_EN_N retirement edge, but it must not change an in-flight CPU result.
-// An uncontended read remains live through retirement (notably Port B VSYNC
-// and tape input); substitute the latch only after DMA actually steals AY.
+// A read accepted before the DMA takes ownership keeps its sampled byte,
+// although the DMA may replace the live AY bus before the T80 samples on
+// PHI_EN_N. An uncontended read stays live until then, notably for VSYNC and
+// tape on port B.
 assign ppi_cpu_dout = (plus_mode & cpu_ppi_started & io_rd &
 	(cpu_ppi_stolen | dma_load_owner)) ?
 	cpu_ppi_read_latch : ppi_dout;
-// Classify the physical PPI operation, not only the usual F6xx full-Port-C
-// encoding. A Port-A write while BDIR/BC1 already selects PSG data, or a
-// BSR write which enters that state, is also a PSG register write.
+// Classify the PPI operation, not only the usual F6xx write of the whole of
+// port C. A port A write while BDIR/BC1 already select PSG data, or a bit
+// set/reset that enters that state, also writes a PSG register.
 wire cpu_bsr_pc7 = cpu_ppi_write & (A[9:8] == 2'b11) & ~D[7] &
 	(D[3:1] == 3'd7);
 wire cpu_bsr_pc6 = cpu_ppi_write & (A[9:8] == 2'b11) & ~D[7] &
@@ -1247,12 +1197,12 @@ asic_dma dma_sound
 	.psg_active(psg_dma_active)
 );
 
-// P4 hardware sprite engine: compares against the CRTC3 taps ([KT]
-// formulas), stages row bytes through asic_page's video port, and
-// composites between screen and border inside asic_video.
+// Hardware sprite engine: compares with the CRTC 3 counters, fetches row
+// bytes through the video port of asic_page, and is composited between screen
+// and border inside asic_video.
 asic_sprites #(
-	// asic_video delays the locked-ASIC display area by one 16-dot
-	// character; sprite coordinates are relative to that visible origin.
+	// asic_video delays the display area by one 16-dot character. Sprite
+	// coordinates are relative to that visible origin.
 	.H_ORIGIN_DOTS(10'd16)
 ) plus_sprites
 (
@@ -1287,14 +1237,11 @@ asic_sprites #(
 	.SPR_WIN()
 );
 
-// The caller uses plus_asic_rd to mux the CPU data bus and to suppress
-// main-memory read AND write cycles for the whole &4000-&7FFF window
-// while the page is enabled (no read/write-through, reference §2).
+// The caller uses plus_asic_rd to select the CPU data and to suppress
+// main-memory reads and writes over &4000-&7FFF while the page is enabled.
 
-// Twice-per-character word assembly on the reference VIDEO_BUF phases:
-// state e0 latches the even byte, state 03 the odd byte (ring order
-// e0 -> ... -> 03 within one character). Validated end-to-end against
-// the p1_video integration bench (test p1a).
+// Assemble the word from two fetches per character: sequencer state E0
+// latches the even byte, and state 03 the odd byte.
 always @(posedge clk) begin
 	if (reset) plus_vidword <= 16'd0;
 	else begin
@@ -1307,16 +1254,15 @@ wire [14:0] crtc_vram_addr = {ma_sel[13:12], ra_sel[2:0], ma_sel[9:0]};
 
 reg vram_bs;
 reg [7:0] vram_d;
-// Every renderer (40010, Type 2, 40226 and the Plus ASIC) receives native
-// bytes; Full SHIFT delays its RGB afterwards (full_video_transport).
+// Every renderer (40010, Type 2, 40226 and Plus ASIC) receives native bytes.
+// Full SHIFT delays its RGB afterwards (full_video_transport).
 reg [15:0] vram_first_half_word;
 initial vram_first_half_word = 16'd0;
 // The DMA word is valid once the video port holds the DMA address and SDRAM
-// has returned that word. The DMA address still waits for CPU_N high like
-// the CRTC address, so the video port and classic timing are unchanged;
-// asic_dma owns the wait (see ST_FETCH_FIRST). The sample is registered so
-// the tag compare, the 15-bit address compare and the DMA compare are not
-// one 64 MHz path. Video keeps the live vram_din.
+// has returned that word. The DMA address waits for CPU_N high like the CRTC
+// address, and asic_dma owns the wait (ST_FETCH_FIRST). The sample is
+// registered so that the tag, address and DMA comparisons do not form one 64
+// MHz path. Video keeps the live vram_din.
 wire [14:0] dma_vram_addr = {dma_ram_addr[15:14], dma_ram_addr[13:1]};
 always @(posedge clk) begin
 	if (reset) begin
@@ -1331,7 +1277,7 @@ always @(posedge clk) begin
 end
 wire [15:0] vram_pair_word = vram_bs ? vram_first_half_word : vram_din;
 always @(posedge clk) begin
-	// simulate two 8-bit fetches in the vram cycle
+	// Two 8-bit fetches in one video memory cycle.
 	reg cas_n_old;
 	cas_n_old <= cas_n;
 	if (!cpu_n) vram_bs <= 0;
@@ -1342,10 +1288,10 @@ always @(posedge clk) begin
 			vram_addr <= crtc_vram_addr;
 		if (!ras_n & !cas_n_old & cas_n) vram_bs <= 1;
 		if (!ras_n & !cas_n) begin
-			// An SDRAM same-word refill can complete between the CPC's byte
-			// phases. Keep the word seen by the first phase for the second
-			// phase. The next pair observes subsequent completed refills.
-			// French ACCC v1.11 sections 8 and 8.3, pp. 44-45.
+			// An SDRAM refill of the same word can complete between the two
+			// byte phases. Keep the word seen by the first phase for the
+			// second (ACCC §8 and §8.3 pp.44-45). The next pair sees the
+			// refill.
 			if (!vram_bs) vram_first_half_word <= vram_din;
 			vram_d <= vram_bs ? vram_pair_word[15:8] : vram_pair_word[7:0];
 		end
@@ -1357,22 +1303,17 @@ wire ga_cclk_en_n, ga_cclk_en_p;
 assign cclk_en_p = integrated_timing ? plus_cclk_en_p : ga_cclk_en_p;
 assign cclk_en_n = integrated_timing ? plus_cclk_en_n : ga_cclk_en_n;
 
-// Classic CRTC write acceptance (French ACCC v1.11 section 4.4.3 p26 and
-// section 4.4.4 Diagram B p31). OUTI/OUTD update a CRTC register in their
-// fifth microsecond; OUT(C),r8 in its third. Their I/O strobes reach the
-// board at different phases of the microsecond: OUT(C),r8 starts after the
-// CRTC CLKEN (IORQ on T2 of its I/O cycle), while the OUTI/OUTD strobe starts
-// 7 clocks before the CLKEN and lies almost entirely in the next character.
-// MODEL LIMIT (B26): the ACCC fixes the microsecond, not the sub-character
-// acceptance instant. Classic writes starting between nCLKEN and CLKEN are
-// hidden off ENABLE until the clock after CLKEN and presented to the CRTC
-// as WRITE_HELD, so the CRTC itself owns every chip- and register-specific
-// pre-CLKEN acceptance rule (CRTC 0/1 R2.JIT early write in French ACCC
-// v1.11 §14.7.1 p.143; CRTC 1 R0/R5 horizontal-rollover acceptance in
-// §13.6.2 p.124 and CPC 6128 RFDTEST vs RFD1). OUTI/OUTD/OTIR/OTDR and
-// OUT (n),A share this strobe phase (§4.4.4 Diagrams A p.30 and B p.31);
-// OUT (C),r is held only with no_wait.
-// The Plus ASIC path retains its own B31 strobe-end store.
+// Classic CRTC write acceptance (ACCC §4.4.3 p.26, §4.4.4 Diagram B p.31).
+// OUTI/OUTD update a CRTC register in their fifth microsecond, OUT(C),r8 in
+// its third. The OUT(C),r8 strobe starts after the CRTC CLKEN. The OUTI/OUTD
+// strobe starts 7 clocks before it and lies almost entirely in the next
+// character.
+// MODEL LIMIT [BOARD-CRTC-WRITE-PHASE]: the ACCC gives the microsecond but
+// not the instant of acceptance within the character. A classic write that
+// starts between nCLKEN and CLKEN is kept off ENABLE until the clock after
+// CLKEN and is shown to the CRTC as WRITE_HELD. The CRTC then owns every
+// chip-specific and register-specific rule for writes before CLKEN. The Plus
+// ASIC path stores at the end of the strobe on its own.
 reg  crtc_wr_late_phase, crtc_wr_d;
 wire crtc_wr = io_wr & ~A[14];
 always @(posedge clk) begin
@@ -1412,20 +1353,23 @@ wire vsync_ga = integrated_timing ? plus_vsync_o : ga_vsync_o;
 wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 
 // Full window origin, one rule for every video source. crt_filter anchors on
-// the filtered HSYNC rise and opens the 768-dot window on a CRTC character
-// edge (character phase 0, counting in 4-dot CE_4 steps). At R3=14 that edge
-// is 16 dots after the raw HSYNC fall; other pulse widths move the fall by
-// whole characters. Keep one origin across mode changes. The GA40010
-// Mode 0/1 grid is 16 dots after C0 at the motherboard RGB/HBLANK pair.
-// Firmware Mode 1 paper spans dots 64..703. R2=50, R1=48 fills all 768
-// dots in Modes 0/1. Both Mode 2 edges lead by one dot (French ACCC
-// v1.11 §9.1 p.48), leaving border at x767 on that overscan line.
-// Type 4 keeps its 40226 origin. Plus needs one extra dot to exclude
-// the hidden character's last dot (pHx credits, RVI short lines).
-// Delay the whole filtered tuple for selection, commit and CRT response.
-// Like crt_filter, the delay ignores reset so a reset still commits
-// outside Full VBLANK.
-// Regressions: sim video-window-origin-test, asic-r3-position-test.
+// the filtered HSYNC rise and opens the 768-dot window on a character edge,
+// counting in 4-dot steps. At R3=14 that edge is 16 dots after the raw HSYNC
+// fall. Other pulse widths move the fall by whole characters. The origin does
+// not change with the mode.
+//
+// The 40010 Mode 0/1 grid is 16 dots after C0 at the RGB/HBLANK pair here.
+// Firmware Mode 1 paper spans dots 64..703. R2=50, R1=48 fills all 768 dots
+// in Modes 0 and 1. Both Mode 2 edges lead by one dot (ACCC §9.1 p.48), which
+// leaves border at x=767 on that overscan line.
+//
+// Type 4 keeps its 40226 origin. The Plus needs one extra dot to exclude the
+// last dot of the hidden character; the credits of the demo pHx and programs
+// with very short lines (RVI) show it.
+//
+// Delay the whole filtered tuple for selection, commit and CRT response. Like
+// crt_filter, the delay ignores reset, so a reset still commits outside Full
+// VBLANK. Tests: video-window-origin-test, asic-r3-position-test.
 localparam integer WINDOW_CHARACTER_DOTS = 16;
 localparam integer GA40010_PIXEL_LATENCY = 16;
 localparam integer ASIC40226_PIXEL_LATENCY = 16;
@@ -1446,16 +1390,13 @@ assign {acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vb
 	window_delay == 2'd1 ? filtered_history[3:0] :
 	window_delay == 2'd2 ? filtered_history[7:4] : filtered_history[11:8];
 
-// A changed request is committed only while the Full vertical blank is
-// asserted and the selected GA is in its CPU-owned phase.  That phase
-// precedes the two video fetch halves, so one word can never be assembled
-// under two byte policies, and the pixel pipeline has drained.  It is a
-// level condition, not a coincidence of two edges.  If malformed source
-// timing never produces Full VBLANK the request simply waits; the existing
-// reset action applies it without that dependency, so a selection made to
-// diagnose broken sync is still reachable.
-// Timing transport continues during lifecycle clears. Enter/leave the
-// delayed profile only when neither live nor delayed raster is visible.
+// Commit a changed request only while the Full vertical blank is asserted and
+// the Gate Array is in its CPU phase. That phase precedes both video fetches,
+// so no word is assembled under two byte policies, and the pixel pipeline has
+// drained. This is a level condition. If broken timing never produces Full
+// VBLANK, the request waits, and a reset applies it.
+// The timing transport continues through clears. Enter or leave the delayed
+// profile only when neither the live nor the delayed raster is visible.
 wire response_transition = crt_response_active || (ENABLE_CRT_RESPONSE && sync_filter_req == 2'd3);
 assign sync_filter_commit = (sync_filter_applied != sync_filter_req) &
                             acquisition_vblank & (~response_transition | crt_vbl_acquisition) & ~cpu_n &
@@ -1466,67 +1407,46 @@ always @(posedge clk) begin
 	else if (sync_filter_commit) sync_filter_applied <= sync_filter_req;
 end
 
-// Explicit raw vertical-blank pixel metadata.  Sampled on the native dot
-// enable beside the renderer's own pixel production; amstrad_video_color
-// gives it the converter's own pixel latency before masking, so the tag
-// cannot black out a neighbouring pixel. Plus needs this tag in Full as
-// well: its ASIC RGB renderer handles horizontal blank only. Classic Full
-// already gets vertical blank from the Gate Array DAC path.
+// Raw vertical blank as pixel metadata, sampled on the native dot enable
+// beside its pixel. amstrad_video_color delays it with the converted pixel,
+// so it cannot black out a neighbour. Plus needs it in Full too, because its
+// renderer handles only the horizontal blank. Classic Full gets vertical
+// blank from the Gate Array DAC path.
 reg source_pixel_vblank;
 always @(posedge clk) begin
 	if (reset) source_pixel_vblank <= 1'b0;
 	else if (ce_16) source_pixel_vblank <= (plus_mode | (sync_filter_applied != 2'd0)) & vblank_ga;
 end
-// Mask the converter's newly registered output on lifecycle invalidation.
-// Its live owner mux still exposes one pre-edge stale dot to gamma/mixer;
-// Raw has that same consumer exposure. This limits it, not end-to-end removal.
+// Mask the converter's newly registered output when the context changes. The
+// live owner mux still shows the gamma and mixer stage one stale dot before
+// this edge, as in Raw.
 wire crt_pixel_invalidate = reset | sna_load | sync_filter_commit | ~rgb_owner_match;
-// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-07, Plus Probe Batch
-// P1/9 (IMG_4417.HEIC under local/captures/plus-probe-20261207-hardware/). Band 1 replays the 29-HSYNC 2 us
-// 02EF burst and displays all three short green dashes after the 26th
-// GA-HSYNC fall (ACCC FR v1.11 §16.2.3 p.167), refuting both the
-// AmSpirit-derived short-interval hold (full_tail_blank) and a uniform
-// +16-dot release lag (M5).
-// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-// P1/6 (IMG_4435.HEIC under local/captures/plus-openitems-20261208-hardware/). This same tag owns the Plus Full
-// onset, and the band is 26 lines tall although VSYNC lasts 1 line. Its
-// onset dot (C0=62 dot 15, window-edge P2/4-P4/4, IMG_4442-IMG_4444) is set
-// by the one-dot Plus lead in amstrad_video_presentation.
-// Regressions: sim/plus run/plus_vblank_release_tests,
-// sim/plus plus-openitems-hardware (P1), plus-window-probe (P2-P4).
-// Full carries the tag through the same transport as its pixel.
+// HARDWARE VERIFIED [ASIC-BOARD-VBLANK-RELEASE]: on the Plus, colour returns
+// right after the 26th Gate Array HSYNC fall that ends the vertical blank
+// (ACCC §16.2.3 p.167), with no extra hold and no added lag. The onset dot is
+// VID-PLUS-VBLANK-LEAD, in amstrad_video_presentation.v. Full carries the tag
+// through the same transport as its pixel.
 assign pixel_vblank = crt_response_active ? (crt_raw_vblank | crt_pixel_invalidate) :
                       rendered_byte ? byte_vblank : full_source_vblank;
 
-// Sync filter modes.  crt_filter does two separable jobs: it regenerates a
-// stable HSYNC/VSYNC so the scaler can lock even when the CRTC emits
-// irregular lines, and it derives HBLANK/VBLANK from fixed constants counted
-// off that regenerated HSYNC.  The second pins the black zone around HSYNC to
-// a constant position, which hides the ACCC R2.JIT family: writing R2 at
-// C0==R2 delays the start of that zone, and a blanking window derived from
-// constants cannot express the delay.  B6 keeps the whole filtered tuple for
-// both safe modes anyway: there is a single core video stream, so punching
-// live holes in acquisition DE moves the scaler's geometry instead of only
-// the pixels.  The raw geometry experiment is Raw CRT, and it is explicit.
+// Sync filter modes. crt_filter regenerates a stable HSYNC/VSYNC so the
+// scaler can lock on irregular lines, and it derives HBLANK/VBLANK from
+// constants counted off that HSYNC. A blank at a constant position hides
+// R2.JIT effects, where writing R2 on C0=R2 delays the start of the black
+// zone. Both safe modes keep the filtered blank anyway: there is one core
+// video stream, so holes in acquisition DE would move the scaler geometry
+// instead of only the pixels. Raw CRT exposes the raw geometry on request.
 //
-//   0 Full         Existing steady timing behaviour; SHIFT delays the
-//                  rendered RGB, whose history clears on reset and committed
-//                  mode changes.
-//   1 Raw pixels   Same complete Full acquisition tuple, so DE windows are
-//                  identical to Full for the same trace.  Only the pixel
-//                  policy changes (no SHIFT or extra-byte delay) plus the
-//                  raw vertical-blank pixel mask.  The raw sync effect
-//                  lives in pixel values, not in acquisition geometry.
-//   2 Raw CRT      Raw path: GA-shaped monitor sync, raw CRTC HSYNC as the
-//                  horizontal blank, GA vertical blank.  The user-approved
-//                  exception to Full acquisition timing: there is one core
-//                  video stream, so scaler geometry follows.  A deliberate
-//                  diagnostic/CRT output mode, not an automatic fallback.
-//   3 CRT response Private qualitative response; native byte order and
-//                  cadence, delayed filtered geometry. Disabled builds Full.
-//
-// See hardware observations and
-// the integration test contract B1 for the evidence.
+//   0 Full         Filtered timing. SHIFT delays the rendered RGB, whose
+//                  history clears on reset and committed mode changes.
+//   1 Raw pixels   The same acquisition tuple and DE windows as Full. Only
+//                  the pixels differ: no SHIFT or extra-byte delay, and the
+//                  raw vertical-blank mask.
+//   2 Raw CRT      GA-shaped monitor sync, raw CRTC HSYNC as horizontal
+//                  blank, GA vertical blank. Scaler geometry follows. For
+//                  diagnosis or a CRT, never chosen automatically.
+//   3 CRT response Optional renderer: native byte order and cadence, delayed
+//                  filtered geometry. Builds without it treat 3 as Full.
 wire profile_hsync, profile_vsync, profile_hblank, profile_vblank;
 assign hsync = crt_response_active ? crt_hs_aligned : profile_hsync;
 assign vsync = crt_response_active ? crt_vs_acquisition : profile_vsync;
@@ -1549,18 +1469,18 @@ crt_filter_output_select crt_filter_output_select
 	.VBLANK_OUT(profile_vblank)
 );
 
-// SSM v2: raw request remains distinguishable from the normalized/applied mode.
+// Debug trace: the raw request stays distinguishable from the applied mode.
 wire [15:0] filter_sync_observation;
 assign ssm_sync_observation = {1'b0, filter_sync_observation, sync_filter_applied, sync_filter};
 
-// Horizontal acquisition speculation belongs to this live timing owner.
+// The horizontal acquisition state belongs to one live timing owner.
 reg [2:0] filter_h_owner;
 always @(posedge clk) filter_h_owner <= {plus_mode, crtc_type};
 wire filter_h_owner_changed = filter_h_owner != {plus_mode, crtc_type};
 wire filter_h_clear = reset | sna_load | sync_filter_commit | filter_h_owner_changed;
 
-// The optional receiver owns presentation only. The raw chip pins and
-// filtered horizontal timing remain the source for video and CPU logic.
+// The optional receiver owns presentation only. Video and CPU logic keep
+// using the raw chip pins and the filtered horizontal timing.
 generate
 if (ENABLE_CRT_RESPONSE) begin : g_crt_response_vertical
     wire classic_progressive = !integrated_timing && !classic_crtc2 &&
@@ -1597,8 +1517,8 @@ crt_filter crt_filter
 	.HSYNC_O(hsync_filtered),
 	.VSYNC_O(vsync_filtered),
 	.HBLANK(hblank_filtered),
-	// The live-blanking extension is no longer an output policy (B6); the
-	// filter keeps it as an internal diagnostic with its own regression.
+	// The live-blanking extension is not an output policy. The filter keeps
+	// it as a diagnostic with its own test.
 	.HBLANK_LIVE(),
 	.VBLANK(vblank_filtered),
 	.SHIFT(crtc_shift),
@@ -1609,14 +1529,14 @@ crt_filter crt_filter
 	.SYNC_OBSERVATION(filter_sync_observation)
 );
 
-// Screen mode and RGB: preserve each classic two-bit DAC pair in the low
-// channel bits; ASIC pixels retain all twelve bits after palette/sprites.
+// Classic DAC pairs use the low two bits of each channel. ASIC pixels keep
+// all twelve bits after palette and sprites.
 wire [1:0] ga_mode;
 wire [1:0] ga_red, ga_green, ga_blue;
 assign mode = integrated_timing ? plus_gamode : ga_mode;
 
-// The classic output converter accepts DAC pairs. The 40226's legacy
-// palette produces 0, 6 or 15, corresponding to the pairs 00, 01 and 10.
+// The classic converter accepts DAC pairs. The 40226 palette produces 0, 6 or
+// 15, which correspond to the pairs 00, 01 and 10.
 function [1:0] legacy_dac_pair(input [3:0] level);
 	legacy_dac_pair = {level[3], level[2] && !level[3]};
 endfunction
@@ -1626,10 +1546,10 @@ wire [11:0] selected_source_rgb = plus_mode ? {plus_rgb_r, plus_rgb_g, plus_rgb_
                      2'b00, legacy_dac_pair(type4_rgb_g),
                      2'b00, legacy_dac_pair(type4_rgb_b)} :
     {2'b00, ga_red, 2'b00, ga_green, 2'b00, ga_blue};
-// Frozen qualitative renderer. No producer/filter state consumes its output.
-// Compile out its clocked history when the private profile is disabled.
-// Enabled builds transport both field tags and the complete filtered tuple
-// continuously, even when mode3 is inactive or RGB history is invalidated.
+// Optional CRT response renderer. Nothing upstream uses its output, and its
+// history is compiled out when disabled. When enabled, it carries both field
+// tags and the complete filtered tuple all the time, even when mode 3 is
+// inactive or the RGB history is invalid.
 generate
 if (ENABLE_CRT_RESPONSE) begin : g_crt_response
     crt_response crt_response (
@@ -1651,9 +1571,9 @@ end else begin : g_no_crt_response
 end
 endgenerate
 
-// Full keeps byte history across a CRTC type change on the same RGB
-// source. Pulse qualification belongs to the exact timing owner and must
-// restart even when the RGB source is unchanged.
+// Full keeps the byte history across a CRTC type change on the same RGB
+// source. Pulse qualification belongs to the timing owner and must restart
+// even then.
 reg rgb_owner;
 initial rgb_owner = 0;
 always @(posedge clk) rgb_owner <= plus_mode;
@@ -1662,8 +1582,8 @@ wire rgb_context_clear = reset | sna_load | sync_filter_commit |
                          ~rgb_owner_match | (sync_filter_applied != 2'd0);
 wire full_timing_clear = filter_h_clear || (!plus_mode && crtc_type[1]) ||
                          sync_filter_applied != 2'd0;
-// Every owner blanks on raw HS inside its renderer and is delayed as a
-// whole, with the Plus vertical-blank tag.
+// Every owner blanks on raw HSYNC inside its renderer. The transport delays
+// the result as a whole, with the Plus vertical-blank tag.
 wire [11:0] full_source_rgb, byte_rgb;
 wire rgb_correction;
 
@@ -1680,8 +1600,8 @@ full_video_transport full_transport (
     .full_phase_valid(full_phase_valid), .full_phase_rgb(full_phase_rgb)
 );
 
-// An owner change must bypass the old history immediately, before the
-// clocked context clear can run. The new owner then needs a complete pulse.
+// An owner change must bypass the old history at once, before the clocked
+// clear can run. The new owner then needs a complete pulse.
 assign rendered_byte = rgb_correction & rgb_owner_match;
 wire [11:0] rendered_rgb = crt_response_active ? crt_rgb :
     rendered_byte ? byte_rgb : full_source_rgb;
@@ -1689,11 +1609,10 @@ assign red   = rendered_rgb[11:8];
 assign green = rendered_rgb[7:4];
 assign blue  = rendered_rgb[3:0];
 
-// CPU/expansion phase enables follow the selected machine. The ASIC path
-// replicates ga40010's timing contract cycle-exactly today (asic_ga_timing
-// lockstep bench), so this mux is behaviour-neutral now; it makes asic_ga
-// the Plus-mode owner so any deliberate Plus timing delta lands everywhere
-// at once (CPU, crt_filter CE, expansion header).
+// CPU and expansion phase enables follow the selected machine. asic_ga_timing
+// currently has the same timing as ga40010. The selection keeps the ASIC as
+// the owner in Plus mode, so that a Plus timing difference would reach the
+// CPU, crt_filter and the expansion port together.
 wire ga_phi_n, ga_phi_en_n, ga_phi_en_p;
 assign phi_n    = integrated_timing ? plus_phi_n    : ga_phi_n;
 assign phi_en_n = integrated_timing ? plus_phi_en_n : ga_phi_en_n;
@@ -1767,9 +1686,9 @@ Amstrad_MMU MMU
 	.CLK(clk),
 	.reset(reset),
 	.ram64k(ram64k),
-	// The Plus cartridge windows are overlaid by plus_mmu.  An unclaimed
-	// address in Plus mode is ordinary base RAM; do not let the concurrently
-	// instantiated classic GA ROM decoder select an onboard ROM behind it.
+	// plus_mmu overlays the Plus cartridge windows. Any other address in Plus
+	// mode is base RAM, so the classic Gate Array ROM decoder must not select
+	// an onboard ROM behind it.
 	.romen_n(plus_mode ? 1'b1 : romen_n),
 	.rom_lookup(rom_lookup),
 	.rom_slot(rom_slot),
@@ -1875,7 +1794,7 @@ YM2149 PSG
 
 assign snap_ppi_porta_in = portAin;
 assign snap_ppi_portb_in = ppi_ipb;
-// Discrete CRTCs lack R16/17. Type 2 reports logical HSYNC.
+// Discrete CRTCs have no R16/R17. Type 2 reports its internal HSYNC state.
 assign {snap_crtc_addr, snap_crtc_regs, snap_crtc_hcc, snap_crtc_row,
         snap_crtc_line, snap_crtc_c5, snap_crtc_in_adj, snap_crtc_hsc,
         snap_crtc_hsync, snap_crtc_vsync_r, snap_crtc_vsw_elapsed} =
@@ -1904,7 +1823,7 @@ assign {snap_ga_inksel, snap_ga_border, snap_ga_inkr, snap_ga_hromen, snap_ga_lr
          classic_snap_ga_hromen, classic_snap_ga_lromen, classic_snap_ga_mode,
          classic_snap_ga_intcnt, classic_snap_ga_hcnt, ga_int_n};
 
-// Raw FF taps in plus_sna_chunk_words order.
+// Same word order as plus_sna_chunk_words.
 assign snap_asic = {plus_spr_x, plus_spr_y, plus_spr_mag, snap_asic_pal,
                     asic_ivr, asic_sscr, asic_ssa_lo, asic_ssa_hi, asic_splt, asic_pri,
                     snap_dcsr_sources, dma_ppr2, dma_ppr1, dma_ppr0,

@@ -41,8 +41,8 @@ module crt_filter
 	output reg EXTRA_BYTE,
 	output reg START_GEN,
 	output reg END_GEN,
-	// Passive acquisition/history state; bit layout is the SSM v2 payload
-	// above the two requested/applied mode fields supplied by the motherboard.
+	// Passive acquisition state for the debug trace. The motherboard adds the
+	// mode fields above these bits.
 	output        SOURCE_MISSING,
 	output [15:0] SYNC_OBSERVATION
 );
@@ -54,8 +54,8 @@ initial begin
     masked_byte_pulse = 0;
     recovered_byte_phase = 0;
 end
-// PRIVATE bounded measured-pair output phase experiment. The legacy
-// period/SHIFT reference remains independent of this output offset.
+// Output phase measured from pairs of lines. It does not feed back into the
+// period measurement or SHIFT.
 reg legacy_hsync;
 reg phase_epoch, phase_pair_valid;
 reg [4:0] phase_first, phase_pending, phase_active;
@@ -67,12 +67,13 @@ reg [8:0] phase_period;
 reg [8:0] phase_previous_fall;
 reg phase_fall_valid, phase_check_fall, phase_hold_step;
 
-// Separately qualify settled early raw sync beyond the small alternating-pair
-// aperture. Complete ordinary pulses and equal periods distinguish a stable
-// displacement from the short-line/VS transient and masked edges.
-// SHAKER B0 00CC leaves the raw line origin early after its retrace sequence
-// (French ACCC v1.11 §16.6 pp.174-176). Recover the ordinary Full display
-// window without changing the measured period or the vertical line clock.
+// Recovers the ordinary Full display window when raw sync settles at an early
+// position outside the small alternating-pair range. Complete ordinary pulses
+// at equal periods distinguish a stable displacement from short lines, VSYNC
+// transients and masked edges. The measured period and the vertical line
+// clock do not change.
+// MODEL LIMIT [VID-EARLY-RELOCK]: recovering this offset is a display policy
+// (ACCC §16.6 pp.174-176). No monitor measurement is recorded for it.
 reg signed [10:0] relock_phase, relock_sample, relock_previous;
 reg [8:0] relock_rise_count, relock_fall_count;
 reg [1:0] relock_complete;
@@ -101,9 +102,9 @@ initial begin
     phase_fall_valid = 0; phase_check_fall = 0; phase_hold_step = 0;
 end
 
-// French ACCC v1.11 section14.4 pp134-135: the ordinary4/5 pair
-// differs by eight M2 pixels. This classifies the measured pulse bin,
-// not numeric R3 or arbitrary JIT identity; acquisition/SHIFT stay intact.
+// The ordinary four- and five-character pulses differ by eight Pixel-M2 (ACCC
+// §14.4 pp.134-135). EXTRA_BYTE classifies the measured pulse width, not the
+// R3 value.
 initial begin EXTRA_BYTE = 0; START_GEN = 0; END_GEN = 0; end
 // Module scope exposes observation without synthesis hierarchical references.
 reg [8:0] hSyncSize;
@@ -118,17 +119,14 @@ wire byte_recovery_live = BYTE_PHASE_RECOVERY && !H_CONTEXT_CLEAR &&
 wire effective_byte_shift = shift | (recovered_byte_phase & byte_recovery_live);
 assign SOURCE_MISSING = no_hsync;
 
-// Hybrid live blanking diagnostic. HSYNC_I is the selected raw CRTC HS
-// event and therefore owns this live horizontal phase, but the pulse is
-// not by itself a complete acquisition blank.  The production ratio is
-// 64 MHz CLK / 4 MHz CE_4, so 1024 master clocks preserve the 64-CE Full
-// blank width without quantising a three-pixel-M2 (12-master-clock) R2.JIT
-// displacement to the next CE_4 edge.  CRTC/ASIC HSYNC changes after a CLK
-// edge; the remainder therefore starts when that edge is observed one CLK
-// later and expires exactly 1024 clocks after the original pin transition.
-// Further edges inside the window do not restart it.  A longer live pulse
-// still wins directly, and the established Full blank takes over when the
-// filter has classified horizontal sync as absent.
+// Live horizontal blank, driven directly by the selected raw CRTC HSYNC. The
+// pulse alone is shorter than the acquisition blank, so it is extended to
+// 1024 master clocks (64 CE_4 ticks). Counting master clocks keeps a
+// three-Pixel-M2 (12-clock) R2.JIT displacement, which CE_4 would round away.
+// HSYNC changes after a CLK edge, so the remainder starts one clock later and
+// ends exactly 1024 clocks after the pin transition. Further edges inside the
+// window do not restart it. A longer pulse still wins, and the ordinary Full
+// blank takes over when horizontal sync is absent.
 localparam [9:0] LIVE_HBLANK_REMAINDER = 10'd1022;
 reg live_hblank_ext;
 reg old_live_hsync;
@@ -144,9 +142,9 @@ assign HBLANK_LIVE = no_hsync ? HBLANK : (HSYNC_I | live_hblank_ext);
 
 always @(posedge CLK) begin : liveblankgen
 	old_live_hsync <= HSYNC_I;
-	// A transition observed on the expiry edge belongs to the next window.
-	// Earlier in-window transitions remain ignored so malformed short cadence
-	// cannot extend the acquisition blank indefinitely.
+	// A transition on the expiry edge belongs to the next window. Earlier
+	// ones are ignored, so a malformed short cadence cannot extend the blank
+	// indefinitely.
 	if (~old_live_hsync & HSYNC_I &
 			(~live_hblank_ext || live_hblank_count == 0)) begin
 		live_hblank_ext <= 1;
@@ -170,9 +168,9 @@ always @(posedge CLK) begin : hsyncgen
 	if(CE_4) begin
 		if(&dcnt) begin
 			no_hsync_next <= 1;
-			// VSYNC normally commits the absence detector, but a missing or
-			// stuck VSYNC must not leave Live blanking permanently asserted.
-			// Reuse the cadence learned from healthy raw HSYNC edges.
+			// VSYNC normally commits the absence detector. A missing or stuck
+			// VSYNC must not leave Live blanking asserted, so reuse the
+			// cadence learned from healthy HSYNC edges.
 			if(|hsz) no_hsync <= 1;
 		end
 		else dcnt <= dcnt + 1'd1;
@@ -222,23 +220,22 @@ initial hsync_mask = 0; // separate from the decl: newer Verilator flags
                         // declaration initializers later assigned in
                         // always blocks (PROCASSINIT), older ones reject
                         // the lint name — this form is portable.
-// check for too frequent HSYNCs (S&KOH)
+// Mask HSYNC pulses that come too often. The S&KOH demo produces them.
 always @(posedge CLK) begin : hsyncfilt
     localparam [8:0] MIN_LOW_TICKS = 9'd190;
     localparam [8:0] WRAPPED_HIGH_BUDGET = 9'd60;
-    // A 64-us raster may arrive one character early after R2 moves.
-    // Include the low-sample clock that retires the mask.
-    // 252 ticks are 63 four-tick characters: rtl/plus/asic_video.v also
-    // requires programmed R0 >= 62 for HSYNC_WRAP_REARM. Change both
-    // together; keep both checks, as a short physical R0 can alias to a
-    // nominal learned period.
+    // A 64-us line may arrive one character early after R2 moves. The budget
+    // includes the low sample that retires the mask. 252 ticks are 63
+    // four-tick characters. asic_video.v also requires R0 >= 62 for
+    // HSYNC_WRAP_REARM. Change both together and keep both checks, because a
+    // short R0 can alias to a nominal learned period.
     localparam [8:0] WRAPPED_MIN_PERIOD = MIN_LOW_TICKS + WRAPPED_HIGH_BUDGET + 9'd2;
     reg [8:0] line_time;
     reg [6:0] pulse_width;
 
-    // Track the selected physical edge at master-clock resolution. A context
-    // change or an R0 write retires precisely this pulse, even between CE4
-    // samples. Neither event clears a live short-pulse exclusion window.
+    // Track the selected edge at master-clock resolution. A context change or
+    // an R0 write retires exactly this pulse, even between CE_4 samples.
+    // Neither clears an active short-pulse exclusion window.
     raw_hs_master_d <= HSYNC_I;
     wrapped_hs_context_d <= wrapped_hs_context;
     if (!wrapped_hs_context)
@@ -255,12 +252,12 @@ always @(posedge CLK) begin : hsyncfilt
             else if (HSYNC_I && !(&pulse_width)) pulse_width <= pulse_width + 1'd1;
 
             if (!HSYNC_I && raw_hs_delayed) begin
-                // MODEL LIMIT (B26): A single C3 wrap can last up
-                // to 31 characters. The ASIC emits monitor C-HSYNC inside
-                // the long internal pulse (French ACCC v1.11 §14.5.3 p.139).
-                // On the trained cadence, cap the high time charged to
-                // Full admission so SHAKER D6 admits the early next line.
-                // The exact monitor rearm aperture is unmeasured.
+                // MODEL LIMIT [VID-WRAPPED-HSYNC]: one C3 wrap can last up to
+                // 31 characters, and the ASIC emits monitor C-HSYNC inside
+                // that long pulse (ACCC §14.5.3 p.139). On a trained cadence,
+                // cap the high time charged to the mask, so that an early
+                // next line is admitted. When a monitor accepts the next
+                // pulse is not measured.
                 if (wrapped_hs_armed && wrapped_hs_context &&
                     pulse_width > 7'd64 && pulse_width <= 7'd124 &&
                     hSyncSize >= WRAPPED_MIN_PERIOD)
@@ -278,9 +275,10 @@ end
 
 wire hsync_i = no_hsync ? hsync : (HSYNC_I & ~hsync_mask);
 
-// RGB-only metadata follows complete pulses in the existing admitted stream.
-// Seed1 counts the rise sample; a fall16 CE4 later observes width16.
-// Saturation prevents a long pulse wrapping into the ordinary4 bin.
+// Pulse-width metadata for the RGB path only, taken from complete admitted
+// pulses. The count starts at 1 on the rise sample, so a fall 16 CE_4 ticks
+// later sees width 16. Saturation keeps a long pulse from wrapping into the
+// four-character class.
 reg rgb_meta_old_hs, rgb_meta_open, rgb_meta_real;
 reg [5:0] rgb_meta_width;
 initial begin
@@ -298,7 +296,8 @@ always @(posedge CLK) begin : rgbmetadata
         end else if (rgb_meta_open && hsync_i && !(&rgb_meta_width)) begin
             rgb_meta_width <= rgb_meta_width + 1'd1;
         end
-        // Fallback pulses may close metadata, but never claim a raw4 class.
+        // Fallback pulses may close the metadata but never claim the
+        // four-character class.
         if (no_hsync) rgb_meta_real <= 0;
         if (rgb_meta_old_hs && !hsync_i && rgb_meta_open) begin
             EXTRA_BYTE <= rgb_meta_real && !no_hsync &&
@@ -316,11 +315,11 @@ assign SYNC_OBSERVATION = {syncs, hSyncReg, hsync_mask, no_hsync, SHIFT, hs4, hS
 // Generate HSync,VSync for monitor
 // HSync: delayed by 2us for set, immediate reset and limited by 4us.
 // VSync: delayed by 2 lines for set, immediate reset and limited by 2 lines.
-    // MODEL LIMIT (B26): the DT B1/B2 acquisition aperture is provisional.
-    // The +8 CE4 handoff is from original production pin replay checked
-    // against the settled peer picture. Stock photos do not resolve edge
-    // timing. Limit the shadow to ordinary, off-grid anchors whose first
-    // observable change can occur at count 8.
+    // MODEL LIMIT [VID-DT-HOLDOVER]: the window in which a stretched line
+    // pair keeps its horizontal phase through VSYNC is provisional. The +8
+    // CE_4 handoff comes from pin replay compared with a settled picture.
+    // Limit the shadow to ordinary, off-grid anchors whose first observable
+    // change can occur at count 8.
     reg raw_vs_delayed, stretch_open, stretch_chosen;
     reg short_h_open, short_h_complete;
     reg [2:0] short_h_width;
@@ -338,11 +337,11 @@ assign SYNC_OBSERVATION = {syncs, hSyncReg, hsync_mask, no_hsync, SHIFT, hs4, hS
         shadow_phase_period = 0;
     end
 
-// MODEL LIMIT (B26): the CRTC0 DT 02F0 pair consists of two complete
-// one-line raw pulses. The late pulse qualifies on the vertical age
-// check but ends before the output line. The rejected early pulse then
-// advances the stale count. Corroborate the short shape across the pair
-// before completing the accepted epoch on the legacy line clock.
+// MODEL LIMIT [VID-SHORT-VSYNC]: some programs produce pairs of complete
+// one-line VSYNC pulses. The late pulse passes the vertical age check but
+// ends before the output line. The early pulse is rejected and then advances
+// the stale count. Recognise the short shape across the pair before
+// completing the accepted pulse on the vertical line clock.
 reg [9:0] short_v_left;
 reg short_v_rejecting, short_v_rejected, short_v_pending, short_v_active, short_v_emitted;
 wire short_v_live = !H_CONTEXT_CLEAR && !no_hsync;
@@ -420,8 +419,9 @@ always @(posedge CLK) begin : syncgen
                       vSyncFlt == 0 && vSyncCount == 0;
         if (short_v_live) begin
             if (!raw_vs_delayed && VSYNC_I) begin
-                // Capture the trained period before this raw pulse can retrain
-                // horizontal sync. All ones denotes overflow or invalid input.
+                // Capture the trained period before this pulse can retrain
+                // horizontal sync. All ones denotes overflow or invalid
+                // input.
                 short_v_left <= syncs == 3 && hSyncSize >= 32 ?
                                 {1'b0,hSyncSize} - 10'd1 : 10'h3ff;
                 short_v_rejecting <= 0;
@@ -445,13 +445,13 @@ always @(posedge CLK) begin : syncgen
         stretch_confirm = !H_CONTEXT_CLEAR && VSYNC_I && !no_hsync &&
                           stretch_open && !stretch_chosen && raw_h_rise &&
                           hsync_mask && short_h_complete;
-        // The confirming rise is masked. Retention can become active
-        // for the subsequent admitted-H consumers on the next sample.
+        // The confirming rise is masked, so retention can start for the
+        // admitted-HSYNC logic on the next sample.
         retain_h = !H_CONTEXT_CLEAR && VSYNC_I && !no_hsync && stretch_chosen;
 
-        // The shadow is only needed if the legacy anchor arrives before
-        // corroboration. During this aperture the established phase cannot
-        // wrap, fire a pulse, change vertical age, or own a wide pulse.
+        // The shadow is needed only if the anchor arrives before
+        // confirmation. In this window the established phase cannot wrap,
+        // fire a pulse, change the vertical age or own a wide pulse.
         shadow_start = stretch_pending && !stretch_confirm && admitted_rise &&
                        !old_vs && !HSYNC_O && !legacy_hsync && !hSyncReg &&
                        phase_active == 0 && phase_pending == 0 &&
@@ -496,7 +496,8 @@ always @(posedge CLK) begin : syncgen
                         stretch_open <= 0;
                     end
                 end else if (admitted_rise) begin
-                    // An unshadowed legacy decision owns this epoch.
+                    // A decision without a shadow owns this vertical
+                    // interval.
                     stretch_open <= 0;
                 end
             end
@@ -508,7 +509,7 @@ always @(posedge CLK) begin : syncgen
 			if(~&hSyncCount) hSyncCount = hSyncCount + 1'd1;
 			if(~old_hsync & hsync_i) old_vs <= VSYNC_I;
 
-			//re-align restored hsync to the first hsync of vsync
+			// Re-align the restored HSYNC to the first HSYNC of VSYNC.
 			if((~retain_h & ~old_vs & VSYNC_I & ~old_hsync & hsync_i) || (hSyncCount >= hSyncSize)) begin
 				hSyncCount = 0;
 				if(~old_hsync & hsync_i) begin
@@ -516,8 +517,8 @@ always @(posedge CLK) begin : syncgen
 				end
 			end
 			
-			// Calc line size from length of 2 first lines after VSync
-			// 2 lines are needed to neutralize fake interlace video
+			// Measure the line size over the first two lines after VSYNC. Two
+			// lines cancel the half-line offset of fake interlace.
 			if(~&hSyncCount2x) hSyncCount2x = hSyncCount2x + 1'd1;
 			if(~old_hsync & hsync_i) begin
 				// The estimate below consumes the updated training count on this edge.
@@ -539,8 +540,8 @@ always @(posedge CLK) begin : syncgen
 
 		if(old_hsync & ~hsync_i & hSyncReg) begin
 			hSyncReg <= 0;
-			// This legacy SHIFT/hs4 count includes the current CE_4 edge
-			// through the blocking update above.
+			// This count includes the current CE_4 edge, through the blocking
+			// update above.
 			if(hSyncCount > 7*4) hs4 <= 0;
 			if((hSyncCount >= 4*4-1) && (hSyncCount < 6*4-1)) begin
 				if(hSyncCount == 4*4-1) hs4 <= 1;
@@ -548,11 +549,11 @@ always @(posedge CLK) begin : syncgen
 			end
 		end
 
-        // MODEL LIMIT (B26): preserve an established ordinary Full byte
+        // MODEL LIMIT [VID-MASKED-BYTE-PHASE]: keep an established Full byte
         // phase when an early split sync masks the real pulse at the trained
-        // line origin. D3 R3=5/4 each retain that origin pulse and width.
-        // Only the live Full owner sees the recovered byte phase. Keep the
-        // underlying legacy classifier available during a context change.
+        // line origin. Only the live Full path sees the recovered phase. The
+        // ordinary classifier keeps running, so it is valid after a context
+        // change.
         if (byte_recovery_live) begin
             if (hSyncCount == 0) begin
                 masked_byte_pulse <= syncs == 3 && hSyncSize >= 32 &&
@@ -565,8 +566,8 @@ always @(posedge CLK) begin : syncgen
             end
         end
 
-        // Ordinary output follows the raw falling edge. A recovered
-        // line ends on the next checkpoint or if raw VS reasserts first.
+        // Ordinary output follows the raw falling edge. A recovered line ends
+        // at the next checkpoint, or when raw VSYNC rises first.
         if ((!VSYNC_I && !short_v_active) || (VSYNC_I && short_v_active))
             VSYNC_O <= 0;
 
@@ -594,8 +595,8 @@ always @(posedge CLK) begin : syncgen
             end else if ((short_v_pending || short_v_arm) && short_v_live) begin
                 short_v_pending <= 0;
                 short_v_active <= 1;
-                // This epoch supplied its output. Keep the raw counter
-                // and retire the output ownership with the context.
+                // This vertical interval has now supplied its output. Keep
+                // the raw counter, and retire the ownership with the context.
                 short_v_emitted <= 1;
                 VSYNC_O <= 1;
             end else if (short_v_active) begin
@@ -606,8 +607,8 @@ always @(posedge CLK) begin : syncgen
 
 		if(hSyncCount == 6*4) legacy_hsync <= 0;
 
-        // Measurement uses the updated legacy count; output phase never
-        // feeds back into that counter, training, width or SHIFT logic.
+        // The measurement uses the updated line count. The output phase never
+        // feeds back into that counter, the training, the width or SHIFT.
         phase_anchor = (~retain_h & ~old_vs & VSYNC_I & ~old_hsync & hsync_i);
         phase_value = $signed({2'd0, hSyncCount});
         if (hSyncCount > {1'b0, hSyncSize[8:1]})
@@ -647,9 +648,9 @@ always @(posedge CLK) begin : syncgen
             phase_check_fall <= 0;
             phase_hold_step <= 0;
         end else if (~old_hsync & hsync_i) begin
-            // A leading edge at +/-1 with a matching interval of P +/-1
-            // follows a leading edge at zero. Use that pulse's actual fall
-            // as the reference so later R3 changes do not stale the grid.
+            // A leading edge at +/-1, with a matching interval of P +/-1,
+            // follows one at zero. Use the fall of that pulse as the
+            // reference, so that later R3 changes do not make the grid stale.
             phase_check_fall <= phase_epoch && syncs == 3 && phase_fall_valid &&
                 ((phase_value == 11'sd1 && phase_interval == {1'b0, hSyncSize} + 10'd1) ||
                  (phase_value == -11'sd1 && phase_interval + 10'd1 == {1'b0, hSyncSize}));
@@ -657,8 +658,8 @@ always @(posedge CLK) begin : syncgen
             if (!phase_one_tick || phase_interval != {1'b0, hSyncSize})
                 phase_hold_step <= 0;
         end else if (old_hsync && !hsync_i) begin
-            // A later translated or short fall releases the hold. Only
-            // a fresh zero-to-one-tick transition can arm it again.
+            // A later shifted or short fall releases the hold. Only a new
+            // zero-to-one-tick transition can arm it again.
             if (phase_check_fall || phase_hold_step)
                 phase_hold_step <= hSyncCount > 9'd24 && hSyncCount == phase_previous_fall;
             phase_fall_valid <= 1;
@@ -670,7 +671,7 @@ always @(posedge CLK) begin : syncgen
             if (phase_epoch && !phase_anchor && !no_hsync &&
                     hSyncSize >= 32 && phase_period == hSyncSize && syncs == 3) begin
                 // A one-line interval is P + current_phase - previous_phase.
-                // Two samples in the unchanged +/-8 cohort can differ by16.
+                // Two samples within +/-8 can differ by 16.
                 if (phase_value >= -8 && phase_value <= 8 &&
                         phase_age + 1 >= hSyncSize - 16 &&
                         phase_age + 1 <= hSyncSize + 16) begin
@@ -680,22 +681,24 @@ always @(posedge CLK) begin : syncgen
                         phase_pair_valid <= 1;
                     end else begin
                         phase_pair_valid <= 0;
-                        // MODEL LIMIT (B26): when a long pulse still ends
-                        // on the reference grid, retain the crop across a
-                        // stable one-CE4 leading-edge shift. In BU 021B the
-                        // raw pulse shortens while shaped GA sync stays in
-                        // place. Keep the existing phase model for falls
-                        // through the nominal Full pulse (count 24).
+                        // MODEL LIMIT [VID-LEADING-EDGE-HOLD]: when a long
+                        // pulse still ends on the reference grid, keep the
+                        // picture in place through a stable one-tick shift of
+                        // its leading edge. The raw pulse gets shorter but
+                        // the shaped Gate Array sync stays in place. Falls up
+                        // to the nominal end of the Full pulse (count 24)
+                        // follow the ordinary phase rule.
                         if (!phase_sum[0] &&
                                 (!phase_hold_step ||
                                  (phase_sum != 6'd2 && phase_sum != 6'd62) ||
                                  phase_first != phase_value[4:0])) begin
                             phase_pending <= phase_sum[5:1];
-                            // MODEL LIMIT (B26): B0 00CF
-                            // recovers an early stationary short4 phase in
-                            // vertical blank. Complete its C-HSYNC midpoint
-                            // displacement (French ACCC v1.11 §14.4 pp.134-135).
-                            // Both shifted targets fit within the legacy line.
+                            // MODEL LIMIT [VID-SHORT-HSYNC-MIDPOINT]: an
+                            // early, stationary four-character pulse
+                            // recovered in vertical blank gets the midpoint
+                            // displacement of its C-HSYNC (ACCC §14.4
+                            // pp.134-135). Both shifted edges fit within the
+                            // line.
                             phase_midpoint_pending <= !H_CONTEXT_CLEAR &&
                                 phase_midpoint_epoch && phase_first_short &&
                                 EXTRA_BYTE && phase_first == phase_value[4:0] &&
@@ -725,9 +728,9 @@ always @(posedge CLK) begin : syncgen
         relock_source_bad = no_hsync || hSyncSize < 32 || phase_period != hSyncSize;
         relock_ordinary = relock_fall && rgb_meta_open && rgb_meta_real &&
                           rgb_meta_width >= 16 && rgb_meta_width <= 24;
-        // A retained phase belongs to the admitted real source and period.
-        // One completed ordinary-width pulse proves an off-phase rise was
-        // a source departure. An isolated short edge leaves the owner live.
+        // A retained phase belongs to the admitted source and period. One
+        // complete ordinary-width pulse proves that an off-phase rise was a
+        // source departure. An isolated short edge leaves the owner live.
         relock_release = relock_phase != 0 &&
                          (relock_source_bad || (relock_ordinary && relock_departure));
         relock_regular = (phase_age + 10'd1 == {1'b0,hSyncSize});
@@ -750,8 +753,8 @@ always @(posedge CLK) begin : syncgen
                                    phase_value < -11'sd8;
             if (relock_regular && relock_complete == 2 &&
                     relock_previous == phase_value && !HSYNC_O) begin
-                // A completed sample has phase < -8. Its rise is eight
-                // counts ahead before wrap. Only the fall can wrap.
+                // A completed sample has phase < -8. Its rise is eight counts
+                // ahead, before the wrap. Only the fall can wrap.
                 relock_phase <= phase_value;
                 relock_rise_count <= hSyncCount + 9'd8;
                 relock_fall_target = {1'b0, hSyncCount} + 10'd24;
@@ -769,17 +772,17 @@ always @(posedge CLK) begin : syncgen
             end else relock_complete <= 0;
         end
 
-        // Final selected-H arbitration separates three lifetimes:
-        //  1. Acquiring/selecting a phase owner (wide relock vs ordinary or
-        //     CF midpoint; held off on the relock_acquire sample).
-        //  2. Finishing a launched timed pulse (16 CE4 for wide relock and
-        //     CF midpoint; midpoint retains slot occupancy 2 ticks past its
-        //     fall through the ordinary +18 compare).
-        //  3. Occupying/suppressing the nominal slot (relock_covered across
-        //     a wide wrap or mid-slot re-anchor, plus DT same-sample use_shadow).
-        // legacy_hsync and its vertical-age consumer stay separate above.
-        // The ordinary adjustment is in [-8, 8]. Keep the original one
-        // wrap on retirement if the trained period has become short.
+        // Selected-HSYNC arbitration separates three lifetimes:
+        //   1. Choosing the phase owner: the wide relock, or the ordinary rise with
+        //      its midpoint variant. Held off on the relock_acquire sample.
+        //   2. Finishing a launched timed pulse: 16 CE_4 ticks for the relock and
+        //      the midpoint pulse. The midpoint pulse keeps its slot for 2 ticks
+        //      past its fall, through the ordinary +18 comparison.
+        //   3. Occupying the nominal slot: relock_covered across a wide wrap or a
+        //      re-anchor within the slot, and use_shadow on its own sample.
+        // legacy_hsync, which clocks the vertical age, stays separate above.
+        // The ordinary adjustment is in [-8, 8]. Keep its single wrap on
+        // retirement in case the trained period has become short.
         regular_rise = 6'd8 + {phase_effective[4], phase_effective};
         regular_fall = 6'd24 + {phase_effective[4], phase_effective};
         output_rise = (phase_midpoint ? 6'd6 : 6'd8) +
@@ -797,7 +800,7 @@ always @(posedge CLK) begin : syncgen
         h_wide_owner     = (relock_phase != 0) && !relock_release;
         h_arbitrate_open = !h_midpoint_busy && !h_relock_busy && !relock_acquire;
 
-        // Launch and suppress decisions.
+        // Launch and suppression decisions.
         h_suppress_ordinary = relock_covered || use_shadow;
         h_launch_wide       = h_arbitrate_open && h_wide_owner &&
                               (hSyncCount == relock_rise_count);
@@ -806,15 +809,14 @@ always @(posedge CLK) begin : syncgen
                               !h_suppress_ordinary;
         h_launch_midpoint   = h_launch_ordinary && phase_midpoint;
 
-        // Nominal-slot coverage: cover across a wide wrap or any raw VS/H
-        // anchor during an occupied midpoint slot (+1..+18), and release when
-        // regular_rise passes (+19/+20 anchors stay uncovered).
+        // Cover the nominal slot across a wide wrap, or when a raw anchor
+        // falls in an occupied midpoint slot (+1..+18). Release it when
+        // regular_rise passes. Anchors at +19 and +20 stay uncovered.
         h_cover_set         = h_launch_wide || (phase_anchor && h_midpoint_busy);
         h_cover_clear       = (hSyncCount == {3'd0, regular_rise});
 
-        // Completion decisions: timed 16-CE4 falls own active launches;
-        // comparator falls run when arbitration is open and win over a
-        // same-sample rise.
+        // Timed 16-tick falls own active launches. Comparator falls run when
+        // arbitration is open and win over a rise on the same sample.
         h_complete_timed    = (h_midpoint_busy && midpoint_slot_left == MIDPOINT_FALL_LEFT) ||
                               (h_relock_busy   && relock_pulse_left == 5'd1);
         h_complete_compare  = h_arbitrate_open &&
@@ -833,10 +835,10 @@ always @(posedge CLK) begin : syncgen
         if (h_complete_timed || h_complete_compare)  HSYNC_O <= 0;
         else if (h_launch_wide || h_launch_ordinary) HSYNC_O <= 1;
 
-        // The retained count cannot wrap or reach an output compare
-        // in this window. Squash the provisional +8 rise on this edge,
-        // and restore learned state at writeback so the cue does not
-        // feed through the normal count increment and phase arithmetic.
+        // The retained count cannot wrap or reach an output comparison in
+        // this window. Cancel the provisional +8 rise on this edge. Restore
+        // the learned state last, so that it does not pass through the count
+        // increment and phase arithmetic above.
         if (use_shadow) begin
             hSyncCount = shadow_count + 1'd1;
             hSyncCount2x = 10'h3ff;
@@ -846,8 +848,8 @@ always @(posedge CLK) begin : syncgen
             /* verilator lint_on BLKSEQ */
             phase_epoch <= 0;
             phase_period <= shadow_phase_period;
-            // Old phase-fall history is inert with this epoch retired.
-            // A later phase anchor invalidates it before reuse.
+            // The old phase-fall history is unused once this epoch is
+            // retired. A later phase anchor invalidates it before reuse.
         end
 
 	end
@@ -877,8 +879,8 @@ always @(posedge CLK) begin : blankgen
 			HBLANK <= 1;
         end
 
-        // Retain the original vertical line clock; blank boundaries below
-        // share the actual horizontal acquisition phase.
+        // Keep the vertical line clock on legacy_hsync. The blank boundaries
+        // below use the actual horizontal acquisition phase.
         old_line <= legacy_hsync;
         if (~old_line & legacy_hsync) begin
 			if(~&vborder) vborder <= vborder + 1'd1;
@@ -907,8 +909,7 @@ end
 
 endmodule
 
-// Keep the mode contract in one production-owned seam so the focused fixture
-// can pin the complete output tuple rather than only crt_filter internals.
+// A separate module so that a test can check the complete output tuple.
 /* verilator lint_off DECLFILENAME */
 module crt_filter_output_select
 (
@@ -927,14 +928,11 @@ module crt_filter_output_select
 	output       VBLANK_OUT
 );
 
-// B6 output policy (hardware observations,
-// "Mode and transition contract").  Full (0) and Raw pixels (1) share the
-// complete filtered acquisition tuple: raw sync effects live in pixel values,
-// never as holes in acquisition DE.  Only Raw CRT (2) substitutes the
-// GA-shaped monitor sync, the raw CRTC horizontal blank and the GA vertical
-// blank.  The caller's
-// applied-mode register normalises reserved value 3 to Full; comparing
-// against 2 alone keeps this seam safe even if it does not.
+// Full (0) and Raw pixels (1) share the complete filtered acquisition tuple.
+// Raw sync effects appear in pixel values, never as holes in acquisition DE.
+// Only Raw CRT (2) uses the GA-shaped monitor sync, the raw CRTC horizontal
+// blank and the GA vertical blank. The caller's mode register maps the
+// reserved value 3 to Full. Comparing with 2 alone stays safe if it does not.
 assign HSYNC_OUT  = (MODE != 2'd2) ? HSYNC_FILTERED  : HSYNC_RAW;
 assign VSYNC_OUT  = (MODE != 2'd2) ? VSYNC_FILTERED  : VSYNC_RAW;
 assign HBLANK_OUT = (MODE != 2'd2) ? HBLANK_FILTERED : HBLANK_RAW;

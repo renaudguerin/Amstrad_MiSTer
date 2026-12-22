@@ -5,9 +5,8 @@
 // Extracted from Amstrad.sv; classic DAC conversion remains in color_mix.
 module amstrad_video_color (
     input CLK_VIDEO, ce_16, hq2x, pixel_rate_select, plus_mode,
-    // B6 raw vertical-blank tag, sampled by the motherboard on the native
-    // dot enable beside the pixel it belongs to
-    // (hardware observations).
+    // Raw vertical-blank tag, sampled by the motherboard on the native dot
+    // enable beside its pixel.
     input pixel_vblank,
     input [1:0] mode,
     input [2:0] mix,
@@ -49,10 +48,10 @@ end
 
 assign ce_pix = (hq2x | pixel_rate_select) ? ce_pix_fs : ce_16;
 
-// P2 RGB widening: the motherboard emits 4-bit channels. In classic mode
-// the low two bits are the raw netlist {level, OE_N} pair, so color_mix
-// keeps its exact GA-DAC behaviour bit-for-bit; in Plus mode the nibble is
-// the native ASIC palette level and bypasses the GA table after expansion.
+// The motherboard emits 4-bit channels. In classic mode the low two bits are
+// the Gate Array {level, OE_N} pair, which color_mix converts with its DAC
+// table. In Plus mode the nibble is the ASIC palette level and bypasses that
+// table.
 
 color_mix color_mix
 (
@@ -79,13 +78,13 @@ color_mix color_mix
 
 wire [7:0] B, G, R;
 
-// Plus-native 4-bit expansion to the 8-bit video path (nibble * 17).
+// Expand the Plus 4-bit levels to 8 bits (nibble * 17).
 wire [7:0] R_plus_raw = {r4[3:0], r4[3:0]};
 wire [7:0] G_plus_raw = {g4[3:0], g4[3:0]};
 wire [7:0] B_plus_raw = {b4[3:0], b4[3:0]};
 
 // Precompute the 16 contributions per channel to keep multipliers off the
-// pixel path. Include nibble expansion and round down only after summing.
+// pixel path. Round down only after summing.
 wire [15:0] luma_r [0:15], luma_g [0:15], luma_b [0:15];
 genvar i;
 generate
@@ -110,31 +109,21 @@ always @(*) begin
 	endcase
 end
 
-// Keep the converted Plus pixel with the sync/blanking tuple captured by
-// color_mix on this same enable. gamma_corr consumes the previous tuple at
-// the next pixel edge, so bypassing this register advances RGB by one pixel.
+// Keep the converted Plus pixel with the sync and blank values that color_mix
+// captures on this enable. gamma_corr takes the previous values at the next
+// pixel edge, so bypassing this register would advance RGB by one pixel.
 reg [23:0] plus_rgb;
 always @(posedge CLK_VIDEO) begin
     if (ce_pix) plus_rgb <= {R_plus, G_plus, B_plus};
 end
 
-// B6 raw vertical-blank mask.  The tag gets the same ce_pix register as the
-// converted colour beside it (color_mix for classic, plus_rgb for Plus), so
-// a blank that changes inside the active area cannot black out the previous
-// pixel.  Masking after conversion is what makes this exact zero: a classic
-// force-blank DAC pair is a calibrated near-black entry, not 24-bit zero, and
-// the horizontal force blank deliberately keeps that native rendering.
-//
-// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-// P1/6 (IMG_4435.HEIC under local/captures/plus-openitems-20261208-hardware/). A mid-frame Plus Full VBLANK
-// leaves the first 8 two-dot pixels of a 24-pixel code visible on its first
-// black line; the former live Gate Array bypass blanked one pixel (2 dots)
-// earlier. Window-edge P2/4-P4/4 (2026-12-09, IMG_4442.heic-IMG_4444.heic
-// under local/captures/plus-window-20261209-hardware/) put the first black dot
-// on C0=62 dot 15: the Plus tag arrives here one dot ahead of its pixel
-// (rtl/amstrad_video_presentation.v), and this register masks on it.
-// Regressions: sim/plus plus-window-probe (P2-P4), plus-openitems-hardware
-// (P1), run/plus_vblank_release_tests.
+// Raw vertical-blank mask. The tag gets the same ce_pix register as the
+// converted colour beside it, so a blank that starts inside the active area
+// cannot black out the previous pixel. Mask after conversion to get exact
+// zero: the classic force-blank DAC level is a calibrated near-black, which
+// the horizontal blank keeps.
+// The Plus tag arrives one dot ahead of its pixel; see VID-PLUS-VBLANK-LEAD
+// in amstrad_video_presentation.v.
 reg vbl_mask;
 always @(posedge CLK_VIDEO) begin
     if (ce_pix) vbl_mask <= pixel_vblank;

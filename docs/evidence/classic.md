@@ -1,3 +1,848 @@
 # Classic CPC evidence
 
 See the [marker format and sources](README.md).
+
+Test names below are `make -C sim` targets unless another directory is given.
+Names such as `t35i_type0_r6_wrap_parity` are vectors inside `crtc-test`.
+Codes such as `SHAKER 03AD` identify a test of the SHAKER suite by its page
+number. `Z1` to `Z9`, `RFDTEST` and the like are probe programs.
+
+"Peer" means another emulator used as a comparison. A result from an emulator
+is never evidence of what the chip does.
+
+## CRTC shared
+
+### CRTC-SNA-LATCHES
+
+- **Rule:** After a snapshot load, latches private to the CRTC engines and
+  pending register writes start idle. SNA v3 has no address history, so both
+  address pointers restart at R12/R13.
+- **Open:** The state of these latches at the moment of saving is not in the
+  file. The first frame after a load can differ from an uninterrupted run.
+- **Replayed by:** `sna-round-trip-test`.
+
+### CRTC-R2-HELD-WRITE
+
+- **Rule:** An R2 update by OUTI, in its fifth microsecond, that makes R2 equal
+  to C0 acts as if R2 had been written before C0=R2. HSYNC starts 0.25 us
+  sooner than with `OUT (C),r8` (ACCC §14.7.1 p.143). ACCC §14.9 p.146 draws
+  it on the R2-NJIT timeline for CRTC 0, 1 and 2.
+- **Replayed by:** `crtc2-mode-split-test`; `t09p_type1_held_r2_end_character`
+  for the end-character test of ACCC §15.3.4 p.152.
+- **Open:** The ACCC states the rule for OUTI only. It is applied to every
+  write whose strobe starts before CLKEN: OUTI, OUTD, OTIR, OTDR and
+  `OUT (n),A` share that phase (ACCC §4.4.4 Diagrams A p.30 and B p.31).
+  `OUT (C),r` is held only with the no_wait speed option. A held write that
+  moves R2 away from the incoming C0 cancels that pulse. This is an inferred
+  consequence that the ACCC does not state. The acceptance window on the chip
+  is not measured.
+
+## CRTC type 0
+
+### C0-R0-LATE-WRITE
+
+- **Rule:** A late R0 update does not cancel a C0=R0 equality that was already
+  sampled (ACCC §13.6.1 p.124).
+- **Open:** The sample is placed at nCLKEN by inference. An old R0 of 1
+  (§13.7.2), and a late write that turns a false comparison true, use the live
+  comparison. A hardware test of these two cases would settle them.
+
+### C0-R0-WIDENING
+
+- **Rule:** Writing R0 from 1 to a larger value on C0=1 keeps the row increment
+  of the line that was ending, even when the frame was not ending
+  (ACCC §13.7.2 pp.126-128). Continued adjustment depends separately on the
+  frame end having been armed (§13.7.2.2 p.128).
+- **Replayed by:** `t35a_type0_r0_one_c0_1_widening_persists_adjustment`,
+  `t35b_type0_r0_one_nonlast_widening_preserves_row_carry`.
+- **Open:** The early OUT in ACCC §13.7.2.1 p.127 requires the row-only result
+  for R5=R8=0. Applying it to other writes before CLKEN, including a late OUTI,
+  is inferred. A write on CLKEN itself when no frame end is armed, and the
+  horizontal deadline when R0 was 1, are unresolved.
+
+### C0-LAST-LINE-R4
+
+- **Rule:** The Last Line decision samples an R4 write in both opening
+  characters, C0=0 and C0=1 (ACCC §12.2 pp.94-95).
+- **Measured:** Stock SHAKER 03AD on CRTC 0. R4 made equal at C0=0, 1, 2 gives
+  `110`. R4 made unequal at C0=0, 1, 2 gives `001`.
+- **Replayed by:** `classic-r4-aperture-test`.
+- **Source:** `CR_03AD_A.webp`.
+- **Open:** Last Line can sample R4 data at CLKEN before the write is stored.
+  The adjustment switch (§11.2.2 pp.82-83) sees the store at strobe release,
+  which keeps the CPC 664 result of SHAKER 03FB (see
+  [BOARD-R4-STORE](#board-r4-store)). A break at C0=1 can therefore also set
+  the switch at C0=2. Its overlap with an R9 write on the last character, and
+  the physical write edge, are not measured.
+
+### C0-ADJ-R4-REMATCH
+
+- **Rule:** During adjustment, C4=R4 lets C9=R9 advance C4 and reset C9 again.
+  R5 still decides when adjustment ends (ACCC §11.2.2 pp.82-83, §13.2.4 p.108).
+- **Measured:** CPC 664, CRTC 0, programs Z1 and Z1L, 2026-12-19. Restoring R4
+  on the previous line or on the matching line gives VSYNC samples `111`.
+  Restoring it after C9 has passed R9 leaves the exit at `100`.
+- **Replayed by:** `classic-r4-rematch-test`.
+- **Source:** `IMG_4551.HEIC` and `IMG_4552.HEIC` in
+  `local/captures/hardware-session-2026-12-19/664/phone/`.
+- **Open:** Z1 rules out holding the equality from C0=1, as adjustment entry
+  does (§13.2.1 p.106). It cannot separate a comparison at the line end from
+  one taken earlier on the line, after the write. The rematch is also disabled
+  in two cases that are not measured: on a line where an R9 write at C0=R0
+  selected the comparison, and during IVM or an R8 toggle. SHAKER E6 (page
+  0409) exercises neither.
+
+### C0-ADJ-R5-CANCEL
+
+- **Rule:** R5 can enable adjustment through C0=2. After that, R5=0 cancels
+  ordinary entry and a later positive value does not restore it
+  (ACCC §13.2.1 p.106).
+- **Measured:** CPC 664, CRTC 0, SHAKER E 03FA stock and programs Z3 and Z3S,
+  2026-12-19. The poll counts are short even when R5 is restored nine
+  characters later. Clearing R5 at C0=0 to 3 gives 4 polls, and at C0=61 to 63
+  gives 1. Z3S adds 3 polls at C0=4, 5 and 16, 2 at C0=32 and 1 at C0=53.
+- **Replayed by:** `classic-r4-aperture-test`.
+- **Source:** `IMG_4565` (stock), `IMG_4569` (Z3) and `IMG_4577.jpg` (Z3S) in
+  `local/captures/hardware-session-2026-12-19/664/phone/`.
+- **Open:** Sampling once per character is inferred. Forced entry and switched
+  R4/R9 comparisons keep their own C9 rules.
+
+### C0-ADDED-LINE-REMATCH
+
+- **Rule:** The additional interlace line holds C4 (ACCC §19.6.1 p.217).
+- **Open:** The same hold is used when an R9 match during adjustment ends into
+  the additional line. This collision is not measured on a CRTC 0.
+
+### C0-FREEZE-R5
+
+- **Rule:** When C0 leaves the R0=0 freeze, the calculated C9 is compared with
+  R5 (ACCC §13.2.6 p.110).
+- **Replayed by:** `live_freeze_r5_rollover`.
+- **Open:** How late an R5 write can arrive follows the CAPS 01CF program run
+  in the AmSpirit emulator. Its R5=24 write at C0=16 on C9=23 opens the next
+  caption, which uses bank zero. No original machine has measured the limit.
+
+### C0-R9-TERMINAL-R4
+
+- **Rule:** An unequal R4 selects the C9/R5 comparison (ACCC §11.2.2 p.83). An
+  R9 write on the last character then holds C4 while R4 stays unequal.
+- **Replayed by:** `type0_03fc_terminal_r9_after_r4_break`.
+- **Open:** SHAKER 03FC agrees with holding C4. A paired progressive program
+  restores R4 earlier on the line and recovers the first poll at R7=39 in the
+  AmSpirit emulator. An R4 write at the same line end on the original chip, and
+  the interaction with IVM, are not measured.
+
+### C0-R9-TERMINAL-STEP
+
+- **Rule:** On an ordinary line where C9=R9 already matched, an R9 write on the
+  last character keeps the C4 step, even when the new R9 makes C9 increment
+  (ACCC §10.3.1.2 pp.76-77). Last Line keeps its own frame reset
+  (§12.2 pp.94-95).
+- **Replayed by:** `e0_type0_ordinary_terminal_r9_row_step`.
+- **Open:** The rule is limited to progressive mode with R5=0 and to the first
+  clock of the write, the only demonstrated case.
+
+### C0-R9-WRITE-SPAN
+
+- **Rule:** ACCC §11.2.2 p.83 separates an R9 update up to C0=R0-1 from one at
+  C0=R0.
+- **Replayed by:** `type0_03fd_r9_write_spans_terminal_character`.
+- **Open:** One OUT can span both characters. The write keeps its earlier
+  classification until the strobe ends. The exact instant on the chip is not
+  measured.
+
+### C0-IVM-FROZEN-TOGGLE
+
+- **Open:** While R0=0 holds C0 at 0, the line-start condition is true on every
+  character. An IVM toggle written during the freeze loses its one-line target
+  change. The ACCC does not cover this combination.
+
+### C0-IVM-TOGGLE-PAIR
+
+- **Open:** `OUT R8,3` followed by `OUT R8,0` within one line keeps the entry
+  target (R9 plus ParityFrame) for that line, although R8 ends at 0. The ACCC
+  does not cover this case, nor two toggles back to back on type 1. Letting the
+  last write win would be equally defensible, so no test pins it.
+
+### C0-IVM-ODD-R9-ENTRY
+
+- **Rule:** The switch line compares raw C9 and later lines compare C9.VMA
+  (ACCC §19.8.1 pp.220-221). The worked cases use even R9. With an odd R9
+  written just before R8=3 on the same line, one field holds the row and the
+  other advances it.
+- **Measured:** CPC 664, CRTC 0, programs Z9 and Z9V, 2026-12-19. R9=5 at C0=0
+  to 3, followed by R8=3, gives `0001/7F80` across the fields, with one hold at
+  row 6 and one advance. The stock SHAKER B1 test with R9E57 covers the later
+  write at C0=21.
+- **Replayed by:** `classic-parity-ivm-test`.
+- **Source:** `IMG_4558.HEIC` and `IMG_4574.MOV` in
+  `local/captures/hardware-session-2026-12-19/664/phone/`.
+- **Open:** The trigger is taken to be a changed odd R9 followed by IVM entry
+  on the same line. Z9 does not settle writes on separate lines, or the exact
+  comparison on the first doubled line.
+
+### C0-IVM-PARITY-SEED
+
+- **Rule:** The first doubled line sets ParityC9 to C4 parity xor ParityFrame
+  for odd R9 (ACCC §19.5.2 pp.206, 208). Even R9 keeps the frame parity
+  (§19.8.1 pp.221-223).
+- **Replayed by:** `t29f_type0_odd_r9_ivm_entry_on_odd_row`, from SHAKER 02DD.
+- **Open:** The worked example covers ordinary rows. Vertical adjustment and
+  the added line keep the frame parity. If C4 advances on the seed edge during
+  R0=0, the seed uses C4 from before the edge. Neither case is measured.
+
+### C0-IVM-ODD-R9-EXIT
+
+- **Rule:** When IVM ends with odd R9 and even ParityC9, the exit line uses the
+  target R9+1.
+- **Replayed by:** `type0_b1_odd_r9_ivm_exit`, from SHAKER 0138 and 013A with
+  the 03ED calibration.
+- **Open:** The original SHAKER 013A exit needs this target. A late R9 write,
+  aligned to the same phase, also reaches it after C0 in the AmSpirit emulator.
+  The exit diagrams in ACCC §19.8.1 pp.221 and 224-225 use even R9. The rule is
+  limited to ordinary progressive exits. The last line of the frame keeps its
+  own adjustment and VMA decisions.
+
+### C0-IVM-SEAM-R9
+
+- **Open:** At C0=0 the stored R9 bit 0 is used for the parity adjustment, while
+  C0=1 uses the new one. No observation separates the two. An R9 write at C0=0
+  that changes between odd and even during steady IVM would settle it.
+
+### C0-R6-PARITY-ROW
+
+- **Rule:** C4 reaching R6 updates the parity for the next frame
+  (ACCC §19.5.2 p.206). This also holds when C4 advances through an R0
+  widening.
+- **Measured:** CPC 664, CRTC 0, program Z8 WRAP, 2026-12-19. The period changes
+  from 313 to 312 lines, two of each.
+- **Replayed by:** `t35i_type0_r6_wrap_parity`, `classic-parity-ivm-test`.
+- **Source:** `IMG_4557.HEIC` in
+  `local/captures/hardware-session-2026-12-19/664/phone/`.
+- **Open:** The match is applied to every write of C4. Z8 covers only the carry
+  caused by the widening.
+
+### C0-R6-ROW-DISPLAY
+
+- **Open:** Z8 measures parity only. The vertical display gates are left
+  unchanged when a row-only carry reaches C4=C9=0. A measurement of display
+  enable in that case would settle it.
+- **Replayed by:** `t35c_type0_r0_one_midline_row_keeps_r6_border`,
+  `t35e_type0_frozen_row_keeps_r6_border`,
+  `t35g_type0_last_row_keeps_r6_border`.
+
+### C0-R6-ADJ-PARITY
+
+- **Rule:** A C4 landing on R6 captures ParityR6, independently of display
+  enable (ACCC §19.5.2 p.206). During adjustment this applies to a rematch that
+  advances C4 (§13.2.4 p.108). A rematch that ends into the added line holds C4.
+- **Open:** Extending the exception to other adjustment or IVM landings is not
+  proven.
+
+### C0-R6-FROZEN-BORDER
+
+- **Rule:** Writing R6=0 while C0=C4=C9=0 is frozen forces a vertical border.
+  If R6 is still 0 when C0 resumes, the first-line alternation of ACCC §18.3.2
+  p.191 applies. If R6 has recovered, the border lasts until the next frame
+  origin.
+- **Replayed by:** `type0_frozen_origin_r6_restore_order`, from SHAKER BU 021B.
+- **Open:** The stock SHAKER BU 021B result needs this border. The write window
+  at a frozen origin is not measured.
+
+### C0-R6-WRITE-APERTURE
+
+- **Rule:** A frozen R6=0 write leaves a half character that is already open,
+  without skew, visible until the next Gate Array byte fetch. A write on that
+  fetch acts at once.
+- **Replayed by:** `crtc-cpu-phase-test`, from SHAKER BU 021B.
+- **Open:** The write window between the CRTC and the Gate Array is not
+  measured on an original machine.
+
+### C0-R6-ZERO-BYTES
+
+- **Rule:** With R6=0 on the first line, each character shows border on its even
+  byte and display on its odd byte.
+- **Measured:** Published SHAKER photographs of an original CPC with CRTC 0.
+  AP 009C shows 40 dashes of eight dots across R1=40, with a pitch of 16.
+  B7 01BC shows border on the even byte above `C`, display on the odd byte
+  above `R`, and border on C0=63 left of `C`. AP 009D and 009F show notches on
+  even bytes for R6=0 and R6=8 written mid-line.
+- **Replayed by:** `t34a_type0_r6_zero_first_line_cancellation`,
+  `classic-r3-position-test`.
+- **Source:** `AP_CRTC0_A2.webp`, `B7_CRTC0_I.webp`, `AP_CRTC0_B.webp` and
+  `AP_CRTC0_D.webp` under `images/cpc/CPC/` on the SHAKER site.
+- **Open:** ACCC §18.3.2 p.191 gives opposite orders in its DE sentence and in
+  its BORDER bullets. The photographs agree with the bullets. The first-half DE
+  mask is inferred. The phase of the HD6845S DE pin against CCLK, and R6=0 with
+  a nonzero skew, are not measured on a 664. With skew 1 or 2 the model shows
+  the whole line up to C0=R1.
+
+### C0-R3-JIT
+
+- **Rule:** An `OUT (C),r8` that lowers R3 to C3 at C3=0 or 1 leaves the Gate
+  Array blanking for 4 or 20 Mode 2 dots (ACCC §14.5.4.1 p.141).
+- **Open:** The write is recognised by the phase of its OUT, and the pulse ends
+  at the nominal quarter character. The optical evidence has dot precision.
+  Widths of 2 or more also drive the mode update and C-HSYNC sequence of the
+  Gate Array.
+
+### C0-R3-RESTART
+
+- **Rule:** Changing R3 at the old terminal count, while C0 equals a relocated
+  R2, ends the current HSYNC and starts another without resetting C3
+  (ACCC §15.3.2-15.3.3 pp.150-151).
+- **Replayed by:** `t33a_type0_r3_terminal_write_preserves_c3_overflow`,
+  `t33b_type0_r3_terminal_write_earliest_restart_phase`,
+  `t33c_type0_r3_terminal_restart_lifecycle`, `crtc-cpu-phase-test`.
+- **Open:** The OUT in the original SHAKER DH test reaches the last character
+  after the pin has fallen. The RGB of the AmSpirit emulator places the restart
+  15 to 18 clocks after that fall. The first clock of this range is used. A
+  write that coincides with the end keeps its own phase. The exact window on
+  the chip is not measured.
+
+### C0-R7-JIT
+
+- **Rule:** The pin onset of an R7 write in the middle of a character is
+  separate from the match and from the width count, which starts on the next
+  line (ACCC §16.2.1 pp.161-162, §16.4.1.1 p.170).
+- **Replayed by:** `type0_r7_off_strobe_publication`, from the two
+  mid-character writes of SHAKER DT 02EC and 02ED.
+- **Open:** The rising edge is published after the next character strobe. The
+  stock photographs do not resolve the edge. Writes on a strobe or on the last
+  character use the ordinary path.
+
+### C0-R7-ROW-END
+
+- **Rule:** On the last line of a row, the R7 comparison at C0=R0 already
+  concerns the next row (ACCC §16.4 p.170). Writing the current C4 to R7 there
+  is the C0<2 case of §16.4.1.1 p.170 for the next row, and is blocked.
+- **Replayed by:** `t02r1_type0_r7_row_end_write_blocked`,
+  `t02r2_type0_r7_row_end_write_nonlast`,
+  `t02r3_type0_r7_row_end_write_held_row`,
+  `t02r4_type0_r7_row_end_held_write_keeps_next_row`,
+  `t02i_type0_interlace_count_boundaries`.
+- **Source:** SHAKER 019D photograph on CRTC 0, reading `1E/1E`. Recorded
+  in the B6 aperture sweep notes of 2026-11-24. The CPCSyntaxError v0.17.0
+  emulator agrees.
+- **Open:** Blocking the current row's value, rather than deferring it, is
+  inferred from the photograph. If the next row keeps the same C4 (R4=0 or a
+  held row), the comparison still matches and VSYNC starts at once. The onset
+  in that case (a write at C0=R0 with R4=R9=0) is not measured.
+
+### C0-VSYNC-ROW-REARM
+
+- **Rule:** An ordinary C4 advance can leave a blocked equality and reach a new
+  match on the same edge (ACCC §16.3-16.4.1.2 pp.169-170).
+- **Replayed by:** `type0_blocked_vsync_next_row`, from SHAKER 2.7 D/R 02EA BLQ.
+- **Open:** The PPI samples bound the onset to this row entry. The physical
+  order within the edge is not measured. R7 writes on the edge, the frame
+  origin, adjustment and IVM keep their own rules.
+
+### C0-VSYNC-WIDTH
+
+- **Rule:** Type 0 compares the running four-bit C3h with the live R3h
+  (ACCC §14.2 p.133). If the comparison has been passed on an earlier line, C3h
+  must wrap before the pulse can end.
+- **Replayed by:** `type0_live_vsync_width`, from SHAKER 2.7 D/R 02EA.
+- **Open:** SHAKER 02EA resolves whole lines. A capture of the physical write
+  and clock would settle which edge counts within the line.
+
+## CRTC type 1
+
+### C1-HELD-ROLLOVER
+
+- **Rule:** A type 1 CRTC accepts an OUTI to R0 or R5 in its fifth microsecond
+  before the C0=R0 decision (R0: ACCC §13.3 p.115, §13.6.2 p.124,
+  §13.7.1.1 p.126; R5: §11.6 pp.89-90).
+- **Measured:** CPC 6128, CRTC 1, programs RFDTEST (5506) and RFD1 (5505),
+  2026-12-21. The strobe of 5506 starts 7 clocks before the CLKEN of the C0=R0
+  line end and arms RFD on 24 of 24 trial frames. The strobe of 5505 starts one
+  character earlier and arms on 0 of 162 frames.
+- **Replayed by:** `classic-rfd-aperture-test`, `crtc-t80-test`. For R0, the
+  short-line and zero-total cases of SHAKER B6.
+- **Source:** `IMG_4592.MOV` (5506) and `IMG_4591.MOV` (5505) in
+  `local/captures/crtc1-ctm644-20261221/`.
+- **Open:** The measurement settles the RFD outcome per character. The exact
+  storage instant, 7 clocks before CLKEN, is inferred. So is early storage of
+  held R5 writes that do not arm RFD, such as R5=0 or one nonzero value to
+  another. Other registers wait for ENABLE. R7 is verified to do so by B6C1
+  (`IMG_4587.jpeg`) and SHAKER 019D. R2 has its own rule. OUTI timing for R1,
+  R4, R6, R8 and R9 on CRTC 1 is not measured.
+
+### C1-HSYNC-INFINITE
+
+- **Rule:** When C0=R2 at the character where C3 reaches R3, HSYNC does not end.
+  R0=R2=0 with R3l=1 therefore gives an endless HSYNC
+  (ACCC §15.3.2 p.150, §15.3.4 p.152).
+- **Measured:** SHAKER 2.7 page 01F4 (BR/E, "R52 INC IN HSYNC") reads `#FF` on
+  an original CRTC 1. R52 does not overflow within a 3328 us window.
+- **Replayed by:** `t09m_type1_r0_zero_r2_zero_infinite_hsync`. The control is
+  `t09n_type1_r0_one_r2_zero_hsync_still_ends`.
+- **Source:** Logon System photograph of that SHAKER page.
+
+### C1-R3-ZERO
+
+- **Rule:** R3=0 set by an OUTI on C0=R2 prevents the pulse, and restoring R3
+  later does not start it (ACCC §14.5.4 p.140, §14.6 p.143).
+- **Measured:** Stock CRTC 1, SHAKER BI 01E2. The paper is continuous. The OUTI
+  at address 5AFA writes 0 on C0=R2, and the one at 5AFC restores 14.
+- **Replayed by:** `crtc-t80-test`, case "Type 1 SHAKER BI 01E2 OUTI R3=0".
+- **Source:** <https://shaker.logonsystem.eu/images/cpc/CPC/BI_CRTC1_E.webp>
+- **Open:** The timing at the CRTC pins is inferred from the program.
+
+### C1-VSYNC-R0-ZERO
+
+- **Rule:** An active type 1 VSYNC holds its width count while R0=0.
+- **Measured:** SHAKER AI 008D on an original CRTC 1. VSYNC is high in all four
+  PPI port B bit 0 samples, in both the R0=0 and the R0=1 group. It stays high
+  after R0 is widened.
+- **Replayed by:** `t02n1_type1_ai_short_line_vsync_samples`. The control is
+  `t02n2_type1_r0_one_vsync_expires`.
+- **Source:** `images/cpc/CPC/AI_CRTC1_A.webp` on the SHAKER site.
+- **Open:** Holding the width fits these samples and the VSCLK results of peer
+  emulators, but does not prove the clocking inside the chip. ACCC §13.3 p.115
+  and §16.4.2 p.171 keep the C4/C9 progression and the VSYNC onset, and do not
+  describe this hold. R0 changes in mid-line, interlace and a pulse that was
+  already active need tests on an original CPC.
+
+### C1-VSYNC-DELAY
+
+- **Rule:** The Gate Array black of an ordinary type 1 VSYNC starts one Pixel-M2
+  after that of type 0 (ACCC §16.2.1 pp.161-162). Both edges are published four
+  64 MHz clocks later, so the width is unchanged.
+- **Replayed by:** `ga40010-test`.
+- **Open:** This places the visible edges and does not claim a physical delay
+  line. The absolute onset of R7.JIT, and acceptance of an R7 write on the last
+  line of a row, are not settled.
+
+### C1-R7-IMMEDIATE
+
+- **Rule:** An R7 write that matches C4 starts VSYNC at once, also on a line
+  change within the row (ACCC §16.4.2 p.171).
+- **Measured:** CPC 6128, CRTC 1, program B6C1, 2026-12-21. C9=3 gives
+  `11100011` and C9=7 gives `11011001`, on both passes A and B.
+- **Replayed by:** `crtc-t80-test`, cases "B6C1 nonterminal fifth-us OUTI" and
+  "B6C1 nonterminal later write in the same character".
+- **Source:** `IMG_4587.jpeg` in `local/captures/crtc1-ctm644-20261221/`.
+
+### C1-IVM-STAGE-A-LINE-END
+
+- **Rule:** When the first stage of an R8 toggle falls on a line end, the
+  counters use the new mode on that same edge.
+- **Measured:** A photograph of SHAKER B9 page B on a physical machine shows
+  `FRAME SIZE=#2740` for a toggle at C0=#3F, one line less than `#2780`.
+- **Replayed by:** `crtc-test`, the frame size check of its `t21` vectors.
+- **Open:** ACCC §19.5.3 p.210 gives both parity stages and §19.8.2 p.226 counts
+  when C0 returns to 0. Neither orders a stage and a line end that coincide, so
+  the mechanism is inferred from the frame length.
+
+### C1-ADDED-LINE-COUNT
+
+- **Rule:** Every even interlace frame gains one physical line after its R5
+  lines, if any (ACCC §19.6.2 p.217).
+- **Open:** The condition on R9+1 and R5 in the next paragraph concerns C4 and
+  not the existence of the line. When R5 divides R9+1, C4 advances into the
+  extra line. Otherwise the ordinary C9/C4 count continues. The wording of p.217
+  ("multiple") and the examples of p.85 disagree.
+
+### C1-ADJ-RESTART
+
+- **Rule:** A new C4=R4 and C9=R9 match during adjustment restarts C5.
+- **Measured:** SHAKER CE 02C9, photographed, reads `0080`. This supports the
+  restart after adjustment has been kept active.
+- **Replayed by:** `t08s_type1_positive_r5_reentry_origin_delay`.
+- **Open:** Which matches qualify, beyond the deferred first row that the ACCC
+  documents, is provisional. The row end during IVM follows ACCC §11.8 p.93 and
+  §19.8.2 p.226.
+
+### C1-R5-CLEAR-RETIRE
+
+- **Rule:** When R5 becomes 0 during adjustment, C5 loops and the ordinary C4=R4
+  reset remains (ACCC §11.3.2 p.87). Clearing a positive R5 on any adjustment
+  line after C5=0, or on C0=R0 of a C5=0 line that was ending, also retires the
+  adjustment state. The next R4/R9 match then starts a true frame, not only a
+  new row. Clearing it on C5=0 before C0=R0 keeps adjustment active.
+- **Measured:** CPC 6128, CRTC 1.
+  - Q20-C0, Q20-WAIT and the stock readouts, 2026-11-29.
+  - Q20-R5-10, 2026-11-29: cadence of 43 lines.
+  - ARM2, 2026-12-21: cleared at C5=3, C9=3, C0=8.
+  - ARM3, 2026-12-21: R4=12, cleared at C5=1, C9=1, C0=2.
+  - SHAKER B1 00D6 and 00DE: ending lines with C5=2, 4 and 6, at C0=8.
+  - SHAKER E 02CA to S 02D3: cleared exactly at C0=R0, reads `4E40`.
+  - SHAKER CE 02C9: C5=0 cleared at C0=2, 45 and 57 keeps adjustment, `0080`.
+- **Replayed by:** `t08t_type1_r5_zero_terminal_write_retires_adjustment_state`,
+  `t08u_type1_later_terminal_r5_clear_preserves_b1_origin`,
+  `t08v_type1_r5_zero_first_count_during_vsync`,
+  `t08w_type1_r5_zero_after_deferred_adjustment_row`,
+  `t08y_type1_r5_zero_arming_c9_3_and_changed_r4`.
+- **Source:** Runs `shaker-c1-q20-stock-20261129`, `shaker-q20-wait-20261129`,
+  `shaker-q20-stock-readouts-20261129` and `shaker-q20-r5-10-20261129`.
+  `IMG_4585.jpeg` (ARM2) and `IMG_4586.jpeg` (ARM3) in
+  `local/captures/crtc1-ctm644-20261221/`.
+- **Open:** Every C0, clears on later adjustment rows that are not ending (for
+  example C5=4 on row 2), clears during interlace, and the boundary on
+  the C5=0 line beyond the three points of CE 02C9 are not measured. In the
+  RTL, a positive R5, interlace, reset or a snapshot load cancels the
+  retirement.
+
+### C1-RFD-PARITY
+
+- **Rule:** The frame parity at the moment RFD arms decides whether VMA' is
+  saved. An IVM toggle later in the frame does not change it
+  (ACCC §11.6.2 p.91).
+- **Measured:** CPC 6128, CRTC 1, program RFDTEST, 2026-12-21. Arming in an odd
+  frame reloads MA=3000 at once and still saves VMA'=3028 at C0=R1, even when
+  R8=3 then 0 on row 4 line 2 makes ParityFrame even before the save.
+- **Replayed by:** `t13r_type1_rfd_arm_parity_survives_mid_frame_ivm_toggle`,
+  `classic-rfd-aperture-test`.
+- **Source:** `IMG_4592.MOV` in `local/captures/crtc1-ctm644-20261221/`, control
+  frames `f_0100` and `f_0119`, test frames `f_0038`, `f_0086`, `f_0134` and
+  `f_0153`.
+- **Open:** Three points are inferred. Arming in an even frame keeps the save
+  suppressed if the parity later turns odd. The same rule applies when an R0
+  widening arms RFD. The parity taken at arming has priority over a frame
+  origin on the same edge, which can happen only in stuck adjustment or on the
+  interlace extra line.
+
+### C1-RFD-R0-WIDEN
+
+- **Rule:** Widening R0 on C0=R0 of the last line of the frame does not end that
+  line. If R9 or R4 has cancelled the last-line match by the real line end, RFD
+  arms there (ACCC §13.7.1.2 p.126, §13.6.2 p.124).
+- **Replayed by:** `t13e` to `t13l` in `crtc-test`.
+- **Open:** Only the last-line case is described. Whether the same write on
+  another line extends that line is unknown.
+
+## CRTC type 2
+
+### C2-PIN-TIMING
+
+- **Open:** The stock write window on an odd frame origin, and the timing of R0,
+  R2 and R3 writes and of VSYNC within one character, need measurements on a
+  CRTC 2.
+
+### C2-REGISTER-READ
+
+- **Rule:** R14 and R15 are readable (ACCC §21.2.2 p.245). There is no status
+  register driver (§21.3.2 p.247).
+- **Replayed by:** `crtc2-board-test`.
+- **Open:** §28.1.9 p.293 omits R14 and R15. The readback follows the AmSpirit
+  Lite 1.18.3 emulator. A read of both registers on an original machine would
+  settle it.
+
+### C2-ODD-ORIGIN-IVM
+
+- **Rule:** Entering IVM on the first line of an odd frame repeats the origin
+  with the current parity and line address (ACCC §19.6.3 p.218).
+- **Replayed by:** `crtc-type2-test`.
+- **Open:** The order on a stock machine when the write coincides with the C0
+  rollover, or when R6=0, is not measured.
+
+### C2-R2-JIT
+
+- **Rule:** An `OUT (C),r8` that makes R2 equal to the current C0 starts HSYNC 4
+  Pixel-M2 later than an early write (ACCC §14.7.1 pp.143-144,
+  §9.3.4.1 p.54).
+- **Replayed by:** `crtc2-mode-split-test`, `crtc-type2-test`. The fixture of
+  `crtc2-board-test` gives the strobe phase.
+- **Open:** The `OUT (C),r` strobe begins 9 of 64 clocks into the character.
+  Seven more clocks place the pin 16 clocks (4 Pixel-M2) after the ordinary
+  onset, which itself follows the character edge by one clock. Neither onset
+  has been measured optically on a CRTC 2.
+
+### C2-VSYNC-MIDPOINT
+
+- **Rule:** In interlace the even field starts VSYNC at C0=R0/2
+  (ACCC §19.7.2 p.219). An R7 write during display follows §16.4.3 p.171.
+- **Replayed by:** `crtc-type2-test`.
+- **Open:** Row entry reserves the midpoint, and an R8 or R7 write that removes
+  the match cancels it. The order of a bus write on the midpoint needs a test
+  on an original CPC.
+
+### C2-HSYNC-PIN
+
+- **Rule:** With R3=2, the 40010 takes a mode change and emits a C-HSYNC of 1 to
+  2 Pixel-M2 on CRTC 2 (ACCC §9.3.1 p.52). The change lands after display
+  resumes on CRTC 0, 1 and 2 (§9.3.4.1 p.54).
+- **Replayed by:** `crtc2-mode-split-test`.
+- **Open:** The HSYNC pin must stay high past the CCLK sample of the Gate Array.
+  One 64 MHz clock is the minimum. The output delay of the MC6845 is not
+  measured.
+
+## Gate Array 40010
+
+### GA-MODE-LATCH
+
+- **Rule:** The mode follows the requested bits while shaped HSYNC is high and
+  is held when it falls.
+- **Measured:** CPC 664 with a 40010 marked 37AA, R3=6, one source bit set at a
+  time. D6 shows red, D4 blue, D2 green and D0 yellow, for both PRE and IN.
+- **Replayed by:** `ga40010-test`, `classic-mode-boundary-test` (SHAKER BI 01E1
+  and 01E5).
+- **Source:** `local/captures/shaker-40010-onehot-disk-20261129`. The contact
+  trace of the 36AA die is in [the Gate Array notes](../ga40010.md).
+
+### GA-PEN-DELAY
+
+- **Rule:** CRTC 0 and 2 require the old mode on the first exposed dot
+  (ACCC §9.3.4.3 p.58).
+- **Measured:** The L36X probe on the 37AA. The Mode 2 to 0 band rejects using
+  the mode of the shift controls for the pen masks. The Mode 1 to 2 bands
+  reject a direct lookup from the latch, but would also pass with the mode of
+  the shift controls.
+- **Replayed by:** `classic-mode-boundary-test`.
+- **Open:** The die does not show propagation times, and no extra storage cell
+  is established. The pen masks use the mode one dot after the shift controls,
+  to align the FPGA pipeline. The upstream core drives the masks directly. The
+  ink transients of the L36C, M, B and D probes are unresolved; see
+  [the Gate Array notes](../ga40010.md).
+
+## Classic board
+
+### BOARD-IRQ-DELAY
+
+- **Rule:** /INT reaches the Z80 a little after the Gate Array raises it
+  (ACCC §27.7.2 pp.288-290).
+- **Measured:** CPC 664, CRTC 0, program B25 V1, 2026-12-06. All 9 groups give
+  the same values across 8 trials. HL=0 for NOP, HALT and RET, and HL=PC-4000
+  for INC and ADD.
+
+  | Group | Pad 0 | Pad 1 | Pad 2 |
+  |---|---|---|---|
+  | NOP | `0CE2` | | |
+  | HALT | `0001` | | |
+  | RET NC | `0672` | `0671` | |
+  | INC HL | `0672` | `0671` | |
+  | ADD HL,DE | `044C` | `044B` | `044B` |
+
+  The raw Gate Array request falls 6 master clocks before the rising edge of T6
+  of INC HL. /INT must therefore arrive after that edge (INC HL pad 0 reads
+  `0672`) and less than 16 clocks later (ADD HL,DE pad 1 reads `044B`). The
+  stock SHAKER DEC DE tables on CRTC 0 and CRTC 1 (02E3 reads `59`, 02E6 phase
+  0 reads `0759`) give the same window.
+- **Replayed by:** `classic-b25-test`.
+- **Source:** `IMG_4401` and `IMG_4402` in
+  `local/captures/hardware-session-2026-12-06/classic-b25/`. The disk is
+  `classic-b25.dsk`, SHA `90111197...4db5`.
+- **Open:** The acceptance window is 6 to 21 clocks on CRTC 0, and 2 to 17 on
+  CRTC 1 from the Logon System photographs. The RTL uses 8 clocks (two Gate
+  Array periods) for both. How the delay, below 250 ns, divides between the CRTC
+  edge, the Gate Array and the Z80 setup time is not measured. A second CPC
+  6128 with CRTC 1 (`IMG_4582.jpeg` and `IMG_4583.jpeg` in
+  `local/captures/crtc1-ctm644-20261221/`) reads `044C` for ADD HL,DE pad 1,
+  about 18 clocks. That is outside the 2 to 17 window and consistent with the
+  variation between units in §27.7.2 p.290. No test asserts this single
+  reading.
+
+### BOARD-R4-STORE
+
+- **Rule:** On CRTC 0 an R4 write takes effect when its strobe ends.
+- **Measured:** CPC 664, CRTC 0, SHAKER 03FB, 2026-11-29. The base photograph
+  and the one that only delays the R4 write change their counts one character
+  earlier than a model that stores R4 at the start of the strobe.
+- **Replayed by:** `classic-r4-aperture-test`.
+- **Source:** Run `shaker-c0-more-664-20261129`.
+- **Open:** One store at strobe release is assumed. The Last Line comparison can
+  also sample the byte before release (SHAKER 03AD, ACCC §12.2 pp.94-95). The
+  adjustment comparison keeps its inclusive window (§11.2.2 pp.82-83).
+
+### BOARD-CRTC-WRITE-PHASE
+
+- **Rule:** OUTI and OUTD update a CRTC register in their fifth microsecond, and
+  `OUT (C),r8` in its third (ACCC §4.4.3 p.26, §4.4.4 Diagram B p.31).
+- **Replayed by:** `crtc-t80-test`.
+- **Open:** The ACCC gives the microsecond but not the instant within the
+  character. A classic write that starts between nCLKEN and CLKEN is kept off
+  ENABLE until the clock after CLKEN and is shown to the CRTC as held. The CRTC
+  applies its own rules to it: R2 on types 0 and 1 (§14.7.1 p.143), and R0 and
+  R5 on type 1 (§13.6.2 p.124, [C1-HELD-ROLLOVER](#c1-held-rollover)). OUTI,
+  OUTD, OTIR, OTDR and `OUT (n),A` share this phase (§4.4.4 Diagrams A p.30 and
+  B p.31). `OUT (C),r` is held only with no_wait.
+
+### BOARD-TYPE4-GA-READ
+
+- **Rule:** On a type 4 board, an I/O read of the Gate Array port presents FF to
+  it and keeps the selected ink.
+- **Replayed by:** `crtc4-board-test`.
+- **Open:** This follows the 40226 model of the AmSpirit emulator and the bus
+  convention of the other classic boards. A stock test is needed.
+
+## Filter and presentation
+
+### VID-SHIFT-RGB
+
+- **Rule:** A shaped sync one character wider moves the whole line on the
+  monitor by eight Pixel-M2 (ACCC §14.4 pp.134-135). The horizontal blank moves
+  with the picture.
+- **Measured:** Original SHAKER D3, on a classic CPC and on a Plus. The blank is
+  one byte late when the shift applies, and the raster follows.
+- **Replayed by:** `classic-r3-position-test`, `asic-r3-position-test`.
+- **Source:** `shaker-d3-late-paper-2026-11-27`.
+- **Open:** No photograph shows a line of the vertical border. The ACCC calls
+  the displacement between widths five and six less precise than between four
+  and five, so eight dots there is a choice and not a measured value. A width
+  change switches at the classification, after the Gate Array has released the
+  blank, so up to two dots at the band edge repeat or drop. Without HSYNC the
+  select normally keeps its last value. After a long loss, the fallback sync of
+  the filter can still classify and switch outside black, and a masked raw fall
+  can hold the old select until the next admitted pulse. No hardware observation
+  covers these rare cases, and they are left unhandled.
+
+### VID-FULL-PHASE-PAIR
+
+- **Rule:** With alternating complete HSYNC pulses of four and five characters,
+  a stable pair shares a centre based on the pulse widths. An earlier rise adds
+  eight dots on alternating intervals of 63 and 65 characters.
+- **Measured:** The original SHAKER D6 picture alternates in this way, and its
+  text is coherent on a stock machine.
+- **Open:** The signed phase of each line is reconstructed from replays of the
+  program, in a peer emulator and with the original program code.
+
+### VID-EARLY-RELOCK
+
+- **Rule:** The Full window follows a raw HSYNC that settles at an early
+  position (ACCC §16.6 pp.174-176).
+- **Replayed by:** `crt-filter-blank-test`, from SHAKER B0 00CC, which leaves the
+  raw line origin early after its retrace sequence.
+- **Open:** Recovering this offset is a display policy. No monitor measurement
+  is recorded for it.
+
+### VID-WRAPPED-HSYNC
+
+- **Rule:** One C3 wrap can last up to 31 characters. The ASIC emits the
+  monitor C-HSYNC inside that long pulse (ACCC §14.5.3 p.139).
+- **Replayed by:** `crt-filter-blank-test`, from SHAKER D6.
+- **Open:** On a trained cadence the high time charged to the pulse mask is
+  capped, so that SHAKER D6 admits the early next line. When a monitor accepts
+  the next pulse is not measured.
+
+### VID-DT-HOLDOVER
+
+- **Rule:** The horizontal phase is kept through the start of VSYNC for the pair
+  of stretched lines in SHAKER DT B1 and B2.
+- **Replayed by:** `crt-filter-blank-test`.
+- **Open:** The window is provisional. The handoff at +8 CE_4 comes from a replay
+  of the production pins, checked against the settled picture of a peer
+  emulator. Stock photographs do not resolve the edge.
+
+### VID-SHORT-VSYNC
+
+- **Rule:** SHAKER DT 02F0 on CRTC 0 produces pairs of complete one-line VSYNC
+  pulses. The filter recognises the pair before it completes the output pulse.
+- **Replayed by:** `crt-filter-blank-test`.
+- **Open:** The late pulse passes the vertical age check but ends before the
+  output line. The rejected early pulse then advances the stale count.
+  Completing the accepted pulse on the vertical line clock is a display policy.
+
+### VID-MASKED-BYTE-PHASE
+
+- **Rule:** An established Full byte phase survives an early split sync that
+  masks the real pulse at the trained line origin.
+- **Replayed by:** `crt-filter-blank-test`, from SHAKER D3 with R3=5 and R3=4.
+  Both keep the pulse at the origin and its width.
+- **Open:** The recovery is a display policy and applies to the Full path only.
+  No direct measurement is recorded for it.
+
+### VID-LEADING-EDGE-HOLD
+
+- **Rule:** When a long pulse still ends on the reference grid, the picture
+  stays in place through a stable shift of its leading edge by one CE_4 tick.
+- **Replayed by:** `crt-filter-blank-test`, from SHAKER BU 021B.
+- **Open:** In SHAKER BU 021B the raw pulse gets shorter while the shaped sync of
+  the Gate Array stays in place. Falls up to the nominal end of the Full pulse
+  (count 24) follow the ordinary phase rule.
+
+### VID-SHORT-HSYNC-MIDPOINT
+
+- **Rule:** An early, stationary four-character pulse recovered in vertical blank
+  gets the midpoint displacement of its C-HSYNC (ACCC §14.4 pp.134-135).
+- **Replayed by:** `crt-filter-blank-test`, from SHAKER B0 00CF.
+- **Open:** Limiting the rule to phases recovered in vertical blank is inferred.
+
+### VID-PLUS-VBLANK-LEAD
+
+- **Rule:** On the Plus the vertical blank starts one native dot ahead of its
+  pixels, the same lead as the horizontal blank of the 40489.
+- **Measured:** CPC 6128 Plus (40489).
+  - Window-edge probe P2/4 to P4/4, 2026-12-09. A mid-frame vertical blank (a
+    one-line VSYNC at C0=0 of line 112) blanks C0=62 dot 15, C0=63 dot 0 and
+    C0=63 dot 1 on its first black line.
+  - Open-items probe P1/6, 2026-12-08. The first 8 two-dot pixels of a 24-pixel
+    code stay visible on the first black line, including the one on C0=62 dots
+    14-15. The first black dot is therefore C0=62 dot 15.
+- **Replayed by:** in `sim/plus`, `plus-window-probe` (P2 to P4),
+  `plus-openitems-hardware` (P1) and `run/plus_vblank_release_tests`.
+- **Source:** `IMG_4442.heic` to `IMG_4444.heic` in
+  `local/captures/plus-window-20261209-hardware/`, and `IMG_4435.HEIC` in
+  `local/captures/plus-openitems-20261208-hardware/`.
+- **Open:** The release edge uses the same lead as the onset. No photograph
+  resolves the release dot.
+
+## Plus paths in the shared board
+
+### ASIC-BOARD-IACK-SPLIT
+
+- **Rule:** IC116 shapes IORQ from READY when A13=0. An interrupt acknowledge can
+  then lose IORQ before the ASIC drives its vector.
+- **Measured:** CPC 6128 Plus, program PA8-B page 2, 2026-12-05. PRI=FF is
+  pending under DI, with IVR=0 and I=&B8. The sequence `EI; LD A,&97;
+  LD (&B803),A` from Sonic, acknowledged at &9831 (A13=0), takes the empty
+  vector 04 at each of five 1 us steps across L255/C63 to L256/C0. At &A831
+  (A13=1) it takes the raster vector 06. An `LD (DE),A` control splits at A13=0.
+  A13=1, HALT and NOP take 06. DCSR reads 80 in every handler. Each row has
+  eight identical repetitions.
+- **Replayed by:** `pa8-dma-aperture` in `sim/plus`.
+- **Source:** `IMG_4390` in
+  `local/captures/pa8-dma-aperture-probe/hardware-6128plus-2026-12-05/`. The
+  gates are on the
+  [CPC Plus CPU schematic](https://oldwiki.cpcwiki.eu/imgs/8/84/CPC_Plus_CPU_Schematic.jpg):
+  IC116 G3, G2 and G1, D201, D202 and R210.
+
+### ASIC-BOARD-READ-HOLD
+
+- **Rule:** The last PPI or CRTC response stays on the bus across IC116 gaps
+  within one raw IN.
+- **Measured:** CPC 6128 Plus, program D6READ V1, 2026-12-19. All 112 reads of D6
+  (PPI port C) and 9F (CRTC R15) per run return the written byte. DF and FF
+  return 78, 50, 00, A5 and A2 for ED78, ED50, DB00, DBA5 and EDA2.
+- **Replayed by:** `d6read-hardware` in `sim/plus`.
+- **Source:** `IMG_4514` and `IMG_4541` in
+  `local/captures/hardware-session-2026-12-19/6128-plus/phone/`.
+- **Open:** The photographs cannot separate continued drive from charge
+  retention.
+
+### ASIC-BOARD-IO-OPEN-READ
+
+- **Rule:** An I/O read that no device serves returns the last memory byte,
+  including immediate operands.
+- **Measured:** CPC 6128 Plus, program PA1 V4 screen 26, 2026-09-28. Gate Array
+  reads return 78, 40, 50, 58, 60 and 68.
+- **Replayed by:** `d5-asic-audit` in `sim/plus`.
+- **Source:** `IMG_3968`.
+
+### ASIC-BOARD-PAGE-OPEN-READ
+
+- **Rule:** An undriven read of the ASIC register page returns the last byte read
+  from memory.
+- **Measured:** CPC 6128 Plus, program PA4 V4 screen 29, 2026-09-28.
+  `LD A,(5000)` returns 50, `LD A,(6800)` returns 68 and `LD A,(HL)` returns 7E.
+- **Replayed by:** `d5-asic-audit` in `sim/plus`.
+- **Source:** `IMG_3971`.
+
+### ASIC-BOARD-VBLANK-RELEASE
+
+- **Rule:** Colour returns right after the 26th Gate Array HSYNC fall that ends
+  the vertical blank (ACCC §16.2.3 p.167).
+- **Measured:** CPC 6128 Plus.
+  - Plus probe batch P1/9, 2026-12-07. Band 1 replays the SHAKER 02EF burst of 29
+    HSYNC pulses of 2 us. All three short green dashes after the 26th fall are
+    visible. This rules out a hold for short intervals, which the AmSpirit
+    emulator suggested, and a uniform release lag of 16 dots.
+  - Open-items probe P1/6, 2026-12-08. The same tag sets the onset in Full. The
+    band is 26 lines tall although VSYNC lasts one line. The onset dot is under
+    [VID-PLUS-VBLANK-LEAD](#vid-plus-vblank-lead).
+- **Replayed by:** in `sim/plus`, `run/plus_vblank_release_tests`,
+  `plus-openitems-hardware` (P1) and `plus-window-probe` (P2 to P4).
+- **Source:** `IMG_4417.HEIC` in
+  `local/captures/plus-probe-20261207-hardware/`, and `IMG_4435.HEIC` in
+  `local/captures/plus-openitems-20261208-hardware/`.

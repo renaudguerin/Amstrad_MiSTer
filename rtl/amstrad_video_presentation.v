@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Transport the legacy pixel and all of its metadata together, except the
-// Plus vertical-blank tag, which leads by one dot (below). The alternative
-// Full phase tap already accounts for this two-native-dot presentation delay.
+// Delays the pixel and all of its metadata together by two native dots,
+// except the Plus vertical-blank tag, which leads by one dot (below). The
+// alternative Full phase tap already includes this delay.
 module amstrad_video_presentation (
     input clk,
     input [11:0] rgb_in,
@@ -42,21 +42,11 @@ wire transported_pixel_vblank;
 assign {plus_out, mode_out, raw_crt_out, native_cadence_out, transported_pixel_vblank,
         field_out, frame_field_out, hs_out, vs_out, hblank_out, vblank_out,
         progress_out} = pixel[24:12];
-// The Plus vertical-blank tag leads its pixels by one native dot (four
-// clocks), at both edges.
-// HARDWARE VERIFIED: original CPC 6128 Plus (40489), 2026-12-09, Window-edge
-// Probe P2/4-P4/4 (IMG_4442.heic-IMG_4444.heic under
-// local/captures/plus-window-20261209-hardware/): a mid-frame Full VBLANK
-// (1-line VSYNC at C0=0 of line 112) blanks C0=62 dot 15, 63.0 and 63.1 on
-// its first black line. With the 2026-12-08 Open-items P1/6 photo
-// (IMG_4435.HEIC, plus-openitems-20261208-hardware/), where the C0=62 dots
-// 14-15 code pixel still shows, the first black dot is C0=62 dot 15: one dot
-// ahead of the transported tag, the same lead as the 40489 horizontal blank
-// (rtl/plus/asic_video.v HORIZONTAL_BLANK_DOTS).
-// MODEL LIMIT: the release edge moves with the onset (equal lags); no photo
-// resolves the release dot.
-// Regressions: sim/plus plus-window-probe (P2-P4), plus-openitems-hardware
-// (P1), run/plus_vblank_release_tests.
+// HARDWARE VERIFIED [VID-PLUS-VBLANK-LEAD]: on the Plus the vertical blank
+// starts one native dot (four clocks) ahead of its pixels, the same lead as
+// the horizontal blank (HORIZONTAL_BLANK_DOTS in asic_video.v).
+// MODEL LIMIT [VID-PLUS-VBLANK-LEAD]: the release edge uses the same lead. No
+// photo resolves the release dot.
 localparam PLUS_VBLANK_LEAD_CLOCKS = 4;
 localparam PIXEL_VBLANK_BIT = 19;
 assign pixel_vblank_out = plus_out ?

@@ -25,9 +25,10 @@
 //============================================================================
 
 
-// The 40010 shifter and lookup controls follow upstream 6c2c39b.
-// Colour acquisition follows the photographed 36AA latch pair. The
-// shaped fall remains a separate event for the blank validity model.
+// The shifter and lookup controls follow the 40010 schematic. Mode
+// acquisition follows the latch pair seen on the 36AA die photographs. The
+// fall of the shaped sync is a separate event, used only by the blank
+// validity model.
 module video (
  input clk, cen_16, input [7:0] S, input DISPEN_BUF, PHI_N,
  input [1:0] MODE, input SHAPED_HSYNC, MODE_SYNC_EN,
@@ -38,25 +39,17 @@ module video (
  output reg BLUE_OE_N, BLUE, GREEN_OE_N, GREEN, RED_OE_N, RED
 );
 
-// HARDWARE VERIFIED: the CPC 664 (40010 37AA) R3=6 one-hot probe shows
-// D6 red, D4 blue, D2 green and D0 yellow for both PRE and IN.
-// See private local/captures/shaker-40010-onehot-disk-20261129 and
-// the original SHAKER BI 01E1/01E5 replay.
+// HARDWARE VERIFIED [GA-MODE-LATCH]: the mode follows the requested bits
+// while SHAPED_HSYNC is high and holds them when it falls. Latch U1003/U1004
+// appears transparent while U818.QN is low (docs/ga40010.md). Track it on
+// every master clock, so that pulses shorter than a dot count.
 //
-// U1003/4 appear transparent while U818.QN is low (SHAPED_HSYNC high).
-// See the 36AA contact trace in docs/ga40010.md.
-// Track on every master clock, including pulses shorter than a dot.
-//
-// MODEL LIMIT (B26): the die does not establish propagation time.
-// colour_mode reaches the shift and lookup enables one dot after the
-// latch. pen_mode reaches the pen masks one dot later still, with the
-// enables it was decoded alongside. Upstream drives the masks directly.
-// French ACCC v1.11 §9.3.4.3 p58 requires the old mode on the first
-// exposed dot for CRTC0/2. On the 37AA, L36X 2 to 0 rejects using
-// colour_mode for the masks. The 1 to 2 bands reject direct latch
-// lookup but also pass with colour_mode. pen_mode aligns the FPGA
-// pipeline. No additional storage cell is established on the die.
-// See docs/ga40010.md for the unresolved L36C/M/B/D ink transients.
+// MODEL LIMIT [GA-PEN-DELAY]: the die does not show propagation times.
+// colour_mode reaches the shift and lookup enables one dot after the latch,
+// and pen_mode reaches the pen masks one dot later, together with the enables
+// decoded beside it. CRTC 0 and 2 require the old mode on the first exposed
+// dot (ACCC §9.3.4.3 p.58). pen_mode aligns the FPGA pipeline and does not
+// claim an extra storage cell on the die.
 reg [1:0] mode_hold = 0, colour_mode = 0, pen_mode = 0;
 wire [1:0] latch_mode = SHAPED_HSYNC ? MODE : mode_hold;
 always @(posedge clk) begin
@@ -80,8 +73,8 @@ wire mode_is_0 = colour_mode == 0;
 wire mode_is_1 = colour_mode == 1;
 wire mode_is_2 = colour_mode == 2;
 
-// The sequencer runs through restore. Hold the display tag while the
-// shifter and blank pipeline discard the pre-restore byte.
+// The sequencer runs through a snapshot restore. Hold the display tag while
+// the shifter and blank pipeline discard the byte from before the restore.
 reg load = 0, u1005 = 0, u1007 = 0, u1013 = 0;
 reg colour_keep = 0, ink_sel = 0, border_sel = 0, shift = 0, keep = 0;
 wire u1008 = load && !SNA_SEED ? DISPEN_BUF : u1005;
@@ -103,7 +96,7 @@ always @(posedge clk) begin
     end
 end
 
-// Destructive shifter. A mode change cannot rewind a consumed bit.
+// A mode change cannot bring back a bit already shifted out.
 reg [7:0] shift_reg = 0;
 wire [7:0] shift_out = {shift_reg[6:0], 1'b0};
 wire [7:0] shift_inp = ({8{shift}} & shift_out) |
@@ -114,17 +107,16 @@ always @(posedge clk) begin
     else if (cen_16) shift_reg <= shift_inp;
 end
 
-// French ACCC v1.11 §9.2.2 pp49-50: the GA40010 ink-change position is
-// common to all modes. Mode2's byte stream starts one pixel-M2 earlier,
-// so it takes the new palette on its second dot, not its first. Sample
-// its two inks and border one cen_16 earlier than the colour lookup;
-// delaying the serializer instead would move ordinary static pixels.
+// The ink-change position is common to all modes (ACCC §9.2.2 pp.49-50). The
+// Mode 2 byte stream starts one Pixel-M2 earlier, so it takes the new palette
+// on its second dot. Sample its inks and border one cen_16 before the colour
+// lookup. Delaying the serializer instead would move ordinary static pixels.
 reg [4:0] mode2_ink0 = 0, mode2_ink1 = 0, mode2_border = 0;
 reg [4:0] colour = 0;
 wire full_pen = pen_mode == 0;
 wire mono_pen = pen_mode == 2;
 wire [3:0] cidx = {shift_reg[1], shift_reg[5], shift_reg[3], shift_reg[7]};
-// Upstream colour mux: U1301 and the bank select use Mode 0,
+// Colour multiplexer of the schematic: U1301 and the bank select use Mode 0,
 // U1303 passes bit 1 outside Mode 2, and bit 0 always selects the ink.
 wire [3:0] pen = {cidx[3:2] & {2{full_pen}}, cidx[1] & ~mono_pen, cidx[0]};
 wire [4:0] display_ink = mono_pen ? (pen[0] ? mode2_ink1 : mode2_ink0) : INKR[pen];
@@ -160,9 +152,9 @@ always @(posedge clk) begin
         {mode_pending, pending_mode, blank_mode} <= {1'b0, SNA_MODE, SNA_MODE};
     end else begin
         // The latch owns the mode for both paths. MODE can already hold a
-        // newer write on this clock, which the closed latch rejected.
-        // Capture on any master clock. A coincident accept consumes the
-        // previous request and leaves this one queued for the next PHI.
+        // newer write on this clock, which the closed latch rejected. Capture
+        // on any master clock. An accept on the same clock consumes the
+        // previous request and leaves this one for the next PHI.
         if (MODE_SYNC_EN) begin
             pending_mode <= mode_hold;
             mode_pending <= 1;
@@ -179,9 +171,9 @@ always @(posedge clk) begin
     else if (cen_16 && load) byte_valid <= VIDEO_VALID;
 end
 
-// The old byte is sampled on LOAD, on alternate dots and every Mode 2 dot.
-// u1013 is low on the odd dots after LOAD; the sequencer runs through
-// restore, so it holds the saved phase at S=03.
+// The old byte is sampled on LOAD, on alternate dots and on every Mode 2 dot.
+// u1013 is low on the odd dots after LOAD. The sequencer runs through a
+// restore and keeps the saved phase.
 wire blank_refresh = load || !u1013 || blank_mode == 2;
 wire sample_valid = byte_valid && blank_refresh;
 reg permit = 0;

@@ -31,14 +31,13 @@
 //  cite their ACCC section at the point of implementation.
 //============================================================================
 //
-//  This wrapper owns the CPU register file, counter state and pin timing.
-//  CRTC_TYPE can change during snapshot restore. Both engines must continue
-//  from the same counters across a switch (t02j/t06d/t09f/t16l).
-//
+//  This wrapper owns the CPU register file, the counters and the pin timing.
 //  The Type 0 and Type 1 engines receive decoded writes and the current
-//  counter values. They keep their private latches and return updates for
-//  the shared state. HSYNC_RESTART carries a Type 1 restart to the Gate
-//  Array even when the HSYNC pin stays asserted.
+// counter values. They keep private latches and return updates for the shared
+// state. CRTC_TYPE can change while the machine runs, for example on snapshot
+// restore, so both engines continue from the same counters.
+//  HSYNC_RESTART carries a Type 1 restart to the Gate Array even when the
+// HSYNC pin stays asserted.
 
 module CRTC
 (
@@ -49,8 +48,9 @@ module CRTC
 	input            CRTC_TYPE,
 
 	input            ENABLE,
-	// A CPU write whose strobe began before CLKEN and is held off ENABLE
-	// until the clock after it (rtl/Amstrad_motherboard.v crtc_wr_deferred).
+	// A CPU write whose strobe began before CLKEN. The board holds it off
+	// ENABLE until the clock after CLKEN (Amstrad_motherboard.v
+	// crtc_wr_deferred).
 	input            WRITE_HELD,
 	// Type 0 R4 data on DI before the CPU strobe ends. ENABLE owns storage.
 	input            R4_PENDING,
@@ -60,11 +60,11 @@ module CRTC
 	input      [7:0] DI,
 	output reg [7:0] DO,
 
-	// Restore contract (rtl/sna_apply.v): SNA_LOAD applies the
-	// register file. With SNA_V3 it falls on the saved character edge
-	// (CLKEN) and the counters and every other timing flop take their
-	// post-edge values, replacing that edge's tick. Hidden state is derived from
-	// the v3 fields. Without SNA_V3 (v1/v2 images) the counters run on.
+	// Restore contract (rtl/sna_apply.v): SNA_LOAD applies the register file.
+	// With SNA_V3 it falls on the saved character edge (CLKEN). The counters
+	// and every other timing flop take their post-edge values, which replace
+	// that edge's tick. Hidden state is derived from the v3 fields. Without
+	// SNA_V3 (v1/v2 images) the counters run on.
 	input            SNA_LOAD,
 	input      [4:0] SNA_ADDR,
 	input    [143:0] SNA_REGS,
@@ -107,18 +107,17 @@ module CRTC
 );
 
 assign FIELD = ~field & interlace;
-// Platform frame identity: unlike the raw FIELD pin, its mode mask cannot
-// pulse when software briefly changes R8 within a frame. Use the existing
-// field flop and latch only the mask at its canonical update boundary.
+// Frame identity for the platform. Its mode mask is latched at the frame
+// boundary, so a brief R8 change within a frame cannot pulse it. The raw
+// FIELD pin can.
 reg frame_interlace;
 assign FRAME_FIELD = ~field & frame_interlace;
 
 assign MA = row_addr_r;
 
-// Type 1 carries the IVM line parity in C9 itself (ACCC v1.10 section
-// 19.8.2: no separate C9.VMA concept), so RA is the raw counter.  Type 0
-// forms the split C9.VMA of section 19.8.1 on lines that started with IVM
-// active; the old field-OR approximation is gone.
+// Type 1 carries the IVM line parity in C9 itself (ACCC v1.10 §19.8.2), so RA
+// is the raw counter. Type 0 forms the separate C9.VMA of §19.8.1 on lines
+// that started with IVM active.
 assign RA = CRTC_TYPE ? line : e0_address_ra;
 
 reg [7:0] R0_h_total;
@@ -144,13 +143,14 @@ wire      status_bit5;
 
 reg [4:0] addr;
 
-// Counter seeding edge (v3 restore). Every SNA load also retires pending
-// events and write qualifications of the old context, so no pre-restore
-// event can publish after it.
+// Counter seeding edge (v3 restore). Every SNA load also clears pending
+// events and write qualifications, so no event from before the restore can
+// take effect after it.
 wire sna_seed = SNA_LOAD & SNA_V3;
 
 // SNA v3 has no address history. Restart both pointers at R12/R13.
-// MODEL LIMIT: engine-private latches and pending register writes restart idle.
+// MODEL LIMIT [CRTC-SNA-LATCHES]: engine-private latches and pending register
+// writes restart idle.
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
 wire        sna_hde    = SNA_HCC < SNA_REGS[8 +: 8];
 wire        sna_vde    = !SNA_ADJ && (SNA_ROW < SNA_REGS[48 +: 7]);
@@ -165,12 +165,15 @@ always @(*) begin
 	if (ENABLE & ~nCS) begin
 		if (RS) begin
 			case (addr)
-				// R10/R11 are not readable on CRTC types 0/1, only on 3/4 (ACCC v1.10 §21.2);
-				// they remain writable and still drive the CURSOR output.
-				// R12/R13: readable on type 0 only, return 0 on type 1 (ACCC §21.2.2 vs §28.1.9; F18).
-				// R14/R15: read/write cursor registers on both types (ACCC §21.2.2; F18).
-				// R16/R17: light-pen registers; without LPSTB attached they return 0 (default).
-				// R31: undefined dummy register, returns 0xFF on type 1, 0x00 on type 0 (§21.2.2, §28.1.9).
+				// R10/R11 are not readable on types 0 and 1 (ACCC v1.10
+				// §21.2). They remain writable and still drive CURSOR.
+				// R12/R13: readable on type 0 only, 0 on type 1 (§21.2.2,
+				// §28.1.9).
+				// R14/R15: readable on both types (§21.2.2).
+				// R16/R17: light-pen registers, 0 without LPSTB attached
+				// (default).
+				// R31: undefined register, FF on type 1 and 00 on type 0
+				// (§21.2.2, §28.1.9).
 				12: DO = CRTC_TYPE ? 8'h00 : {2'b00, R12_start_addr_h};
 				13: DO = CRTC_TYPE ? 8'h00 : R13_start_addr_l;
 				14: DO = {2'b00, R14_cursor_h};
@@ -180,31 +183,24 @@ always @(*) begin
 			endcase
 		end
 		else if(CRTC_TYPE) begin
-			DO = {2'b00, status_bit5, 5'b00000}; // status for CRTC1
+			DO = {2'b00, status_bit5, 5'b00000}; // type 1 status register
 		end
 	end
 end
 
-// Decode CPU writes once, independently of the selected type. Each engine
-// decides when a write affects its counters and comparators.
+// Decode CPU writes once for both types. Each engine decides when a write
+// affects its counters and comparators.
 wire       write_selected = ~nCS & ~R_nW;
 wire       bus_write = ENABLE & write_selected;
-// CRTC 1 accepts pre-CLKEN (OUTI fifth-us) writes to its horizontal-rollover
-// registers before the CLKEN decision rather than deferring them:
-// - R0: French ACCC v1.11 §13.3 p.115, §13.6.2 p.124, §13.7.1.1 p.126
-//   (SHAKER B6 short-raster and zero-total cases).
-// - R5: HARDWARE VERIFIED on original CPC 6128 with CRTC1 running RFDTEST
-//   (5506) vs RFD1 (5505) (local/captures/crtc1-ctm644-20261221/IMG_4592.MOV
-//   and IMG_4591.MOV): 5506 (OUTI at C0=R0, 7 clocks before CLKEN) arms RFD
-//   on 24/24 trial frames while 5505 (C0=R0-1) arms on 0/162 frames;
-//   French ACCC v1.11 §11.6 pp.89-90; regressions sim classic-rfd-aperture-test
-//   and sim crtc-t80-test.
-// MODEL LIMIT (B26): hardware settles the character-level RFD outcome; the
-// exact 7-clock pre-CLKEN storage instant and applying the same early store
-// to non-RFD held R5 writes (such as R5=0 or nonzero->nonzero) are inferred.
-// Other CRTC 1 registers on OUTI retain the board deferral (R7 is verified
-// deferred on the same 6128 by B6C1 IMG_4587 and SHAKER 019D; R2 uses
-// r2_held_write at CLKEN; OUTI timing for R1/R4/R6/R8/R9 on CRTC 1 is unmeasured).
+// CRTC 1 accepts a held write to R0 or R5 before the CLKEN decision, so a
+// fifth-microsecond OUTI on C0=R0 takes part in that rollover. R0: ACCC §13.3
+// p.115, §13.6.2 p.124, §13.7.1.1 p.126.
+// HARDWARE VERIFIED [C1-HELD-ROLLOVER]: an R5 OUTI whose strobe starts 7
+// clocks before the C0=R0 rollover arms RFD, and one a character earlier does
+// not (ACCC §11.6 pp.89-90).
+// MODEL LIMIT [C1-HELD-ROLLOVER]: the exact storage instant, and early
+// storage of held R5 writes that do not arm RFD, are inferred.
+// Other registers wait for ENABLE. R2 has its own rule (r2_held_write).
 wire       type1_held_rollover_write = CRTC_TYPE && WRITE_HELD && write_selected && RS &&
                                        ((addr == 5'd0) || (addr == 5'd5));
 wire       reg_data_write = (bus_write & RS) | type1_held_rollover_write;
@@ -219,23 +215,23 @@ wire       r9_write = reg_data_write && (addr == 5'd9);
 wire       r12_write = reg_data_write && (addr == 5'd12);
 wire       r13_write = reg_data_write && (addr == 5'd13);
 
-// One OUT can span several system clocks. R2 and R3 use the leading
-// edge of the enabled write. A held R2 store can precede ENABLE.
+// One OUT can span several system clocks. R2 and R3 use the leading edge of
+// the enabled write. A held R2 store can precede ENABLE.
 reg        register_write_d;
 wire       reg_write_start = reg_data_write && !register_write_d;
 wire       r2_write_start = reg_write_start && (addr == 5'd2);
 wire       r3_write_start = reg_write_start && (addr == 5'd3);
 wire       r2_held_write = CLKEN && WRITE_HELD && write_selected && RS && (addr == 5'd2);
 
-// Type 0 can sample R4 before storage. The R6 display latch samples
-// at nCLKEN, while the frozen-origin comparator sees the whole write.
+// Type 0 can sample R4 before storage. The R6 display latch samples at
+// nCLKEN, while the frozen-origin comparator sees the whole write.
 wire       r4_data_pending = R4_PENDING && (addr == 5'd4);
 wire       r6_latch_write = nCLKEN && r6_write;
 
-// Register storage is intentionally system-clocked, including sub-character
-// R2/R3/R6/R8 behavior. The type engines capture qualified old-value R5/R0
-// events before this same edge updates storage, then consume them at CLKEN.
-// Do not move the register file to CLKEN to recover a lost bus event.
+// Registers are stored on the system clock because R2, R3, R6 and R8 act
+// within a character. The type engines capture qualified old-value R0/R5
+// events before this edge updates storage, then consume them at CLKEN.
+// Storing registers at CLKEN instead would lose sub-character writes.
 always @(posedge CLOCK) begin
 	if (SNA_LOAD) begin
 		addr <= SNA_ADDR;
@@ -283,11 +279,10 @@ always @(posedge CLOCK) begin
 		if (addr == 5'd0) R0_h_total     <= DI;
 		else              R5_v_total_adj <= DI[4:0];
 	end
-	// FR ACCC v1.11 §14.7.1 p.143: an OUTI R2 update that makes R2 equal to
-	// C0 behaves as if R2 had been programmed before C0=R2. Its strobe began
-	// before CLKEN and is held off ENABLE (WRITE_HELD), so store R2 on this
-	// edge: every comparison of the new character then reads the new value.
-	// The ENABLE write on the next clock stores the same data.
+	// An OUTI that makes R2 equal to C0 acts as if R2 had been programmed
+	// before C0=R2 (ACCC §14.7.1 p.143). Store the held write on this edge so
+	// that every comparison of the new character reads the new value. The
+	// ENABLE write on the next clock stores the same data.
 	else if (r2_held_write) begin
 		R2_h_sync_pos <= DI;
 	end
@@ -299,13 +294,11 @@ reg        in_adj;
 
 reg  [7:0] hcc;
 wire       hcc_last  = hcc == R0_h_total;
-// ACCC v1.11 section 13.7.1.2 p.125: a type-1 R0-widening write landing on
-// the C0==R0 comparator edge of the frame's last line defers that line end
-// (the type-1 engine raises rfd_r0_extend for that one edge), so the line
-// runs on into the widened remainder and ends at the new total instead.
-// hcc_end is the effective line-end strobe every line-event consumer uses;
-// raw hcc_last stays for terms whose documented semantics are tied to the
-// comparator edge itself.
+// A type-1 write that widens R0 on C0=R0 of the frame's last line defers that
+// line end (ACCC §13.7.1.2 p.126). The type-1 engine raises rfd_r0_extend for
+// that edge and the line runs on to the new total. hcc_end is the effective
+// line end used by every line event. Raw hcc_last serves only terms tied to
+// the comparator itself.
 wire       hcc_end   = (CRTC_TYPE ? hcc_last : e0_hcc_terminal) & ~(CRTC_TYPE ? e1_rfd_r0_extend :
 									 e0_r0_widen_hold);
 wire [7:0] hcc_next  = e0_r0_widen_hold ? hcc :
@@ -320,19 +313,16 @@ reg        row_last_r;
 reg        frame_adj_r;
 reg        field;
 
-// Interlace parity state (ACCC v1.11 FR ch.19, F10; bilingual BL-038/IA-2).
-// Shared flops preserve state across live CRTC_TYPE switches, as do the shared
-// counters above; each type's engine contributes its own update rules.
-// ParityFrame: type 1 toggles every frame at C4=C9=C0=0 regardless of R8
-// (French section 19.5.3 p.209); type 0 snapshots ParityR6 at the frame origin
-// (French section 19.5.2 pp.206-208).  French section 19.5.3 also requires
-// ParityC9=ParityFrame at the type-1 frame origin; BL-038/IA-2 owns the directed
-// even-R9 discriminator and any resulting behavior correction.  ParityC9 is bit
-// 0 of the line value used for video address construction in IVM.  ParityR6 is
-// the type-0-only companion latch: ParityFrame xor 1 captured when C4 reaches
-// R6, independent of R8; frozen when C4 cannot reach R6 (ordinary R6>R4
-// geometry, French section 19.5.2 pp.206-208). The F10 engines drive
-// the update strobes and values for these shared flops below.
+// Interlace parity state (ACCC ch.19). The flops are shared so that a live
+// type change preserves them. Each engine drives its own update strobes and
+// values.
+// ParityFrame: type 1 toggles it at C4=C9=C0=0 whatever R8 holds (§19.5.3
+// p.209). Type 0 copies ParityR6 at the frame origin (§19.5.2 pp.206-208).
+// ParityC9: bit 0 of the line value in IVM addresses. Type 1 sets it equal to
+// ParityFrame at the frame origin (§19.5.3).
+// ParityR6: type 0 only. It captures the inverse of ParityFrame when C4
+// reaches R6, whatever R8 holds, and keeps its value while C4 cannot reach R6
+// (§19.5.2 pp.206-208).
 reg        parity_frame;
 reg        parity_c9;
 reg        parity_r6;
@@ -478,28 +468,27 @@ wire       pf_value       = CRTC_TYPE ? e1_pf_value   : e0_pf_value;
 wire       pc9_write      = CRTC_TYPE ? e1_pc9_write  : e0_pc9_write;
 wire       pc9_value      = CRTC_TYPE ? e1_pc9_value  : e0_pc9_value;
 wire       frame_new      = row_new & row_frame_last;
-// French ACCC v1.11 §11.2.4 p.85. On Type 1 a terminal R9 write can delay C4
-// without delaying adjustment. Ordinary Type 0 entry requires a row.
-// Type 1 row_new implies line_new, so line_new covers both entry paths.
+// On Type 1 a terminal R9 write can delay C4 without delaying adjustment
+// (ACCC §11.2.4 p.85). Ordinary Type 0 entry requires a row. Type 1 row_new
+// implies line_new, so line_new covers both entry paths.
 wire       adj_entry = frame_adj && (CRTC_TYPE ? line_new : row_new);
 
-// Publish the actual C4 writer and its value once. Ordinary row_new has
-// priority over the frozen/widening increment; both engines return row_next=0
-// on frame_new. A commit still counts when its numeric value is unchanged.
+// Single C4 write port. row_new has priority over the frozen or widening
+// increment, and both engines return row_next=0 on frame_new. A commit counts
+// even when the value is unchanged.
 wire       type0_widen_row_step = e0_r0_widen_step &&
                                   (frame_adj_r || (hcc == 1 && hcc_next == 2));
 wire       row_commit = row_new || e0_frozen_row_advance || type0_widen_row_step;
 wire [6:0] row_increment = row + 7'd1;
 wire [6:0] row_commit_value = row_new ? row_next : row_increment;
-// HARDWARE VERIFIED: CPC 664 CRTC0 Z8 WRAP changes period from 313 to
-// 312 lines (two each). See t35i and
-// local/captures/hardware-session-2026-12-19/664/phone/IMG_4557.HEIC.
-// MODEL LIMIT: apply the R6 match (French ACCC v1.11 §19.5.2 p206)
-// to every C4 writer. Z8 supports this on the widening carry.
+// HARDWARE VERIFIED [C0-R6-PARITY-ROW]: C4 reaching R6 through an R0 widening
+// carry updates the next frame's parity (ACCC §19.5.2 p.206).
+// MODEL LIMIT [C0-R6-PARITY-ROW]: the same R6 match is applied to every C4
+// writer. The measurement covers the widening carry.
 // The Type 0 engine excludes actual frame starts.
 assign     row_r6_landing = row_commit && (row_commit_value == R6_v_displayed);
-// MODEL LIMIT (B26): Z8 measures parity only. Preserve the vertical
-// display gates on a row-only carry to C4=C9=0 pending a DE measurement.
+// MODEL LIMIT [C0-R6-ROW-DISPLAY]: a row-only carry to C4=C9=0 leaves the
+// vertical display gates unchanged. Display enable was not measured there.
 wire       r6_border_landing = row_r6_landing &&
                                (row_new || !(row_commit_value == 0 && line == 0));
 
@@ -525,11 +514,9 @@ always @(posedge CLOCK) begin
 	else if(CLKEN) begin
 		hcc <= hcc_next;
 		if(line_new) line <= line_next;
-		// F10 type-1 (ACCC v1.11 section 19.5.3 pp.209-210): the R8-toggle
-		// stage edges write C9's bit 0 mid-line -- stage A plants the new
-		// parity, stage B plants the settled value.  A same-edge row end
-		// keeps the documented restart value (line_new wins; that
-		// coincidence is itself unpinned in the source).
+		// Type 1 rewrites C9 bit 0 mid-line at both stages of an R8 toggle
+		// (ACCC §19.5.3 pp.209-210). line_new wins if the line ends on the
+		// same edge. The ACCC does not cover that coincidence.
 		else if(CRTC_TYPE && e1_line_poke)
 			line <= {line[4:1], e1_line_poke_bit};
 		c5 <= c5_next;
@@ -540,8 +527,8 @@ always @(posedge CLOCK) begin
 			frame_adj_r <= line_last_at_c0 & row_last_at_c0 & ~in_adj;
 		end
 		else if(e0_c1_last_line_validate) begin
-			// French ACCC v1.11 section 12.2 pp.94-95: the engine
-			// admits a C0=1 validation into the same shared seam state.
+			// Type 0 can also validate Last Line at C0=1 (ACCC §12.2
+			// pp.94-95).
 			line_last_r <= 1;
 			row_last_r <= 1;
 			frame_adj_r <= 1;
@@ -550,23 +537,22 @@ always @(posedge CLOCK) begin
 		else if(!e0_frame_adj_keep) frame_adj_r <= 0;
 		if(e0_in_adj_route)
 			in_adj <= 1;
-		// ACCC v1.10 sections 11.2.2 and 13.2.1/13.2.6: on the first
-		// repeated C0=0, C9 freezes but a matching C9/R9 consumes the
-		// already-armed C4 increment exactly once. A simultaneous C4/R4
-		// match enters the short-R0 default adjustment route.
+		// On the first repeated C0=0, C9 freezes but a C9/R9 match still
+		// consumes the pending C4 increment once. A simultaneous C4/R4 match
+		// enters the short-R0 default adjustment (ACCC v1.10 §11.2.2,
+		// §13.2.1, §13.2.6).
 		if(e0_frozen_row_advance) begin
 			if(row == R4_v_total) in_adj <= 1;
 		end
-		// French ACCC v1.11 sections 13.7.2 p.127 and 13.7.2.2 p.128: a type-0
-		// R0=1 widening reaches C0=2 with a raster-terminal C4 increment
-		// and C9 retained, even without a frame-terminal match. Continued
-		// adjustment and capture consumption belong only to the prior frame
-		// arm. The row-only route must be a non-wrapping 1->2 edge.
+		// Widening R0=1 on type 0 reaches C0=2 with the raster-terminal C4
+		// increment and C9 unchanged, even without a frame-terminal match
+		// (ACCC §13.7.2 p.127, §13.7.2.2 p.128). Adjustment continues only if
+		// the frame end was armed.
 		if(type0_widen_row_step) begin
 			if(frame_adj_r) begin
 				in_adj <= 1;
-				// Consume the old last-line capture into adjustment, leaving
-				// the widened remainder on the live adjustment comparison.
+				// The frame-end match is consumed by adjustment, so the rest
+				// of the widened line uses the live adjustment comparison.
 				line_last_r <= 0;
 				row_last_r <= 0;
 				frame_adj_r <= 0;
@@ -587,8 +573,8 @@ always @(posedge CLOCK) begin
 			crtc1_adj_from_row0 <= 0;
 		end
 
-		// Shared parity continues across type changes (sections 19.5.2 and
-		// 19.5.3). Only Type 0 takes a parity sample at R6.
+		// Both types share the parity flops (ACCC §19.5.2, §19.5.3). Only
+		// Type 0 samples parity at R6.
 		if(pf_write)  parity_frame <= pf_value;
 		if(pc9_write) parity_c9    <= pc9_value;
 		if(!CRTC_TYPE && e0_pr6_write) parity_r6 <= e0_pr6_value;
@@ -614,12 +600,10 @@ end
 // address
 reg  [13:0] row_addr;   // saved pointer
 reg  [13:0] row_addr_r; // current pointer
-// ACCC v1.11 section 20.3.2 p.243: the type-1 row-0 reload samples the
-// register file as of AFTER the current edge -- the second CRTC-1
-// chronogram draws an R12 write landing on the reload boundary edge itself
-// caught (OFFSET=#30xx from C0=0) where the paired CRTC-0 chronogram
-// (section 20.3.1) leaves the old offset.  Mirror the register block's
-// snapshot/write priority so a same-edge write or SNA load participates.
+// The type-1 row-0 reload uses R12/R13 as they stand after this edge, so an
+// R12 write on the reload edge itself is taken. Type 0 keeps the old offset
+// there (ACCC §20.3.1-20.3.2 p.242, second diagram of each). Follow the
+// register file's priority between a snapshot load and a CPU write.
 wire [5:0] r12_effective = SNA_LOAD ? SNA_REGS[96 +: 6] :
                            r12_write ? DI[5:0] : R12_start_addr_h;
 wire [7:0] r13_effective = SNA_LOAD ? SNA_REGS[104 +: 8] :
@@ -628,7 +612,7 @@ always @(posedge CLOCK) begin
 	if(CLKEN) begin
 		if(row_addr_save) row_addr <= row_addr_r; // save current pointer
 
-		if(line_new & !row_addr_save) row_addr_r <= row_addr; // restore the pointer, take care of simultaneous saving and restoring
+		if(line_new & !row_addr_save) row_addr_r <= row_addr; // restore the pointer; a simultaneous save wins
 		if(!hcc_end)                  row_addr_r <= row_addr_r + 1'd1;
 
 		if(crtc0_reload) begin
@@ -668,42 +652,35 @@ reg  [3:0] jit_on_count;
 reg        hsync_type_d;
 reg        type0_short_r3_jit;
 
-// FR ACCC v1.11 §14.7.1 p.143: an R2 update by OUTI (in its 5th us) that
-// makes R2 equal to C0 sends HSYNC 0.25 us sooner than OUT(C),r8, as if R2
-// had been programmed before C0=R2; §14.9 p.146 draws it on the R2-NJIT
-// timeline for CRTC 0 and 1. The register file stores such a held write at
-// CLKEN (above), so hsync_on and the §15.3.4 p.152 end-character test see it
-// like an early write; r2_jit_write excludes it (crtc2-mode-split-test,
-// t09p_type1_held_r2_end_character).
-// MODEL LIMIT (B26): every write whose strobe starts before CLKEN is held:
-// OUTI/OUTD/OTIR/OTDR and OUT (n),A share that strobe phase (FR §4.4.4
-// Diagrams A p.30 and B p.31); OUT (C),r is held only with the no_wait
-// speed option. The ACCC states the rule for OUTI only. A held write that
-// moves R2 away from the incoming C0 cancels that pulse, an inferred
-// consequence the ACCC does not state. The silicon aperture is unmeasured.
+// An OUTI that makes R2 equal to C0 sends HSYNC 0.25 us sooner than
+// OUT(C),r8, as if R2 had been programmed earlier (ACCC §14.7.1 p.143, §14.9
+// p.146). The register file stores the held write at CLKEN, so hsync_on and
+// the §15.3.4 p.152 end-character test see it as an early write. r2_jit_write
+// excludes it.
+// MODEL LIMIT [CRTC-R2-HELD-WRITE]: the rule is applied to every write whose
+// strobe starts before CLKEN, and such a write that moves R2 away from the
+// incoming C0 cancels that pulse.
 reg write_held_d;
 wire hsync_context_changed = SNA_LOAD || CRTC_TYPE != hsync_type_d;
 wire hsync_on = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
 
-// ACCC v1.11 FR section 15.3.2 p.150, 15.3.4 p.152: on type 1, when C0 == R2
-// at the character where C3l reaches R3l, HSYNC does not end; C3l (the 4-bit
-// hsc) keeps counting, wraps, and the test repeats at the next C3l == R3l.
-// R0=R2=0, R3l=1 therefore gives infinite HSYNC. Real hardware
-// emits an invisible HSYNC off/on blip here that restarts the GA horizontal
-// shaper without a visible raw-HSYNC end. HSYNC_RESTART carries that event.
-// This type-1 rule lives here rather than in the
-// engine because the crtc_t80_old negative-control bench compiles this
-// wrapper against historic engine files, which fixes the engine port list.
+// When C0=R2 at the character where C3l reaches R3l, type 1 does not end
+// HSYNC. C3l keeps counting, wraps, and the test repeats at the next match
+// (ACCC §15.3.2 p.150, §15.3.4 p.152).
+// HARDWARE VERIFIED [C1-HSYNC-INFINITE]: R0=R2=0 with R3l=1 gives an HSYNC
+// that never ends.
+// The term is computed here because crtc-t80-old-test builds this wrapper
+// with older engine files, which fixes the engine port list.
 wire type1_hsync_overflow = (hcc == R2_h_sync_pos) && (R3_h_sync_width != 0);
 wire type0_r3_jit_hold = type0_short_r3_jit && !CLKEN && !SNA_LOAD &&
                          (hsync_char_phase < 7'd16);
 wire hsync_off = CRTC_TYPE ? (e1_hsync_off && !type1_hsync_overflow) :
                             (e0_hsync_off && !type0_r3_jit_hold);
 
-// French ACCC v1.11 §15.3.4 p.152: C3l keeps overflowing, but the GA sees
-// an invisible end/restart at the ordinary trailing-edge phase. A level-low
-// HSYNC pulse would also count an end for R52/V26 and release FORCE_BLANK;
-// those paths must retain the continuous raw pin (SHAKER BR/E 01F4).
+// In that case the GA sees an invisible end and restart at the ordinary
+// trailing-edge phase (ACCC §15.3.4 p.152). HSYNC_RESTART carries it. A low
+// pulse on the HSYNC pin would also advance the GA's R52 and V26 counters and
+// release FORCE_BLANK, so the pin stays high.
 reg type1_restart_seen;
 reg type1_restart_pending;
 reg [6:0] type1_restart_count;
@@ -733,11 +710,12 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// French ACCC v1.11 §14.5.4.1 p.141: with the later OUT(C),r8
-// write at C3=0 or 1, GA40010 keeps blanking for 4 or 20 Mode 2 dots.
-// MODEL LIMIT (B26): qualify the production OUT phase and release at the
-// nominal quarter-character point. The optical evidence has dot precision.
-// Widths >=2 also drive the GA's mode-update and C-HSYNC sequence.
+// An OUT(C),r8 to R3 at C3=0 or 1 leaves 4 or 20 Mode 2 dots of blanking on
+// the GA40010 (ACCC §14.5.4.1 p.141). Widths of 2 or more also drive the GA's
+// mode-update and C-HSYNC sequence.
+// MODEL LIMIT [C0-R3-JIT]: the write is recognised by its OUT phase and the
+// pulse ends at the nominal quarter character. The ACCC positions have dot
+// precision.
 wire type0_r3_write_start = !CRTC_TYPE && r3_write_start;
 wire type0_short_r3_jit_write = type0_r3_write_start &&
                                HSYNC && !hsync_phaseful && (hsync_char_phase == 7'd8) &&
@@ -745,21 +723,17 @@ wire type0_short_r3_jit_write = type0_r3_write_start &&
                                (R3_h_sync_width > DI[3:0]);
 
 wire r1_write_border = r1_write && hcc == DI;
-// ACCC v1.11 section 14.7.1 p.142 (FR §14.7.1 p.143): an OUT(C),r8 update which makes
-// R2 equal to the current C0 is the R2.JIT event.  The bus write is a level
-// for several master clocks in the integrated machine, so recognize only its
-// first edge and let the updated comparator fire on the following edge.
+// R2.JIT: an OUT(C),r8 that makes R2 equal to the current C0 (ACCC §14.7.1
+// p.143). The bus write lasts several clocks. Only its first edge counts, and
+// the updated comparator fires on the next edge.
 wire r2_jit_write = r2_write_start & ~write_held_d & (hcc == DI) &
 					(R2_h_sync_pos != DI) & (R3_h_sync_width != 0);
-// ACCC v1.11 sections 15.3.2-15.3.3 pp.150-151: on type 0, changing
-// R3l at the old terminal count while C0 is again equal to a relocated R2
-// drops the current raw HSYNC but starts another one without resetting C3l.
-// A zero low nibble retains the existing R3=0 suppression contract; changing
-// only R3v is not an R3l modification.
-// MODEL LIMIT (B26): The original SHAKER DH OUT reaches the terminal
-// character after the pin fell. AmSpirit RGB places its restart 15–18 clocks after
-// that fall. Use the first clock in the bin, preserving the existing
-// simultaneous-write phase. The exact silicon aperture remains unmeasured.
+// On type 0, changing R3l at the old terminal count while C0 equals a
+// relocated R2 drops HSYNC and starts another pulse without resetting C3l
+// (ACCC §15.3.2-15.3.3 pp.150-151). R3l=0 still suppresses HSYNC. Changing
+// only R3v does not count as an R3l write.
+// MODEL LIMIT [C0-R3-RESTART]: a write that arrives after the pin has fallen
+// restarts HSYNC 15 clocks after that fall. The exact window is not measured.
 localparam [3:0] TYPE0_LATE_RESTART_TICKS = 4'd15;
 wire type0_hsync_terminal_live = (type0_hsync_terminal_age != 0) &&
                                  (type0_hsync_terminal_age < TYPE0_LATE_RESTART_TICKS);
@@ -806,30 +780,31 @@ always @(posedge CLOCK) begin
 		else if (type0_short_r3_jit_write) type0_short_r3_jit <= 1;
 
 		if (r2_jit_write) r2_jit_pending <= 1;
-		// The old comparison survives only the rest of its C0 character.
+		// The expired comparison stays usable only for the rest of its C0
+		// character.
 		if (SNA_LOAD || CRTC_TYPE || CLKEN) type0_hsync_terminal_age <= 0;
 		else if (type0_hsync_terminal_live)
 			type0_hsync_terminal_age <= type0_hsync_terminal_age + 1'd1;
 
-		// A consumed late restart expires if its retained C3 reaches the
-		// new terminal width before the pin can rise.
+		// A late restart expires if C3 reaches the new width before the pin
+		// rises.
 		if (SNA_LOAD || CRTC_TYPE || (!HSYNC && hsync_off && type0_late_restart_pending)) begin
 			type0_hsync_restart_pending <= 0;
 			type0_hsync_restart_late    <= 0;
 			type0_hsync_restart_count   <= 0;
 		end else if (type0_r3_terminal_write) begin
-			// Preserve the simultaneous-write restart (14 master clocks).
+			// A write that coincides with the fall restarts 14 master clocks
+			// later.
 			type0_hsync_restart_pending <= 1;
 			type0_hsync_restart_late    <= !HSYNC;
 			type0_hsync_restart_count   <= HSYNC ? 4'd13 :
 				(TYPE0_LATE_RESTART_TICKS - 4'd1) - type0_hsync_terminal_age;
 		end
 
-		// Keep the ordinary type-specific start and trailing phases. The
-		// qualified JIT path below delays only onset: French ACCC v1.11
-		// §9.3.4 pp54/56/57 shifts displayed blanking by four/three Pixel-M2
-		// on type0/1 while reactivation stays fixed. The GA's sampled blank
-		// pipeline, rather than raw-pin width alone, owns that RGB contract.
+		// R2.JIT delays only the onset. Displayed blanking starts four (type
+		// 0) or three (type 1) Pixel-M2 later and ends at its usual position
+		// (ACCC §9.3.4 pp.54, 56, 57). The trailing phase below is therefore
+		// the ordinary one for each type.
 		if (hsync_off_pending) begin
 			if (hsync_off_count == 0) begin
 				HSYNC             <= 0;
@@ -852,8 +827,8 @@ always @(posedge CLOCK) begin
 			end
 		end else if (!HSYNC) begin
 			if (jit_on_pending) begin
-				// A delayed comparator hit belongs to this character/type.
-				// Never publish it after its comparison context has expired.
+				// A delayed onset is valid only while its character still
+				// matches and the CRTC type and state are unchanged.
 				if (!hsync_on || hsync_context_changed) begin
 					jit_on_pending <= 0;
 					jit_on_count <= 0;
@@ -873,11 +848,9 @@ always @(posedge CLOCK) begin
 						type0_hsync_restart_count - 1'd1;
 				end
 			end else if (r2_jit_pending && hsync_on) begin
-				// FR §14.7.1 pp143–144 and §9.3.4 pp54/56/57:
-				// a qualified production OUT phase shifts only the JIT
-				// onset; the normal type-specific trailing phase stays put.
-				// Eight 64MHz edges place it on the ninth Pixel-M2 after
-				// the GA's independently sampled blank/RGB pipeline.
+				// R2.JIT onset (ACCC §14.7.1 pp.143-144, §9.3.4 pp.54, 56,
+				// 57). Eight clocks of delay place the blanking on the ninth
+				// Pixel-M2 after the GA's own blank and RGB pipeline.
 				jit_on_pending <= 1;
 				jit_on_count <= 7;
 				hsync_phaseful            <= CRTC_TYPE;
@@ -904,22 +877,24 @@ always @(posedge CLOCK) begin
 			end
 		end
 
-		// A comparator opportunity that has passed cannot leak into a later
-		// line or a live CRTC type switch.
+		// A comparison that has passed cannot act on a later line or on
+		// another CRTC type.
 		if (CLKEN && hcc != R2_h_sync_pos) r2_jit_pending <= 0;
-		// Placed after the launch logic so these clears win on the edge:
-		// no event from an old SNA/type context may arm after replacement.
+		// These clears come after the launch logic so that they win on this
+		// edge.
 		if (hsync_context_changed) begin
 			r2_jit_pending <= 0;
 			jit_on_pending <= 0;
 			jit_on_count <= 0;
 		end
 
-		// French ACCC v1.11 §14.5.4 p.140 and §14.6 p.143: R3=0 (an OUTI
-		// at C0=R2) prevents the pulse, so it must not leave a start for a
-		// later width restore (BI 01E2). On a context change this also
-		// cancels a start armed on the same edge. An expiry on this edge
-		// still launches from the old bit; only a v3 seed overrides the pin.
+		// R3=0 prevents the pulse (ACCC §14.5.4 p.140, §14.6 p.143), so it
+		// must not leave a start pending for a later R3 write.
+		// HARDWARE VERIFIED [C1-R3-ZERO]: an OUTI that sets R3=0 on C0=R2
+		// shows no HSYNC blank after R3 is restored.
+		// On a context change this also cancels a start armed on the same
+		// edge. A start that expires on this edge still launches. Only a v3
+		// seed overrides the pin.
 		if (hsync_context_changed || !CRTC_TYPE || R3_h_sync_width == 0)
 			type1_hsync_start_pending <= 0;
 
@@ -927,14 +902,13 @@ always @(posedge CLOCK) begin
 
 		if (CLKEN) begin
 			if(line_new)                   hde <= 1;
-			// hcc_next carries the post-mux continuation value at a
-			// section 13.7.1.2 suppressed-wrap edge, so this comparison
-			// sees the extended line's genuine roll-into-R1 display end
-			// (ACCC v1.11 section 6.1.3 p.34) with no special case.
+			// hcc_next already continues past the old total on a widened
+			// line, so the comparison also finds R1 on that line (ACCC §6.1.3
+			// p.34, §13.7.1.2 p.126).
 			if(hcc_next == R1_h_displayed) hde <= 0;
 
-			// FR §15.3.3 p.151: C3l keeps counting through the raw
-			// pin's low gap once a type-0 restart has been accepted.
+			// C3l keeps counting while the pin is low before an accepted
+			// type-0 restart (ACCC §15.3.3 p.151).
 			if (HSYNC || type0_late_restart_pending)
 				hsc <= hsc + 1'd1;
 			else hsc <= 0;
@@ -961,74 +935,64 @@ end
 reg vde, vde_r;
 reg VSYNC_r;
 reg vsync_allow;
-// French ACCC v1.11 section 19.7.2 p.219: parity management precedes
-// the C4/R7 comparison, including R7=0. Use the selected engine's canonical
-// transition (type 0 snapshots ParityR6; type 1 also owns R8 transitions).
+// Parity is updated before the C4/R7 comparison, including R7=0 (ACCC §19.7.2
+// p.219). Use the selected engine's transition on this edge.
 wire vsync_parity = (CLKEN && pf_write) ? pf_value : parity_frame;
-// French ACCC v1.11 §19.7.2 p.219: resolve the incoming field before
-// the Type 0 origin comparison. An off-strobe R7 write can still start
-// a pulse in the departing field, and an active pulse owns its phase.
+// Resolve the incoming field before the Type 0 comparison at the frame origin
+// (ACCC §19.7.2 p.219). An R7 write between character edges can still start a
+// pulse in the departing field, and an active pulse keeps its phase.
 wire type0_progressive_origin = !CRTC_TYPE && CLKEN && frame_new;
 wire vsync_mid = R8_interlace[0] ? !vsync_parity : (field && !type0_progressive_origin);
-// French section 16.4 p.170 accepts R7 through C0=R0 before C4=R7.
-// On the origin edge, the register write and parity transition both precede
-// the new C4/R7 comparison. Type 0's additional line can end the frame
-// without the ordinary line-last term, so use the canonical origin event.
+// R7 is accepted through C0=R0 before C4=R7 (ACCC §16.4 p.170). On the origin
+// edge both the register write and the parity change precede the comparison
+// with the new C4. Type 0's added line can end the frame without the ordinary
+// last-line term, so test frame_new.
 wire vsync_origin_match = (r7_write ? DI[6:0] : R7_v_sync_pos) == 0;
 wire vsync_line_fire = frame_new ?
     (vsync_origin_match && (CRTC_TYPE || e0_vsync_c0_2_qualified)) :
     (CRTC_TYPE ? e1_vsync_line_fire : e0_vsync_line_fire);
 reg vsync_mid_arm;
-// A pulse crossing an origin retains its counting phase; incoming parity
-// selects a new pulse, not the width of the pulse already in flight.
+// A pulse that crosses the origin keeps its counting phase. The new parity
+// selects the phase of the next pulse only.
 reg vsync_active_mid;
 reg [3:0] vsw_elapsed;
 wire vsync_tick_mid = VSYNC_r ? vsync_active_mid : vsync_mid;
-// Use the same origin comparison for consumption and pulse generation.
-// The added line has no ordinary line-last predicate to consume.
+// Consume and start with the same origin comparison. The added line has no
+// ordinary last-line term to consume.
 wire vsync_line_blocked = (frame_new && !vsync_tick_mid) ?
     (vsync_origin_match && !e0_vsync_c0_2_qualified) : e0_vsync_line_blocked;
 wire vsync_count_tick = CLKEN && (vsync_tick_mid ?
     (CRTC_TYPE ? e1_field_count_tick : e0_field_count_tick) : line_new);
-// MODEL LIMIT (B26): original CRTC1 SHAKER AI/008D samples VSYNC high
-// throughout both R0=0 groups, including after R0 is widened. Holding an
-// active pulse's width at stored R0=0 is the bounded candidate matching
-// those samples and peer VSCLK results, not a proven silicon clock topology.
-// French ACCC v1.11 sections 13.3 p.115 and 16.4.2 p.171 preserve C4/C9
-// progression and VSYNC onset; neither specifies this type-1 width hold.
-// Keep the onset tick eligible while VSYNC is low. Mid-line R0 changes,
-// interlace and pre-existing-pulse behavior still need original-CPC probes.
-// Evidence: SHAKER original-CPC photo images/cpc/CPC/AI_CRTC1_A.webp;
-// B26 model-confidence inventory / B28 AI short-line investigation.
+// MODEL LIMIT [C1-VSYNC-R0-ZERO]: an active type-1 pulse holds its width
+// count while R0=0. This fits the measured VSYNC samples but does not prove
+// the clocking inside the chip. The ACCC keeps C4/C9 counting and the VSYNC
+// onset here (§13.3 p.115, §16.4.2 p.171) and does not describe the width.
 wire vsync_holdoff = CRTC_TYPE ? (VSYNC_r && (R0_h_total == 8'd0)) :
                                e0_vsync_holdoff;
 wire vsync_type0_mid_fire = ((row == R7_v_sync_pos && line == 0 &&
     e0_vsync_c0_2_qualified && !e0_vsync_delay_suppress) || e0_vsync_delay_half);
-// French ACCC v1.11 §§16.3–16.4.1.2 pp.169–170 and SHAKER 02EA BLQ:
-// an ordinary C4 advance can leave the blocked equality and reach a
-// new match on the same seam. Use the row rearm for this comparison,
-// including when the preceding line was too short and consumes it.
-// MODEL LIMIT (B26): the PPI samples bound onset to this row entry.
-// Same-edge R7 writes, frame origin, adjustment and IVM use their
-// existing rules. The physical ordering within the seam is unmeasured.
-// Use the incoming adjustment decisions and the departing raster's
-// latched IVM state to exclude both transitions from ordinary rearm.
-// These guards select an ordinary C4 increment, including 127 to 0.
-// Compare that value before the later frame and adjustment row mux.
+// An ordinary C4 advance can leave a blocked C4=R7 match and reach a new
+// match on the same edge (ACCC §16.3-16.4.1.2 pp.169-170). The new row
+// re-arms the comparison, even when the preceding line was too short and
+// consumes it.
+// MODEL LIMIT [C0-VSYNC-ROW-REARM]: the order of these events within the edge
+// is inferred. R7 writes on the edge, the frame origin, adjustment and IVM
+// keep their own rules, so the guards select an ordinary C4 increment,
+// including 127 to 0.
 wire type0_vsync_row_entry_rearm = !CRTC_TYPE && !VSYNC_r &&
     (R8_interlace == 2'b00) && !e0_ivm_disp && !vsync_mid && !frame_new &&
     !in_adj && !frame_adj && !e0_in_adj_route &&
     row_new && (line_next == 0) && (row_increment == R7_v_sync_pos) && !r7_write;
 wire vsync_compare_allowed = vsync_allow || type0_vsync_row_entry_rearm;
-// An old pulse may count at a different phase from the next comparison.
-// Do not consume a seam predicate on that pulse's midpoint tick (or vice versa).
+// An active pulse may count at a different phase from the next comparison. A
+// match belongs only to a tick of its own phase.
 wire vsync_fire = (vsync_compare_allowed && (vsync_mid == vsync_tick_mid) && (vsync_mid ?
     (CRTC_TYPE ? (R8_interlace[0] ? vsync_mid_arm :
         (row == R7_v_sync_pos && line == 0)) : vsync_type0_mid_fire) : vsync_line_fire)) ||
     e1_r7_mid_fire;
 
-// The engine's row comparison describes the line about to start. Latch it
-// at the seam so a midpoint cannot consume it one line early.
+// The engine's row comparison describes the line about to start. Latch it at
+// the line end so a midpoint cannot consume it one line early.
 always @(posedge CLOCK) begin
     if(~nRESET) vsync_mid_arm <= 0;
     else if(SNA_LOAD) vsync_mid_arm <= 1'b0;
@@ -1040,12 +1004,10 @@ end
 wire [3:0] vsc_load = CRTC_TYPE ? e1_vsc_load : e0_vsc_load;
 wire r7_write_fire = CRTC_TYPE ? e1_r7_write_fire : e0_r7_write_fire;
 
-// MODEL LIMIT (B26): original BU 021B needs a vertical border after a
-// decoded R6 write to zero at frozen C0/C4/C9=0. Keep the underlying
-// origin alternation running for ordinary display if C0 resumes with
-// R6 still zero (French ACCC v1.11 §18.3.2 p.191). If R6 has already
-// recovered, the border persists until the normal frame origin.
-// The combined frozen-origin hardware aperture remains unmeasured.
+// MODEL LIMIT [C0-R6-FROZEN-BORDER]: writing R6=0 while C0=C4=C9=0 is frozen
+// forces a vertical border. If R6 is still 0 when C0 resumes, the ordinary
+// first-line alternation applies (ACCC §18.3.2 p.191). If R6 has recovered,
+// the border lasts until the next frame origin.
 localparam [1:0] R6_BORDER_IDLE = 2'd0, R6_BORDER_FROZEN = 2'd1,
                  R6_BORDER_TO_ORIGIN = 2'd2;
 reg [1:0] type0_r6_border;
@@ -1056,9 +1018,9 @@ wire type0_frozen_r6_zero_write = type0_frozen_origin && r6_write &&
     (DI[6:0] == 0) && (R6_v_displayed != 0);
 wire type0_r6_display_half = hde && vde && vde_r && !de_second_half && (R8_skew == 0);
 
-// MODEL LIMIT (B26): SHAKER BU 021B leaves the open, unskewed half
-// visible to the next GA byte fetch. The stock CRTC-to-GA aperture
-// is unmeasured. A write on that fetch takes the immediate path.
+// MODEL LIMIT [C0-R6-WRITE-APERTURE]: a frozen R6=0 write leaves an already
+// open, unskewed half character visible until the next GA byte fetch. A write
+// on that fetch acts at once.
 always @(posedge CLOCK) begin
     if (!nRESET || SNA_LOAD || CRTC_TYPE || nCLKEN || !type0_frozen_origin)
         type0_r6_border_pending <= 0;
@@ -1083,26 +1045,25 @@ wire type0_r6_zero_origin_r1_hit = !CRTC_TYPE && !row_new &&
 									(R6_v_displayed == 0) &&
 									(hcc_next == R1_h_displayed);
 
-// French ACCC v1.11 §18.3.2 p.191: C4=R6=C9=0 is the first-line conflict.
-// Reaching C0=R1 with R6 still zero clears vde/vde_r (below) and only the
-// next frame origin reopens them, so the mask needs no separate R1 latch.
+// C4=R6=C9=0 is the first-line conflict (ACCC §18.3.2 p.191). Reaching C0=R1
+// with R6 still 0 clears vde and vde_r below, and only the next frame origin
+// sets them again.
 wire type0_r6_zero_toggle = e0_vde_toggle;
 
-// French ACCC v1.11 §16.2.1 pp161-162: ordinary Type1 GA-black starts
-// one Pixel-M2 after Type0. At production64MHz, delay Type1 publication by
-// four clocks on both edges, preserving the logical pulse width. This is an
-// abstract endpoint model, not a physical flip-flop claim; R7.JIT absolute
-// onset and terminal-row R7 admission remain separate open boundaries.
+// Ordinary type-1 GA black starts one Pixel-M2 after type 0 (ACCC §16.2.1
+// pp.161-162). Delay both edges of the type-1 pin by four clocks, which keeps
+// the pulse width.
+// MODEL LIMIT [C1-VSYNC-DELAY]: this places the visible edges and does not
+// claim a physical delay line. The absolute R7.JIT onset is not settled.
 reg [3:0] type1_vsync_publication;
 reg vsync_publication_type;
-// French ACCC v1.11 §16.2.1 pp.161–162 and §16.4.1.1 p.170 distinguish
-// the R7.JIT pin onset from the logical trigger and the following raster's
-// width count. In the two original SHAKER DT mid-character apertures,
-// publish the progressive rising edge after the next character strobe.
-// The IVM exit raster retains its latched display mode until line end.
-// Clock-coincident and terminal writes retain their existing publication.
-// A departing IVM raster keeps its display mode after R8 clears
-// (French ACCC v1.11 §19.8.1 pp.220-221).
+// The R7.JIT pin onset is separate from the match and from the width count,
+// which starts on the next raster (ACCC §16.2.1 pp.161-162, §16.4.1.1 p.170).
+// A line that leaves IVM keeps its display mode after R8 clears (§19.8.1
+// pp.220-221), so it is excluded.
+// MODEL LIMIT [C0-R7-JIT]: a mid-character progressive onset is published
+// after the next character strobe. Writes on a strobe or on the last
+// character use the ordinary path.
 wire type0_r7_jit_start = !CRTC_TYPE && !CLKEN && !nCLKEN &&
     (R8_interlace == 0) && !e0_ivm_disp && !vsync_mid && !in_adj && !frame_adj &&
     !r0_frozen && ({1'b0, hcc} + 9'd1 < {1'b0, R0_h_total}) &&
@@ -1118,8 +1079,7 @@ always @(posedge CLOCK) begin
 end
 always @(posedge CLOCK) begin
     if (!nRESET) begin
-        // Type0 retains its original one-register publication even on reset:
-        // Retain an already visible level for the pre-reset transport edge.
+        // A level that is already high stays visible for one clock of reset.
         VSYNC <= CRTC_TYPE ? 1'b0 : type0_vsync_publish;
         type1_vsync_publication <= 0;
         vsync_publication_type <= CRTC_TYPE;
@@ -1129,9 +1089,9 @@ always @(posedge CLOCK) begin
             VSYNC <= SNA_VS;
             type1_vsync_publication <= {4{SNA_VS}};
         end else if (SNA_LOAD || CRTC_TYPE != vsync_publication_type) begin
-            // A context replacement discards queued transport history and
-            // rebases to the existing logical level. Without v3 classic SNA
-            // does not restore hidden VSYNC_r; do not clear/invent it.
+            // A context change discards the delay history and restarts it
+            // from the current logical level. v1/v2 snapshots do not restore
+            // VSYNC_r, so leave it alone.
             VSYNC <= VSYNC_r;
             type1_vsync_publication <= {4{VSYNC_r}};
         end else begin
@@ -1153,32 +1113,32 @@ always @(posedge CLOCK) begin
 		vsync_allow <= 1;
 	end
 	else if (CLKEN) begin
-		// French ACCC v1.11 §16.3 p169 and §16.4.1.1 p170:
-		// after a blocked inactive Type0 comparison, a transient unequal
-		// R7 does not rearm until C9 returns0 with C4 unequal to R7.
-		// Use the incoming counters and same-edge R7 data at that seam;
-		// row/frame rearming below and active-pulse writes keep their owner.
+		// After a blocked, inactive Type 0 match, an unequal R7 does not
+		// re-arm until C9 returns to 0 with C4 different from R7 (ACCC §16.3
+		// p.169, §16.4.1.1 p.170). Use the incoming counters and an R7 write
+		// on this edge.
 		if(!CRTC_TYPE && !VSYNC_r && line_new && line_next == 0 &&
 				((row_new ? row_next : row) !=
 				 (r7_write ? DI[6:0] : R7_v_sync_pos)))
 			vsync_allow <= 1;
 		if(row_new) begin
 			if((frame_new & row !=0) | row_next != row) vsync_allow <= 1;
-			// French ACCC v1.11 sections 18.1/18.2.1 p.189: the
-			// type-1 engine shares the Q20 R4-reset origin with its R6
-			// status latch, without manufacturing a frame_new event.
+			// The type-1 C4 reset during R5=0 adjustment reopens display like
+			// a frame origin, without raising frame_new (ACCC §11.3.2 p.87,
+			// §18.1-18.2.1 p.189).
 			if(frame_new | (CRTC_TYPE & e1_r6_origin)) begin
 				vde <= 1; vde_r <= 1;
 			end
 		end
-		// French §§18.1/18.2.2 p189: reaching stored R6 closes display,
-		// including the row-only C4 writers. Keep ordinary Type0 origin
-		// opening separate from the §18.3.2 p.191 first-half mask below.
+		// Reaching the stored R6 closes display, also for the row-only C4
+		// writers (ACCC §18.1, §18.2.2 p.189). A Type 0 frame origin opens it
+		// instead, and the first-half mask below handles R6=0 there (§18.3.2
+		// p.191).
 		if(r6_border_landing && !(frame_new && !CRTC_TYPE)) begin
 			vde <= 0;
-			// FR §18.2.3 p.190: C4=R6=0 was already evaluated
-			// on the outgoing last character. Keep the new frame's
-			// sticky gate open while R6=0 still forces border.
+			// C4=R6=0 was already evaluated on the last character of the
+			// outgoing frame. Keep vde_r set for the new frame while R6=0
+			// still forces border (ACCC §18.2.3 p.190).
 			if (!(CRTC_TYPE && frame_new && !SNA_LOAD && row == 0))
 				vde_r <= 0;
 		end
@@ -1186,22 +1146,22 @@ always @(posedge CLOCK) begin
 			vde <= 0; vde_r <= 0;
 		end
 		if(vsync_count_tick) begin
-			// English ACCC v1.11 section 16.4.1.2 p.169 (FR §16.4.1.2 p.170): a type-0
-			// C4=R7 comparison whose preceding line never reached C0=2 is
-			// consumed as blocked even though no VSYNC pulse was produced.
+			// A Type 0 C4=R7 match whose preceding line never reached C0=2 is
+			// consumed as blocked, although no pulse was produced (ACCC
+			// §16.4.1.2 p.170).
 			if(!CRTC_TYPE && vsync_compare_allowed && vsync_line_blocked)
 				vsync_allow <= 0;
-			// Type 0 skips the partial first line after a late R7=C4
-			// write; its engine clears that holdoff on this tick. Type 1
-			// preserves the active width during the R0=0 candidate above,
-			// including the final expiry tick, without stopping C4/C9.
+			// Type 0 skips the partial first line after a late R7=C4 write.
+			// Its engine clears that hold on this tick. Type 1 holds the
+			// active width while R0=0, including the last tick. C4/C9 keep
+			// counting.
 			if(vsync_holdoff) ;
-			// French ACCC v1.11 §14.2 p.133: Type 0 compares the
-			// running four-bit C3h against live R3h. The terminal
-			// pre-increment count is R3h-1, including 15 for R3h=0.
-			// Passing the comparison on a prior line requires a wrap.
-			// SHAKER 02EA resolves whole lines. Keep the established
-			// count edge pending a physical write/clock capture.
+			// Type 0 compares the running four-bit C3h with live R3h (ACCC
+			// §14.2 p.133). The last count before the increment is R3h-1, or
+			// 15 for R3h=0. If R3h moves below the count, C3h must wrap to
+			// match.
+			// MODEL LIMIT [C0-VSYNC-WIDTH]: the measurement resolves whole
+			// lines. The edge that counts within the line is inferred.
 			else if(CRTC_TYPE ? (vsc != 0) :
 			                    (VSYNC_r && vsw_elapsed != e0_vsc_load)) begin
 				// Retain the loaded countdown for live switches to Type 1.
@@ -1211,7 +1171,7 @@ always @(posedge CLOCK) begin
 			else if (vsync_fire) begin
 				VSYNC_r <= 1;
 				vsync_active_mid <= vsync_mid;
-				// Don't allow a new VSYNC until C4=R7 has become false and true again.
+				// No new VSYNC until C4=R7 has become false and true again.
 				vsync_allow <= 0;
 				vsc <= vsc_load;
 				vsw_elapsed <= 4'd0;
@@ -1225,17 +1185,17 @@ always @(posedge CLOCK) begin
 
 	if (r7_write) begin
 		if(row != DI[6:0]) begin
-			// French §16.3 p169: comparison changes during active VSYNC
-			// retain immediate rearming; Type1 keeps its existing policy.
+			// A changed comparison re-arms at once during an active VSYNC
+			// (ACCC §16.3 p.169), and always on Type 1.
 			if(CRTC_TYPE || VSYNC_r) vsync_allow <= 1;
 		end
 		else begin
 			// An equal comparison is consumed even when type 0 blocks the
-			// pulse at C0=0/1.  Qualifying with the old allow state also makes
-			// a bus write held for several clocks one comparison, not many.
-			// On the edge that commits a different C4 the comparison with the
-			// row being left is stale: the row-change rearm above keeps the
-			// new row eligible (French 16.3 p169; t02r4).
+			// pulse at C0=0/1. r7_write_fire uses the old allow state, so a
+			// write held for several clocks counts as one comparison. On the
+			// edge that commits a different C4, the match with the departing
+			// row is stale and must not consume the new row's match (ACCC
+			// §16.3 p.169).
 			if(!(CLKEN && row_commit && row_commit_value != DI[6:0]))
 				vsync_allow <= 0;
 			if(r7_write_fire && !e1_r7_write_defer) begin
@@ -1267,35 +1227,24 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// DISPTMG delay line. ACCC v1.11 section 17.6.2 p.187 (FR p.188) and section 19.2.4
-// p.196 (FR p.196): when type 0 cannot reach C0=R1 because R1>R0, its substituted
-// border event occupies only the second half of C0=R0. nCLKEN marks that
-// half-character phase and CLKEN ends it at the next C0 transition.
-//
-// The exact pulse remains ahead of the character-granular SKEW-DISPTMG
-// stages. This is deliberate: p.196 shows delay 1/2 rounding the deferred
-// event onto the full C0=0/C0=1 character respectively, while mode 2'b11
-// suppresses DISPTMG entirely. Type 1 has no substituted event.
+// DISPTMG delay line. When type 0 cannot reach C0=R1 because R1>R0, its
+// substituted border covers only the second half of C0=R0 (ACCC §17.6.2
+// p.188, §19.2.4 p.196). nCLKEN starts that half and CLKEN ends it.
+// The pulse enters ahead of the skew stages. A skew of 1 or 2 rounds it to
+// the whole C0=0 or C0=1 character, and skew 3 turns DISPTMG off (p.196).
 always @(posedge CLOCK) begin
 	if(~nRESET)       de_second_half <= 0;
 	else if(CLKEN)    de_second_half <= 0;
 	else if(nCLKEN)   de_second_half <= 1;
 end
 
-// HARDWARE VERIFIED: original CPC CRTC0 Logon System SHAKER photos
-// images/cpc/CPC/AP_CRTC0_A2.webp (SHAKER AP 009C: 40 eight-dot dashes across
-// R1=40, pitch 16), images/cpc/CPC/B7_CRTC0_I.webp (SHAKER B7 01BC: border
-// even byte above 'C', displayed odd byte above 'R', border on C0=63 left of
-// 'C'), and images/cpc/CPC/AP_CRTC0_B.webp / images/cpc/CPC/AP_CRTC0_D.webp
-// (SHAKER AP 009D/009F: mid-line R6=0/8 notches on even bytes).
-// French ACCC v1.11 §18.3.2 p.191 gives opposite orders in its DE sentence and
-// BORDER bullets; the photographed visible byte order agrees with the bullets.
-// MODEL LIMIT (B26): modelled here as a first-half DE mask (!de_second_half)
-// while keeping vde/vde_r high until C0=R1 (permitting R6>0 cancellation on
-// either half). Raw HD6845S DE/CCLK pin phase inside the character and the
-// combination of R6=0 with nonzero R8_skew remain unmeasured on a 664.
-// The skewed taps sample DE at CLKEN (second half), so with skew 1 or 2 this
-// model displays the whole conflict line up to C0=R1.
+// HARDWARE VERIFIED [C0-R6-ZERO-BYTES]: with R6=0 on the first line, each
+// character shows border on its even byte and display on its odd byte, as the
+// BORDER bullets of ACCC §18.3.2 p.191 state.
+// MODEL LIMIT [C0-R6-ZERO-BYTES]: the first-half DE mask is inferred from the
+// visible bytes. vde and vde_r stay set until C0=R1 so that R6>0 can cancel
+// the conflict in either half. The skew taps sample DE in the second half, so
+// with skew 1 or 2 the whole line displays up to C0=R1.
 wire de_eligible = hde & vde & vde_r & !type0_r6_force_border &
                    ~(e0_spurious_border_off & de_second_half);
 wire de_unskewed = de_eligible &
