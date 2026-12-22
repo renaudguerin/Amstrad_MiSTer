@@ -222,11 +222,10 @@ wire [4:0] crtc1_rollover_r5 = (CLKEN && r5_write_hit) ? DI[4:0] : R5_v_total_ad
 
 // Adjustment ends when C5+1 equals R5 at a line end. R5=0 never matches (ACCC
 // v1.10 §11.3.2).
-// Every even interlace frame gains one physical line after its R5 lines, if
-// any. It continues the ordinary C9/C4 count (ACCC §19.6.2 p.217).
-// MODEL LIMIT [C1-ADDED-LINE-COUNT]: C4 and C9 step into the extra line as into
-// any other line. The literal p.217 condition, R9+1 multiple of R5, would force
-// C4 forward and C9 to 0 for some settings. Neither is measured.
+// HARDWARE VERIFIED [C1-ADDED-LINE-COUNT]: every even interlace frame gains one
+// physical line after its R5 lines, if any. It continues the ordinary C9/C4
+// count, also when R9+1 is a multiple of R5 (ACCC §19.6.2 p.217).
+// MODEL LIMIT [C1-ADDED-LINE-COUNT]: only R8=1 with R9=7 was measured.
 wire       type1_add_armed = R8_interlace[0] && !parity_frame;
 wire       rollover_r5_positive = |crtc1_rollover_r5;
 wire       crtc1_adj_end = CRTC_TYPE & in_adj & ({1'b0, c5} + 6'd1 == {1'b0, crtc1_rollover_r5}) & rollover_r5_positive;
