@@ -357,7 +357,7 @@ wire       e0_hsync_off, e0_vsync_line_fire, e0_r7_write_fire, e0_vsync_holdoff;
 wire       e0_vsync_c0_2_qualified, e0_vsync_line_blocked;
 wire       e0_vde_toggle, e0_r6_vder_write, e0_r6_vder_value;
 wire       e0_pf_write, e0_pf_value;
-wire       e0_pr6_write, e0_pr6_value, e0_ivm_disp;
+wire       e0_pr6_write, e0_pr6_value, e0_ivm_disp, e0_row_r9_odd;
 wire       row_r6_landing;
 wire [4:0] e0_address_ra;
 wire [4:0] e0_line_next, e0_c5_next;
@@ -400,7 +400,7 @@ crtc_type0_engine crtc_type0_engine
 	.r6_vder_write(e0_r6_vder_write), .r6_vder_value(e0_r6_vder_value),
 	.pf_write(e0_pf_write), .pf_value(e0_pf_value),
 	.pr6_write(e0_pr6_write), .pr6_value(e0_pr6_value), .ivm_disp(e0_ivm_disp),
-	.address_ra(e0_address_ra)
+	.row_r9_odd(e0_row_r9_odd), .address_ra(e0_address_ra)
 );
 
 wire       e1_line_new, e1_row_frame_last, e1_row_new, e1_frame_adj;
@@ -916,10 +916,12 @@ reg vsync_mid_arm;
 // selects the phase of the next pulse only.
 reg vsync_active_mid;
 reg [3:0] vsw_elapsed;
-// Type 0 pin delay, taken as the pulse starts.
+// Type 0 pin delay, taken as the pulse starts. The late row has odd R9, and its
+// C4, equal to the R7 now in force, is odd.
 reg type0_vsync_even;
 reg type0_vsync_odd_row;
-wire type0_vsync_odd_row_now = vsync_parity && R9_v_max_line[0] && R7_v_sync_pos[0] && !in_adj;
+wire type0_vsync_odd_row_now = vsync_parity && e0_row_r9_odd &&
+                               (r7_write ? DI[0] : R7_v_sync_pos[0]);
 wire vsync_tick_mid = VSYNC_r ? vsync_active_mid : vsync_mid;
 // Consume and start with the same origin comparison. The added line has no
 // ordinary last-line term to consume.
@@ -1030,13 +1032,14 @@ wire type0_r7_jit_start = !CRTC_TYPE && !CLKEN && !nCLKEN &&
     r7_write && r7_write_fire && (row == DI[6:0]) &&
     (R7_v_sync_pos != row);
 reg type0_r7_jit_pending;
-// HARDWARE VERIFIED [C0-VSYNC-PIN-DELAY]: type 0 always starts and counts VSYNC at
-// line starts. In interlace the pin shows a delayed copy: half a line later in an
-// even frame (ACCC §19.7.2 p.219), or in IVM one line later in an odd frame with
-// odd R9 and odd R7 (§19.5.2 pp.206-207). Clearing R8 selects the undelayed pulse
-// at once.
-// MODEL LIMIT [C0-VSYNC-PIN-DELAY]: the samples are 32 us apart, so the pin edge at
-// an R8 write between two copies is inferred.
+// Type 0 starts and counts VSYNC at line starts. In interlace the pin shows it
+// half a line later in an even frame (ACCC §19.7.2 p.219), or in IVM one line
+// later in an odd frame when R9 and C4=R7 are odd (§19.5.2 pp.206-207).
+// HARDWARE VERIFIED [C0-VSYNC-PIN-DELAY]: in IVM with R9=7 and R7=33, clearing R8
+// around the first line of the row ends the pulse at the undelayed place in both
+// frames.
+// MODEL LIMIT [C0-VSYNC-PIN-DELAY]: the delayed copies, the switch between them at
+// an R8 write, and the pin edge after an R7=C4 write in interlace are inferred.
 reg type0_vsync_half;
 reg type0_vsync_late;
 always @(posedge CLOCK) begin

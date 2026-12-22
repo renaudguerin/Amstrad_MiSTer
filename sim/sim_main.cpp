@@ -11146,6 +11146,34 @@ void t29_type0_odd_r9_switch_line(TestBench& test) {
     }
 }
 
+// t29h: an R7 write that starts VSYNC in the first line of C4=3. The odd frame
+// has C9.VMA=0 there and shows the pulse at C9.VMA=2, one line later (ACCC
+// §19.5.2 p.207). The R7 value before the write takes no part.
+void t29_type0_odd_r9_vsync_write(TestBench& test) {
+    for (const std::uint8_t old_r7 : {60, 61}) {
+        test.set_crtc_type(0);
+        const std::array<std::uint8_t, 10> registers = {{63, 40, 46, 0x8E, 9, 0, 1, old_r7, 3, 7}};
+        for (std::uint8_t address = 0; address < registers.size(); ++address)
+            test.write_register(address, registers[address]);
+        test.reset();
+        // Even frame: ten rows of five and four lines plus the additional line.
+        // Then the odd rows C4=0 to 2 have four, five and four lines.
+        test.run_characters((46 + 13) * 64);
+        test.expect_parity_frame("t29h odd frame", true);
+        test.expect_c4("t29h row", 3);
+        test.expect_ra("t29h first line of the row", 0);
+        test.run_to_c0(10);
+        test.write_register(7, 3);
+        test.run_to_c0(60);
+        const std::string tag = "t29h old R7=" + std::to_string(old_r7);
+        test.expect_ra(tag + " line of the write", 0);
+        test.expect_vsync_low(tag + " line of the write");
+        test.run_to_c0(10);
+        test.expect_ra(tag + " next line", 2);
+        test.expect_vsync_high(tag + " next line");
+    }
+}
+
 // t29g: steady IVM with even R9. The even frame shows the even rasters and the
 // odd frame the odd ones, in every row (ACCC §19.3.2.2 p.201, §19.5.2 p.206).
 // 78 rows of four lines, plus the additional line that ends the even frame.
@@ -12276,6 +12304,9 @@ int main(int argc, char** argv) {
         {"t29g_type0_even_r9_fields_alternate",
          "ACCC §19.3.2.2 p.201, §19.5.2 p.206",
          t29_type0_even_r9_fields_alternate},
+        {"t29h_type0_odd_r9_vsync_write",
+         "ACCC §16.4.1 p.170, §19.5.2 p.207",
+         t29_type0_odd_r9_vsync_write},
         {"t29f_type0_odd_r9_ivm_entry_on_odd_row",
          "French ACCC v1.11 section 19.5.2 p.208 and SHAKER CRTC0 02DD",
          t29_type0_odd_r9_ivm_entry_on_odd_row},

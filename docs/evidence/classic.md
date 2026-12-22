@@ -479,9 +479,10 @@ is never evidence of what the chip does.
 ### C0-VSYNC-PIN-DELAY
 
 - **Rule:** VSYNC always starts and counts at line starts. In interlace the pin
-  shows a delayed copy. The delay is half a line in an even frame (ACCC §19.7.2
-  p.219). In IVM with odd R9 and odd R7 it is one line in an odd frame
-  (§19.5.2 pp.206-207). Clearing R8 selects the undelayed pulse at once.
+  shows it later. The delay is half a line in an even frame (ACCC §19.7.2
+  p.219). In IVM with odd R9 and an odd C4=R7 it is one line in an odd frame, where
+  that row starts at C9.VMA=0 and VSYNC waits for C9.VMA=2 (§19.5.2 pp.206-207).
+  Clearing R8 ends the delay.
 - **Measured:** CPC 664, CRTC 0, probe batch Q7 (C0-PROBE-BATCH), with R9=7 and
   R7=33 in IVM. Without a write, VSYNC lasts until sample 16 in an odd frame
   (`FFFF`) and until sample 15 in an even one (`FFFE`). R8=0 written on the line
@@ -491,11 +492,19 @@ is never evidence of what the chip does.
   started with the row in both.
 - **Replayed by:** `classic-crtc-probe-batch-test`,
   `t02i_type0_interlace_count_boundaries`, `t29c_type0_odd_r9_vsync_delay`,
-  `type0_live_vsync_width`.
+  `t29h_type0_odd_r9_vsync_write`, `type0_live_vsync_width`.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
-- **Open:** The samples are 32 µs apart. When R8 is written while the two copies
-  differ, the exact edge at the pin is inferred. An R7=C4 write within a line of
-  an even interlaced frame shows at the pin at the next midpoint, also inferred.
+- **Open:** Only the sampled pin levels are measured, 32 µs apart. The rest is a
+  model:
+  - The pin takes one of three copies of the pulse: undelayed, half a line late,
+    or one line late.
+  - When R8 is written while two copies differ, the pin changes at once.
+  - An R7=C4 write within a line of an interlaced frame starts the pulse at
+    once. The pin follows at the next midpoint in an even frame, and at the next
+    line start in a delayed row of an odd frame.
+
+  R8=0 and R7=C4 at several C0 on the first line of the row, with VSYNC sampled
+  every microsecond, would settle the last two.
 
 ### C0-VSYNC-WIDTH
 

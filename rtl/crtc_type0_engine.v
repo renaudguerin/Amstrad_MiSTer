@@ -118,6 +118,8 @@ module crtc_type0_engine
 	output           pr6_write,
 	output           pr6_value,
 	output           ivm_disp,
+	// The row in progress, or the one that this CLKEN starts, uses an odd R9.
+	output           row_r9_odd,
 	output     [4:0] address_ra
 );
 
@@ -173,6 +175,7 @@ reg        type0_row_r9_odd;
 wire       type0_row_r9_odd_next = (!ivm_disp_r || (CLKEN && row_new)) ? type0_r9_now[0] :
                                                                        type0_row_r9_odd;
 always @(posedge CLOCK) type0_row_r9_odd <= nRESET && (SNA_LOAD ? sna_r9_odd : type0_row_r9_odd_next);
+assign     row_r9_odd = type0_row_r9_odd_next;
 wire       parity_c9 = parity_frame ^ (type0_row_r9_odd && row[0]);
 assign ivm_disp  = ivm_disp_r;
 
