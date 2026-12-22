@@ -361,11 +361,9 @@ wire classic_type1 = crtc_type == 2'd1;
 // Gate Array and the Z80 setup time. The raw request stays with the Gate
 // Array counter and acknowledge logic.
 reg [7:0] classic_irq_assertion;
-reg classic_irq_crtc_type;
-wire classic_irq_clear = reset || sna_load || integrated_timing ||
-                         (classic_type1 != classic_irq_crtc_type);
+// The CRTC type changes only under reset, which clears the delay.
+wire classic_irq_clear = reset || sna_load || integrated_timing;
 always @(posedge clk) begin
-	classic_irq_crtc_type <= classic_type1;
 	// A snapshot load sets the Gate Array's INT_N on this edge, so load the
 	// delay as a request already asserted for its full window. Without v3
 	// state the request reads zero and the delay clears.
@@ -1256,14 +1254,14 @@ reg vram_bs;
 reg [7:0] vram_d;
 // Every renderer (40010, Type 2, 40226 and Plus ASIC) receives native bytes.
 // Full SHIFT delays its RGB afterwards (full_video_transport).
-reg [15:0] vram_first_half_word;
-initial vram_first_half_word = 16'd0;
+reg [7:0] vram_second_byte;
+initial vram_second_byte = 8'd0;
 // The DMA word is valid once the video port holds the DMA address and SDRAM
 // has returned that word. The DMA address waits for CPU_N high like the CRTC
 // address, and asic_dma owns the wait (ST_FETCH_FIRST). The sample is
 // registered so that the tag, address and DMA comparisons do not form one 64
 // MHz path. Video keeps the live vram_din.
-wire [14:0] dma_vram_addr = {dma_ram_addr[15:14], dma_ram_addr[13:1]};
+wire [14:0] dma_vram_addr = dma_ram_addr[15:1];
 always @(posedge clk) begin
 	if (reset) begin
 		dma_ram_ready     <= 1'b0;
@@ -1275,7 +1273,6 @@ always @(posedge clk) begin
 		dma_ram_word_addr <= {dma_vram_addr, 1'b0};
 	end
 end
-wire [15:0] vram_pair_word = vram_bs ? vram_first_half_word : vram_din;
 always @(posedge clk) begin
 	// Two 8-bit fetches in one video memory cycle.
 	reg cas_n_old;
@@ -1283,17 +1280,19 @@ always @(posedge clk) begin
 	if (!cpu_n) vram_bs <= 0;
 	else begin
 		if (plus_mode && dma_ram_req)
-			vram_addr <= {dma_ram_addr[15:14], dma_ram_addr[13:1]};
+			vram_addr <= dma_vram_addr;
 		else
 			vram_addr <= crtc_vram_addr;
 		if (!ras_n & !cas_n_old & cas_n) vram_bs <= 1;
 		if (!ras_n & !cas_n) begin
 			// An SDRAM refill of the same word can complete between the two
-			// byte phases. Keep the word seen by the first phase for the
-			// second (ACCC §8 and §8.3 pp.44-45). The next pair sees the
-			// refill.
-			if (!vram_bs) vram_first_half_word <= vram_din;
-			vram_d <= vram_bs ? vram_pair_word[15:8] : vram_pair_word[7:0];
+			// byte phases. The first phase therefore keeps the second byte
+			// of the word it saw (ACCC §8 and §8.3 pp.44-45). The next pair
+			// sees the refill.
+			if (!vram_bs) begin
+				vram_d           <= vram_din[7:0];
+				vram_second_byte <= vram_din[15:8];
+			end else vram_d <= vram_second_byte;
 		end
 	end
 end
@@ -1370,25 +1369,13 @@ wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
 // Delay the whole filtered tuple for selection, commit and CRT response. Like
 // crt_filter, the delay ignores reset, so a reset still commits outside Full
 // VBLANK. Tests: video-window-origin-test, asic-r3-position-test.
-localparam integer WINDOW_CHARACTER_DOTS = 16;
-localparam integer GA40010_PIXEL_LATENCY = 16;
-localparam integer ASIC40226_PIXEL_LATENCY = 16;
-localparam integer ASIC40489_PIXEL_LATENCY = 17;
-localparam [1:0] GA40010_WINDOW_DELAY = GA40010_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
-localparam [1:0] ASIC40226_WINDOW_DELAY = ASIC40226_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
-localparam [1:0] ASIC40489_WINDOW_DELAY = ASIC40489_PIXEL_LATENCY - WINDOW_CHARACTER_DOTS;
-wire [1:0] window_delay = plus_mode ? ASIC40489_WINDOW_DELAY :
-                          classic_crtc4 ? ASIC40226_WINDOW_DELAY : GA40010_WINDOW_DELAY;
 wire [3:0] filtered_tuple = {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
-reg [11:0] filtered_history;
-initial filtered_history = {3{4'b0011}};
-always @(posedge clk)
-	if (ce_16) filtered_history <= {filtered_history[7:0], filtered_tuple};
+reg  [3:0] filtered_tuple_q;
+initial filtered_tuple_q = 4'b0011;
+always @(posedge clk) if (ce_16) filtered_tuple_q <= filtered_tuple;
 wire acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank;
 assign {acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank} =
-	window_delay == 2'd0 ? filtered_tuple :
-	window_delay == 2'd1 ? filtered_history[3:0] :
-	window_delay == 2'd2 ? filtered_history[7:4] : filtered_history[11:8];
+	plus_mode ? filtered_tuple_q : filtered_tuple;
 
 // Commit a changed request only while the Full vertical blank is asserted and
 // the Gate Array is in its CPU phase. That phase precedes both video fetches,

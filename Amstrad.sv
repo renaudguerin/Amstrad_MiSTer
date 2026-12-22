@@ -1015,7 +1015,6 @@ tape_write_queue tape_queue
 
 always @(posedge clk_sys) begin
 	reg old_tape_ack;
-	reg old_dan_download;
 
 	old_tape_ack <= tape_data_ack;
 
