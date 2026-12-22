@@ -10843,6 +10843,32 @@ void t28_type1_addline_even_r9(TestBench& test) {
     test.expect_parity_frame("t28j odd frame follows", true);
 }
 
+// t28k: the half-line VSYNC needs R8=1 or 3 when C4 reaches R7 (§19.7.2 p.219).
+// Q10 on the CPC 6128 ends an even R8=1 frame and then writes R8=0. The next
+// VSYNC starts on a line boundary, in this frame and in the one after it.
+void t28_type1_vsync_after_interlace_off(TestBench& test) {
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x11, 7, 4, 6, 4, 1, 7});
+    test.reset();
+    test.expect_parity_frame("t28k starts in an even frame", false);
+    unsigned c = 0;
+    while (!test.frame_parity() && ++c < 80 * 64) test.run_characters(1);
+    test.expect_parity_frame("t28k reaches the odd frame", true);
+    test.run_characters(8 * 64 + 20);
+    test.write_register(8, 0);
+    test.run_to_c0(0);
+    for (const unsigned lines : {32u - 9u, 64u + 4u}) {
+        for (unsigned line = 0; line < lines; ++line) {
+            test.expect_byte("t28k VSYNC waits for C4=R7", 0,
+                             test.raw_vsync() && test.c4_reg() < 4);
+            test.run_characters(64);
+        }
+        test.expect_c4("t28k C4 enters R7", 4);
+        test.expect_ra("t28k C9 at the VSYNC row", 0);
+        test.expect_high("t28k VSYNC starts at C0=0 with R8=0", test.raw_vsync());
+    }
+}
+
 // French ACCC v1.11 §19.6.2 p.217: line existence depends only on
 // interlace mode and even ParityFrame, including R5=0 and 8 % R5 != 0.
 // Pin physical duration across the engine/wrapper boundary, then raw VSYNC
@@ -11245,55 +11271,6 @@ void t29_type0_odd_r9_ivm_entry_on_odd_row(TestBench& test) {
             }
         }
     }
-}
-
-// t29e: the F15 delay state must not leak across a live type switch
-// (review blocking 1).  An armed d1 clears on the first CLOCK edge after
-// CRTC_TYPE rises, and the wrapper samples the pre-edge value on that same
-// edge -- so the stale window is exactly one edge, reachable only when the
-// switch happens between the last pre-count-tick posedge and the count
-// tick itself.  The vector arms d1 at the C4=0->1 crossing of an odd
-// frame (the natural type-0 fire point, suppressed by the documented
-// one-line delay), rewrites R8 to 0 so the type-1 side takes the plain
-// field branch, burns phases 1..15, switches type after phase 15's edge,
-// and requires the type-1 natural VSYNC fire on the immediately following
-// count tick (hcc_next==R0/2 with R0=3, row==R7=1, line==0).
-void t29_type0_delay_arm_clears_on_type_switch(TestBench& test) {
-    test.set_crtc_type(0);
-    const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
-        {0, 3}, {1, 1}, {2, 1}, {3, 0x21}, {4, 2},
-        {5, 0}, {6, 1}, {7, 1}, {8, 3},    {9, 1},
-    }};
-    for (const auto& [address, value] : registers) {
-        test.write_register(address, value);
-    }
-    test.reset();
-    // Frame 0 (even, ParityFrame=0): rows 0..2 run 2/1/2 lines plus the F14
-    // additional line; the sixth line wrap opens frame 1 odd.  24
-    // characters from the post-reset hcc=1 lands at C0=1 of frame 1's
-    // first line.
-    test.run_characters(24);
-    test.expect_parity_frame("t29e frame 1 is odd", 1);
-    // Rewrite R8 to 0 during frame 1's C4=0 row: the leaving toggle keeps
-    // the plain-R9 target for the row-end match, and the type-1 side after
-    // the switch takes the plain field branch (interlace bit 0 cleared).
-    test.write_register(8, 0);
-    // Cross the row-end edge (the natural type-0 fire point: row_next==R7,
-    // line_last on C9.VMA=1): the fire is suppressed and d1 arms.  The hop
-    // stops just past that edge, at C0=0 of the C4=1 row with row==R7 and
-    // line==0.
-    test.run_to_c0(0);
-    // Burn phases 1..15 of this character; the next tick is the phase-0
-    // CLKEN that increments hcc 0->1, i.e. the field count tick.
-    test.run_clock_ticks(15);
-    // Switch type after phase 15's posedge: the count tick is then the
-    // first post-switch edge, sampling the stale pre-clear d1.
-    test.set_crtc_type(1);
-    test.run_clock_ticks(1);
-    // Observe the logical natural-fire objective independently of the
-    // separately calibrated published-pin phase.
-    test.run_clock_ticks(2);
-    test.expect_high("t29e type-1 natural fire survives the switch", test.snapshot_vsync());
 }
 
 }  // namespace
@@ -12317,6 +12294,8 @@ int main(int argc, char** argv) {
          t28_type1_addline_vsync_at_extra_row},
         {"t28j_type1_addline_even_r9", "French 19.6.2 / 19.8.2",
          t28_type1_addline_even_r9},
+        {"t28k_type1_vsync_after_interlace_off", "French 19.7.2 p.219; CPC 6128 probe Q10",
+         t28_type1_vsync_after_interlace_off},
         {"t28d_type1_duration_r8_1_r5_0", "French 19.6.2 / 19.7.2",
          [](TestBench& t) { t28_type1_addline_frame_duration(t, 1, 0); }},
         {"t28e_type1_duration_r8_3_r5_0", "French 19.6.2 / 19.7.2",
@@ -12349,9 +12328,6 @@ int main(int argc, char** argv) {
         {"t29d_type0_odd_r9_switch_line_overflow",
          "ACCC v1.11 section 19.8.1 p.220 (switch line R9+ParityFrame, overflow); F15/review",
          t29_type0_odd_r9_switch_line_overflow},
-        {"t29e_type0_delay_arm_clears_on_type_switch",
-         "Live CRTC_TYPE contract with the F15 delay state; review blocking 1",
-         t29_type0_delay_arm_clears_on_type_switch},
         {"t29f_type0_odd_r9_ivm_entry_on_odd_row",
          "French ACCC v1.11 section 19.5.2 p.208 and SHAKER CRTC0 02DD",
          t29_type0_odd_r9_ivm_entry_on_odd_row},

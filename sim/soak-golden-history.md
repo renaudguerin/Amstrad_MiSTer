@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0xb14fb8196f5316dd` | 2026-12-22 | CRTC1 starts VSYNC at the half-line only while R8 is 1 or 3 (French ACCC v1.11 §19.7.2 p.219), measured on a CPC 6128 with probe Q10. With R8=0 it no longer follows the field left by an earlier interlace frame. |
 | `0xffebdbd37fd2b976` | 2026-12-22 | CRTC1 interlace additional line continues the ordinary C9/C4 count (French ACCC v1.11 §19.6.2 p.217) instead of forcing a C4 step whenever R5 divides R9+1. |
 | `0x9dbc3b557fd66e1f` | 2026-12-22 | `rtl/CRTC.v` owns the CRTC0 R4 store at the end of the write strobe, which the motherboard used to apply outside the module. The bench drives the pins directly, so its R4 writes now follow the rule too. With the old motherboard logic placed around the previous CRTC and the same bus traffic, both versions hash to `0xdb77b987dddb49e5` over 2,870,616 characters (without `register_write_d`, and with DO sampled outside writes only). |
 | `0xf11502070cc18202` | 2026-12-22 | CRTC1 samples C0=R0, C4=R4 with C9=R9, and R5=0 at the start of the character, in place of four pending-write flops (French ACCC v1.11 §11.2.4 p.85, §11.6 pp.89-90, §13.7.1.2 p.126). Replaying the soak stimulus against `0x717199532f9b8cfe` gives 6 differing characters in 2,845,088, each an R5 write on the CLKEN edge itself during adjustment. The board stores no write on that edge. Lockstep at board write phases shows no difference. |

@@ -951,8 +951,10 @@ wire vsync_parity = (CLKEN && pf_write) ? pf_value : parity_frame;
 // Resolve the incoming field before the Type 0 comparison at the frame origin
 // (ACCC §19.7.2 p.219). An R7 write between character edges can still start a
 // pulse in the departing field, and an active pulse keeps its phase.
-wire type0_progressive_origin = !CRTC_TYPE && CLKEN && frame_new;
-wire vsync_mid = R8_interlace[0] ? !vsync_parity : (field && !type0_progressive_origin);
+// HARDWARE VERIFIED [C1-MID-VSYNC-R8]: on CRTC 1, VSYNC starts at the
+// half-line only while R8 is 1 or 3 (ACCC §19.7.2 p.219).
+wire type0_progressive_mid = !CRTC_TYPE && field && !(CLKEN && frame_new);
+wire vsync_mid = R8_interlace[0] ? !vsync_parity : type0_progressive_mid;
 // R7 is accepted through C0=R0 before C4=R7 (ACCC §16.4 p.170). On the origin
 // edge both the register write and the parity change precede the comparison
 // with the new C4. Type 0's added line can end the frame without the ordinary
@@ -997,8 +999,7 @@ wire vsync_compare_allowed = vsync_allow || type0_vsync_row_entry_rearm;
 // An active pulse may count at a different phase from the next comparison. A
 // match belongs only to a tick of its own phase.
 wire vsync_fire = (vsync_compare_allowed && (vsync_mid == vsync_tick_mid) && (vsync_mid ?
-    (CRTC_TYPE ? (R8_interlace[0] ? vsync_mid_arm :
-        (row == R7_v_sync_pos && line == 0)) : vsync_type0_mid_fire) : vsync_line_fire)) ||
+    (CRTC_TYPE ? vsync_mid_arm : vsync_type0_mid_fire) : vsync_line_fire)) ||
     e1_r7_mid_fire;
 
 // The engine's row comparison describes the line about to start. Latch it at
