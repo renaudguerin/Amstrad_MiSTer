@@ -501,27 +501,6 @@ wire  [7:0] plus_crtc_dout;
 wire  [7:0] crtc_dout_sel = plus_mode ? plus_crtc_dout :
                             classic_crtc4 ? type4_crtc_dout : crtc_dout;
 
-// HARDWARE VERIFIED [BOARD-R4-STORE]: on CRTC 0 the counts of SHAKER 03FB
-// change one character earlier than if R4 were stored when the strobe starts.
-// MODEL LIMIT [BOARD-R4-STORE]: the write is stored once, at strobe release.
-// The Type 0 last-line comparison can also sample the registered byte before
-// release (ACCC §12.2 pp.94-95). The adjustment comparison keeps its
-// inclusive window (§11.2.2 pp.82-83).
-//
-// Reset holds through the snapshot drain. The CPU starts at M1/T1 on apply.
-reg crtc_wr_hold;
-wire classic_r4_write_context = !plus_mode && crtc_type == 2'd0 && !reset;
-wire classic_r4_bus_write = io_wr && !A[14] && !A[9] && A[8] &&
-                           (classic_snap_crtc_addr == 5'd4);
-wire classic_r4_write = classic_r4_write_context && classic_r4_bus_write;
-reg classic_r4_write_q;
-reg [7:0] classic_r4_data_q;
-always @(posedge clk) begin
-    classic_r4_write_q <= classic_r4_write;
-    if (classic_r4_write) classic_r4_data_q <= D;
-end
-wire classic_r4_pending = classic_r4_write_context && classic_r4_write_q;
-wire classic_r4_store = classic_r4_pending && !classic_r4_bus_write;
 wire classic_crtc_enable = (io_rd | io_wr) & ~crtc_wr_deferred;
 wire [7:0] classic_crtc_di = ~RD_n ? 8'hFF : D;
 CRTC crtc
@@ -532,16 +511,12 @@ CRTC crtc
 	.nRESET(~reset),
 	.CRTC_TYPE(crtc_type[0]),
 
-	.ENABLE(classic_r4_store || (classic_crtc_enable && !classic_crtc2 &&
-	                          !classic_crtc4 && !classic_r4_write)),
+	.ENABLE(classic_crtc_enable && !classic_crtc2 && !classic_crtc4),
 	.WRITE_HELD(crtc_wr_deferred && !classic_crtc2 && !classic_crtc4),
-	// A pending strobe has already set crtc_wr_d, so only the held phase can
-	// defer it. At release ENABLE owns the write.
-	.R4_PENDING(classic_r4_pending && !crtc_wr_hold),
-	.nCS(!classic_r4_store && A[14]),
-	.R_nW(!classic_r4_store && A[9]),
-	.RS(classic_r4_store || A[8]),
-	.DI(classic_r4_pending ? classic_r4_data_q : classic_crtc_di),
+	.nCS(A[14]),
+	.R_nW(A[9]),
+	.RS(A[8]),
+	.DI(classic_crtc_di),
 	.DO(legacy_crtc_dout),
 
 	.SNA_LOAD(sna_load),
@@ -1312,7 +1287,7 @@ assign cclk_en_n = integrated_timing ? plus_cclk_en_n : ga_cclk_en_n;
 // CLKEN and is shown to the CRTC as WRITE_HELD. The CRTC then owns every
 // chip-specific and register-specific rule for writes before CLKEN. The Plus
 // ASIC path stores at the end of the strobe on its own.
-reg  crtc_wr_late_phase, crtc_wr_d;
+reg  crtc_wr_late_phase, crtc_wr_d, crtc_wr_hold;
 wire crtc_wr = io_wr & ~A[14];
 always @(posedge clk) begin
 	if (cclk_en_p) crtc_wr_late_phase <= 1'b1;

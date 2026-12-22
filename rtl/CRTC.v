@@ -52,8 +52,6 @@ module CRTC
 	// ENABLE until the clock after CLKEN (Amstrad_motherboard.v
 	// crtc_wr_deferred).
 	input            WRITE_HELD,
-	// Type 0 R4 data on DI before the CPU strobe ends. ENABLE owns storage.
-	input            R4_PENDING,
 	input            nCS,
 	input            R_nW,
 	input            RS,
@@ -189,7 +187,26 @@ end
 // Decode CPU writes once for both types. Each engine decides when a write
 // affects its counters and comparators.
 wire       write_selected = ~nCS & ~R_nW;
-wire       bus_write = ENABLE & write_selected;
+
+// HARDWARE VERIFIED [C0-R4-STORE]: on CRTC 0 the counts of SHAKER 03FB change
+// one character earlier than if R4 were stored when the strobe starts.
+// MODEL LIMIT [C0-R4-STORE]: the write is stored once, at the end of the
+// strobe. The last-line comparison can also sample the data before that, once
+// the board no longer holds the write (ACCC §12.2 pp.94-95). The adjustment
+// comparison keeps its inclusive window (§11.2.2 pp.82-83).
+wire       r4_strobe = !CRTC_TYPE && (ENABLE | WRITE_HELD) && write_selected &&
+                       RS && (addr == 5'd4);
+reg        r4_strobe_d;
+reg  [7:0] r4_data;
+always @(posedge CLOCK) begin
+	r4_strobe_d <= r4_strobe && !SNA_LOAD;
+	if (r4_strobe) r4_data <= DI;
+end
+wire       r4_store = r4_strobe_d && !r4_strobe;
+wire       r4_data_pending = r4_strobe_d && !WRITE_HELD;
+wire [7:0] write_data = r4_strobe_d ? r4_data : DI;
+
+wire       bus_write = ENABLE & write_selected & ~r4_strobe;
 // CRTC 1 accepts a held write to R0 or R5 before the CLKEN decision, so a
 // fifth-microsecond OUTI on C0=R0 takes part in that rollover. R0: ACCC §13.3
 // p.115, §13.6.2 p.124, §13.7.1.1 p.126.
@@ -204,7 +221,7 @@ wire       type1_held_rollover_write = CRTC_TYPE && WRITE_HELD && write_selected
 wire       reg_data_write = (bus_write & RS) | type1_held_rollover_write;
 wire       r0_write = reg_data_write && (addr == 5'd0);
 wire       r1_write = reg_data_write && (addr == 5'd1);
-wire       r4_write = reg_data_write && (addr == 5'd4);
+wire       r4_write = r4_store || (reg_data_write && (addr == 5'd4));
 wire       r5_write = reg_data_write && (addr == 5'd5);
 wire       r6_write = reg_data_write && (addr == 5'd6);
 wire       r7_write = reg_data_write && (addr == 5'd7);
@@ -221,9 +238,8 @@ wire       r2_write_start = reg_write_start && (addr == 5'd2);
 wire       r3_write_start = reg_write_start && (addr == 5'd3);
 wire       r2_held_write = CLKEN && WRITE_HELD && write_selected && RS && (addr == 5'd2);
 
-// Type 0 can sample R4 before storage. The R6 display latch samples at
-// nCLKEN, while the frozen-origin comparator sees the whole write.
-wire       r4_data_pending = R4_PENDING && (addr == 5'd4);
+// The R6 display latch samples at nCLKEN, while the frozen-origin
+// comparator sees the whole write.
 wire       r6_latch_write = nCLKEN && r6_write;
 
 // Registers are stored on the system clock because R2, R3, R6 and R8 act
@@ -284,6 +300,7 @@ always @(posedge CLOCK) begin
 	else if (r2_held_write) begin
 		R2_h_sync_pos <= DI;
 	end
+	if (r4_store && !SNA_LOAD) R4_v_total <= r4_data[6:0];
 end
 
 wire       interlace = &R8_interlace;
@@ -350,7 +367,7 @@ crtc_type0_engine crtc_type0_engine
 (
 	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE),
 	.SNA_LOAD(SNA_LOAD),
-	.DI(DI), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
+	.DI(write_data), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
 	.r4_data_pending(r4_data_pending),
 	.R0_h_total(R0_h_total), .R1_h_displayed(R1_h_displayed),
