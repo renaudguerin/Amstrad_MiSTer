@@ -534,10 +534,10 @@ static const double kD3Ceiling[4][3]={
     {54.5, 16, 24.5},
 };
 // Named outliers stand well above the rest of their width: pages at the
-// #0B..#0E cliff and the first page, #35.
+// #0B..#0E cliff and the first page, #35 at R3 #03.
 struct D3Outlier { int r2, r3; D3Metric metric; double ceiling; };
 static const D3Outlier kD3Outliers[]={
-    {0x0E,6,kLock,3.5}, {0x35,6,kRecovery,4},
+    {0x0E,6,kLock,3.5},
     {0x0B,5,kPeak,27.5}, {0x0B,5,kRecovery,4},
     {0x0D,4,kLock,17.5}, {0x0D,3,kLock,19},
     {0x35,3,kRecovery,34}, {0x0B,3,kRecovery,32.5},
@@ -810,6 +810,55 @@ static void ctm644_p1() {
     }
     std::printf("PASS CTM644 P1: %d/%d/%d dots\n",d[99]-d[59],d[139]-d[99],d[199]-d[139]);
 }
+// PULSE.DSK (crt_response_pulse.h, HARDWARE VERIFIED): which tips the sync
+// separator lets through. 69-clock extras move nothing beside a wider primary
+// (02, 03, 06) and a 133-clock extra beside 256 holds a small offset (01). A
+// sole primary that narrows to 69 clocks drifts like a missing one (05), and
+// eight lines of wide extras throw a 69-clock primary off for about 110 lines
+// (07). A 197-clock extra counts almost fully, and the monitor holds it at
+// -14.6 dots instead of slewing (04), which sets the linear span of the
+// tracking gain bands. The stimulus uses the D3 caller schedule.
+// MODEL LIMIT: page 04 tests a hold of 64 lines. The model lets go a few
+// lines later, and no photograph covers a longer band.
+#include "crt_response_pulse.h"
+static std::vector<int> pulse_page(const PulsePage& p,int fields,int phase=0) {
+    Monitor m; m.lines=fields*kField;
+    m.vs.assign(m.lines,0);
+    for(int n=0;n<m.lines;n++) {
+        const int f=n%kField;
+        const bool band=f>=151 && f<151+p.lines;
+        const long rise=long(n)*4096+512;
+        m.vs[n]=f>=(p.primary==6 ? 2 : 1) && f<=5;
+        m.ga.push_back({rise,ga_width(band && p.band ? p.band : p.primary)});
+        for(int k=0;band && k<p.extras;k++) m.ga.push_back({rise+(k ? 29 : 16)*64,ga_width(p.extra)});
+    }
+    return displayed(m,phase);
+}
+static void ctm644_pulse_selection() {
+    // Hardware budget: the baseline choice moves a sample by up to 1.8 dots,
+    // the display quantum is half a dot and a photograph spans two fields.
+    constexpr double budget=3;
+    double worst=0;
+    for(const PulsePage& p:kPulse) {
+        auto d=pulse_page(p,3);
+        for(int field:{0,2}) {
+            // Display line f shows paper line f-71.
+            const int* paper=&d[field*kField+71];
+            std::vector<int> ref(paper+55,paper+78);
+            std::nth_element(ref.begin(),ref.begin()+11,ref.end());
+            double sum=0;
+            for(int i=0;i<68;i++) {
+                const double e=paper[80+2*i]-ref[11]-p.dots[i];
+                sum+=e*e;
+            }
+            const double rms=std::sqrt(sum/68);
+            std::printf("PULSE %02d field %d: RMS %.2f dots\n",p.page,field+1,rms);
+            worst=std::max(worst,rms);
+            require(rms<=budget,"PULSE page follows the measured ruler within 3 dots RMS",p.page);
+        }
+    }
+    std::printf("PASS CTM644 pulse selection: seven measured pages within %.2f dots RMS\n",worst);
+}
 // Legal worst-case GA pin activity on a calibrated line: 8-clock tips every
 // 9 clocks across two windows, one rising exactly on the deadline, then a
 // 255-clock tip crossing the next deadline followed at once by tips of the
@@ -876,6 +925,7 @@ int main(int argc,char**argv) {
     ctm644_missing_hsync();
     ctm644_vs_hold();
     ctm644_p1();
+    ctm644_pulse_selection();
     ctm644_burst_stress();
     Vcrt_response control, band;
     constexpr int L=4096, delay=kDelay, lines=104;
