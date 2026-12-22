@@ -93,7 +93,6 @@ public:
         dut_.ioctl_addr = 0;
         dut_.ioctl_dout = 0;
         dut_.load_ready = 0;
-        dut_.load_error = 0;
         dut_.eval();
     }
 
@@ -116,9 +115,8 @@ public:
         abort_pulses_ = 0;
     }
 
-    void tick(bool drive_load_ready = false, bool drive_load_error = false) {
+    void tick(bool drive_load_ready = false) {
         dut_.load_ready = drive_load_ready ? 1 : 0;
-        dut_.load_error = drive_load_error ? 1 : 0;
 
         const bool pre_valid = (dut_.load_valid != 0);
         const unsigned pre_page = dut_.load_page;
@@ -202,9 +200,7 @@ public:
 
     void feed_bytes(const std::vector<std::uint8_t>& bytes,
                     unsigned wait_cycles = 1,
-                    std::uint32_t start_addr = 0,
-                    bool inject_load_error = false,
-                    size_t error_at_byte = 0) {
+                    std::uint32_t start_addr = 0) {
         dut_.ioctl_addr = start_addr;
         for (size_t i = 0; i < bytes.size(); ++i) {
             dut_.ioctl_dout = bytes[i];
@@ -216,8 +212,7 @@ public:
                 for (unsigned w = 0; w < wait_cycles; ++w) {
                     tick(false);
                 }
-                bool is_error = inject_load_error && (i >= error_at_byte);
-                tick(true, is_error);
+                tick(true);
             }
             dut_.ioctl_wr = 0;
             dut_.ioctl_addr = static_cast<std::uint32_t>(dut_.ioctl_addr + 1);
@@ -692,20 +687,6 @@ void test_extra_and_nonsequential_bytes() {
     }
 }
 
-void test_backend_load_error() {
-    TestBench tb;
-    tb.hard_reset();
-    auto cpr = build_cpr_image({{"cb00", std::vector<std::uint8_t>(100, 0x01)}});
-    tb.start_download();
-    // Inject load_error on 5th data byte write
-    tb.feed_bytes(cpr, 1, 0, true, 24);
-    tb.end_download();
-
-    require(tb.abort_pulses() == 1, "backend load_error did not trigger parser abort");
-    require(tb.commit_pulses() == 0, "backend load_error committed");
-    require(tb.dut().load_valid == 0, "load_valid was not cleared on load_error");
-}
-
 void test_backpressure_stability_and_pulse_widths() {
     // Verify variable wait states and output stability
     for (unsigned wait_states : {0, 1, 3, 7, 15}) {
@@ -989,7 +970,6 @@ int main(int argc, char** argv) {
         run_test("chunk extents beyond RIFF boundary fail closed", test_extent_beyond_riff);
         run_test("early download falls including pending writes abort cleanly", test_early_download_fall);
         run_test("extra data and non-sequential ioctl addresses fail closed", test_extra_and_nonsequential_bytes);
-        run_test("backend load_error sticky abort handling", test_backend_load_error);
         run_test("backpressure stability and single-cycle pulse widths", test_backpressure_stability_and_pulse_widths);
         run_test("simultaneous download and byte-zero write asserts wait and retries cleanly", test_simultaneous_download_and_byte_zero_write);
         run_test("bounded CPR outer-size tolerance and clean-seam commit", test_bounded_outer_size_tolerance);

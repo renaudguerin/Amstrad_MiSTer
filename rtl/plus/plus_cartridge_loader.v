@@ -33,11 +33,10 @@ module plus_cartridge_loader
 	output            load_refused,
 	output reg        load_refused_classic,
 	output            load_valid,
-	output     [5:0]  load_page,
-	output     [14:0] load_offset,
+	output     [4:0]  load_page,
+	output     [13:0] load_offset,
 	output     [7:0]  load_data,
 	input             load_ready,
-	input             load_error,
 	output     [7:0]  ignored_roms,
 	output reg        load_skipped
 );
@@ -54,15 +53,14 @@ reg cro_commit;
 reg cro_abort;
 reg cro_refused;
 reg cro_valid;
-reg cro_failed;
 reg [4:0] cro_page;
 reg [13:0] cro_offset;
 reg [7:0] cro_data;
 wire cro_wait = (cro_download && !cro_download_d) || cro_valid;
 
 wire cpr_wait, cpr_begin, cpr_commit, cpr_abort, cpr_valid;
-wire [5:0] cpr_page;
-wire [14:0] cpr_offset;
+wire [4:0] cpr_page;
+wire [13:0] cpr_offset;
 wire [7:0] cpr_data;
 
 // Reset cancels both parsers and holds their download history low. Main can
@@ -77,8 +75,8 @@ assign load_commit = cpr_commit || cro_commit;
 assign load_abort = cpr_abort || cro_abort;
 assign load_refused = cpr_abort || cro_refused;
 assign load_valid = cro_selected ? cro_valid : cpr_valid;
-assign load_page = cro_selected ? {1'b0, cro_page} : cpr_page;
-assign load_offset = cro_selected ? {1'b0, cro_offset} : cpr_offset;
+assign load_page = cro_selected ? cro_page : cpr_page;
+assign load_offset = cro_selected ? cro_offset : cpr_offset;
 assign load_data = cro_selected ? cro_data : cpr_data;
 
 plus_cpr_parser cpr
@@ -97,14 +95,13 @@ plus_cpr_parser cpr
 	.load_page(cpr_page),
 	.load_offset(cpr_offset),
 	.load_data(cpr_data),
-	.load_ready(load_ready && !cro_selected),
-	.load_error(load_error && !cro_selected)
+	.load_ready(load_ready && !cro_selected)
 );
 
 wire walk_data, walk_ok, groups_skipped;
 wire [4:0] walk_page;
 wire [13:0] walk_offset;
-wire walk_wr = ioctl_wr && !cro_wait && !cro_failed && !load_error && !reset;
+wire walk_wr = ioctl_wr && !cro_wait && !reset;
 
 classic_cro_parser #(.PLUS_CARTRIDGE(1'b1)) cro
 (
@@ -135,7 +132,6 @@ initial begin
 	cro_abort = 1'b0;
 	cro_refused = 1'b0;
 	cro_valid = 1'b0;
-	cro_failed = 1'b0;
 	cro_page = 5'd0;
 	cro_offset = 14'd0;
 	cro_data = 8'd0;
@@ -153,15 +149,13 @@ always @(posedge clk) begin
 	if (reset) begin
 		cro_download_d <= 1'b0;
 		cro_valid <= 1'b0;
-		cro_failed <= 1'b0;
 	end
 	else begin
 		cro_download_d <= cro_download;
 		if (load_ready || cro_start) cro_valid <= 1'b0;
-		if (cro_start) cro_failed <= 1'b0;
-		else if (cro_download_d && !cro_download) begin
+		if (cro_download_d && !cro_download) begin
 			cro_valid <= 1'b0;
-			if (cro_use_cart && walk_ok && !cro_valid && !cro_failed && !load_error) begin
+			if (cro_use_cart && walk_ok && !cro_valid) begin
 				cro_commit <= 1'b1;
 				load_skipped <= groups_skipped || ignored_roms != 8'd0;
 			end
@@ -170,10 +164,6 @@ always @(posedge clk) begin
 				cro_refused <= !cro_use_rom_set;
 				load_refused_classic <= cro_needs_classic;
 			end
-		end
-		else if (cro_download && load_error) begin
-			cro_valid <= 1'b0;
-			cro_failed <= 1'b1;
 		end
 		else if (walk_data && walk_wr) begin
 			cro_valid <= 1'b1;

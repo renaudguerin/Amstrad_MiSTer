@@ -40,7 +40,6 @@ public:
         dut.cro_use_cart = 1;
         dut.cro_use_rom_set = 0;
         dut.load_ready = 0;
-        dut.load_error = 0;
         tick();
         dut.reset = 0;
     }

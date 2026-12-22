@@ -183,8 +183,6 @@ void begin_load_and_clear(TestBench& test, bool hold_begin = false) {
     require(test.dut().busy == 1, "load_begin did not assert busy immediately");
     require(test.dut().image_valid == 0,
             "load_begin did not invalidate the old image immediately");
-    require(test.dut().load_error == 0,
-            "load_begin did not clear the session error");
 
     if (hold_begin) {
         test.tick();
@@ -346,60 +344,6 @@ void test_boundaries_commit_and_reads() {
             "CPU did not read page 31 payload");
     require(cpu_read(test, 31, 0x3FFF) == 0x78,
             "CPU did not read final cartridge address");
-}
-
-void test_invalid_addresses_fail_closed_and_recover() {
-    TestBench test;
-    begin_load_and_clear(test);
-    const auto before_invalid = test.transactions().size();
-
-    test.dut().load_page = 32;
-    test.dut().load_offset = 0;
-    test.dut().load_data = 0x91;
-    test.dut().load_valid = 1;
-    test.tick();
-    require(test.dut().load_ready == 1,
-            "invalid page was not consumed with a ready pulse");
-    require(test.dut().load_error == 1,
-            "invalid page did not set sticky session error");
-    require(test.dut().mem_req == 0,
-            "invalid page produced backend traffic after truncation");
-    test.tick();
-    require(test.dut().load_ready == 0 && test.dut().mem_req == 0,
-            "held invalid request was consumed more than once");
-    release_loader_request(test);
-
-    test.dut().load_page = 0;
-    test.dut().load_offset = 0x4000;
-    test.dut().load_valid = 1;
-    test.tick();
-    require(test.dut().load_ready == 1,
-            "invalid offset was not consumed with a ready pulse");
-    require(test.dut().load_error == 1,
-            "invalid offset lost sticky session error");
-    require(test.dut().mem_req == 0,
-            "invalid offset produced backend traffic after truncation");
-    release_loader_request(test);
-    require(test.transactions().size() == before_invalid,
-            "rejected loader addresses touched backend memory");
-
-    test.dut().load_commit = 1;
-    test.tick();
-    test.dut().load_commit = 0;
-    test.tick();
-    test.tick();
-    require(test.dut().image_valid == 0 && test.dut().busy == 1,
-            "errored load session was published by commit");
-    require(test.dut().load_error == 1,
-            "commit cleared the sticky load error");
-
-    begin_load_and_clear(test);
-    require(test.dut().load_error == 0,
-            "new load_begin did not recover from sticky error");
-    write_loader_byte(test, 2, 7, 0xA6);
-    commit_load(test);
-    require(cpu_read(test, 2, 7) == 0xA6,
-            "recovered session did not publish normally");
 }
 
 void test_loader_priority_and_deferred_commit() {
@@ -703,8 +647,6 @@ void test_abort_detach_and_cold_reset() {
             "abort/ack race leaked a loader completion pulse");
     require(test.dut().image_valid == 0 && test.dut().busy == 0,
             "abort/ack race did not leave the service EMPTY");
-    require(test.dut().load_error == 0,
-            "abort did not clear the session error state");
     require(test.byte(kBase + 6 * 0x4000U + 12) == 0x9E,
             "acknowledged physical write did not land in abort race");
     require(test.transactions().size() == before_abort + kClearBytes + 1,
@@ -815,8 +757,6 @@ int main(int argc, char** argv) {
                  test_empty_and_complete_clear);
         run_test("boundary writes, atomic commit, and CPU reads",
                  test_boundaries_commit_and_reads);
-        run_test("invalid loader addresses fail closed and recover",
-                 test_invalid_addresses_fail_closed_and_recover);
         run_test("loader priority and deferred commit",
                  test_loader_priority_and_deferred_commit);
         run_test("control dominance and overlapping one-shots",

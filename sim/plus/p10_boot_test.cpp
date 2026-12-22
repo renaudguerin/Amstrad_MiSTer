@@ -331,7 +331,6 @@ public:
 	std::array<bool, 7> fdc_result_seen{};
 	bool fdc_success = false;
 	bool cpr_load_abort_seen = false;
-	bool cpr_load_error_seen = false;
 	// Optional per-window PC census (capture --sna): which PCs the CPU
 	// presented between two frame boundaries.
 	bool track_pc = false;
@@ -417,7 +416,6 @@ public:
 		}
 		if (observer) observer();
 		if (dut.dbg_cpr_load_abort) cpr_load_abort_seen = true;
-		if (dut.dbg_cpr_load_error) cpr_load_error_seen = true;
         if (dut.dbg_cart_own && !dut.dbg_cart_stall && !dut.dbg_mreq_n &&
             !dut.dbg_rd_n && dut.dbg_addr == 0xC000 && dut.dbg_din == 0x42) {
             upper_page_magic_seen = true;
@@ -857,8 +855,6 @@ void wait_for_cpr_apply(Harness &h) {
     for (uint64_t tick = 0; tick < kCaptureWaitLimit; ++tick) {
         if (h.cpr_load_abort_seen)
             throw TestFailure("CPR parser aborted while applying download");
-        if (h.cpr_load_error_seen || h.dut.dbg_cpr_load_error)
-            throw TestFailure("CPR cartridge service reported a load error");
         if (!h.dut.dbg_reset && h.dut.dbg_cart_image_valid &&
             !h.dut.dbg_cart_service_busy)
             return;

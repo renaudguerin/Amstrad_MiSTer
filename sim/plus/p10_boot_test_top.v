@@ -148,7 +148,6 @@ module p10_boot_test_top #(
 	output            dbg_cart_image_valid,
 	output            dbg_cart_service_busy,
 	output            dbg_cpr_load_abort,
-	output            dbg_cpr_load_error,
 	output      [1:0] dbg_sync_filter
 `ifdef B6_VIDEO_BOUNDARY
 `ifdef B6_RESPONSE_CONSUMER
@@ -270,9 +269,9 @@ module p10_boot_test_top #(
 
 	// CPR parser & Cartridge Memory Service
 	wire        cart_load_begin, cart_load_commit, cart_load_abort;
-	wire        cart_load_valid, cart_load_ready, cart_load_error;
-	wire  [5:0] cart_load_page;
-	wire [14:0] cart_load_offset;
+	wire        cart_load_valid, cart_load_ready;
+	wire  [4:0] cart_load_page;
+	wire [13:0] cart_load_offset;
 	wire  [7:0] cart_load_data;
 	wire        cpr_ioctl_wait;
 
@@ -293,8 +292,7 @@ module p10_boot_test_top #(
 		.load_page(cart_load_page),
 		.load_offset(cart_load_offset),
 		.load_data(cart_load_data),
-		.load_ready(cart_load_ready),
-		.load_error(cart_load_error)
+		.load_ready(cart_load_ready)
 	);
 
 	wire        cart_mem_req, cart_mem_write, cart_mem_ack, cart_mem_grant;
@@ -327,7 +325,6 @@ module p10_boot_test_top #(
 		.load_offset(cart_load_offset),
 		.load_data(cart_load_data),
 		.load_ready(cart_load_ready),
-		.load_error(cart_load_error),
 		.cpu_valid(plus_cart_valid),
 		.cpu_page(plus_cart_page),
 		.cpu_offset(plus_cart_offset),
@@ -836,7 +833,6 @@ module p10_boot_test_top #(
 	assign dbg_cart_image_valid  = cart_image_valid;
 	assign dbg_cart_service_busy = cart_service_busy;
 	assign dbg_cpr_load_abort    = cart_load_abort;
-	assign dbg_cpr_load_error    = cart_load_error;
 `ifdef B6_VIDEO_BOUNDARY
     assign dbg_sync_filter = b6_mode;
     // Production applied-mode register, not the request: the fixture scores
