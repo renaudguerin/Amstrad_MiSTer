@@ -26,6 +26,60 @@ production T80 runs both `CASE=0` (green control) and `CASE=1` (red even-raster
 at `C0=63` (`MA=3000 -> 3028` for both cases) while RFD1 misses at `C0=62`
 (`MA=30a0 -> 30c8`).
 
+## CRTC 0 and CRTC 1 open questions on one disk
+
+```sh
+python3 scripts/diagnostics/crtc_probe_batch.py OUTPUT_DIRECTORY
+```
+
+The script builds `CRTCPROB.DSK` from
+[crtc_probe_batch.asm](crtc_probe_batch.asm) with sjasmplus. `RUN"C` starts it
+on an original CPC. It finds the CRTC type, measures for up to two minutes, and
+prints two pages for CRTC 0 or one page for CRTC 1. An original CPC 664 and an
+original CPC 6128 ran it on 2026-12-22.
+
+Each row shows 16 VSYNC samples, the line of the next VSYNC, the number of
+repeats that differed, and a match letter. The samples are 32 µs apart, two per
+line. The Q10 rows sample CRTC 1 status bit 5 instead. Line 0 is the VSYNC start
+of row 30 in the frame where the trial begins. The letter compares the row with
+the recorded values in
+[crtc_probe_predictions.inc](crtc_probe_predictions.inc): `=` for both RTL
+versions, `A` for master `8370864e`, `B` for the simplified line end in
+`10490ea3`, `?` for neither. Rows marked `*` are controls on which both
+versions agree.
+
+| Question | Decides |
+|---|---|
+| Q1 | On the last line, whether C9=R9 still ends the row after R4 was changed and restored. |
+| Q2 | Whether an R9 write on the last character of an ordinary row lets C4 step when R5 is not zero. |
+| Q3 | Whether R5=C9+1 written after C0=2 ends the adjustment. |
+| Q4 | Whether an R4 or R9 write late in the last line, with C9+1=R5, still changes the end of the frame. |
+| Q5 | Up to which C0 a restored R4 wins over the end of the frame at C9=R9, C9+1=R5. |
+| Q6 | What R8=3 does at C0=0 and C0=1 when C4=R4 and C9 is R9 or R9+1. |
+| Q7 | Whether VSYNC survives R8=0 while the IVM delay is pending, and on which half-line. |
+| Q8 | Whether an interlaced VSYNC is blocked by an R0=1 line just before its row, or by one on each side of the row start. |
+| Q9 | Whether R5=0 ends the adjustment on a line with C4=R4 and C9=R9. |
+| Q10 | Whether C4 advances on the extra interlace line. |
+| Q11 | Whether R5=0 ends the adjustment on later rows. |
+| Q12 | Whether an odd R9 and then R8=3 on a line with C4=R4 end the frame in both fields. |
+| Q13 | Whether Last Line survives in IVM when R9 changes but its target does not, and R8=0 follows. |
+| Q14 | Whether R9 written at C0=1 of the last IVM line ends the frame or starts an adjustment. |
+
+The two versions differ in Q1 to Q4, Q6, Q8 and Q12 to Q14. They agree on Q5,
+Q7 and Q9 to Q11, which check an inference that both share.
+
+The C0 labels give the third microsecond of the `OUT`, as the ACCC does. The
+R4 store in the RTL comes one character later
+(`C0-R4-STORE` in [the evidence notes](../../docs/evidence/classic.md)).
+
+Two benches replay the disk program on the production T80:
+
+- `make -C sim classic-crtc1-probe-test` runs the CRTC 1 page. Each row must give
+  the value that the original CPC 6128 showed.
+- `make -C sim classic-crtc-probe-batch-test` runs the CRTC 0 pages. Each row must
+  match one of the two recorded RTL versions. After a rule changes on purpose,
+  record the new values with `--predict`. This changes the disk image.
+
 ## CPC 664 interlace parity and IVM entry
 
 `make -C sim classic-parity-ivm-test` assembles Z8 from
