@@ -233,6 +233,31 @@ public:
         eval_comb();
     }
 
+    // SNA v3 restore of another bench's state on the CLKEN edge that bench has
+    // just passed (contract in rtl/sna_apply.v).
+    void restore_v3_from(const TestBench& saved) {
+        while (tick_in_character_ != kClkEnPhase) clock_tick();
+        for (unsigned word = 0; word < 4; ++word) {
+            dut_->SNA_REGS[word] = saved.dut_->SNAP_REGS[word];
+        }
+        dut_->SNA_ADDR = saved.dut_->SNAP_ADDR;
+        dut_->SNA_HCC = saved.dut_->SNAP_HCC;
+        dut_->SNA_ROW = saved.dut_->SNAP_ROW;
+        dut_->SNA_LINE = saved.dut_->SNAP_LINE;
+        dut_->SNA_VTA = saved.dut_->SNAP_C5;
+        dut_->SNA_ADJ = saved.dut_->SNAP_IN_ADJ;
+        dut_->SNA_HSC = saved.dut_->SNAP_HSC;
+        dut_->SNA_HS = saved.dut_->SNAP_HSYNC;
+        dut_->SNA_VS = saved.dut_->SNAP_VSYNC_R;
+        dut_->SNA_VSW = saved.dut_->SNAP_VSW_ELAPSED;
+        dut_->SNA_V3 = 1;
+        dut_->SNA_LOAD = 1;
+        clock_tick();
+        dut_->SNA_LOAD = 0;
+        dut_->SNA_V3 = 0;
+        while (tick_in_character_ != saved.tick_in_character_) clock_tick();
+    }
+
     std::uint8_t read_register(std::uint8_t address) {
         select_register(address);
         dut_->ENABLE = 1;
@@ -324,8 +349,6 @@ public:
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_changed_odd_r9);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_paired_entry);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_extra_raw_compare);
-        // The first VRAM fetch can still own the current C0 address.
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__address_c0_owner);
         // IA-6 / BL-018-BL-020: the one-character R0-widening action is
         // behavior-bearing private state and must be lifecycle-visible.
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r0_widen_pending);
@@ -10097,10 +10120,89 @@ void test_type0_b1_r8_at_next_raster(TestBench& test, bool on_seam) {
         test.expect_ra("post-rollover R8 cannot relabel the first fetch", 5);
     }
     test.run_to_c0(4);
-    test.expect_ra("R8 write phase selects the established seam route", on_seam ? 5 : 10);
+    test.expect_ra("R8 write phase waits for the next line", 5);
     test.run_characters(64);
-    test.expect_c4("previous-raster R9 cannot pair with this R8", on_seam ? 7 : 6);
-    test.expect_ra("unpaired IVM entry exposes the expected RA", on_seam ? 1 : 12);
+    test.expect_c4("previous-raster R9 cannot pair with this R8", 7);
+    test.expect_ra("unpaired IVM entry exposes the expected RA", 1);
+}
+
+// Restore a v3 snapshot of the running bench into a chip fresh from reset and
+// require the same counters, RA and VSYNC from both. An edit runs on both right
+// after the load.
+void expect_restored_run(TestBench& saved, const std::string& at, unsigned characters,
+                         const std::function<void(TestBench&)>& edit = {}) {
+    TestBench restored("");
+    restored.set_crtc_type(0);
+    restored.reset();
+    restored.restore_v3_from(saved);
+    if (edit) {
+        for (TestBench* bench : {&saved, &restored}) {
+            bench->run_clock_ticks(4);
+            edit(*bench);
+        }
+    }
+    for (unsigned character = 1; character <= characters; ++character) {
+        const std::string when = at + ", character " + std::to_string(character) + " ";
+        restored.expect_byte(when + "C0", saved.hcc(), restored.hcc());
+        restored.expect_c4(when + "C4", saved.row_counter());
+        restored.expect_line(when + "C9", saved.line_counter());
+        restored.expect_ra(when + "RA", saved.ra());
+        restored.expect_byte(when + "VSYNC", saved.published_vsync(), restored.published_vsync());
+        saved.run_characters(1);
+        restored.run_characters(1);
+    }
+}
+
+// A snapshot saved in steady IVM carries R8=3 and the raw C9, but no line mode
+// or parity. The restored line must keep its doubled count and its last-line
+// result (ACCC §19.8.1 p.220), or every later row is out of step with the
+// uninterrupted run. With R6=127 every frame is even. With R6=5 the fields
+// alternate, and with R9=7 a raster at C9=4 belongs to a five-line row, so C4.0
+// gives the field (§19.5.2 p.207 table). Other rasters after R6, or in an odd
+// field, fit both fields and are left out (CRTC-SNA-LATCHES).
+void test_type0_steady_ivm_snapshot_round_trip(TestBench& test) {
+    struct Save { std::uint8_t r5, r9, c4, c9, c0, r6 = 127; bool odd = false; };
+    const std::vector<Save> saves = {
+        // Even R9: C9.VMA is 0,2,4,6 on every row.
+        {0, 6, 1, 1, 20}, {0, 6, 1, 3, 0}, {0, 6, 1, 3, 1}, {0, 6, 1, 3, 20},
+        {0, 6, 9, 3, 0}, {0, 6, 9, 3, 1}, {0, 6, 9, 3, 20}, {3, 6, 9, 3, 20}, {3, 6, 10, 1, 20},
+        // Odd R9: rows of five and four lines alternate with C4.
+        {0, 7, 1, 1, 20}, {0, 7, 1, 3, 0}, {0, 7, 1, 3, 1}, {0, 7, 1, 3, 20},
+        {0, 7, 2, 3, 20}, {0, 7, 2, 4, 20}, {0, 7, 9, 3, 20}, {3, 7, 9, 3, 20}, {3, 7, 10, 1, 20},
+        // Alternating fields. The even one adds a line after R4.
+        {0, 6, 2, 3, 20, 5}, {0, 7, 1, 3, 20, 5}, {0, 7, 4, 4, 20, 5}, {0, 7, 8, 4, 20, 5},
+        {0, 7, 1, 4, 20, 5, true}, {0, 7, 7, 4, 20, 5, true},
+        {0, 7, 9, 4, 0, 5, true}, {0, 7, 9, 4, 1, 5, true}, {0, 7, 9, 4, 20, 5, true},
+        {3, 7, 9, 4, 20, 5, true},
+    };
+    (void)test;
+    for (const Save& save : saves) {
+        TestBench saved("");
+        saved.set_crtc_type(0);
+        saved.write_register(8, 3);
+        const std::array<std::uint8_t, 10> registers = {{
+            63, 40, 46, 0x1e, 9, save.r5, save.r6, 6, 3, save.r9}};
+        for (std::uint8_t address = 0; address < registers.size(); ++address) {
+            saved.write_register(address, registers[address]);
+        }
+        saved.reset();
+        // The first frame starts from reset; save in the third or later.
+        for (unsigned frame = 0; frame < 2; ++frame) {
+            while (saved.row_counter() != 5) saved.run_characters(1);
+            while (saved.row_counter() != 0) saved.run_characters(1);
+        }
+        const std::string at = "R9=" + std::to_string(save.r9) + " R5=" + std::to_string(save.r5) +
+            (save.odd ? " odd" : " even") + " save C4=" + std::to_string(save.c4) +
+            " C9=" + std::to_string(save.c9) + " C0=" + std::to_string(save.c0);
+        unsigned budget = 3 * 64 * 64;
+        while (saved.frame_parity() != save.odd || saved.row_counter() != save.c4 ||
+               saved.line_counter() != save.c9 || saved.hcc() != save.c0) {
+            if (budget-- == 0) throw TestFailure(at + ": save point not reached");
+            saved.run_characters(1);
+        }
+        saved.run_characters(1);
+        expect_restored_run(saved, at, 3 * 48 * 64);
+    }
 }
 
 // Direct pins exercise an R8 write on the actual rollover and context
@@ -10118,12 +10220,12 @@ void test_type0_ivm_first_address_context(TestBench& test) {
     test.expect_byte("same-edge R8 completed at rollover", 0, test.c0());
     test.expect_ra("first character keeps old address tag on concurrent R8", 4);
     test.run_to_c0(4);
-    test.expect_ra("legacy C0 sample still admits the accepted R8", 8);
+    test.expect_ra("the line keeps the mode it started with", 4);
 
     test.run_to_c0(63);
     test.load_snapshot_registers_at_clken(progressive);
     test.expect_byte("snapshot applied on actual rollover", 0, test.c0());
-    test.expect_ra("snapshot suppresses the captured IVM address", 0);
+    test.expect_ra("snapshot suppresses the IVM address", 5);
 
     test.run_to_c0(17);
     test.write_register(8, 3);
@@ -12152,6 +12254,8 @@ int main(int argc, char** argv) {
          [](TestBench& t) { test_type0_b1_r8_at_next_raster(t, false); }},
         {"b1_type0_ivm_first_address_context", "French §19.8.1, same-edge R8 admission and reset/SNA address context",
          test_type0_ivm_first_address_context},
+        {"t22_type0_steady_ivm_snapshot", "French §19.8.1 p.220, SNA v3 restore keeps the doubled count and VSYNC line",
+         test_type0_steady_ivm_snapshot_round_trip},
         {"b1_type0_ivm_real_rollover_before_freeze", "French §19.8.1 and §13.2.6; actual rollover ownership before two freeze apertures",
          [](TestBench& t) {
              test_type0_ivm_real_rollover_before_freeze(t, true);

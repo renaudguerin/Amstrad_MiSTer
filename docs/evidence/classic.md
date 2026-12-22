@@ -17,9 +17,21 @@ is never evidence of what the chip does.
 - **Rule:** After a snapshot load, latches private to the CRTC engines and
   pending register writes start idle. SNA v3 has no address history, so both
   address pointers restart at R12/R13.
+- **Type 0 in IVM:** A line restored with R8=3 is already doubled. V3 holds no
+  field. With odd R9 a raster past C9=R9/2 belongs to a row whose ParityC9 is 0
+  (ACCC §19.5.2 p.207 table). ParityFrame is then C4.0, and ParityR6 its inverse
+  once C4 has reached R6. Every other raster fits both fields, and both parities
+  restart even.
 - **Open:** The state of these latches at the moment of saving is not in the
-  file. The first frame after a load can differ from an uninterrupted run.
-- **Replayed by:** `sna-round-trip-test`.
+  file. The first frame after a load can differ from an uninterrupted run:
+  - With R8=1 or 3 and an unknown field, the restored run can start with the
+    other field. The rows of IVM with odd R9 and the additional line then differ
+    in number, so that frame ends up to two lines early or late and the fields
+    can change places.
+  - A save on the additional interlace line, or on the single additional line of
+    R0<2 with R5=0, restarts as an R5 line. C9 has already reached R5, so
+    adjustment goes on for up to 32 lines.
+- **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`.
 
 ### CRTC-R2-HELD-WRITE
 
@@ -176,6 +188,22 @@ is never evidence of what the chip does.
   character. An IVM toggle written during the freeze loses its one-line target
   change. The ACCC does not cover this combination.
 
+### C0-IVM-MODE-LATCH
+
+- **Rule:** R8 is taken into account when C0 returns to 0 (ACCC §19.8.1 p.220).
+  Each line latches its mode there, for its C9 comparison and its address. An
+  R8 write moves the comparison target of the line it lands on at once.
+- **Replayed by:** the `t22` vectors for the worked tables of pp.221-225,
+  `type0_b1_r8_at_next_raster`, `b1_type0_ivm_first_address_context`, and
+  `t22_type0_steady_ivm_snapshot` for a line restored from a snapshot.
+- **Open:** The ACCC gives no example of an R8 write during C0=0 itself. It is
+  taken here as a write on the line that has started: R8=3 there keeps raw C9
+  addresses until the next line and compares C9 with R9 plus ParityFrame. With
+  C9=R9 on an odd frame the row then continues, and on an even frame it ends.
+  Reading the first two rasters after an R8=3 write at C0=0, on both fields,
+  would settle it.
+  C0 wrapping from 255 to 0 latches the mode like a line start.
+
 ### C0-IVM-TOGGLE-PAIR
 
 - **Open:** `OUT R8,3` followed by `OUT R8,0` within one line keeps the entry
@@ -207,8 +235,8 @@ is never evidence of what the chip does.
   (§19.8.1 pp.221-223).
 - **Replayed by:** `t29f_type0_odd_r9_ivm_entry_on_odd_row`, from SHAKER 02DD.
 - **Open:** The worked example covers ordinary rows. Vertical adjustment and
-  the added line keep the frame parity. If C4 advances on the seed edge during
-  R0=0, the seed uses C4 from before the edge. Neither case is measured.
+  the added line keep the frame parity, which is not measured. The seed uses
+  the C4 of the line that starts.
 
 ### C0-IVM-ODD-R9-EXIT
 
@@ -221,12 +249,6 @@ is never evidence of what the chip does.
   The exit diagrams in ACCC §19.8.1 pp.221 and 224-225 use even R9. The rule is
   limited to ordinary progressive exits. The last line of the frame keeps its
   own adjustment and VMA decisions.
-
-### C0-IVM-SEAM-R9
-
-- **Open:** At C0=0 the stored R9 bit 0 is used for the parity adjustment, while
-  C0=1 uses the new one. No observation separates the two. An R9 write at C0=0
-  that changes between odd and even during steady IVM would settle it.
 
 ### C0-R6-PARITY-ROW
 

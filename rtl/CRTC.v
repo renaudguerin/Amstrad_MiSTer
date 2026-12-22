@@ -152,7 +152,18 @@ wire sna_seed = SNA_LOAD & SNA_V3;
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
 wire        sna_hde    = SNA_HCC < SNA_REGS[8 +: 8];
 wire        sna_vde    = !SNA_ADJ && (SNA_ROW < SNA_REGS[48 +: 7]);
-wire        sna_ll     = SNA_LINE == SNA_REGS[72 +: 5];
+// A type 0 line restored with R8=3 is already doubled (ACCC §19.8.1 p.220). V3
+// does not hold the field. With odd R9 a row whose ParityC9 is 1 ends at
+// C9=R9/2 (§19.5.2 p.207 table), so a later raster has ParityC9=0. ParityFrame
+// is then C4.0, and ParityR6 its inverse once C4 has reached R6. Any other
+// raster fits both fields, and both parities restart even.
+wire        sna_ivm    = sna_seed && !CRTC_TYPE && (SNA_REGS[64 +: 2] == 2'b11);
+wire        sna_field  = sna_ivm && SNA_REGS[72] && !SNA_ADJ && (SNA_LINE > {1'b0, SNA_REGS[73 +: 4]});
+wire        sna_pf     = sna_field && SNA_ROW[0];
+wire        sna_pr6    = sna_field && (SNA_ROW[0] == sna_vde);
+wire        sna_pc9    = sna_ivm && (sna_pf ^ (SNA_REGS[72] && SNA_ROW[0]));
+wire  [5:0] sna_limit  = SNA_REGS[72 +: 5] + (sna_ivm && (sna_pc9 ^ SNA_REGS[72]));
+wire        sna_ll     = {1'b0, sna_ivm ? {SNA_LINE[3:0], sna_pc9} : SNA_LINE} == sna_limit;
 wire        sna_rl     = SNA_ROW == SNA_REGS[32 +: 7];
 wire        sna_t1_hs  = CRTC_TYPE && SNA_HS;
 
@@ -367,6 +378,7 @@ crtc_type0_engine crtc_type0_engine
 (
 	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE),
 	.SNA_LOAD(SNA_LOAD),
+	.sna_ivm(sna_ivm),
 	.DI(write_data), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
 	.r4_data_pending(r4_data_pending),
@@ -599,9 +611,9 @@ always @(posedge CLOCK) begin
 			field  <= 1'b0;
 			frame_interlace     <= 1'b0;
 			crtc1_adj_from_row0 <= 1'b0;
-			parity_frame <= 1'b0;
-			parity_c9    <= 1'b0;
-			parity_r6    <= 1'b0;
+			parity_frame <= sna_pf;
+			parity_c9    <= sna_pc9;
+			parity_r6    <= sna_pr6;
 			line_last_r  <= sna_ll;
 			row_last_r   <= sna_rl;
 			frame_adj_r  <= sna_ll && sna_rl && !SNA_ADJ;

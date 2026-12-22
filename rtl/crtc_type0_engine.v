@@ -28,6 +28,7 @@ module crtc_type0_engine
 	input            nRESET,
 	input            CRTC_TYPE,
 	input            SNA_LOAD,
+	input            sna_ivm,      // v3 seed of a line in IVM
 
 	input      [7:0] DI,
 	input            r0_write,
@@ -165,28 +166,26 @@ reg        tog_line; // an R8 toggle write landed during this line
 reg        tog_enter_line;
 
 wire r8_write_hit_t0 = !CRTC_TYPE & r8_write;
-wire r8_toggle_write_t0 = r8_write_hit_t0 && ((DI[1:0] == 2'b11) != ivm_disp_r);
-
-// C0=0 latches the new line's mode from R8 and consumes the previous line's
-// toggle. Both updates are nonblocking, so the comparison on this edge still
-// sees the previous line's toggle. A write on this edge affects the next
-// line.
-// MODEL LIMIT [C0-IVM-FROZEN-TOGGLE]: while R0=0 pins C0, this term is true
-// on every CLKEN, so a toggle written during the freeze loses its one-line
-// target change. The ACCC does not cover this case.
-wire type0_seam = CLKEN && (hcc == 0);
+// Each line latches its mode from R8 as it starts, so an R8 write affects the
+// following line (ACCC §19.8.1 p.220).
+// MODEL LIMIT [C0-IVM-MODE-LATCH]: a write during C0=0 is taken as a write on
+// the line that has started. The ACCC gives no example of it.
+// MODEL LIMIT [C0-IVM-FROZEN-TOGGLE]: R0=0 restarts C0=0 on every CLKEN, so a
+// toggle written during the freeze loses its one-line target change. The ACCC
+// does not cover this case.
+wire type0_line_start = CLKEN && (hcc_next == 0);
+wire type0_ivm_mode = type0_line_start ? (R8_interlace == 2'b11) : ivm_disp_r;
+wire r8_toggle_write_t0 = r8_write_hit_t0 && ((DI[1:0] == 2'b11) != type0_ivm_mode);
 
 always @(posedge CLOCK) begin
 	if(~nRESET | SNA_LOAD | CRTC_TYPE) begin
-		ivm_disp_r <= 0;
+		ivm_disp_r <= nRESET & sna_ivm;
 		tog_line <= 0;
 		tog_enter_line <= 0;
 	end
 	else begin
-		if(type0_seam) begin
-			ivm_disp_r <= (R8_interlace == 2'b11);
-			tog_line <= 0;
-		end
+		ivm_disp_r <= type0_ivm_mode;
+		if(type0_line_start) tog_line <= 0;
 		if(r8_toggle_write_t0) begin
 			tog_line <= 1;
 			tog_enter_line <= (DI[1:0] == 2'b11);
@@ -210,10 +209,8 @@ reg type0_ivm_paired_entry;
 reg type0_ivm_extra_raw_compare;
 wire type0_progressive_r9_change = !CRTC_TYPE && r9_write && !ivm_disp_r &&
                                    (R8_interlace == 2'b00) && (DI[4:0] != R9_v_max_line);
-// At C0=0 the line has already advanced, even before the CLKEN mode latch, so
-// an R8 write there cannot use the previous line's R9 write.
-wire type0_ivm_real_entry = r8_toggle_write_t0 && (hcc != 0) &&
-                            (R8_interlace == 2'b00) && (DI[1:0] == 2'b11);
+wire type0_ivm_real_entry = r8_toggle_write_t0 && (R8_interlace == 2'b00) &&
+                            (DI[1:0] == 2'b11);
 wire type0_ivm_extra_raw = type0_ivm_extra_raw_compare && !tog_line;
 always @(posedge CLOCK) begin
     if (!nRESET || SNA_LOAD || CRTC_TYPE) begin
@@ -221,13 +218,11 @@ always @(posedge CLOCK) begin
         type0_ivm_paired_entry <= 0;
         type0_ivm_extra_raw_compare <= 0;
     end else begin
-        // Clear on entry to C0=0. Clearing at the mode latch, at the end of
-        // C0=0, would lose an R9 write to the new line.
-        if (CLKEN && line_new) type0_changed_odd_r9 <= 0;
-        if (type0_seam) begin
+        if (type0_line_start) begin
+            type0_changed_odd_r9 <= 0;
             type0_ivm_paired_entry <= 0;
             type0_ivm_extra_raw_compare <= type0_ivm_paired_entry &&
-                                           !parity_frame &&
+                                           !type0_pf_next &&
                                            (R8_interlace == 2'b11);
         end
         if (type0_progressive_r9_change) type0_changed_odd_r9 <= DI[0];
@@ -240,13 +235,15 @@ end
 // ParityFrame (ACCC §19.5.2 pp.206, 208). Even R9 keeps the frame parity
 // (§19.8.1 pp.221-223). The switch line still compares with R9 + ParityFrame.
 // The new parity takes effect after it, together with IVM.
-wire type0_ivm_turn_on = type0_seam && !ivm_disp_r && (R8_interlace == 2'b11);
+wire type0_ivm_turn_on = type0_line_start && !ivm_disp_r && (R8_interlace == 2'b11);
 // MODEL LIMIT [C0-IVM-PARITY-SEED]: the worked example covers ordinary rows.
-// Vertical adjustment and the added line keep the frame parity. If C4
-// advances on the seed edge during R0=0, the seed uses C4 from before the
-// edge.
-wire type0_pc9_entry = parity_frame ^
-                       (R9_v_max_line[0] && row[0] && !in_adj && !type0_add_line_active);
+// Vertical adjustment and the added line keep the frame parity.
+wire type0_pf_next = pf_write ? pf_value : parity_frame;
+wire type0_in_adj_next = (row_new && frame_adj) ||
+                         (!frame_new_w && (in_adj || in_adj_route));
+wire type0_pc9_entry = type0_pf_next ^
+    (R9_v_max_line[0] && (row_new ? row_next[0] : row[0]) &&
+     !type0_in_adj_next && !(type0_add_line_active && !frame_new_w));
 
 // With odd R9, every IVM row end sets ParityC9 to the new C4.0 xor
 // ParityFrame (p.220). A frame origin uses the new frame's parity (p.207
@@ -260,31 +257,9 @@ assign pc9_value = type0_ivm_turn_on ? type0_pc9_entry :
 assign ivm_disp  = ivm_disp_r;
 wire [4:0] line_vma = {line[3:0], parity_c9};
 
-// The first fetch of a line that starts in IVM uses its C9.VMA, or raw C9 on
-// exit (ACCC §19.8.1 pp.220-221). Choose the address at the line end from the
-// R8 value accepted before it, and keep it for the first character. This also
-// holds when R0=0 then freezes C0. From the next CLKEN the line's latched
-// mode and parity supply the address.
-localparam [1:0] ADDRESS_LEGACY = 2'b00, ADDRESS_RAW = 2'b01;
-reg [1:0] address_c0_owner;
-wire address_entry_in_adj = (row_new && frame_adj) ||
-                            (!frame_new_w && (in_adj || in_adj_route));
-wire address_entry_parity = (pf_write ? pf_value : parity_frame) ^
-    (R9_v_max_line[0] && (row_new ? row_next[0] : row[0]) &&
-     !address_entry_in_adj && !(type0_add_line_active && !frame_new_w));
-wire address_vma_parity = ivm_disp_r ?
-    (pc9_write ? pc9_value : parity_c9) : address_entry_parity;
-always @(posedge CLOCK) begin
-    if (!nRESET || SNA_LOAD || CRTC_TYPE)
-        address_c0_owner <= ADDRESS_LEGACY;
-    else if (CLKEN && line_new)
-        address_c0_owner <= (R8_interlace == 2'b11) ?
-                            {1'b1, address_vma_parity} : ADDRESS_RAW;
-    else if (type0_seam)
-        address_c0_owner <= ADDRESS_LEGACY;
-end
-assign address_ra = address_c0_owner[1] ? {line[3:0], address_c0_owner[0]} :
-                    address_c0_owner == ADDRESS_RAW || !ivm_disp_r ? line : line_vma;
+// A line that starts in IVM uses its C9.VMA from the first fetch on, and the
+// line after an exit uses raw C9 (ACCC §19.8.1 pp.220-221).
+assign address_ra = ivm_disp_r ? line_vma : line;
 
 reg        type0_r4_adjust_switch;
 reg        type0_r9_live_compare;
@@ -613,23 +588,12 @@ wire [4:0] type0_c0_r9 = type0_r9_at_c0_write ? DI[4:0] : R9_v_max_line;
 wire [4:0] type0_c0_r5 = type0_r5_at_c0_write ? DI[4:0] : R5_v_total_adj;
 wire [4:0] type0_c0_adjust_line_max = (type0_c0_r5 - 1'd1);
 wire       type0_c0_zero_adj_entry = type0_zero_adj_entry & ~(type0_r5_at_c0_write & (|DI[4:0]));
-// C0=0 uses the incoming line's R8 mode and the pending toggle (ACCC §12.2
-// pp.94-95, §19.8.1 pp.220-221). A new R9 enters the sum, but the parity
-// adjustment uses the stored R9.0.
-// MODEL LIMIT [C0-IVM-SEAM-R9]: using the stored R9.0 here, while C0=1 uses
-// the new one, is not backed by a measurement.
-wire       type0_seam_ivm = (R8_interlace == 2'b11);
-wire [4:0] type0_seam_value = type0_seam_ivm ? line_vma : line;
-wire [5:0] type0_seam_target6 = ivm_limit_target(type0_c0_r9, tog_line,
-    tog_enter_line ? parity_frame : 1'b0, type0_seam_ivm ? type0_stored_r9_addend : 1'b0);
 wire       type0_c0_row_last = (row == type0_c0_r4);
 // On the additional line (C9=R5) latch the row end here so that the line ends
 // at the frame origin. The adjustment limit (R5-1) cannot match.
 wire       type0_c0_line_last = (in_adj && !type0_r9_compare_active) ? (((type0_add_line_active && (line == type0_c0_r5)) |
 											(line == type0_c0_adjust_line_max)) | type0_c0_zero_adj_entry) :
-										(({1'b0, type0_seam_value} == type0_seam_target6));
-assign     c0_line_last = type0_c0_line_last;
-assign     c0_row_last = type0_c0_row_last;
+										type0_c1_line_last;
 // A false Last Line can become true at C0=1 as well as at C0=0 (ACCC §12.2
 // pp.94-95). A break at C0=1 has already entered adjustment, so a restoring
 // write must not count as a new last line. Active adjustment keeps its own
@@ -642,6 +606,8 @@ wire       type0_c1_enter = r8_toggle_write_t0 ? (DI[1:0] == 2'b11) : tog_enter_
 wire [5:0] type0_c1_limit_target = ivm_limit_target(type0_c0_r9, type0_c1_toggle,
     type0_c1_enter ? parity_frame : 1'b0, ivm_disp_r ? (parity_c9 ^ type0_c0_r9[0]) : 1'b0);
 wire       type0_c1_line_last = ({1'b0, type0_limit_value} == type0_c1_limit_target);
+assign     c0_line_last = type0_c0_line_last;
+assign     c0_row_last = type0_c0_row_last;
 assign     c1_last_line_validate = !CRTC_TYPE && (hcc == 1) && !in_adj &&
                                   !type0_c0_1_adjust_active &&
                                   type0_c1_line_last && type0_c0_row_last;
