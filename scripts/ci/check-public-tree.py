@@ -85,8 +85,6 @@ PUBLIC_SCRIPTS = {
     "scripts/hardware-loop/driver.py",
     "scripts/hardware-loop/shaker_ssm_inventory.py",
     "scripts/hardware-loop/sna_pull.py",
-    "scripts/hardware-loop/ssm_dt_trace.py",
-    "scripts/hardware-loop/ssm_dt_trace_schema.json",
     "scripts/hardware-loop/ssm_ring.py",
     "scripts/hardware-loop/test_driver.py",
     "scripts/hardware-loop/test_shaker_ssm_inventory.py",

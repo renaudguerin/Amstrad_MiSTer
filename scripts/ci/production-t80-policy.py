@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 HOST = {f'scripts/hardware-loop/{name}'.encode() for name in (
-    'driver.py', 'sna_pull.py', 'ssm_ring.py', 'ssm_dt_trace.py',
+    'driver.py', 'sna_pull.py', 'ssm_ring.py',
     'shaker_ssm_inventory.py', 'test_driver.py',
     'test_shaker_ssm_inventory.py', 'test_sna_pull.py',
 )}

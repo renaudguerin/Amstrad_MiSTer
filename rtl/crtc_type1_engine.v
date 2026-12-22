@@ -119,9 +119,6 @@ module crtc_type1_engine
 
 	// Type-1 status register view (readback multiplexed by the wrapper).
 	output           status_bit5
-`ifdef SSM_S_PASSIVE_TRACE
- , output [3:0] S_TRACE_STATE
-`endif
 );
 
 
@@ -254,9 +251,6 @@ wire       zero_r5_frame_end = ordinary_frame_match && !rollover_r5_positive;
 // The added line follows the end of adjustment, or the frame end with R5=0. It
 // always ends the frame itself.
 reg        type1_add_line_active;
-`ifdef SSM_S_PASSIVE_TRACE
-assign S_TRACE_STATE = {ivm, tog_stage, type1_add_line_active};
-`endif
 wire       type1_add_intercept = line_new && type1_add_armed &&
                                  !type1_add_line_active &&
                                  (crtc1_adj_end || zero_r5_frame_end);
