@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0xcbaafcd7d0a9f272` | 2026-12-22 | `rtl/CRTC.v` owns the CRTC0 R4 store at the end of the write strobe, which the motherboard used to apply outside the module. The bench drives the pins directly, so its R4 writes now follow the rule too. With the old motherboard logic placed around the previous CRTC and the same bus traffic, both versions hash to `0x149e7e64c984ce01` over 2,870,616 characters (without `register_write_d`, and with DO sampled outside writes only). |
 | `0xa8a65bf1749f8af4` | 2026-12-21 | CPC 6128 CRTC1 hardware batch (`B6C1`, `ARM2`/`ARM3`, `RFDTEST`): removes `r7_raster_carry` nonterminal R7 inhibition (French ACCC v1.11 §16.4.2 p.171), simplifies progressive `R5=0` adjustment retirement to `(\|c5) \|\| (hcc_last && crtc1_adj_end)` (§11.3.2 p.87), and latches RFD parity save-suppression at arm time (`(rfd_arm \| rfd_r0_arm) & ~parity_frame`, §11.6.1–11.6.2 pp.90–91). |
 | `0x63ef653253c464b1` | 2026-12-20 | CPC 664 Z9/Z9V. CRTC0 tracks R9 changes from the start of the raster. Excluding only the three R9/IVM history samples gives `0x8538f0d39bf03b6f` before and after. The original programs exercise the visible difference. |
 | `0x85cba2e812d01333` | 2026-12-20 | CPC 664 Z1 allows a same-line R4 rematch during CRTC0 adjustment. Removing only the `type0_adj_r4_broken` sample on `8457336c` gives the same hash. The fixed seed misses this transition, covered by t16n2 and classic-r4-rematch-test. |

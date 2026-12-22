@@ -125,17 +125,11 @@ public:
     }
 
     void write_selected_register_at_nclken(std::uint8_t value) {
-        while (tick_in_character_ != kNClkEnPhase) {
-            clock_tick();
-        }
-        bus_write(true, value);
+        store_selected_register_at(kNClkEnPhase, value);
     }
 
     void write_selected_register_at_clken(std::uint8_t value) {
-        while (tick_in_character_ != kClkEnPhase) {
-            clock_tick();
-        }
-        bus_write(true, value);
+        store_selected_register_at(kClkEnPhase, value);
     }
 
     void write_selected_register_now(std::uint8_t value) {
@@ -708,12 +702,31 @@ public:
 private:
     void idle_bus() {
         dut_->ENABLE = 0;
-        dut_->R4_PENDING = 0;
         dut_->WRITE_HELD = 0;
         dut_->nCS = 1;
         dut_->R_nW = 1;
         dut_->RS = 0;
         dut_->DI = 0;
+    }
+
+    // Place the register store on the next occurrence of the given phase.
+    // Type 0 stores R4 on the clock after the strobe, so its strobe starts
+    // one clock earlier. After run_characters(n) an R4 store at CLKEN
+    // therefore lands in character n+1.
+    void store_selected_register_at(unsigned phase, std::uint8_t value) {
+        const bool after_strobe =
+            !dut_->CRTC_TYPE && dut_->rootp->CRTC__DOT__addr == 4;
+        const unsigned strobe_phase =
+            (phase + kClockTicksPerCharacter - (after_strobe ? 1 : 0)) %
+            kClockTicksPerCharacter;
+        while (tick_in_character_ != strobe_phase) {
+            clock_tick();
+        }
+        bus_write(true, value);
+        if (after_strobe) {
+            clock_tick();
+            eval_comb();
+        }
     }
 
     void bus_write(bool register_data, std::uint8_t value) {
@@ -2519,7 +2532,8 @@ void test_type0_adjustment_r4_write_switches_c9_to_r5(TestBench& test) {
         constexpr unsigned line_characters = 8;
         constexpr unsigned lines_before_last = 11;
         test.run_characters(lines_before_last * line_characters);
-        test.run_characters(2);  // Last-line state is now established; C0=2.
+        test.run_characters(1);
+        // Last-line state is established before the store at C0=2.
         test.write_selected_register_at_clken(new_r4);
         test.run_characters(5);  // Complete C0=3..7 and enter the next line.
 
@@ -3024,12 +3038,13 @@ void check_type0_c1_last_line_validation(TestBench& test, const C1ValidationCase
     for (const auto& [address, value] : registers) test.write_register(address, value);
     test.select_register(c.reg);
     test.reset();
-    test.run_characters((c.c4 * (c.r9 + 1u) + c.c9) * (c.r0 + 1u) + 1u);
-    test.expect_byte("t12d C0=1 validation write character", 1, test.c0());
+    test.run_characters((c.c4 * (c.r9 + 1u) + c.c9) * (c.r0 + 1u));
+    test.expect_byte("t12d validation line start", 0, test.c0());
     test.expect_c4("t12d C0=1 validation precondition C4", c.c4);
     test.expect_line("t12d C0=1 validation precondition C9", c.c9);
     test.expect_ra("t12d C0=1 validation precondition RA", c.r8 == 3 ? 2*c.c9 : c.c9);
-    test.write_selected_register_at_clken(c.value);
+    if (c.reg != 4) test.run_characters(1);
+    test.write_selected_register_at_clken(c.value);  // Stored at C0=1.
     test.run_characters(c.r0 - 1);
     test.expect_ra("t12d C0=1 validation resets matching RA", 0);
     test.expect_c4("t12d C0=1 validation frame reset or R5 entry", (c.r5 || c.r0 == 1) ? c.c4 + 1 : 0);
@@ -3088,7 +3103,7 @@ void test_type0_c0_r4_write_immediate_clears_last_line(TestBench& test) {
     test.select_register(4);
     test.reset();
 
-    test.run_characters(kT12CriticalLineCharacters);  // C0=0 of critical line (C4=38, C9=7).
+    test.run_characters(kT12CriticalLineCharacters - 1);  // C0=0 of critical line (C4=38, C9=7).
     test.write_selected_register_at_clken(10);        // OUT R4, 10 on C0=0.
     test.run_characters(64);                          // Consume the scanline to rollover.
 
@@ -3456,7 +3471,7 @@ void test_type0_adjustment_r4_write_at_r0_switches_c9_to_r5(TestBench& test) {
     test.reset();
 
     test.run_characters(11 * 8);
-    test.run_characters(7);
+    test.run_characters(6);
     test.write_selected_register_at_clken(1);
 
     test.expect_adjustment_active("type 0 accepts an R4 write at C0=R0");
@@ -3618,8 +3633,8 @@ void check_type0_forced_zero_adjustment(TestBench& test, bool r4_break,
     test.expect_c4("forced-zero source fixture reaches C4=R4=8", 8);
     test.expect_ra("forced-zero source fixture reaches C9=R9", incoming_r9);
     test.expect_vsync_low("R7 is quiet before the forced entry");
-    test.run_characters(1);
-    test.write_selected_register_at_clken(r4_break ? 10 : new_r9);
+    if (!r4_break) test.run_characters(1);
+    test.write_selected_register_at_clken(r4_break ? 10 : new_r9);  // Stored at C0=1.
     test.run_characters(62);
 
     // R4 break selects R5 and counts 0..31. Pending R9 must first
@@ -3678,8 +3693,7 @@ void check_type0_forced_r4_terminal(TestBench& test, unsigned r5, unsigned r9,
     test.expect_c4("R4-terminal fixture reaches natural C4=R4=8", 8);
     test.expect_ra("R4-terminal fixture reaches natural C9=R9", r9);
     test.expect_vsync_low("R7=0 is quiet before the true terminal-entry origin");
-    test.run_characters(1);
-    test.write_selected_register_at_clken(10);
+    test.write_selected_register_at_clken(10);  // Stored at C0=1.
     if (r5_write_c0 >= 0) {
         test.select_register(5);
         test.run_to_c0(r5_write_c0);
@@ -3772,7 +3786,6 @@ void test_type0_r4_write_at_c0_1_enters_zero_adjustment(TestBench& test) {
     test.select_register(4);
     test.reset();
 
-    test.run_characters(1);
     test.write_selected_register_at_clken(1);
     test.run_characters(2);
 
@@ -3800,7 +3813,6 @@ void test_type0_r4_write_at_c0_1_enters_zero_adjustment(TestBench& test) {
     }
     test.select_register(4);
     test.reset();
-    test.run_characters(1);
     test.write_selected_register_at_clken(1);
     test.select_register(9);
     test.write_selected_register_at_clken(3);  // C0=2, after the R4 break.
@@ -4009,7 +4021,6 @@ void check_type0_adjustment_r4_rematch_r5_zero_exit(TestBench& test) {
     test.run_characters((8 * 8 + 7) * 64);
     test.expect_c4("R5=0 rematch source C4=R4", 8);
     test.expect_ra("R5=0 rematch source C9=R9", 7);
-    test.run_characters(1);
     test.write_selected_register_at_clken(10);  // C0=1 R4 break.
     test.run_characters(62);
     test.expect_c4("forced R4 break holds C4=8", 8);
@@ -4241,6 +4252,7 @@ void test_type0_r4_write_at_c0_0_overrides_last_line(TestBench& test) {
     test.select_register(4);
     test.reset();
 
+    test.run_characters(3);  // The store lands on C0=0 of the next frame.
     test.write_selected_register_at_clken(1);
     test.run_characters(3);
 
@@ -4373,7 +4385,6 @@ void test_type0_r0_one_c0_1_break_is_consumed_at_rollover(TestBench& test) {
     test.select_register(4);
     test.reset();
 
-    test.run_characters(1);
     test.write_selected_register_at_clken(1);
     test.expect_adjustment_active("type 0 R0=1 C0=1 break enters adjustment");
     test.expect_c4("type 0 R0=1 C0=1 break keeps C4", 0);
@@ -4666,7 +4677,6 @@ void test_type0_forced_zero_adjustment_r5_write_window(TestBench& test) {
     constexpr unsigned line_characters = 8;
 
     // Break C4==R4 at C0=1 on frame line to enter zero adjustment.
-    test.run_characters(1);
     test.write_selected_register_at_clken(1);
     test.run_characters(line_characters - 2);
 
@@ -4708,7 +4718,6 @@ void test_type0_forced_zero_adjustment_r5_write_window(TestBench& test) {
     test.select_register(4);
     test.reset();
 
-    test.run_characters(1);
     test.write_selected_register_at_clken(1);
     test.run_characters(line_characters - 2);
 
@@ -5070,7 +5079,7 @@ void test_type0_c4_counts_through_127_and_wraps(TestBench& test) {
 
     // ACCC v1.10 section 12.2: outside adjustment, a C4 that has passed a
     // newly lowered R4 advances on ordinary C9=R9 row completions through 127
-    // and wraps.  The R4 write lands at C0=0, inside the last-line window.
+    // and wraps.  The R4 store lands at C0=1, inside the last-line window.
     program_registers(test, kC4OverflowRegisters);
     test.select_register(4);
     test.reset();
@@ -5079,7 +5088,7 @@ void test_type0_c4_counts_through_127_and_wraps(TestBench& test) {
     test.expect_c4("type 0 C4 overflow fixture reaches C4=4", 4);
 
     test.write_selected_register_at_clken(1);
-    test.run_characters(kOverflowLineCharacters - 1);
+    test.run_characters(kOverflowLineCharacters - 2);
     test.expect_c4("type 0 R4 below C4 keeps counting C4", 5);
 
     run_lines(test, 122);
@@ -5109,7 +5118,7 @@ void test_type0_c4_zero_limit_overflows(TestBench& test) {
     test.expect_c4("type 0 zero-limit C4 fixture reaches C4=4", 4);
 
     test.write_selected_register_at_clken(0);
-    test.run_characters(kOverflowLineCharacters - 1);
+    test.run_characters(kOverflowLineCharacters - 2);
     test.expect_c4("type 0 R4=0 below C4 keeps counting C4", 5);
 
     run_lines(test, 122);
@@ -5138,7 +5147,7 @@ void test_type0_rlal_zero_limit_arms_last_line(TestBench& test) {
     test.expect_ra("type 0 RLAL fixture starts at C9=0", 0);
 
     test.write_selected_register_at_clken(0);
-    test.run_characters(kOverflowLineCharacters - 1);
+    test.run_characters(kOverflowLineCharacters - 2);
     test.expect_c4("type 0 zero-limit arm keeps C4 at zero", 0);
     test.expect_ra("type 0 zero-limit arm keeps C9 at zero", 0);
     test.expect_adjustment_inactive("type 0 zero-limit arm is not adjustment");
@@ -5165,7 +5174,7 @@ void test_type0_rlal_single_zero_limit_does_not_arm(TestBench& test) {
     test.expect_ra("type 0 single-zero-limit fixture starts at C9=0", 0);
 
     test.write_selected_register_at_clken(0);
-    test.run_characters(kOverflowLineCharacters - 1);
+    test.run_characters(kOverflowLineCharacters - 2);
     test.expect_c4("type 0 single zero limit does not arm Last Line", 0);
     test.expect_ra("type 0 single zero limit lets C9 count", 1);
     test.expect_adjustment_inactive(

@@ -71,9 +71,21 @@ is never evidence of what the chip does.
 - **Open:** Last Line can sample R4 data at CLKEN before the write is stored.
   The adjustment switch (§11.2.2 pp.82-83) sees the store at strobe release,
   which keeps the CPC 664 result of SHAKER 03FB (see
-  [BOARD-R4-STORE](#board-r4-store)). A break at C0=1 can therefore also set
+  [C0-R4-STORE](#c0-r4-store)). A break at C0=1 can therefore also set
   the switch at C0=2. Its overlap with an R9 write on the last character, and
   the physical write edge, are not measured.
+
+### C0-R4-STORE
+
+- **Rule:** On CRTC 0 an R4 write acts as if it is stored when its strobe ends.
+- **Measured:** CPC 664, CRTC 0, SHAKER 03FB, 2026-11-29. The base photograph
+  and the one that only delays the R4 write change their counts one character
+  earlier than a model that stores R4 at the start of the strobe.
+- **Replayed by:** `classic-r4-aperture-test`.
+- **Source:** Run `shaker-c0-more-664-20261129`.
+- **Open:** One store at strobe release is assumed. The Last Line comparison can
+  also sample the byte before release (SHAKER 03AD, ACCC §12.2 pp.94-95). The
+  adjustment comparison keeps its inclusive window (§11.2.2 pp.82-83).
 
 ### C0-ADJ-R4-REMATCH
 
@@ -635,18 +647,6 @@ is never evidence of what the chip does.
   about 18 clocks. That is outside the 2 to 17 window and consistent with the
   variation between units in §27.7.2 p.290. No test asserts this single
   reading.
-
-### BOARD-R4-STORE
-
-- **Rule:** On CRTC 0 an R4 write acts as if it is stored when its strobe ends.
-- **Measured:** CPC 664, CRTC 0, SHAKER 03FB, 2026-11-29. The base photograph
-  and the one that only delays the R4 write change their counts one character
-  earlier than a model that stores R4 at the start of the strobe.
-- **Replayed by:** `classic-r4-aperture-test`.
-- **Source:** Run `shaker-c0-more-664-20261129`.
-- **Open:** One store at strobe release is assumed. The Last Line comparison can
-  also sample the byte before release (SHAKER 03AD, ACCC §12.2 pp.94-95). The
-  adjustment comparison keeps its inclusive window (§11.2.2 pp.82-83).
 
 ### BOARD-CRTC-WRITE-PHASE
 
