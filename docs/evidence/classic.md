@@ -133,17 +133,15 @@ is never evidence of what the chip does.
 
 ### C0-ADJ-R4-REMATCH
 
-- **Rule:** During adjustment, C4=R4 lets C9=R9 advance C4 and reset C9 again.
-  R5 still decides when adjustment ends (ACCC §11.2.2 pp.82-83, §13.2.4 p.108).
+- **Rule:** During adjustment, C4=R4 lets C9=R9 advance C4 and reset C9 again
+  (ACCC §11.2.2 pp.82-83, §13.2.4 p.108). C0-LINE-END-COMPARE says which
+  comparison wins when C9+1=R5 holds on the same line.
 - **Measured:** CPC 664, CRTC 0, programs Z1 and Z1L, 2026-12-19. Restoring R4
   on the previous line or on the matching line gives VSYNC samples `111`.
   Restoring it after C9 has passed R9 leaves the exit at `100`.
 - **Replayed by:** `classic-r4-rematch-test`.
 - **Source:** `IMG_4551.HEIC` and `IMG_4552.HEIC` in
   `local/captures/hardware-session-2026-12-19/664/phone/`.
-- **Open:** Z1 rules out holding the equality from C0=1, as adjustment entry
-  does (§13.2.1 p.106). It cannot separate a comparison at the line end from
-  one taken earlier on the line, after the write.
 
 ### C0-ADJ-R5-CANCEL
 
@@ -158,59 +156,50 @@ is never evidence of what the chip does.
 - **Source:** `IMG_4565` (stock), `IMG_4569` (Z3) and `IMG_4577.jpg` (Z3S) in
   `local/captures/hardware-session-2026-12-19/664/phone/`.
 - **Open:** Sampling once per character is inferred. If an R4 or R9 write has
-  broken the last line, R5=0 does not cancel the adjustment, and the calculated
-  C9 decides (C0-LINE-END-COMPARE).
+  broken the last line, the calculated C9 decides instead (C0-LINE-END-COMPARE).
 
 ### C0-LINE-END-COMPARE
 
-- **Rule:** At C0=R0 one next C9 is calculated: 0 when C9=R9 ends the row,
-  C9+1 otherwise. C9=R9 counts outside adjustment, and in adjustment while
-  C4=R4. Adjustment ends when the calculated C9 equals R5 and C4 has left R4,
-  or leaves it on this line (ACCC §11.2.2 pp.82-83, §11.3 p.87, §13.2.4 p.108,
-  §13.2.6 p.110). C4 also steps when C9=R9 held one character earlier, so an R9
-  write on the last character moves both counters (§10.3.1.2 p.77, §11.2.2
-  p.83).
-- **Measured:** the entries C0-ADJ-R4-REMATCH, C0-ADJ-R5-CANCEL and
-  C0-R9-TERMINAL-R4.
-- **Replayed by:** `e0_type0_ordinary_terminal_r9_row_step`,
+- **Rule:** Three comparisons decide how a line ends, in this order.
+  1. Last Line is C4=R4 and C9=R9, compared while C0<2 on every line, the
+     additional ones included. The row ends, C4 advances, and R5 lines follow
+     (ACCC §10.3.1.2 pp.76-77, §12.2 pp.94-95). With R5=0 at C0=2 the next line
+     starts a frame instead, whatever is written later (§13.2.1 pp.105-106).
+     While R5 lines are due, a write that breaks one of the two equalities turns
+     the line into an additional one. An R8 write that moves the C9 target
+     counts too.
+  2. On an additional line, C9+1=R5 ends the frame. C9 wraps from 31 to 0, and
+     that 0 matches R5=0. R5 is live until the line ends (§11.3 p.87). The match
+     counts while C4=R4 too, unlike example 3 of §11.2.2 p.83.
+  3. C9=R9 ends the row, in adjustment only while C4=R4 (§11.2.2 pp.82-83).
+
+  C4 also steps when C9=R9 held one character earlier, so an R9 write on the
+  last character moves both C4 and C9 (§10.3.1.2 p.77).
+- **Measured:** CPC 664, CRTC 0, probe batch (C0-PROBE-BATCH). Masks of `FFFF`
+  or `FFFC` mean that C4 reached the row of VSYNC, and `0000` that it did not.
+  - Q1, last line with R5=20: R4 broken at C0=35 and restored at C0=45 gives
+    `FFFF 014C`, the same as no write. Not restored gives `0000 0144`. Writing
+    the value that R9 already has at C0=63 changes nothing.
+  - Q2, ordinary row, R9=10 at C0=63: C4 and C9 both step for R5=0
+    (`FFFF 0133`) and for R5=4 (`FFFF 0137`).
+  - Q3, R5=C9+1 on an additional line at C0=1, 2, 3, 30 and 62: `013C`, the
+    adjustment ends there. One line late gives `015C`.
+  - Q4, last line with C9+1=R5=8: R4=50 at C0=30, 61 and 62 ends the frame at
+    once (`0000 0138`), at C0=63 it is too late (`FFFF 0140`, C0-R4-STORE).
+    R9=12 at C0=62 and 63 also ends it at once. R9 stays 12 in the new frame
+    until C9 has passed 7, so that row lasts 32 lines longer (`0000 0158`).
+  - Q5, additional line with C9=21=R9 and R5=22: with R4 back by C0=1 the row
+    steps (`FFFC 0164`), from C0=2 on the frame ends (`0000 014E`).
+  - Q14, last line in IVM, R5=0, R9=3 at C0=1: C9 counts on to 31 at C4=38 and
+    the frame ends at the wrap (`0000 0150`), in both fields.
+- **Replayed by:** `classic-crtc-probe-batch-test`,
+  `e0_type0_ordinary_terminal_r9_row_step`,
   `type0_03fd_r9_write_spans_terminal_character`, `live_freeze_r5_rollover`,
   `type0_ivm_entry_on_last_line`, the `t16` vectors.
-- **Open:** The rule also decides these cases, and none is measured on a
-  CRTC 0.
-  - R4 broken and restored on the last line, without an R9 write on the last
-    character: C9=R9 ends the row. ACCC §13.2.1 p.106 describes C4=R4+1 only
-    for an R4 that stayed equal to C4 during the line. Z4 (C0-R9-TERMINAL-R4)
-    shows C4 stepping after such a break, but with an R9 write on the last
-    character.
-  - R4 restored on the additional line where C9+1=R5 and C9=R9. The R5 match is
-    given priority whenever R4 was restored. ACCC §11.3.1 p.87 protects a match
-    only against a later R5 write. A CRTC that gives priority to C9=R9 would
-    advance C4 and count R5 again from 0.
-  - An R9 write on the last character with R5>0, in interlace or IVM, on a
-    line where R9 was already written, or on an additional line with C4=R4:
-    C4 steps if C9=R9 held one character earlier. Writing the value R9 already
-    has changes nothing. With R0=1 the write is at C0=1 and holds C4 (§12.2
-    p.95).
-  - On the frame's last line, R4 changed, or R9 written on the last character,
-    when C9+1=R5: the frame ends without an additional line, as in the examples
-    of §11.2.2 p.83.
-  - R5=C9+1 written after C0=2 of an additional line ends the adjustment
-    (§11.3 p.87). An AmSpirit run of CAPS 01CF does this after an R0=0 freeze,
-    with R5=24 at C0=16 on C9=23.
-  - R4 restored during adjustment in IVM, on a line with an R8 toggle, or on
-    the line after an R9 write at C0=R0: C9=R9 ends the row as on any other
-    line. ParityC9 (odd R9) and ParityR6 then follow the new C4.
-  - An adjustment that ends into the additional interlace line: that line holds
-    C4, starts at the calculated C9 and always ends the frame, whatever R5 then
-    holds.
-  - R8 written on the frame's last line: Last Line is compared with the target
-    of C0<2, and R8 does not matter to it after that. When an odd R9 written at
-    C0<2 makes the line the last one and R8=3 follows, the row ends in both
-    fields. On an ordinary row that pair holds the row in one field
-    (C0-IVM-ODD-R9-ENTRY).
-  - R9 written after C0=1 of the last line: it takes Last Line back if C9 differs
-    from the target valid at the write. In IVM a new R9 can keep the same target,
-    and a later R8 write then changes nothing.
+- **Source:** `IMG_5089.jpeg` and `IMG_5090.jpeg` (C0-PROBE-BATCH).
+- **Open:** An adjustment that ends into the additional interlace line: that line
+  holds C4, starts at the calculated C9 and always ends the frame, whatever R5
+  then holds. This is not measured on a CRTC 0.
 
 ### C0-R9-TERMINAL-R4
 

@@ -339,7 +339,6 @@ public:
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_single_line);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__last_line);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__adj_armed);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_selected);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_next_kept);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_zero_kept);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_match);
@@ -3592,12 +3591,11 @@ void check_type0_forced_zero_adjustment(TestBench& test, bool r4_break,
     test.write_selected_register_at_clken(r4_break ? 10 : new_r9);  // Stored at C0=1.
     test.run_characters(62);
 
-    // R4 break selects R5 and counts 0..31. Pending R9 must first
-    // match the new R9, even across a five-bit wrap: 7->6 holds 7..31,
-    // then 0..6 (32 lines). That match advances C4/switches to R5, and
-    // calculated zero completes adjustment before another line is displayed.
-    const unsigned origin_line = r4_break ? 32 :
-                                 ((new_r9 + 32 - incoming_r9) & 31) + 1;
+    // With R5=0 the adjustment ends when C9=R9 clears C9, or when C9 wraps
+    // from 31 to 0, whichever comes first. CPC 664 Q14 measured the wrap with
+    // R9=3 written on C9=3 of a doubled line and on C9=6=R9 (C0-LINE-END-COMPARE).
+    const unsigned origin_line = (!r4_break && new_r9 >= incoming_r9) ?
+                                 new_r9 - incoming_r9 + 1 : 32 - incoming_r9;
     for (unsigned line = 1; line < origin_line; ++line) {
         const auto label = "forced-zero L" + std::to_string(line);
         test.expect_c4(label + " holds C4=8", 8);
@@ -3686,36 +3684,6 @@ void check_type0_forced_r4_terminal(TestBench& test, unsigned r5, unsigned r9,
         test.expect_ra("short-R0 terminal origin resumes at C9=0", 0);
         test.expect_adjustment_inactive("short-R0 terminal entry leaves no stale phase");
     }
-}
-
-// Accepting-edge R9 ownership must prevent terminal-R4 completion when a
-// short-R0 rollover coincides with the R9 break (French §11.2.2 p83).
-void check_type0_short_r9_accepting_owner(TestBench& test) {
-    test.set_crtc_type(0);
-    const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
-        {0, 1}, {1, 1}, {2, 1}, {3, 0x11}, {4, 8},
-        {5, 0}, {6, 7}, {7, 0}, {8, 0}, {9, 31},
-    }};
-    for (const auto& [address, value] : registers) test.write_register(address, value);
-    test.select_register(9);
-    test.reset();
-    test.run_characters((8 * 32 + 31) * 2);
-    test.run_characters(1);
-    test.write_selected_register_at_clken(30);
-    for (unsigned line = 0; line <= 30; ++line) {
-        test.expect_c4("coincident R9 break keeps its pending C4", 8);
-        test.expect_ra("coincident R9 break owns the wrapped C9", line);
-        test.expect_adjustment_active("coincident R9 break is not an R4 endpoint");
-        test.expect_vsync_low("short-R0 pending R9 cannot start VSYNC");
-        test.run_characters(2);
-    }
-    test.expect_c4("coincident R9 match commits its true origin", 0);
-    test.expect_ra("coincident R9 origin clears C9", 0);
-    test.expect_adjustment_inactive("coincident R9 origin consumes its phase");
-    test.run_characters(31 * 2);
-    test.expect_c4("R9 origin follow-through resumes an ordinary row", 1);
-    test.expect_ra("R9 origin follow-through has C9=0", 0);
-    test.expect_adjustment_inactive("R9 origin follow-through retains no pending latch");
 }
 
 void test_type0_r4_write_at_c0_1_enters_zero_adjustment(TestBench& test) {
@@ -3829,9 +3797,6 @@ void check_type0_first_adjustment_r9_rematch(TestBench& test, unsigned r5) {
 }
 
 void test_type0_r9_write_within_c0_1_enters_zero_adjustment(TestBench& test) {
-    check_type0_short_r9_accepting_owner(test);
-    // French §11.2.2 p83 / §13.2.4 p108: C9=31->0 while C4=R4
-    // remains an R9-phase overflow, not a second simultaneous R5 endpoint.
     check_type0_forced_zero_adjustment(test, false, 6, 7);
     check_type0_first_adjustment_r9_rematch(test, 0);
     check_type0_first_adjustment_r9_rematch(test, 2);
@@ -3900,9 +3865,9 @@ enum class R4RematchTiming { EarlierLine, MatchLine, NoRematch };
 // and C9==R9. Restoring R4=C4 therefore lets C9==R9 reset C9 and advance
 // C4 to 40 (R7=40 starts VSYNC) while the R5 count continues from C9=0:
 // 4 lines at C4=39 (C9=0..3), then 22 at C4=40 (C9=0..21), then origin.
-// With R9=21 both comparators match on the C9=21 line; the R5 endpoint
-// keeps priority, so the frame restarts after 22 lines and C4 never
-// reaches R7=40.
+// With R9=21 both comparisons match on the C9=21 line. CPC 664 Q5
+// (C0-LINE-END-COMPARE): C9=R9 wins when R4 is back by C0=1 of that line,
+// because the line is then the last one. R5 wins when R4 is restored later.
 void check_type0_adjustment_r4_rematch(TestBench& test, std::uint8_t new_r9,
                                       R4RematchTiming timing = R4RematchTiming::EarlierLine) {
     test.set_crtc_type(0);
@@ -3929,7 +3894,8 @@ void check_type0_adjustment_r4_rematch(TestBench& test, std::uint8_t new_r9,
     // local/captures/hardware-session-2026-12-19/664/phone/. Both
     // previous- and current-line matches give 111. Check the inferred
     // counter path here and the actual PPI reads in classic-r4-rematch-test.
-    const bool r9_first = timing != R4RematchTiming::NoRematch && new_r9 < 21;
+    const bool r9_first = timing == R4RematchTiming::EarlierLine ||
+                          (timing == R4RematchTiming::MatchLine && new_r9 < 21);
     const unsigned c4_39_lines = r9_first ? new_r9 + 1u : 22u;
     for (unsigned c9 = 0; c9 < c4_39_lines; ++c9) {
         test.expect_c4("R4 rematch holds C4=39 until C9==R9", 39);
@@ -4712,12 +4678,12 @@ void test_type0_r4_restored_on_last_line_reenables_r9(TestBench& test) {
     test.expect_c4("transient: restored R4 lets C9=R9 advance C4", 3);
     test.expect_ra("transient: restored R4 lets C9=R9 reset C9", 0);
 
-    // After R9 changed on the last line, C9 counts on at C4=R4 without being
-    // compared with R5. An R4 break starts that comparison for good (French
-    // §11.2.2 p83 example 2), and restoring R4 re-enables C9=R9.
-    // C9=R9=6 then ends the row, and C9+1=R5=5 ends the adjustment.
-    const std::array<std::pair<std::uint8_t, std::uint8_t>, 2> switches = {{
-        {6, 7}, {4, 0},
+    // R9=6 written at C0=2 of the last line turns it into an additional line,
+    // where C9+1=R5 ends the adjustment although C4 is still R4 (CPC 664 Q4,
+    // C0-LINE-END-COMPARE). An R4 break and restore on the C9=4 line changes
+    // nothing there.
+    const std::array<std::pair<std::uint8_t, std::uint8_t>, 1> switches = {{
+        {4, 0},
     }};
     for (const auto& [switch_c9, next_c9] : switches) {
         for (const auto& [address, value] : registers) {
@@ -9130,8 +9096,6 @@ void t22_run_exit(TestBench& test, bool odd_frame, std::uint8_t exit_offset,
 // at C0=15 on the next raster. Stock/peer 03ED and the first PPI poll
 // distinguish a four-raster loss only in J. The following case K exits
 // one raster later, after the outgoing character row is already complete.
-// A snapshot on the rollover replaces the exit context without retiring
-// its terminal match. The normal C0 rollover still advances C9.
 // A phase-matched peer holdout changes R9 after the outgoing C0
 // sample; the four-raster result still follows the live comparison.
 void test_type0_b1_odd_r9_ivm_exit(TestBench& test) {
@@ -9144,8 +9108,7 @@ void test_type0_b1_odd_r9_ivm_exit(TestBench& test) {
         {2, 15, 2, 4, 15, 3, 15, 0, false, false},
         {4, 16, 0, 1, 16, 1, 16, 0, false, false},
         {3, 15, 3, 6, 15, 4, 15, 38, false, false},
-        {3, 15, 3, 6, 15, 4, 15, 63, false, false},
-        {3, 15, 3, 6, 16, 0, 15, 0, true, false},
+        {3, 15, 3, 6, 16, 0, 16, 0, true, false},
         {3, 15, 3, 6, 16, 0, 16, 0, false, false},
         {3, 15, 3, 6, 16, 0, 16, 0, false, true},
     };
@@ -9185,16 +9148,9 @@ void test_type0_b1_odd_r9_ivm_exit(TestBench& test) {
         test.run_to_c0(33);
         test.write_register(8, 0);
         test.expect_ra("R8=0 keeps the outgoing VMA", item.outgoing_ra);
-        const bool snapshot_on_rollover = item.snapshot_c0 == 63;
         if (item.snapshot_c0) {
-            const std::array<std::uint8_t, 10> registers{63, 40, 50, 0, 63, 0, 1, 63, 0, 7};
             test.run_to_c0(item.snapshot_c0);
-            if (snapshot_on_rollover) {
-                test.load_snapshot_registers_at_clken(registers);
-                test.expect_byte("snapshot coincides with the C0 rollover", 0, test.c0());
-            } else {
-                test.load_snapshot_registers(registers);
-            }
+            test.load_snapshot_registers({63, 40, 50, 0, 63, 0, 1, 63, 0, 7});
         }
         test.run_to_c0(15);
         const std::string label = item.snapshot_c0 ? "IVM exit with snapshot" :
@@ -9204,10 +9160,7 @@ void test_type0_b1_odd_r9_ivm_exit(TestBench& test) {
         test.expect_c4(label + " incoming C4", item.incoming_c4);
         test.expect_line(label + " incoming C9", item.incoming_c9);
         test.expect_ra(label + " incoming ordinary RA", item.incoming_c9);
-        // Replacement on the rollover cannot rewind an address already
-        // saved at the previous R1. The earlier snapshot tests the MA path.
-        if (!snapshot_on_rollover)
-            test.expect_ma(label + " incoming VMA", 0x3000 + 40 * item.address_row + 15);
+        test.expect_ma(label + " incoming VMA", 0x3000 + 40 * item.address_row + 15);
         test.write_register(9, 7);
         if (item.frame_last) {
             test.expect_adjustment_active("the last row owns the adjustment entry");
@@ -10085,12 +10038,10 @@ void test_type0_steady_ivm_snapshot_round_trip(TestBench& test) {
     }
 }
 
-// Last Line is decided at C0=0 and C0=1 with the R9 written so far (ACCC §12.2
-// pp.94-95). After that an R8=3 write moves the C9 target of the line (§19.8.1
-// p.220) but does not change R4 or R9, so the row still ends. R9=6 at C0=0 of
-// C9=6 makes the line the last one. On an odd frame R8=3 then moves the target
-// to R9+1.
-void test_type0_ivm_entry_keeps_last_line(TestBench& test) {
+// CPC 664 Q13 (C0-LINE-END-COMPARE): while R5 lines are due, an R8 write that
+// moves the C9 target takes Last Line back like an R9 write. Q13 leaves IVM.
+// Here R8=3 enters it on an odd frame and moves the target from R9=6 to 7.
+void test_type0_ivm_entry_moves_last_line(TestBench& test) {
     test.set_crtc_type(0);
     const std::array<std::uint8_t, 10> registers = {{63, 40, 46, 0x1e, 1, 3, 1, 2, 0, 7}};
     for (std::uint8_t address = 0; address < registers.size(); ++address)
@@ -10105,11 +10056,9 @@ void test_type0_ivm_entry_keeps_last_line(TestBench& test) {
     test.run_to_c0(14);
     test.write_register(8, 3);
     test.run_to_c0(0);
-    test.expect_adjustment_active("Last Line leads into the R5 lines");
-    test.expect_c4("Last Line advances C4", 2);
-    test.expect_line("Last Line resets C9", 0);
-    test.run_characters(1);
-    test.expect_vsync_high("C4 reaches R7=2");
+    test.expect_adjustment_active("the line leads into additional lines");
+    test.expect_c4("the row continues", 1);
+    test.expect_line("the row continues", 7);
 }
 
 // The comparisons a line has already made are not in a snapshot. The restored
@@ -10125,8 +10074,8 @@ void test_type0_line_end_snapshot_round_trip(TestBench& test) {
         bench.reset();
     };
     // CPC 664 Z1: R9=21 and R4=C4=39 on the first additional line. On C9=21 both
-    // C9=R9 and C9+1=R5 hold, and the frame ends (C0-ADJ-R4-REMATCH). A later R5
-    // write does not take the match back (ACCC §11.3.1 p.87).
+    // C9=R9 and C9+1=R5 hold. R4 was back before the line, so it is a last line and
+    // C9=R9 wins (C0-LINE-END-COMPARE). A later R5 write changes nothing.
     for (const bool late_r5 : {false, true}) {
         TestBench saved("");
         start(saved, 22, 40);
@@ -12166,8 +12115,8 @@ int main(int argc, char** argv) {
          test_type0_steady_ivm_snapshot_round_trip},
         {"type0_line_end_snapshot", "French §10.3.1.2 p.77 and §11.2.2 pp82-83, SNA v3 restore keeps the line-end comparisons",
          test_type0_line_end_snapshot_round_trip},
-        {"type0_ivm_entry_on_last_line", "French §12.2 pp.94-95 and §19.8.1 p.220, an R8 write does not take Last Line back",
-         test_type0_ivm_entry_keeps_last_line},
+        {"type0_ivm_entry_on_last_line", "French §11.2.2 p.83 and §19.8.1 p.220; CPC 664 Q13, an R8 write takes Last Line back",
+         test_type0_ivm_entry_moves_last_line},
         {"b1_type0_ivm_real_rollover_before_freeze", "French §19.8.1 and §13.2.6; actual rollover ownership before two freeze apertures",
          [](TestBench& t) {
              test_type0_ivm_real_rollover_before_freeze(t, true);

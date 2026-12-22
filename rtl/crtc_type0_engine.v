@@ -248,7 +248,6 @@ assign address_ra = ivm_disp_r ? line_vma : line;
 reg        type0_restored;
 reg        last_line;         // C9=R9 and C4=R4 held at C0<2
 reg        adj_armed;         // this line leads into additional lines
-reg        type0_r5_selected; // C4 has left R4: C9 is compared with R5
 reg        type0_r5_next_kept; // C9+1 equalled R5 at C0=2
 reg        type0_r5_zero_kept; // R5 was 0 at C0=2
 reg        type0_r9_match;    // C9 equalled R9 one character earlier
@@ -261,8 +260,7 @@ reg        type0_r0_widen_pending;
 // MODEL LIMIT [C0-LAST-LINE-R4]: the opening comparison can sample R4 data at
 // CLKEN before the write is stored. Later comparisons see the store.
 wire       type0_opening = hcc < 2;
-wire       type0_r4_early_data = CLKEN && r4_data_pending && !CRTC_TYPE &&
-                                 type0_opening && !in_adj;
+wire       type0_r4_early_data = CLKEN && r4_data_pending && !CRTC_TYPE && type0_opening;
 wire [6:0] type0_r4_now = (r4_write || type0_r4_early_data) ? DI[6:0] : R4_v_total;
 wire       type0_row_equal = row == type0_r4_now;
 
@@ -314,11 +312,9 @@ endfunction
 // Line-end comparison (ACCC §19.8.1 pp.220-225).
 // MODEL LIMIT [C0-IVM-ODD-R9-EXIT]: with odd R9 and even ParityC9, the exit
 // line uses the target R9+1. The ACCC exit diagrams (pp.221, 224-225) use
-// even R9. The rule is limited to ordinary progressive exits. The frame's
-// last line keeps its own adjustment and VMA decisions.
+// even R9. The rule is limited to ordinary progressive exits.
 wire type0_ivm_exit_odd_limit = nRESET && !SNA_LOAD && ivm_disp_r &&
-                               (R8_interlace == 2'b00) && !in_adj && !type0_row_equal &&
-                               R9_v_max_line[0] && !parity_c9;
+                               (R8_interlace == 2'b00) && !in_adj && R9_v_max_line[0] && !parity_c9;
 // An R8 write changes the target at once, except on the edge that ends the
 // line, where it belongs to the next one.
 wire type0_toggle_now = r8_toggle_write_t0 && !type0_line_start;
@@ -336,43 +332,36 @@ wire       type0_line_match = type0_ivm_paired_entry ?
     ({1'b0, type0_ivm_extra_raw ? line : type0_limit_value} == type0_limit_target6);
 
 // Last Line is C9=R9 and C4=R4, compared while C0<2 with the values written so
-// far, R8 included (ACCC §10.3.1.2 pp.76-77, §12.2 pp.94-95, §19.8.1 p.220).
-// From then on only a write that makes R4 or R9 differ takes it back.
-// A line that was the last one at C0=0 or C0=1 arms adjustment, and such a
-// write does not disarm it: the current line then counts as an additional one
-// (§10.3.1.2 p.76, §11.2.2 p.83). R5=0 cancels the adjustment of an intact
-// Last Line from C0=2 on (§13.2.1 pp.105-106).
+// far, on additional lines too (ACCC §10.3.1.2 pp.76-77, §12.2 pp.94-95). It
+// arms adjustment. From C0=2 on, R5=0 cancels that adjustment and the next line
+// starts a frame whatever is written later (§13.2.1 pp.105-106). While R5 lines
+// are due, both comparisons stay live. A write that breaks one turns this line
+// into an additional one (§10.3.1.2 p.76, §11.2.2 p.83).
 // HARDWARE VERIFIED [C0-ADJ-R5-CANCEL]: clearing R5 after C0=2 cancels
 // adjustment even when R5 is restored nine characters later.
 // MODEL LIMIT [C0-ADJ-R5-CANCEL]: sampling once per character is inferred.
 wire [4:0] type0_r5_now = r5_write ? DI[4:0] : R5_v_total_adj;
 wire       type0_r5_zero = type0_r5_now == 0;
-wire       type0_opening_match = (type0_opening || type0_restored) && !in_adj &&
+wire       type0_opening_match = (type0_opening || type0_restored) &&
                                  type0_row_equal && type0_line_match;
-wire       type0_last_line_intact = type0_row_equal && (type0_line_match || !type0_r9_changes);
 wire       type0_held = hcc != 0; // C0=0 starts the comparison afresh
 wire       type0_adj_now = type0_opening_match ||
     (type0_held && adj_armed && !(last_line && type0_r5_zero && !type0_opening));
 wire       type0_last_line_now = type0_opening_match ||
-    (type0_held && last_line && (type0_last_line_intact || !type0_adj_now));
+    (type0_held && last_line && (!type0_adj_now || (type0_row_equal && type0_line_match)));
 // Both belong to one line, and an R0 widening moves an armed one into
 // adjustment.
 wire       type0_line_holds = !(CLKEN && (line_new || r0_frozen_w || type0_r0_widen_step));
 
-// In adjustment C9=R9 ends a row only while C4=R4. C9 is also compared with R5
-// from the moment C4 leaves R4, by its own increment or by an R4 write (ACCC
-// §11.2.2 pp.82-83).
+// In adjustment C9=R9 ends a row only while C4=R4 (ACCC §11.2.2 pp.82-83).
 // HARDWARE VERIFIED [C0-ADJ-R4-REMATCH]: restoring R4 on the previous or on
 // the matching line re-enables the C9=R9 row end. Restoring it after C9 has
 // passed R9 does not, and R5 then still ends the adjustment.
 // HARDWARE VERIFIED [C0-R9-TERMINAL-R4]: on the last line itself, an R9 write
 // on the last character holds C4 while R4 is unequal and lets it advance when
 // R4 has been restored.
-// MODEL LIMIT [C0-ADJ-R4-REMATCH]: equality is taken live at the line end.
 wire       type0_adjusting = in_adj || type0_adj_now;
 wire       type0_r9_selected = !type0_adjusting || type0_row_equal;
-wire       type0_r5_selected_now = type0_adjusting &&
-                                   (type0_r5_selected || !type0_row_equal);
 
 // The next C9 is C9+1, or 0 when the row ends. Each is compared with R5. An R5
 // write after C0=2 can create a match but not take one back (ACCC §11.3.1
@@ -392,22 +381,21 @@ wire       type0_r5_zero_end = type0_r5_zero || (hcc > 2 && type0_r5_zero_kept);
 // additional line is then the only one (§13.2.5 p.109).
 wire       type0_r9_row_end = type0_last_line_now || (type0_single_line && type0_r5_zero) ||
                               (type0_r9_selected && type0_line_match &&
-                               !(type0_r5_selected_now && type0_r5_next));
+                               !(type0_adjusting && type0_r5_next));
 wire       type0_row_step = type0_r9_row_end ||
                             (type0_r9_selected && type0_r9_match && !type0_opening &&
                              !tog_line && !SNA_LOAD);
 wire [4:0] type0_c9_next = type0_r9_row_end ? 5'd0 : type0_c9_plus1;
 
 // Adjustment ends when the C9 calculated for the next line equals R5 (ACCC
-// §11.2.2 p.82, §11.3 p.87). The comparison starts when C4 leaves R4, so also
-// on the row step that does it (p.83).
-// MODEL LIMIT [C0-LINE-END-COMPARE]: one comparison of the calculated C9
-// serves every case. The combinations listed in the evidence entry are not
-// measured.
-wire       type0_r5_match = (type0_r5_selected_now || type0_row_step) &&
+// §11.2.2 p.82, §11.3 p.87).
+// HARDWARE VERIFIED [C0-LINE-END-COMPARE]: C9+1=R5 has priority over C9=R9, and
+// Last Line has priority over both. C9+1=R5 also counts while C4=R4, unlike
+// example 3 of §11.2.2 p.83.
+wire       type0_r5_match = type0_adjusting &&
                             (type0_r9_row_end ? type0_r5_zero_end : type0_r5_next);
-wire       crtc0_row_frame_last = !type0_adjusting ? type0_last_line_now :
-    (type0_add_line_active || (!type0_last_line_now && type0_r5_match));
+wire       crtc0_row_frame_last = type0_add_line_active ||
+    (type0_last_line_now ? !type0_adj_now : type0_r5_match);
 
 assign line_new = hcc_last && !r0_frozen_w;
 assign line_next = row_frame_last ? 5'd0 : type0_c9_next;
@@ -476,7 +464,6 @@ always @(posedge CLOCK) begin
 	if(~nRESET | SNA_LOAD | CRTC_TYPE) begin
 		last_line <= 0;
 		adj_armed <= 0;
-		type0_r5_selected <= 0;
 		type0_r5_next_kept <= 0;
 		type0_r5_zero_kept <= 0;
 		type0_r9_match <= 0;
@@ -487,10 +474,6 @@ always @(posedge CLOCK) begin
 		if(CLKEN || type0_restored) begin
 			last_line <= type0_last_line_now && type0_line_holds;
 			adj_armed <= type0_adj_now && type0_line_holds;
-			// The row step that starts an adjustment takes C4 past R4.
-			type0_r5_selected <= type0_restored ? in_adj :
-			                     line_new ? in_adj_route && (type0_r5_selected_now || row_new) :
-			                                type0_r5_selected_now;
 			if(hcc <= 2 || type0_restored) begin
 				type0_r5_next_kept <= type0_c9_plus1 == type0_r5_now;
 				type0_r5_zero_kept <= type0_r5_zero;
@@ -498,9 +481,6 @@ always @(posedge CLOCK) begin
 			type0_r9_match <= type0_line_match;
 			type0_r0_zero_entry_consumed <= r0_frozen_w;
 		end
-		// An R9 write takes Last Line back at once. An R8 write after it moves
-		// the target, but no longer matters to Last Line.
-		else if(type0_r9_changes) last_line <= last_line && type0_last_line_now;
 		if(CLKEN && line_new)
 			type0_single_line <= type0_last_line_now && type0_adj_now && type0_r5_zero;
 	end
