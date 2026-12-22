@@ -125,6 +125,20 @@ classic-parity-ivm-test: $(PARITY_IVM_BIN)
 	cd $(PARITY_IVM) && shasum -a 256 -c $(abspath $(PARITY_IVM_SRC)/session_parity_ivm.sha256)
 	$< $(PARITY_IVM)/Z8.bin $(PARITY_IVM)/Z9.bin $(PARITY_IVM)/Z9V.bin
 
+# CRTC probe disk for original machines. It passes while every value matches one
+# of the two recorded RTL versions.
+PROBE_BATCH_SRC := ../scripts/diagnostics
+PROBE_BATCH := $(OBJ_DIR)/classic_crtc_probe_batch
+PROBE_BATCH_BIN := $(PROBE_BATCH)/classic_crtc_probe_batch_tests
+$(eval $(call classic_boundary_bench,$(PROBE_BATCH_BIN),classic_crtc_probe_batch_test.cpp))
+$(PROBE_BATCH_BIN): classic_disk_machine.h
+.PHONY: classic-crtc-probe-batch-test
+classic-crtc-probe-batch-test: $(PROBE_BATCH_BIN)
+	python3 $(PROBE_BATCH_SRC)/crtc_probe_batch.py $(PROBE_BATCH)
+	cd $(PROBE_BATCH) && shasum -a 256 -c $(abspath $(PROBE_BATCH_SRC)/crtc_probe_batch.sha256)
+	$< $(PROBE_BATCH)/C.BIN 0 0 255 1
+	$< $(PROBE_BATCH)/C.BIN 1 0 255 1
+
 # Three CRTC2/4 benches share the same VIDEO_RAM model tuple.
 B18_VIDEO_RAM_MDIR := $(OBJ_DIR)/b18_video_ram_model
 B18_VIDEO_RAM_MODEL := $(B18_VIDEO_RAM_MDIR)/Vb18_snapshot_top__ALL.a
