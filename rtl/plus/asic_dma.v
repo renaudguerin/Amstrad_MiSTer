@@ -137,39 +137,21 @@ module asic_dma (
 	reg [2:0] fetch_open;
 	reg [15:0] instr [0:2];
 
-	// State machine definition (5-bit state encoding)
+	// State {channel, step}. Channels 0 to 2 execute their word: step 0 takes
+	// the instruction, and a LOAD continues through steps 1 to 7. Channel 3
+	// holds the states outside execution.
 	localparam [4:0]
-		ST_IDLE      = 5'd0,
-		ST_DEAD      = 5'd1,
-		ST_FETCH_FIRST = 5'd2,
-		ST_EXEC0_A   = 5'd5,
-		ST_EXEC0_B   = 5'd6,
-		ST_EXEC0_C   = 5'd7,
-		ST_EXEC0_D   = 5'd8,
-		ST_EXEC0_E   = 5'd9,
-		ST_EXEC0_F   = 5'd10,
-		ST_EXEC0_G   = 5'd11,
-		ST_EXEC0_H   = 5'd12,
-		ST_EXEC1_A   = 5'd13,
-		ST_EXEC1_B   = 5'd14,
-		ST_EXEC1_C   = 5'd15,
-		ST_EXEC1_D   = 5'd16,
-		ST_EXEC1_E   = 5'd17,
-		ST_EXEC1_F   = 5'd18,
-		ST_EXEC1_G   = 5'd19,
-		ST_EXEC1_H   = 5'd20,
-		ST_EXEC2_A   = 5'd21,
-		ST_EXEC2_B   = 5'd22,
-		ST_EXEC2_C   = 5'd23,
-		ST_EXEC2_D   = 5'd24,
-		ST_EXEC2_E   = 5'd25,
-		ST_EXEC2_F   = 5'd26,
-		ST_EXEC2_G   = 5'd27,
-		ST_EXEC2_H   = 5'd28,
-		ST_DONE      = 5'd29,
-		ST_WAIT_CCLK = 5'd30;
+		ST_IDLE        = {2'd3, 3'd0},
+		ST_WAIT_CCLK   = {2'd3, 3'd1},
+		ST_DEAD        = {2'd3, 3'd2},
+		ST_FETCH_FIRST = {2'd3, 3'd3},
+		ST_DONE        = {2'd3, 3'd4};
 
-	reg [4:0] state;
+	reg  [4:0] state;
+	wire [1:0] exec_ch   = state[4:3];
+	wire [2:0] exec_step = state[2:0];
+	// Channel in execution, one-hot. Zero outside execution.
+	wire [2:0] exec_sel  = {exec_ch == 2'd2, exec_ch == 2'd1, exec_ch == 2'd0};
 	// A rising HSYNC claims this edge before the FSM advances. A pending word
 	// is an open fetch, so the line is not idle.
 	assign snap_dma_idle = (state == ST_IDLE) && !hsync_rising && !(|pend);
@@ -189,9 +171,8 @@ module asic_dma (
 	reg       load_extension;
 
 	// Execute only channels that fetched a word, in channel order.
-	wire [4:0] exec_after0_state = active_ch[1] ? ST_EXEC1_A :
-	                               active_ch[2] ? ST_EXEC2_A : ST_DONE;
-	wire [4:0] exec_after1_state = active_ch[2] ? ST_EXEC2_A : ST_DONE;
+	wire [4:0] after_exec = (exec_ch == 2'd0 && active_ch[1]) ? {2'd1, 3'd0} :
+	                        (exec_ch != 2'd2 && active_ch[2]) ? {2'd2, 3'd0} : ST_DONE;
 
 	// ST_DEAD counts any final prescaler tick before the fetch phase selects
 	// channels. pause_zero mirrors pause_cnt == 0 so that channel selection
@@ -222,11 +203,8 @@ module asic_dma (
 	wire [2:0] sar_write = {sar2_wr, sar1_wr, sar0_wr};
 	reg  [2:0] sar_write_q;
 	wire [2:0] sar_store = sar_write_q & ~sar_write;
-	wire [2:0] exec_now = (cclk_en_p && !(|slot_select)) ? {
-		state == ST_EXEC2_A,
-		state == ST_EXEC1_A,
-		state == ST_EXEC0_A
-	} : 3'b000;
+	wire [2:0] exec_now = (cclk_en_p && !(|slot_select) && exec_step == 3'd0) ?
+	                      exec_sel : 3'b000;
 	wire [15:0] sar_data [0:2];
 	assign sar_data[0] = {sar0_hi, sar0_lo};
 	assign sar_data[1] = {sar1_hi, sar1_lo};
@@ -255,9 +233,9 @@ module asic_dma (
 	// served in channel order, one RAM request at a time.
 	reg  [2:0]  pend;
 	reg  [15:0] pend_addr [0:2];
-	// LOAD drives the register address at ST_EXEC*_A and the data at
-	// ST_EXEC*_C. Sample the data byte when execute starts, so that a later
-	// RAM return cannot pair the old register with a new byte.
+	// LOAD drives the register address at step 0 and the data at step 2. Sample
+	// the data byte when execute starts, so that a later RAM return cannot pair
+	// the old register with a new byte.
 	reg  [7:0] load_byte;
 	wire [2:0]  pend_sel = pend[0] ? 3'b001 : pend[1] ? 3'b010 : {pend[2], 2'b00};
 	wire [1:0]  pend_ch = pend[0] ? 2'd0 : pend[1] ? 2'd1 : 2'd2;
@@ -267,15 +245,13 @@ module asic_dma (
 		ram_word_addr == pend_addr[0]
 	};
 
-	// Constant channel and state arguments keep the three register banks
-	// independent when synthesis inlines each execute_word call.
+	// The constant channel argument keeps the three register banks independent
+	// when synthesis inlines each execute_word call.
 	task execute_word;
 		input [1:0] channel;
-		input [4:0] load_state;
-		input [4:0] after_state;
 		begin
 			if (!active_ch[channel]) begin
-				state <= after_state;
+				state <= after_exec;
 			end
 			else begin
 				// Bit 15 is unused. Bits 14:12 select independent operations
@@ -292,7 +268,7 @@ module asic_dma (
 					psg_bc1        <= 1'b1;
 					load_byte      <= instr[channel][7:0];
 					psg_dout       <= {4'h0, instr[channel][11:8]};
-					state          <= load_state;
+					state          <= {channel, 3'd1};
 				end
 				else begin
 					if (instr[channel][12] && ((instr[channel][11:0] != 12'd0) || instr[channel][13])) begin
@@ -316,31 +292,30 @@ module asic_dma (
 						loop_cnt[channel] <= repeat_branches(instr[channel][11:0]);
 						loop_addr[channel] <= sar_cur[channel];
 					end
-					state <= after_state;
+					state <= after_exec;
 				end
 			end
 		end
 	endtask
 
-	// LOAD phases B through G drive {BDIR, BC1}. Inactive phases
-	// separate the data write and CPU address restore and hold the bus.
+	// LOAD steps 1 to 6 drive {BDIR, BC1}. Inactive steps separate the data
+	// write and CPU address restore and hold the bus.
 	localparam [1:0] PSG_INACTIVE = 2'b00, PSG_WRITE = 2'b10, PSG_RESTORE = 2'b11;
+	wire [1:0] load_command = exec_step == 3'd2 ? PSG_WRITE :
+	                          exec_step == 3'd4 ? PSG_RESTORE : PSG_INACTIVE;
 
 	task load_step;
-		input [4:0] next_state;
-		input [1:0] command;
 		begin
 			if (cpu_psg_write) load_extra <= 2'd2;
 			else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
-			{psg_bdir, psg_bc1} <= command;
-			if (command == PSG_WRITE) psg_dout <= load_byte;
-			if (command == PSG_RESTORE) psg_dout <= cpu_psg_addr;
-			state <= next_state;
+			{psg_bdir, psg_bc1} <= load_command;
+			if (load_command == PSG_WRITE) psg_dout <= load_byte;
+			if (load_command == PSG_RESTORE) psg_dout <= cpu_psg_addr;
+			state <= {exec_ch, exec_step + 3'd1};
 		end
 	endtask
 
 	task finish_load;
-		input [4:0] after_state;
 		begin
 			// Exclusive PPI/PSG ownership ends with the eighth cycle. Arnold V
 			// caps the CPU wait at 8 us even though a LOAD stays busy for its
@@ -355,7 +330,7 @@ module asic_dma (
 				else if (cpu_ppi_access && (load_extra == 2'd0)) load_extra <= 2'd1;
 				if (!cpu_ppi_access && (load_extra == 2'd0)) begin
 					dma_load_busy <= 1'b0;
-					state <= after_state;
+					state <= after_exec;
 				end
 			end
 			else if (load_extra > 2'd1) begin
@@ -371,7 +346,7 @@ module asic_dma (
 			else begin
 				load_extra <= 2'd0;
 				dma_load_busy <= 1'b0;
-				state <= after_state;
+				state <= after_exec;
 			end
 		end
 	endtask
@@ -379,8 +354,8 @@ module asic_dma (
 	integer c;
 
 	always @(posedge clk) begin
-		if (reset) begin
-			hsync_d        <= 1'b0;
+		if (reset || sna_load) begin
+			// Drop every transfer in flight.
 			state          <= ST_IDLE;
 			active_ch      <= 3'd0;
 			fetch_open     <= 3'd0;
@@ -389,7 +364,6 @@ module asic_dma (
 			sar_prefetch_q <= 3'd0;
 			sar_prefetch_valid <= 1'b0;
 			pause_load_ppr <= 3'd0;
-			pause_zero     <= 3'b111;
 			dcsr_ena_clr   <= 3'd0;
 			dma_int_set    <= 3'd0;
 			ram_req        <= 1'b0;
@@ -404,68 +378,47 @@ module asic_dma (
 			psg_dout       <= 8'd0;
 			psg_active     <= 1'b0;
 			load_byte      <= 8'd0;
+			for (c = 0; c < 3; c = c + 1)
+				instr[c] <= 16'd0;
 
-			for (c = 0; c < 3; c = c + 1) begin
-				sar_cur[c]       <= 16'd0;
-				pause_cnt[c]     <= 12'd0;
-				prescaler_cnt[c] <= 8'd0;
-				loop_cnt[c]      <= 12'd0;
-				loop_addr[c]     <= 16'd0;
-				instr[c]         <= 16'd0;
+			if (reset) begin
+				hsync_d    <= 1'b0;
+				pause_zero <= 3'b111;
+				for (c = 0; c < 3; c = c + 1) begin
+					sar_cur[c]       <= 16'd0;
+					pause_cnt[c]     <= 12'd0;
+					prescaler_cnt[c] <= 8'd0;
+					loop_cnt[c]      <= 12'd0;
+					loop_addr[c]     <= 16'd0;
+				end
 			end
-		end
-		else if (sna_load) begin
-			// Snapshot restore: drop every transfer in flight and load the
-			// serialised fields. The live SARs come from the settled register
-			// file, with no CPU write strobe replayed. The pause field is the
-			// remaining tick count and the prescaler field its remaining
-			// phase. hsync_d takes the restored HSYNC level, so an active
-			// HSYNC is not a new line edge.
-			hsync_d        <= sna_hsync;
-			state          <= ST_IDLE;
-			active_ch      <= 3'd0;
-			fetch_open     <= 3'd0;
-			sar_write_q    <= 3'd0;
-			sar_window     <= 3'd0;
-			sar_prefetch_q <= 3'd0;
-			sar_prefetch_valid <= 1'b0;
-			pause_load_ppr <= 3'd0;
-			dcsr_ena_clr   <= 3'd0;
-			dma_int_set    <= 3'd0;
-			ram_req        <= 1'b0;
-			ram_addr       <= 16'd0;
-			pend           <= 3'd0;
-			dma_load_owner <= 1'b0;
-			dma_load_busy  <= 1'b0;
-			load_extra     <= 2'd0;
-			load_extension <= 1'b0;
-			psg_bdir       <= 1'b0;
-			psg_bc1        <= 1'b0;
-			psg_dout       <= 8'd0;
-			psg_active     <= 1'b0;
-			load_byte      <= 8'd0;
-
-			sar_cur[0]       <= {sar0_hi, sar0_lo};
-			sar_cur[1]       <= {sar1_hi, sar1_lo};
-			sar_cur[2]       <= {sar2_hi, sar2_lo};
-			pause_cnt[0]     <= sna_pause_cnt0;
-			pause_cnt[1]     <= sna_pause_cnt1;
-			pause_cnt[2]     <= sna_pause_cnt2;
-			pause_zero       <= {sna_pause_cnt2 == 12'd0,
-			                     sna_pause_cnt1 == 12'd0,
-			                     sna_pause_cnt0 == 12'd0};
-			prescaler_cnt[0] <= sna_pause_presc0;
-			prescaler_cnt[1] <= sna_pause_presc1;
-			prescaler_cnt[2] <= sna_pause_presc2;
-			loop_cnt[0]      <= sna_loop_cnt0;
-			loop_cnt[1]      <= sna_loop_cnt1;
-			loop_cnt[2]      <= sna_loop_cnt2;
-			loop_addr[0]     <= sna_loop_addr0;
-			loop_addr[1]     <= sna_loop_addr1;
-			loop_addr[2]     <= sna_loop_addr2;
-			instr[0]         <= 16'd0;
-			instr[1]         <= 16'd0;
-			instr[2]         <= 16'd0;
+			else begin
+				// Snapshot restore: load the serialised fields. The live SARs
+				// come from the settled register file, with no CPU write
+				// strobe replayed. The pause field is the remaining tick count
+				// and the prescaler field its remaining phase. hsync_d takes
+				// the restored HSYNC level, so an active HSYNC is not a new
+				// line edge.
+				hsync_d          <= sna_hsync;
+				sar_cur[0]       <= sar_data[0];
+				sar_cur[1]       <= sar_data[1];
+				sar_cur[2]       <= sar_data[2];
+				pause_cnt[0]     <= sna_pause_cnt0;
+				pause_cnt[1]     <= sna_pause_cnt1;
+				pause_cnt[2]     <= sna_pause_cnt2;
+				pause_zero       <= {sna_pause_cnt2 == 12'd0,
+				                     sna_pause_cnt1 == 12'd0,
+				                     sna_pause_cnt0 == 12'd0};
+				prescaler_cnt[0] <= sna_pause_presc0;
+				prescaler_cnt[1] <= sna_pause_presc1;
+				prescaler_cnt[2] <= sna_pause_presc2;
+				loop_cnt[0]      <= sna_loop_cnt0;
+				loop_cnt[1]      <= sna_loop_cnt1;
+				loop_cnt[2]      <= sna_loop_cnt2;
+				loop_addr[0]     <= sna_loop_addr0;
+				loop_addr[1]     <= sna_loop_addr1;
+				loop_addr[2]     <= sna_loop_addr2;
+			end
 		end
 		else begin
 			hsync_d <= hsync;
@@ -596,24 +549,24 @@ module asic_dma (
 				// §2.6 gives one dead 1 us cycle before the fetch phase.
 				state <= ST_WAIT_CCLK;
 			end
-			else begin
-				if (cclk_en_p) begin
+			else if (cclk_en_p) begin
 				fetch_open <= slot_higher;
 				if (|slot_select) begin
 					active_ch <= active_ch | slot_select;
 					if (state == ST_FETCH_FIRST)
-						state <= slot_select[0] ? ST_EXEC0_A :
-						         slot_select[1] ? ST_EXEC1_A : ST_EXEC2_A;
+						state <= {slot_first, 3'd0};
+				end
+				else if (|exec_sel) begin
+					if (exec_step == 3'd0) begin
+						for (c = 0; c < 3; c = c + 1)
+							if (exec_sel[c]) execute_word(c[1:0]);
+					end
+					else if (exec_step == 3'd7)
+						finish_load;
+					else
+						load_step;
 				end
 				else case (state)
-				ST_IDLE: begin
-					dma_load_owner <= 1'b0;
-					dma_load_busy  <= 1'b0;
-					psg_active     <= 1'b0;
-					psg_bdir       <= 1'b0;
-					psg_bc1        <= 1'b0;
-				end
-
 				ST_WAIT_CCLK: begin
 					state <= ST_DEAD;
 				end
@@ -646,34 +599,7 @@ module asic_dma (
 				// d5-tape-dma).
 				ST_FETCH_FIRST: state <= ST_IDLE;
 
-				ST_EXEC0_A: execute_word(2'd0, ST_EXEC0_B, exec_after0_state);
-				ST_EXEC0_B: load_step(ST_EXEC0_C, PSG_INACTIVE);
-				ST_EXEC0_C: load_step(ST_EXEC0_D, PSG_WRITE);
-				ST_EXEC0_D: load_step(ST_EXEC0_E, PSG_INACTIVE);
-				ST_EXEC0_E: load_step(ST_EXEC0_F, PSG_RESTORE);
-				ST_EXEC0_F: load_step(ST_EXEC0_G, PSG_INACTIVE);
-				ST_EXEC0_G: load_step(ST_EXEC0_H, PSG_INACTIVE);
-				ST_EXEC0_H: finish_load(exec_after0_state);
-
-				ST_EXEC1_A: execute_word(2'd1, ST_EXEC1_B, exec_after1_state);
-				ST_EXEC1_B: load_step(ST_EXEC1_C, PSG_INACTIVE);
-				ST_EXEC1_C: load_step(ST_EXEC1_D, PSG_WRITE);
-				ST_EXEC1_D: load_step(ST_EXEC1_E, PSG_INACTIVE);
-				ST_EXEC1_E: load_step(ST_EXEC1_F, PSG_RESTORE);
-				ST_EXEC1_F: load_step(ST_EXEC1_G, PSG_INACTIVE);
-				ST_EXEC1_G: load_step(ST_EXEC1_H, PSG_INACTIVE);
-				ST_EXEC1_H: finish_load(exec_after1_state);
-
-				ST_EXEC2_A: execute_word(2'd2, ST_EXEC2_B, ST_DONE);
-				ST_EXEC2_B: load_step(ST_EXEC2_C, PSG_INACTIVE);
-				ST_EXEC2_C: load_step(ST_EXEC2_D, PSG_WRITE);
-				ST_EXEC2_D: load_step(ST_EXEC2_E, PSG_INACTIVE);
-				ST_EXEC2_E: load_step(ST_EXEC2_F, PSG_RESTORE);
-				ST_EXEC2_F: load_step(ST_EXEC2_G, PSG_INACTIVE);
-				ST_EXEC2_G: load_step(ST_EXEC2_H, PSG_INACTIVE);
-				ST_EXEC2_H: finish_load(ST_DONE);
-
-				ST_DONE: begin
+				ST_IDLE, ST_DONE: begin
 					dma_load_owner <= 1'b0;
 					dma_load_busy  <= 1'b0;
 					psg_active     <= 1'b0;
@@ -684,7 +610,6 @@ module asic_dma (
 
 				default: state <= ST_IDLE;
 				endcase
-				end
 			end
 		end
 	end
@@ -694,17 +619,12 @@ module asic_dma (
 	// LOAD.
 	// MODEL LIMIT [ASIC-DMA-EXEC-FLAG]: the edges inside that microsecond and
 	// the flag during an extended LOAD are inferred.
-	wire exec_first = (state == ST_EXEC0_A && active_ch[0]) ||
-	                  (state == ST_EXEC1_A && active_ch[1]) ||
-	                  (state == ST_EXEC2_A && active_ch[2]);
-	wire exec_load = (state >= ST_EXEC0_B && state <= ST_EXEC0_H) ||
-	                 (state >= ST_EXEC1_B && state <= ST_EXEC1_H) ||
-	                 (state >= ST_EXEC2_B && state <= ST_EXEC2_H);
+	wire exec_busy = |(exec_sel & (exec_step == 3'd0 ? active_ch : 3'b111));
 	always @(posedge clk) begin
 		if (reset || sna_load)
 			dma_exec <= 1'b0;
 		else if (cclk_en_p)
-			dma_exec <= !hsync_rising && !(|slot_select) && (exec_first || exec_load);
+			dma_exec <= !hsync_rising && !(|slot_select) && exec_busy;
 	end
 
 endmodule
