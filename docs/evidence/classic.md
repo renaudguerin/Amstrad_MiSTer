@@ -436,6 +436,21 @@ is never evidence of what the chip does.
   line. The absolute onset of R7.JIT, and acceptance of an R7 write on the last
   line of a row, are not settled.
 
+### C1-MID-VSYNC-R8
+
+- **Rule:** VSYNC starts at the half-line in an even frame only while R8 is 1 or
+  3. With R8=0 it starts at C0=0, whatever R8 was before (ACCC §19.7.2 p.219).
+- **Measured:** CPC 6128, CRTC 1, probe disk V2, Q10, 2026-12-22. An even frame
+  ends with R8=1, then R8=0 is written in row 1 of the next frame. The next VSYNC
+  is seen on line `013C` for R5=3, `013D` for R5=4, `013B` for R5=2 and `0141`
+  for R5=8. A half-line start gives one line more in each row. With R5=4 and R8=0
+  throughout, it is seen on line `013C`.
+- **Replayed by:** `classic-crtc1-probe-test`. `t28k_type1_vsync_after_interlace_off`
+  tests the rule at the CRTC pins.
+- **Source:** `IMG_5088.jpeg` in `local/captures/crtc-probe-batch-20261222/`.
+- **Open:** R8=0 written after C4 has reached R7 and before the half-line of the
+  same line is not measured. In the RTL that VSYNC does not start.
+
 ### C1-R7-IMMEDIATE
 
 - **Rule:** An R7 write that matches C4 starts VSYNC at once, also on a line
