@@ -188,10 +188,9 @@ assign PROGRESSIVE = R8_interlace == 2'b00;
 reg [6:0] R4_v_total;
 reg [4:0] R5_v_total_adj;
 reg [4:0] R9_v_max_line;
-// All eight bits are stored and readable (§21.2.3 slot 4). Bits 7:6 are the
-// extended start address, bits 14 and 15 of the video pointer (§20.5 p.244).
-// The carry beyond 16K that uses them is not modelled, and VMA loads R12[5:0]
-// only.
+// All eight bits are stored and readable (§21.2.3 slot 4). VMA loads R12[5:0].
+// R12[5:4] are bits 15:14 of the video address and R12[3:2] carry into them, so
+// a screen can run on into the next 16K page (§20.5 p.244).
 reg [7:0] R12_start_addr_h;
 reg [7:0] R13_start_addr_l;
 // Cursor address: stored and readable on types 3/4 (§21.2.3 slots 6/7). R14
@@ -735,16 +734,16 @@ reg       vsync_mid_pending;
 reg       vsync_delay_pending;
 reg       vsync_r0_zero_pending;
 
-// HARDWARE VERIFIED [ASIC-HSYNC-LIVE-R2]: an R2 write can start HSYNC in the
-// same character (ACCC FR v1.11 §15.3.5 p.153).
+// HARDWARE VERIFIED [ASIC-HSYNC-LIVE-R2]: SHAKER AR B1/B2 and A3 A1/A2 keep the
+// HSYNC that their R2 write asks for (ACCC FR v1.11 §15.3.5 p.153).
 // MODEL LIMIT [ASIC-HSYNC-LIVE-R2]: the start comparison uses the written value
 // before it is stored. The physical comparator window is unmeasured.
 // The same comparison feeds the collision rule above.
 wire [7:0] hsync_position            = r2_write_pending ? wr_d_q : R2_h_sync_pos;
 wire       hsync_start               = (hcc_next == hsync_position);
 wire [3:0] hsc_next                  = hsc + 4'd1;
-// HARDWARE VERIFIED [ASIC-HSYNC-LIVE-R3]: an R3 write by OUT (C) at C0vs=13
-// ends HSYNC at C3=5 (ACCC FR v1.11 §14.5.3 p.139).
+// HARDWARE VERIFIED [ASIC-HSYNC-LIVE-R3]: SHAKER AY/F shows the short blanking
+// band of an HSYNC cut by its R3 write (ACCC FR v1.11 §14.5.3 p.139).
 // MODEL LIMIT [ASIC-HSYNC-LIVE-R3]: the end comparison uses the written value
 // before it is stored. The physical comparator window is unmeasured.
 // Waiting for the store would miss the match and add a full nibble wrap. Other

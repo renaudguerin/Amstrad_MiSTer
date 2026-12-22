@@ -428,10 +428,11 @@ module asic_ga_timing
 	wire intcnt_cnt = hcnt_cnt;
 
 	// hcnt with its reset overrides. The VSYNC reset clears hcnt[4:1] only.
-	// HARDWARE VERIFIED [ASIC-VSYNC-PARITY]: hcnt[0] survives the VSYNC reset,
-	// so the parity of the HSYNC count before VSYNC moves the
-	// resynchronisation by one line (ACCC FR v1.11 §16.2.2 p.166, §16.2.5
-	// p.168).
+	// HARDWARE VERIFIED [ASIC-VSYNC-PARITY]: an even HSYNC count before VSYNC
+	// gives one line more than an odd one (ACCC FR v1.11 §16.2.2 p.166,
+	// §16.2.5 p.168).
+	// MODEL LIMIT [ASIC-VSYNC-PARITY]: hcnt[0] surviving the reset is the
+	// inferred cause.
 	wire [4:0] hcnt_comb_base = hcnt_cnt ? hcnt_next : hcnt_reg;
 	wire hcnt_res0 = ~RESET_N | (hcnt_cnt & hcnt_next[2] & hcnt_next[3] & hcnt_next[4]);
 	wire hcnt_res1 = VSYNC_I & ~vsync_d;

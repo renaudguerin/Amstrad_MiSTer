@@ -459,9 +459,10 @@ is never evidence of what the chip does.
 
 - **Rule:** When R5 becomes 0 during adjustment, C5 loops and the ordinary C4=R4
   reset remains (ACCC §11.3.2 p.87, and Longshot's reply of 2026-08-31). In
-  progressive mode, clearing a positive R5 on any adjustment line after C5=0, or on C0=R0 of a C5=0 line that was ending, also retires the
-  adjustment state. The next R4/R9 match then starts a true frame, not only a
-  new row. Clearing it on C5=0 before C0=R0 keeps adjustment active.
+  the progressive cases below, clearing a positive R5 after C5=0, or on C0=R0
+  of a C5=0 line that was ending, also retires the adjustment state. The next
+  R4/R9 match then starts a true frame, not only a new row. Clearing it earlier
+  on the C5=0 line keeps adjustment active.
 - **Measured:** CPC 6128, CRTC 1.
   - Q20-C0, Q20-WAIT and the stock readouts, 2026-11-29.
   - Q20-R5-10, 2026-11-29: cadence of 43 lines.

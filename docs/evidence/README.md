@@ -31,5 +31,6 @@ photograph published with the [SHAKER tests](https://shaker.logonsystem.eu/).
 File names such as `IMG_4551.HEIC` and paths under `local/captures/` identify
 originals in the maintainer's private archive. They are not in this repository.
 Ask the maintainer for a copy if you need one. The probe programs that produced
-them are in `scripts/diagnostics/`, and the tests listed with each entry replay
-them without the photographs.
+them are in `scripts/diagnostics/`. Each entry lists its simulation tests:
+"Replayed by" runs the same program or register sequence, and "Tested by"
+checks the rule only.

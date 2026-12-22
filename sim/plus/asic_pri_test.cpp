@@ -821,10 +821,8 @@ void pr11_pri_write_window() {
 //   R2=50, R3=14: raw HSYNC 50..63 ends exactly at line 7's start
 //                                                      -> (7,0), (7,51)
 // Hardware IRQ/FRAME: 01, 02, 02, 02, 02 for R2=49/57/58/62/63
-// (Plus timing observations). The two exact-end cases are probe
-// screens 19-20: AmSpirit gives 02 for both (it matches every photographed
-// screen), and the CRTC3 demo's plasma, sphere and Wolverine scenes (R2=50,
-// R3=14) need the line-start request. The line_d-only comparator gave one.
+// The two exact-end cases are probe screens 19 and 20, photographed on an
+// original Plus: 02 for both [ASIC-PRI-COMPARE].
 //----------------------------------------------------------------------
 void pr12_line_entry() {
 	struct Case { unsigned r2, r3; std::vector<std::pair<unsigned, unsigned>> want; };

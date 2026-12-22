@@ -43,8 +43,7 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 ### ASIC-VSYNC-PARITY
 
-- **Rule:** bit 0 of the 26-line sync counter survives the reset at VSYNC, so
-  the parity of the number of HSYNCs before VSYNC moves the interrupt
+- **Rule:** the parity of the number of HSYNCs before VSYNC moves the interrupt
   resynchronisation by one line. ACCC FR v1.11 §16.2.2 p.166, §16.2.5 p.168.
 - **Measured:** CPC 6128 Plus, 2026-12-07, Probe Batch page 3 of 9. All 6 cases
   (R2=50, R3l=14 and 13, gaps of 7, 8 and 28 lines) show one more line for the
@@ -54,6 +53,8 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   `make -C sim/plus run/asic_ga_timing_diff_tests`,
   `make -C sim/plus plus-batch-hardware`.
 - **Source:** `local/captures/plus-probe-20261207-hardware/IMG_4420.HEIC`.
+- **Open:** the RTL keeps bit 0 of the 26-line sync counter through the reset at
+  VSYNC. That mechanism is inferred from the one-line difference.
 
 ### ASIC-VSYNC-GATE
 
@@ -108,7 +109,8 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   - Probes 19 and 20 (V2 cartridge, 2026-09-27, PRI=7): raw HSYNC ends exactly at
     the start of the PRI line. R2=56 with R3=8 and R2=50 with R3=14 both give
     IRQ/FRAME=02, one request at the line entry and one ordinary request.
-- **Replayed by:** `make -C sim/plus run/asic_pri_tests` (pr09 to pr12).
+- **Tested by:** `make -C sim/plus run/asic_pri_tests` (pr09 to pr12) checks the
+  rule, not the probe program.
 - **Source:** probes 19 and 20 are
   `local/task-archives/plus-hw-probes-2026-09-27/real_hw/19.jpg` and `20.jpg`.
 - **Open:** the single comparator on inputs delayed by one character is
@@ -409,7 +411,8 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
     5,6,7,0,1,2,3,4,13,14,15,8 and the capture happens on raw rasters 8, 9 and
     10. The address moves on by three source rows per character row, and the
     visible row labels are 00, 03, 06, and so on. AmSpirit is identical.
-- **Replayed by:** `make -C sim/plus run/asic_video_tests` (t08e, t08j).
+- **Tested by:** `make -C sim/plus run/asic_video_tests` (t08e, t08j) checks the
+  rule, not the probe program.
 
 ### ASIC-SPLIT-TERMINAL
 
@@ -475,23 +478,26 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 ### ASIC-HSYNC-LIVE-R2
 
-- **Rule:** the HSYNC start comparison sees an R2 write before the register
-  stores it. ACCC FR v1.11 §15.3.5 p.153.
-- **Measured:** original Plus, SHAKER AR B1/B2 (00B5/00B6) and A3 A1/A2. These
-  tests lose their HSYNC if only the stored R2 is compared.
+- **Rule:** an R2 write that sets the position C0 is about to reach still starts
+  HSYNC there. ACCC FR v1.11 §15.3.5 p.153.
+- **Measured:** original Plus, SHAKER AR B1/B2 (00B5/00B6) and A3 A1/A2. The
+  photographed screens match an HSYNC started by the write.
 - **Replayed by:** `make -C sim asic-r0-terminal-test`.
-- **Open:** using the written value before it is stored is inferred. The physical
-  comparator window is unmeasured.
+- **Open:** the photographs do not show raw HSYNC. In the replay, the AR write
+  strobe opens at C0=9 and HSYNC starts at C0=10. The RTL compares the written
+  value before storing it, because these screens lose the HSYNC if only the
+  stored R2 is compared. The physical comparator window is unmeasured.
 
 ### ASIC-HSYNC-LIVE-R3
 
-- **Rule:** the HSYNC end comparison sees an R3 write before the register stores
-  it. ACCC FR v1.11 §14.5.3 p.139.
-- **Measured:** original Plus, SHAKER AY/F (00C9): the pulse ends at C3=5 for the
-  `OUT (C)` issued at C0vs=13.
+- **Rule:** an R3 write that sets the width C3 is about to reach still ends HSYNC
+  there: C3=5 for an `OUT (C)` issued at C0vs=13. ACCC FR v1.11 §14.5.3 p.139.
+- **Measured:** original Plus, SHAKER AY/F (00C9) shows the short blanking band.
 - **Replayed by:** `make -C sim asic-r0-terminal-test`.
-- **Open:** the physical comparator window is unmeasured. Waiting for the end of
-  the strobe misses the match and adds 16 characters, one full nibble wrap.
+- **Open:** the photograph does not show raw HSYNC. C3=5 comes from the ACCC and
+  the replay. The RTL compares the written value before storing it: waiting for
+  the end of the strobe would miss the match and add 16 characters, one full
+  nibble wrap. The physical comparator window is unmeasured.
 
 ### ASIC-VSYNC-R0-ZERO
 

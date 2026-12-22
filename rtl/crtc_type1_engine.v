@@ -433,14 +433,14 @@ assign r6_origin = row_origin;
 
 // R5 cleared to 0 during adjustment. The adjustment state is separate from
 // C5: C5 loops, and the ordinary C4=R4 reset remains (ACCC §11.3.2 p.87).
-// HARDWARE VERIFIED [C1-R5-CLEAR-RETIRE]: in progressive mode, clearing a
-// positive R5 on any adjustment line after C5=0, or on C0=R0 of a terminal
-// C5=0 line, retires adjustment. The next R4/R9 match then starts a true frame. Clearing it on
-// C5=0 before C0=R0 keeps adjustment active.
-// MODEL LIMIT [C1-R5-CLEAR-RETIRE]: applying this to every C0 and to later
-// adjustment rows is inferred. So are clears during interlace and the exact
-// boundary on the C5=0 line. A positive R5, interlace, reset or a snapshot
-// load cancels the retirement.
+// HARDWARE VERIFIED [C1-R5-CLEAR-RETIRE]: in the measured progressive cases,
+// clearing a positive R5 after C5=0, or on C0=R0 of a terminal C5=0 line,
+// retires adjustment, and the next R4/R9 match starts a true frame. Clearing
+// it earlier on the C5=0 line keeps adjustment active.
+// MODEL LIMIT [C1-R5-CLEAR-RETIRE]: applying this to every C0 and to every
+// later line, such as a nonterminal C5=4, is inferred. So are clears during
+// interlace and the exact boundary on the C5=0 line. A positive R5, interlace,
+// reset or a snapshot load cancels the retirement.
 wire adj_exit_progressive = !R8_interlace[0] && !(r8_write_hit && DI[0]) &&
                             !ivm && !count_ivm && !type1_add_line_active;
 wire adj_exit_write_accept = nRESET && !SNA_LOAD && r5_write_hit && !CLKEN &&
