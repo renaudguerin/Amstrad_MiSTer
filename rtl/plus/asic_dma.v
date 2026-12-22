@@ -16,9 +16,6 @@ module asic_dma (
 	input  wire        clk,            // Master 64 MHz clock
 	input  wire        reset,          // Synchronous active-high reset
 	input  wire        cclk_en_p,      // 1 MHz character clock enable (rising phase)
-	/* verilator lint_off UNUSEDSIGNAL */
-	input  wire        cclk_en_n,      // 1 MHz character clock enable (falling phase)
-	/* verilator lint_on UNUSEDSIGNAL */
 
 	// Timing synchronization
 	input  wire        hsync,          // CRTC HSYNC (active high)

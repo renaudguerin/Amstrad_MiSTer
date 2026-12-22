@@ -54,12 +54,9 @@ module asic_ga_timing
 	// the mode, the ROM enables or the interrupt counter.
 	input        plus_unlocked,
 
-	// Z80 bus (chip-side view, same signals ga40010 samples). D[5] is
-	// genuinely undecoded, exactly as in the reference.
-	/* verilator lint_off UNUSEDSIGNAL */
+	// Z80 bus (chip-side view, same signals ga40010 samples)
 	input [15:14] A,
 	input [7:0]  D,
-	/* verilator lint_on UNUSEDSIGNAL */
 	input        MREQ_N,
 	input        M1_N,
 	input        RD_N,
@@ -141,8 +138,8 @@ module asic_ga_timing
 	// Hardware colours occupy the low five bits of each palette byte, and only
 	// the low nibble of the RMR byte is a Gate Array control field; the rest is
 	// reserved in the format and deliberately unread here.
-	/* verilator lint_off UNUSEDSIGNAL */
 	input [135:0] SNA_PALETTE,  // header 2F-3F, pen k at [k*8 +: 5]
+	/* verilator lint_off UNUSEDSIGNAL */
 	input   [7:0] SNA_CONFIG,   // header 40 (RMR: ROM enables + mode)
 	/* verilator lint_on UNUSEDSIGNAL */
 	input   [1:0] SNA_VSDELAY,  // header B2, REMAINING delayed-HSYNC count

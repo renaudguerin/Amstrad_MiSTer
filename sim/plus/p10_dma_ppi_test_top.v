@@ -205,7 +205,6 @@ module p10_dma_ppi_test_top (
 		.clk(clk),
 		.reset(reset),
 		.cclk_en_p(cclk_en_p),
-		.cclk_en_n(cclk_en_n),
 		.hsync(hsync_i),
 		// B8-5 slice A: no snapshot in this bench; apply payload ties off.
 		.sna_load(1'b0),

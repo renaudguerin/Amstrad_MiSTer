@@ -40,7 +40,6 @@ struct TestBench {
 		dut->clk = 0;
 		dut->reset = 1;
 		dut->cclk_en_p = 0;
-		dut->cclk_en_n = 0;
 		dut->hsync = 0;
 
 		dut->sar0_lo = 0; dut->sar0_hi = 0; dut->ppr0 = 0; dut->sar0_wr = 0;
@@ -178,7 +177,6 @@ struct TestBench {
 				if (cyc == enable_at_cclk && clk_phase == enable_phase)
 					set_dcsr_ena(enable_mask);
 				dut->cclk_en_p = (clk_phase == 0);
-				dut->cclk_en_n = (clk_phase == 8);
 
 				if (dut->cclk_en_p && dut->ram_req && dma_fetch_cycles)
 					dma_fetch_cycles->push_back(cyc);
@@ -214,7 +212,6 @@ struct TestBench {
 			}
 		}
 		dut->cclk_en_p = 0;
-		dut->cclk_en_n = 0;
 	}
 };
 
@@ -481,11 +478,9 @@ void test_d11_load_timing_and_ay_restore(TestBench& tb) {
 	auto advance_cclk = [&]() {
 		for (int clk_phase = 0; clk_phase < 16; ++clk_phase) {
 			tb.dut->cclk_en_p = (clk_phase == 0);
-			tb.dut->cclk_en_n = (clk_phase == 8);
 			tb.step_clock();
 		}
 		tb.dut->cclk_en_p = 0;
-		tb.dut->cclk_en_n = 0;
 	};
 
 	// CCLK 0 starts the dead cycle and CCLK 1 starts the fetch.
@@ -990,7 +985,6 @@ void test_d21_sar_window_and_exec_edge(TestBench& tb) {
 				if (cyc == release_cclk && phase == release_phase)
 					tb.dut->sar0_wr = 0;
 				tb.dut->cclk_en_p = (phase == 0);
-				tb.dut->cclk_en_n = (phase == 8);
 				if (tb.dut->dcsr_ena_clr) {
 					tb.last_ena_clr |= tb.dut->dcsr_ena_clr;
 					tb.dut->dcsr_ena &= ~tb.dut->dcsr_ena_clr;
@@ -1000,7 +994,6 @@ void test_d21_sar_window_and_exec_edge(TestBench& tb) {
 			}
 		}
 		tb.dut->cclk_en_p = 0;
-		tb.dut->cclk_en_n = 0;
 	};
 
 	// CCLK 0 enters ST_DEAD, CCLK 1 enters ST_FETCH_FIRST, CCLK 2 closes slot 1

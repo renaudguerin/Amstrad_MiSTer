@@ -160,9 +160,7 @@ module asic_regs
 	input          sna_pal_plain,
 	// Hardware colours occupy the low five bits of each header byte; the rest
 	// is reserved in the format and deliberately unread.
-	/* verilator lint_off UNUSEDSIGNAL */
 	input  [135:0] sna_pal_hdr   // header 2F-3F, entry k HW colour at [k*8 +: 5]
-	/* verilator lint_on UNUSEDSIGNAL */
 );
 
 	//------------------------------------------------------------------
@@ -203,11 +201,9 @@ module asic_regs
 	reg [2:0] dcsr_flags; // [0]=ch0, [1]=ch1, [2]=ch2
 	reg [2:0] dcsr_ena;   // [0]=ch0, [1]=ch1, [2]=ch2
 
-	/* verilator lint_off UNUSEDSIGNAL */
 	reg [7:0] sar_lo [0:2];
 	reg [7:0] sar_hi [0:2];
 	reg [7:0] ppr    [0:2];
-	/* verilator lint_on UNUSEDSIGNAL */
 
 	assign pri    = pri_r;
 	assign splt   = splt_r;
@@ -446,9 +442,9 @@ module asic_regs
 					// Low byte: D7-D4 red, D3-D0 blue. High byte: D3-D0 green,
 					// D7-D4 ignored.
 					if (!eff_addr[0])
-						pal[pal_idx] <= {pal[pal_idx][11:8], eff_data[7:4], eff_data[3:0]};
+						pal[pal_idx][7:0]  <= eff_data;
 					else
-						pal[pal_idx] <= {eff_data[3:0], pal[pal_idx][7:4], pal[pal_idx][3:0]};
+						pal[pal_idx][11:8] <= eff_data[3:0];
 				end
 				else if (r_raster) begin
 					case (eff_addr[3:0])
@@ -472,8 +468,7 @@ module asic_regs
 					4'h8: sar_lo[2] <= eff_data;
 					4'h9: sar_hi[2] <= eff_data;
 					4'hA: if (sna_wr) ppr[2] <= eff_data;
-					4'hF: ; // the enables are stored above
-					default: ;
+					default: ; // PPR writes and DCSR are stored above
 					endcase
 				end
 			end
@@ -552,8 +547,7 @@ module asic_regs
 				else if (r_pal) begin
 					// Even byte: red, blue. Odd byte: green, with the top
 					// nibble 0.
-					rdata   = eff_addr[0] ? {4'h0, pal[pal_idx][11:8]}
-					                      : {pal[pal_idx][7:4], pal[pal_idx][3:0]};
+					rdata   = eff_addr[0] ? {4'h0, pal[pal_idx][11:8]} : pal[pal_idx][7:0];
 					renable = 1'b1;
 				end
 				else if (r_dma) begin
@@ -564,17 +558,9 @@ module asic_regs
 				end
 				else if (r_raster && eff_addr[3]) begin
 					// Analogue inputs &6808-&680F, fixed at their default
-					// readings
-					case (eff_addr[2:0])
-					3'h0: begin rdata = 8'h3F; renable = 1'b1; end
-					3'h1: begin rdata = 8'h3F; renable = 1'b1; end
-					3'h2: begin rdata = 8'h3F; renable = 1'b1; end
-					3'h3: begin rdata = 8'h3F; renable = 1'b1; end
-					3'h4: begin rdata = 8'h3F; renable = 1'b1; end
-					3'h5: begin rdata = 8'h00; renable = 1'b1; end
-					3'h6: begin rdata = 8'h3F; renable = 1'b1; end
-					3'h7: begin rdata = 8'h00; renable = 1'b1; end
-					endcase
+					// readings: 0 at +5 and +7, 3F elsewhere
+					rdata   = (eff_addr[2] && eff_addr[0]) ? 8'h00 : 8'h3F;
+					renable = 1'b1;
 				end
 				// &6800-&6807 are write-only, so reads see the open bus.
 			end
@@ -621,10 +607,7 @@ module asic_regs
 	assign vec_byte  = vec_src | {5'd0, ack_src};
 	assign vec_valid = intack;
 
-	// Video-side read port, registered and independent of the CPU port. This
-	// always block needs its own reset: a second block writing the register
-	// must carry
-	// reset itself or Quartus sees two constant drivers (error 10028).
+	// Video-side read port, registered and independent of the CPU port.
 	always @(posedge clk) begin
 		if (reset) pal_r <= 12'd0;
 		else       pal_r <= pal[pal_raddr];

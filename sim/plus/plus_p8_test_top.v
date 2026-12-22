@@ -473,7 +473,6 @@ module plus_p8_test_top (
 		.clk(clk),
 		.reset(dma_rst_src),
 		.cclk_en_p(plus_cclk_en_p),
-		.cclk_en_n(plus_cclk_en_n),
 		.hsync(dma_hsync_src),
 
 		.sna_load(sna_load_src),

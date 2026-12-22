@@ -1130,7 +1130,6 @@ asic_dma dma_sound
 	.clk(clk),
 	.reset(reset || !plus_mode),
 	.cclk_en_p(plus_cclk_en_p),
-	.cclk_en_n(plus_cclk_en_n),
 	.hsync(plus_crtc_hs),
 
 	.sna_load(sna_load),
