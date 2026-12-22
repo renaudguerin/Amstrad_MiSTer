@@ -343,18 +343,13 @@ end
 wire        sna_header_wr = sna_byte_wr && (ioctl_addr < 27'h100);
 
 wire [211:0] sna_cpu_dir;
-// The selected video/GA header fields (10, 2E, 2F-3F, 40, 42, 43-54, 55,
-// A9-B4) are decoded by rtl/plus/plus_sna_header.v instead of inline here, so
-// the P8 fixture drives the same decoder from a real byte stream (B8-5).
+// Decoded by plus_sna_header
 wire  [4:0] sna_crtc_addr;
 wire [143:0] sna_crtc_regs;
 wire  [4:0] sna_ga_inksel;
 wire [135:0] sna_ga_palette;
 wire  [7:0] sna_ga_config;
-// The Z80/PPI/PSG/RAM-config/memory-size header fields (11-2D, 41, 56-59,
-// 5A-6A, 6B-6D) are decoded by rtl/sna_cpu_header.v instead of inline here,
-// so the B18 round-trip fixture drives the same decoder from a real byte
-// stream (B18 slice 2).
+// Decoded by sna_cpu_header, except rom_select
 wire  [7:0] sna_ram_config;
 wire  [7:0] sna_rom_select;
 wire  [7:0] sna_ppi_a;
@@ -400,9 +395,7 @@ wire  [1:0] sna_ga_vsdelay;
 wire  [5:0] sna_ga_intcnt;
 wire        sna_int_pending;
 
-// Selected video / Gate-Array header decode, shared with sim/plus's P8
-// fixture. `wr` is exactly the old inline condition: a header byte of the
-// snapshot currently downloading.
+// Video, Gate Array and ROM select header fields
 plus_sna_header sna_header
 (
 	.clk(clk_sys),
@@ -449,9 +442,7 @@ wire [1:0] applied_model;
 wire [2:0] applied_distributor;
 wire [1:0] menu_model = valid_model(applied_model);
 
-// Z80/PPI/PSG/RAM-config/memory-size header decode, shared with the B18
-// save/reload fixture. `wr`/`addr`/`data` are exactly the old inline
-// condition: a header byte of the snapshot currently downloading.
+// Z80, PPI, PSG, RAM configuration, memory size and machine type fields
 sna_cpu_header sna_cpu_header
 (
 	.clk(clk_sys),

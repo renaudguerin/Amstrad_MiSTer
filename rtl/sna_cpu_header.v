@@ -1,12 +1,10 @@
 //============================================================================
-//  SNA header capture for the Z80 / PPI / PSG / RAM-config / memory-size
-//  fields (B18 slice 2).
+//  SNA header capture for the Z80, PPI, PSG, RAM configuration, memory size
+//  and machine type fields.
 //
-//  Amstrad.sv used to decode these header offsets inline. They moved here so
-//  the B18 save/reload round-trip fixture drives the SAME decoder from a real
-//  byte stream instead of poking pre-decoded values at the owners: an offset
-//  typo in Amstrad.sv is neither linted nor simulated, so it would only show
-//  up on hardware. See sna_chunks for MEM and CPC+ payloads.
+//  The snapshot benches drive this decoder from a real byte stream.
+//  plus_sna_header decodes the CRTC and Gate Array fields, and sna_chunks the
+//  MEM and CPC+ payloads.
 //
 //  Reference: SNA v3 file format
 //    v1 header  11        Z80 F            -> cpu_dir[15:8]
@@ -48,10 +46,9 @@
 //  rtl/T80/T80pa.vhd (REG/DIR comment: IFF2, IFF1, IM, IY, HL', DE', BC', IX,
 //  HL, DE, BC, PC, SP, R, I, F', A', F, A, from high bits to low); T80.vhd
 //  consumes DIR(211) as IFF2, DIR(210) as IFF1 and DIR(209:208) as the
-//  interrupt mode. The slice positions below are copied verbatim from the
-//  inline code this module replaces.
+//  interrupt mode.
 //
-//  Model decision (copied verbatim from the inline code):
+//  Model decision:
 //    * at 6c (size high byte): size > 64K forces model 0 (6128 map); a 64K
 //      file whose PC is 0x0038 selects model 2 (464). The 0x0038 test is the
 //      old v1 heuristic: a v1 file carries no CPC-type byte, and a 64K v1
@@ -66,11 +63,12 @@
 //  or CPC+ chunk header completing later in the file forces the 128K map.
 //  The flag is registered in sna_chunks.
 //
-//  Reset behaviour (copied verbatim from the inline code, quirks included):
+//  Reset behaviour:
 //  cpu_dir, psg_regs, mem_size (=64), model (=menu_model), plus_model and
-//  ppi_control (=0x9b) clear on each new download. ram_config, ppi_a/b/c and psg_addr are
-//  NOT cleared: offset 0x41 is always present in a real file, and the PPI/PSG
-//  owners apply the freshly decoded bytes at sna_load either way.
+//  ppi_control (=0x9b) clear on each new download. ram_config, ppi_a/b/c and
+//  psg_addr are NOT cleared: offset 0x41 is always present in a real file,
+//  and the PPI/PSG owners apply the freshly decoded bytes at sna_load either
+//  way.
 //============================================================================
 
 module sna_cpu_header
@@ -79,9 +77,7 @@ module sna_cpu_header
 	input          sna_download,
 
 	// Header byte stream: `wr` strobes one byte of the first 256 bytes of
-	// the snapshot file, `addr` is its file offset. Amstrad.sv gates `wr`
-	// to (sna_download && ioctl_wr && ioctl_addr < 0x100) and passes the
-	// low address byte, exactly the old inline condition.
+	// the snapshot file, `addr` is its file offset.
 	input          wr,
 	input    [7:0] addr,
 	input    [7:0] data,
@@ -131,20 +127,8 @@ module sna_cpu_header
 	always @(posedge clk) begin
 		sna_download_d <= sna_download;
 
-		// Download-start edge. The inline code detected the start as
-		// `~old_download & ioctl_download & sna_download` where old_download
-		// is a one-cycle delayed ioctl_download. This module sees only
-		// sna_download (= ioctl_download && index==6), so it uses the rising
-		// edge of sna_download instead. The two coincide: a SNA download
-		// always starts from ioctl_download low (MiSTer drops the strobe
-		// between downloads), so on the first SNA cycle both delayed regs
-		// are 0 and both edges fire on that same cycle.
-		//
-		// If a header write ever landed on that same edge cycle, the inline
-		// code evaluated the reset statement AFTER the decode statement, so
-		// the reset won; the if/else below gives the reset the same
-		// priority. In practice the first data byte follows the download
-		// strobe, so the collision does not occur.
+		// A new download clears the previous file's fields. The first data
+		// byte follows the download strobe, so it cannot meet this edge.
 		if (sna_download && !sna_download_d) begin
 			cpu_dir_r     <= 212'd0;
 			psg_regs_r    <= 128'd0;
