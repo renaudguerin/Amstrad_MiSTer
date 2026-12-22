@@ -191,7 +191,6 @@ assign address_ra = ivm_disp_r ? line_vma : line;
 reg        last_line;         // C9=R9 and C4=R4 held at C0<2
 reg        adj_armed;         // this line leads into additional lines
 reg        type0_r5_next_kept; // C9+1 equalled R5 at C0=2
-reg        type0_r5_zero_kept; // R5 was 0 at C0=2
 reg        type0_r9_match;    // C9 equalled R9 one character earlier
 reg        type0_single_line; // additional line of an R5=0 entry (R0<2)
 reg        type0_r0_zero_entry_consumed;
@@ -290,11 +289,10 @@ wire       type0_adjusting = in_adj || type0_adj_now;
 wire       type0_r9_selected = !type0_adjusting || type0_row_equal;
 
 // The next C9 is C9+1, or 0 when the row ends. Each is compared with R5. An R5
-// write after C0=2 can create a match but not take one back (ACCC §11.3.1
-// p.87), so R5 also counts as it was at C0=2.
+// write after C0=2 can create a C9+1=R5 match but not take one back (ACCC §11.3.1
+// p.87), so for C9+1 R5 also counts as it was at C0=2.
 wire [4:0] type0_c9_plus1 = line + 5'd1;
 wire       type0_r5_next = (type0_c9_plus1 == type0_r5_now) || (hcc > 2 && type0_r5_next_kept);
-wire       type0_r5_zero_end = type0_r5_zero || (hcc > 2 && type0_r5_zero_kept);
 
 // The row ends on Last Line, or when C9=R9 at C0=R0. C4 also takes the match
 // of the character before, so an R9 write on the last character makes both C4
@@ -316,7 +314,7 @@ wire [4:0] type0_c9_next = type0_r9_row_end ? 5'd0 : type0_c9_plus1;
 // Last Line has priority over both. C9+1=R5 also counts while C4=R4, unlike
 // example 3 of §11.2.2 p.83.
 wire       type0_r5_match = type0_adjusting &&
-                            (type0_r9_row_end ? type0_r5_zero_end : type0_r5_next);
+                            (type0_r9_row_end ? type0_r5_zero : type0_r5_next);
 wire       crtc0_row_frame_last = type0_add_line_active ||
     (type0_last_line_now ? !type0_adj_now : type0_r5_match);
 
@@ -394,7 +392,6 @@ always @(posedge CLOCK) begin
 		last_line <= 0;
 		adj_armed <= 0;
 		type0_r5_next_kept <= 0;
-		type0_r5_zero_kept <= 0;
 		type0_r9_match <= 0;
 		type0_single_line <= 0;
 		type0_r0_zero_entry_consumed <= 0;
@@ -403,10 +400,7 @@ always @(posedge CLOCK) begin
 		if(CLKEN || type0_restored) begin
 			last_line <= type0_last_line_now && type0_line_holds;
 			adj_armed <= type0_adj_now && type0_line_holds;
-			if(hcc <= 2 || type0_restored) begin
-				type0_r5_next_kept <= type0_c9_plus1 == type0_r5_now;
-				type0_r5_zero_kept <= type0_r5_zero;
-			end
+			if(hcc <= 2 || type0_restored) type0_r5_next_kept <= type0_c9_plus1 == type0_r5_now;
 			type0_add_wanted_r <= type0_add_wanted;
 			type0_r9_match <= type0_line_match;
 			type0_r0_zero_entry_consumed <= r0_frozen_w;

@@ -343,7 +343,6 @@ public:
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__last_line);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__adj_armed);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_next_kept);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r5_zero_kept);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_r9_match);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_ivm_first);
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_row_r9_odd);

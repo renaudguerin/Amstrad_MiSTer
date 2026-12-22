@@ -30,9 +30,6 @@ is never evidence of what the chip does.
   shows it later (C0-VSYNC-PIN-DELAY), so the pin, its delayed copies and the
   edge detector of the Gate Array restart from PPI port B, bit 0 of header 57h.
   A save between the two then keeps the VSYNC interrupt.
-- **Blocked VSYNC:** A type 0 row C4=R7 without VSYNC is taken as blocked when
-  R0<2, with R0 standing for the length of the line before
-  (C0-VSYNC-SHORT-LINE).
 - **Open:** The state of these latches at the moment of saving is not in the
   file. A restored run can differ from an uninterrupted one:
   - With R8=1 or 3 and an unknown field, the restored run can start with the
@@ -48,6 +45,8 @@ is never evidence of what the chip does.
   - A save on the additional interlace line, or on the single additional line of
     R0<2 with R5=0, restarts as an R5 line. C9 has already reached R5, so
     adjustment goes on for up to 32 lines.
+  - A type 0 row C4=R7 whose VSYNC is blocked (C0-VSYNC-SHORT-LINE) restarts as
+    not blocked. An R7=C4 write later on that row then starts a VSYNC.
   - R4, R5 or R9 written after C0=1 of the saved line: the comparisons use the
     registers as saved, not the ones that decided at C0<2.
 - **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`,
@@ -207,7 +206,9 @@ is never evidence of what the chip does.
 - **Source:** `IMG_5089.jpeg` and `IMG_5090.jpeg` (C0-PROBE-BATCH).
 - **Open:** An adjustment that ends into the additional interlace line: that line
   holds C4, starts at the calculated C9 and always ends the frame, whatever R5
-  then holds. This is not measured on a CRTC 0.
+  then holds. This is not measured on a CRTC 0. Nor is R5 cleared by C0=2 and
+  written again later on an additional line that also ends its row at C9=R9. The
+  RTL then compares the new C9=0 with the last R5 only.
 
 ### C0-R9-TERMINAL-R4
 

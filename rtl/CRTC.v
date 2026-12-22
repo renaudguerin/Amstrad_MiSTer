@@ -1210,10 +1210,7 @@ always @(posedge CLOCK) begin
 		vsync_active_mid <= 1'b0;
 		type0_vsync_even <= !sna_pf;
 		type0_vsync_odd_row <= 0;
-		// A blocked type 0 match looks like one that is still due. R0 stands
-		// for the length of the line before.
-		vsync_allow      <= !SNA_VS && (CRTC_TYPE || SNA_REGS[0 +: 8] >= 2 ||
-		                                SNA_ROW != SNA_REGS[56 +: 7]);
+		vsync_allow      <= !SNA_VS;
 	end
 end
 
