@@ -26,6 +26,9 @@ is never evidence of what the chip does.
   (ACCC §19.5.2 p.207 table). ParityFrame is then C4.0, and ParityR6 its inverse
   once C4 has reached R6. Every other raster fits both fields, and both parities
   restart even.
+- **Blocked VSYNC:** A type 0 row C4=R7 without VSYNC is taken as blocked when
+  R0<2, with R0 standing for the length of the line before
+  (C0-VSYNC-SHORT-LINE).
 - **Open:** The state of these latches at the moment of saving is not in the
   file. The first frame after a load can differ from an uninterrupted run:
   - With R8=1 or 3 and an unknown field, the restored run can start with the
@@ -37,6 +40,9 @@ is never evidence of what the chip does.
     adjustment goes on for up to 32 lines.
   - R4, R5 or R9 written after C0=1 of the saved line: the comparisons use the
     registers as saved, not the ones that decided at C0<2.
+  - In an even interlaced field, a save in the first half of the C4=R7 line after
+    R0 has changed: VSYNC follows the saved R0, not the length of the line
+    before.
 - **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`,
   `type0_line_end_snapshot`.
 
@@ -393,6 +399,24 @@ is never evidence of what the chip does.
 - **Open:** The PPI samples bound the onset to this row entry. The physical
   order within the edge is not measured. R7 writes on the edge, the frame
   origin, adjustment and IVM keep their own rules.
+
+### C0-VSYNC-SHORT-LINE
+
+- **Rule:** VSYNC needs C0=2 on the line before C4=R7. Without it the match is
+  blocked until C4 or R7 changes. Every C0=0 cancels the state set at C0=2
+  (ACCC §13.2.2 p.107, §16.4.1.2 p.170).
+- **Model:** The C0 at which the line ends decides, on entry into the row. A
+  blocked match uses up the row's VSYNC permission, so nothing else is stored.
+- **Replayed by:** `t02l_type0_vsync_requires_preceding_c0_2`,
+  `t02o_type0_vsync_blocked_comparison_is_consumed` and
+  `t02o1_type0_midpoint_vsync_keeps_row_entry_decision`.
+- **Open:** Two cases are derived from the general rule and not measured. PPI
+  port B samples of VSYNC would settle both.
+  - In an even interlaced field VSYNC starts at the midpoint of the C4=R7 line.
+    If the line before has one or two characters and R0 then lengthens the C4=R7
+    line, there is no VSYNC.
+  - A line whose C0 wraps from 255 to 0 and ends at C0<2 blocks VSYNC, although
+    it passed C0=2 before the wrap.
 
 ### C0-VSYNC-WIDTH
 

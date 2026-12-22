@@ -928,7 +928,7 @@ reg [3:0] vsw_elapsed;
 wire vsync_tick_mid = VSYNC_r ? vsync_active_mid : vsync_mid;
 // Consume and start with the same origin comparison. The added line has no
 // ordinary last-line term to consume.
-wire vsync_line_blocked = (frame_new && !vsync_tick_mid) ?
+wire vsync_line_blocked = frame_new ?
     (vsync_origin_match && !e0_vsync_c0_2_qualified) : e0_vsync_line_blocked;
 wire vsync_count_tick = CLKEN && (vsync_tick_mid ?
     (CRTC_TYPE ? e1_field_count_tick : e0_field_count_tick) : line_new);
@@ -938,8 +938,8 @@ wire vsync_count_tick = CLKEN && (vsync_tick_mid ?
 // onset here (§13.3 p.115, §16.4.2 p.171) and does not describe the width.
 wire vsync_holdoff = CRTC_TYPE ? (VSYNC_r && (R0_h_total == 8'd0)) :
                                e0_vsync_holdoff;
-wire vsync_type0_mid_fire = ((row == R7_v_sync_pos && line == 0 &&
-    e0_vsync_c0_2_qualified && !e0_vsync_delay_suppress) || e0_vsync_delay_half);
+wire vsync_type0_mid_fire = (row == R7_v_sync_pos && line == 0 &&
+    !e0_vsync_delay_suppress) || e0_vsync_delay_half;
 // An ordinary C4 advance can leave a blocked C4=R7 match and reach a new
 // match on the same edge (ACCC §16.3-16.4.1.2 pp.169-170). The new row
 // re-arms the comparison, even when the preceding line was too short and
@@ -1114,12 +1114,13 @@ always @(posedge CLOCK) begin
 		if(type0_r6_zero_origin_r1_hit) begin
 			vde <= 0; vde_r <= 0;
 		end
+		// A Type 0 C4=R7 match whose preceding line never reached C0=2 is
+		// blocked until C4 or R7 changes, although no pulse was produced
+		// (ACCC §13.2.2 p.107, §16.4.1.2 p.170). It is consumed on row entry,
+		// also when the field starts VSYNC at the midpoint of the new line.
+		if(!CRTC_TYPE && vsync_line_blocked)
+			vsync_allow <= 0;
 		if(vsync_count_tick) begin
-			// A Type 0 C4=R7 match whose preceding line never reached C0=2 is
-			// consumed as blocked, although no pulse was produced (ACCC
-			// §16.4.1.2 p.170).
-			if(!CRTC_TYPE && vsync_compare_allowed && vsync_line_blocked)
-				vsync_allow <= 0;
 			// Type 0 skips the partial first line after a late R7=C4 write.
 			// Its engine clears that hold on this tick. Type 1 holds the
 			// active width while R0=0, including the last tick. C4/C9 keep
@@ -1182,7 +1183,10 @@ always @(posedge CLOCK) begin
 		vde_r            <= sna_vde;
 		VSYNC_r          <= SNA_VS;
 		vsync_active_mid <= 1'b0;
-		vsync_allow      <= !SNA_VS;
+		// A blocked type 0 match looks like one that is still due. R0 stands
+		// for the length of the line before.
+		vsync_allow      <= !SNA_VS && (CRTC_TYPE || SNA_REGS[0 +: 8] >= 2 ||
+		                                SNA_ROW != SNA_REGS[56 +: 7]);
 	end
 end
 

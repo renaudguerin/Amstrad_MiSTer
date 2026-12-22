@@ -356,11 +356,6 @@ public:
         // latch was unsampled; expanding the field set re-mints the golden
         // hash by design (no RTL behaviour change).
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_vsync_wait_line_start);
-        // Author-confirmed section 16.4.1.2 line history: both the current
-        // C0=2 observation and the retained preceding-line qualification are
-        // behavior-bearing state with reset/snapshot/live-type lifecycles.
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_vsync_c0_2_seen);
-        mix(r.CRTC__DOT__crtc_type0_engine__DOT__type0_vsync_preceding_c0_2);
         mix(r.CRTC__DOT__type0_r6_border);
         mix(r.CRTC__DOT__crtc_type1_engine__DOT__r6_border_condition);
         mix(r.CRTC__DOT__crtc_type1_engine__DOT__status_bit5_r);
@@ -1471,6 +1466,50 @@ void test_type0_vsync_qualified_r0_one_counts_two_characters(TestBench& test) {
         "R0=1 increments C3h on 1-to-0 and ends R3h=1 after two characters");
 }
 
+// The even field starts VSYNC at the midpoint of the first C4=R7 line, but C0=2
+// on the preceding line still decides it at C0=0 (French ACCC §13.2.2 p.107,
+// §16.4.1.2 p.170). A blocked match stays blocked for that C4, also when the
+// C4=R7 line is long and passes C0=2 before its own midpoint.
+void test_type0_midpoint_vsync_keeps_row_entry_decision(TestBench& test) {
+    const auto run_to_even_row = [&](std::uint8_t r7) {
+        test.prepare_for_reset(0);
+        const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
+            {0, 1}, {1, 1}, {2, 1}, {3, 0x11}, {4, 20},
+            {5, 0}, {6, 3}, {7, r7}, {8, 1},   {9, 1},
+        }};
+        for (const auto& [address, value] : registers) test.write_register(address, value);
+        test.reset();
+        test.select_register(0);
+        for (unsigned c = 0; c < 400; ++c) {
+            test.run_characters(1);
+            if (!test.frame_parity() && test.c4_reg() == 1 && test.line_reg() == 0 &&
+                test.c0() == 0 && c > 90) return;
+        }
+        throw TestFailure("midpoint VSYNC fixture reaches C4=1 of an even frame");
+    };
+    const auto pulse_within = [&](unsigned characters) {
+        bool pulse = test.raw_vsync();
+        while (characters--) {
+            test.run_characters(1);
+            pulse |= test.raw_vsync();
+        }
+        return pulse;
+    };
+
+    run_to_even_row(1);
+    test.expect_low("R0=1 blocks the even-field VSYNC at C4=R7", pulse_within(4));
+
+    run_to_even_row(1);
+    test.write_selected_register_now(15);
+    test.expect_low("a long C4=R7 line does not release the blocked match", pulse_within(32));
+
+    // The first long line qualifies the next row, so R7=2 starts its pulse.
+    run_to_even_row(2);
+    test.write_selected_register_now(15);
+    test.expect_low("no VSYNC before C4=R7", pulse_within(31));
+    test.expect_high("a preceding line that reached C0=2 starts VSYNC", pulse_within(9));
+}
+
 // AI/008D original CRTC1 photograph: all four PPI.B bit-0 samples are 1
 // in both R0=0 and R0=1 groups:
 // https://shaker.logonsystem.eu/images/cpc/CPC/AI_CRTC1_A.webp
@@ -1765,9 +1804,8 @@ void test_type0_interlace_vsync_rebuilds_after_snapshot(TestBench& test) {
     test.expect_parity_frame("snapshot fixture reaches even midpoint parity", false);
 
     // Enter type 0 at C4=0/C9=0, let the target line pass C0=2, then
-    // snapshot-load R7=0 at C0=4. SNA_LOAD deliberately clears derived
-    // type-0 history, so eligibility must be reconstructed from the live C0
-    // position rather than only from an edge observed after the clear.
+    // snapshot-load R7=0 at C0=4. A restored row that has not started VSYNC is
+    // still eligible, so the pulse starts at this line's midpoint.
     test.set_crtc_type(0);
     test.run_to_c0(4);
     const std::array<std::uint8_t, 10> snapshot = {
@@ -1780,7 +1818,7 @@ void test_type0_interlace_vsync_rebuilds_after_snapshot(TestBench& test) {
     test.run_characters(1);
     test.run_clock_ticks(1);  // VSYNC pin follows the internal pulse by one clock.
     test.expect_vsync_high(
-        "type 0 reconstructs C0=2 qualification after snapshot lifecycle clear");
+        "type 0 starts the restored row's VSYNC at the midpoint");
 }
 
 void test_type0_interlace_vsync_rebuilds_after_live_type_switch(TestBench& test) {
@@ -1807,9 +1845,8 @@ void test_type0_interlace_vsync_rebuilds_after_live_type_switch(TestBench& test)
     test.expect_c4("live-switch fixture reaches target C4=1", 1);
     test.expect_vsync_low("type 1 has not reached the target half-line tick");
 
-    // Switch only after this target line has passed C0=2. Type-0 private
-    // history was held clear while type 1 was selected, so the live C0
-    // position must reconstruct the already-earned qualification.
+    // Type 1 crossed the line end that decides the match, so the row is still
+    // eligible when type 0 reaches its midpoint.
     test.run_to_c0(4);
     test.set_crtc_type(0);
     test.run_to_c0(6);
@@ -1817,7 +1854,7 @@ void test_type0_interlace_vsync_rebuilds_after_live_type_switch(TestBench& test)
     test.run_characters(1);
     test.run_clock_ticks(1);  // VSYNC pin follows the internal pulse by one clock.
     test.expect_vsync_high(
-        "type 0 reconstructs C0=2 qualification after live type switch");
+        "type 0 starts the row's VSYNC at the midpoint after a live type switch");
 }
 
 void configure_vsync_reentrancy_fixture(TestBench& test,
@@ -10176,6 +10213,18 @@ void test_type0_line_end_snapshot_round_trip(TestBench& test) {
     saved.expect_line("save point before a terminal R9 write", 7);
     expect_restored_run(saved, "R9=10 at C0=R0", 2 * 320 * 64,
                         [](TestBench& bench) { bench.write_register(9, 10); });
+    // ACCC §16.4.1.2 p.170: R0=1 never reaches C0=2, so C4=R7 is blocked in an
+    // even field too, where VSYNC would start at the midpoint of the line.
+    TestBench blocked("");
+    blocked.set_crtc_type(0);
+    const std::array<std::uint8_t, 10> short_lines = {{1, 1, 1, 0x1e, 20, 0, 127, 1, 1, 1}};
+    for (std::uint8_t address = 0; address < short_lines.size(); ++address)
+        blocked.write_register(address, short_lines[address]);
+    blocked.reset();
+    blocked.run_characters(4);
+    blocked.expect_c4("blocked VSYNC save point", 1);
+    blocked.expect_line("blocked VSYNC save point", 0);
+    expect_restored_run(blocked, "blocked midpoint VSYNC", 2 * 42 * 2);
 }
 
 // Direct pins exercise an R8 write on the actual rollover and context
@@ -11666,6 +11715,9 @@ int main(int argc, char** argv) {
         {"t02o_type0_vsync_blocked_comparison_is_consumed",
          "ACCC v1.11 English section 16.4.1.2 pp.169-170 (FR §16.4.1.2 pp.170-171); model inference/hardware discriminator",
          test_type0_vsync_blocked_comparison_is_consumed},
+        {"t02o1_type0_midpoint_vsync_keeps_row_entry_decision",
+         "French ACCC v1.11 13.2.2 p107 and 16.4.1.2 p170",
+         test_type0_midpoint_vsync_keeps_row_entry_decision},
         {"t02p_type1_interlace_sync_even_parity_vsync",
          "ACCC v1.10 sections 16.4.2 and 19.3.2.1; type-1 R8=1 half-line route",
          test_type1_interlace_sync_even_parity_vsync},

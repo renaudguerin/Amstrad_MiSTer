@@ -102,10 +102,8 @@ module crtc_type0_engine
 	output           spurious_border_off,
 	output           vsync_line_fire,
 	// The type-0 C4=R7 comparison counts only if C0 reached 2 on the
-	// preceding line (ACCC §16.4.1.2 p.170). At an ordinary line end the line
-	// just finished supplies the result. The half-line path can also derive
-	// it from the current line after a snapshot load or type change cleared
-	// the history.
+	// preceding line (ACCC §16.4.1.2 p.170). Both are valid at a line end;
+	// blocked marks an entry into C4=R7 that does not count.
 	output           vsync_c0_2_qualified,
 	output           vsync_line_blocked,
 	// IVM VSYNC delay with odd R9 and odd R7 (§19.5.2): suppress holds off
@@ -520,35 +518,14 @@ end
 // selected.
 reg        type0_vsync_wait_line_start;
 
-// C0 must actually reach 2 on the line before C4=R7 (ACCC §16.4.1.2 p.170,
-// confirmed by Longshot on 2026-08-31).
-// This is line history, not a test of the current R0: changing R0 from above
-// 2 to 0 or 1 at C0=0 of the target line still starts VSYNC.
-reg type0_vsync_c0_2_seen;
-reg type0_vsync_preceding_c0_2;
-// The live value also rebuilds the history after a clear: if C0 is already
-// past 2, this line has passed C0=2.
-wire type0_vsync_line_reached_c0_2 = type0_vsync_c0_2_seen || (hcc >= 8'd2);
-wire type0_vsync_field_c0_2 = type0_vsync_preceding_c0_2 ||
-								 type0_vsync_line_reached_c0_2;
-assign vsync_c0_2_qualified = vsync_mid_phase ? type0_vsync_field_c0_2 :
-									 type0_vsync_line_reached_c0_2;
-
-always @(posedge CLOCK) begin
-	if(~nRESET | SNA_LOAD | CRTC_TYPE) begin
-		type0_vsync_c0_2_seen <= 0;
-		type0_vsync_preceding_c0_2 <= 0;
-	end
-	else if(CLKEN) begin
-		if(line_new) begin
-			type0_vsync_preceding_c0_2 <= type0_vsync_line_reached_c0_2;
-			type0_vsync_c0_2_seen <= 0;
-		end
-		else if(hcc == 8'd2) begin
-			type0_vsync_c0_2_seen <= 1;
-		end
-	end
-end
+// C0 must actually reach 2 on the line before C4=R7 (ACCC §13.2.2 p.107,
+// §16.4.1.2 p.170, confirmed by Longshot on 2026-08-31). Every C0=0 cancels
+// that state, so the C0 at which the line ends decides. This does not test the
+// current R0: changing R0 from above 2 to 0 or 1 at C0=0 of the target line
+// still starts VSYNC.
+// MODEL LIMIT [C0-VSYNC-SHORT-LINE]: a field whose VSYNC starts at the midpoint
+// of the C4=R7 line is taken to use the same decision, made at that line's C0=0.
+assign vsync_c0_2_qualified = hcc >= 8'd2;
 
 wire vsync_count_tick_t0 = CLKEN &&
 	(vsync_mid_phase ? (!r0_frozen_w && (hcc_next == {1'b0, R0_h_total[7:1]})) : line_new);
@@ -608,13 +585,8 @@ assign vde_toggle = !CRTC_TYPE && row == 0 && line == 0 && R6_v_displayed == 0;
 // holds C4 even while C9/R9 matches (§11.2.2 p.83 example 2). VSYNC starts
 // when C4 reaches R7 (§16.4.1 p.170).
 wire       vsync_fire_seam_raw = row_new && (row_next == R7_v_sync_pos);
-wire       vsync_fire_seam = vsync_fire_seam_raw && type0_vsync_line_reached_c0_2;
-// In progressive mode a blocked comparison is consumed on row entry. In
-// interlace it is consumed at the half-line count point, from stored history
-// or from C0=2 seen on the current line.
-assign vsync_line_blocked = vsync_mid_phase ?
-	((row == R7_v_sync_pos) && (line == 0) && !type0_vsync_field_c0_2) :
-	(vsync_fire_seam_raw && !type0_vsync_line_reached_c0_2);
+wire       vsync_fire_seam = vsync_fire_seam_raw && vsync_c0_2_qualified;
+assign vsync_line_blocked = vsync_fire_seam_raw && !vsync_c0_2_qualified;
 wire       type0_vsync_delay_arm = R9_v_max_line[0] && ivm_disp_r &&
                                    R7_v_sync_pos[0] && parity_frame && !in_adj;
 reg        type0_vsync_delay_d1;
