@@ -6,6 +6,16 @@ The project targets the DE10-Nano with Quartus Prime Lite 17.0.2 and Cyclone V d
 
 The [build workflow](../.github/workflows/build.yml) runs simulation checks and produces a downloadable RBF, fitter summary and timing report when synthesis is selected. Pull requests run the build checks. A release's attached RBF is the easiest installation path.
 
+Different branches can synthesize in parallel. A new Quartus job cancels an
+active compile for the same Git ref, even across hosted and local runners.
+Each pull request has its own merge ref and always builds on GitHub.
+
+Synthesis defaults to GitHub-hosted runners. In the owning repository, a
+single build can use the idle Quartus VM if the hosted routing job waited at
+least three minutes to start. For a manual build, select **Keep synthesis on
+GitHub-hosted runners** or pass `-f hosted_only=true` to
+`gh workflow run build.yml` to disable overflow.
+
 ## Local build
 
 On a machine with Quartus 17.0.2 and Cyclone V support:

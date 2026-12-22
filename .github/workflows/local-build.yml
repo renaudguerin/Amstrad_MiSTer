@@ -3,12 +3,11 @@ name: Local VM build
 # Tier B on the Quartus UTM VM: the same compile the hosted route performs,
 # executed by the maintainer's self-hosted runner.
 #
-# This workflow is deliberately workflow_dispatch-only. The repository is
-# public, and a self-hosted runner executes repository-controlled Tcl and RTL
-# without a container boundary. workflow_dispatch plus the job guard prevents
-# the checked-in workflow from serving fork PRs. They do not secure the runner
-# label against a malicious edit to another workflow, so the disposable VM is
-# still the isolation boundary. Keep both guards below when editing.
+# Allow direct dispatch and overflow from the owning repository only.
+# Quartus executes repository-controlled Tcl on a disposable VM. Keep the
+# job guard even though the caller also excludes pull requests.
+# This public repository runs directly on the VM without a container.
+# Another workflow can still target the label, so the VM provides isolation.
 
 on:
   workflow_dispatch:
@@ -20,9 +19,7 @@ on:
         options:
           - full
           - smoke
-  # Called by build.yml when its route job finds the Quartus VM online and
-  # idle. Only that caller reaches this path, and it refuses to route
-  # pull_request events, so the fork-PR guard below still holds.
+  # The hosted router can send a single compile here after a long queue delay.
   workflow_call:
     inputs:
       effort:
@@ -46,9 +43,8 @@ jobs:
     runs-on: [self-hosted, quartus-vm]
     timeout-minutes: 90
     concurrency:
-      # Same repository-wide slot as hosted builds (build.yml): a local
-      # compile and a hosted compile preempt each other, newest wins.
-      group: build-core-synthesis
+      # Match the hosted job so changing runners still supersedes this ref.
+      group: build-core-synthesis-${{ github.ref }}
       cancel-in-progress: true
 
     steps:
