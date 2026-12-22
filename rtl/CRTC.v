@@ -411,7 +411,7 @@ wire       e1_adj_from_row0;
 wire       e1_reload, e1_row0_reload, e1_row_addr_save, e1_field_count_tick, e1_hsync_off;
 wire       e1_vsync_line_fire, e1_r7_write_fire;
 wire       e1_r7_write_defer, e1_r7_mid_fire;
-wire       e1_r6_vde_value, e1_r6_write_match, e1_status_bit5, e1_r6_origin;
+wire       e1_r6_vde_value, e1_r6_write_match, e1_status_bit5;
 wire       e1_rfd_r0_extend;
 wire       e1_pf_write, e1_pf_value, e1_pc9_write, e1_pc9_value;
 wire       e1_line_poke, e1_line_poke_bit;
@@ -454,7 +454,7 @@ crtc_type1_engine crtc_type1_engine
 	.pf_write(e1_pf_write), .pf_value(e1_pf_value), .pc9_write(e1_pc9_write),
 	.pc9_value(e1_pc9_value),
 	.line_poke(e1_line_poke), .line_poke_bit(e1_line_poke_bit),
-	.status_bit5(e1_status_bit5), .r6_origin(e1_r6_origin)
+	.status_bit5(e1_status_bit5)
 `ifdef SSM_S_PASSIVE_TRACE
 	, .S_TRACE_STATE(s_trace_type1)
 `endif
@@ -1134,10 +1134,7 @@ always @(posedge CLOCK) begin
 			vsync_allow <= 1;
 		if(row_new) begin
 			if((frame_new & row !=0) | row_next != row) vsync_allow <= 1;
-			// The type-1 C4 reset during R5=0 adjustment reopens display like
-			// a frame origin, without raising frame_new (ACCC §11.3.2 p.87,
-			// §18.1-18.2.1 p.189).
-			if(frame_new | (CRTC_TYPE & e1_r6_origin)) begin
+			if(frame_new) begin
 				vde <= 1; vde_r <= 1;
 			end
 		end
