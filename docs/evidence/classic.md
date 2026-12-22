@@ -514,6 +514,18 @@ is never evidence of what the chip does.
   origin on the same edge, which can happen only in stuck adjustment or on the
   interlace extra line.
 
+### C1-START-COMPARE
+
+- **Rule:** On C0=R0, an R4 or R9 write does not cancel adjustment (ACCC §11.2.4
+  p.85), an R5 write from zero arms RFD (§11.6 pp.89-90), and an R0 write that
+  widens the last line of the frame extends it (§13.7.1.2 p.126).
+- **Model:** One mechanism covers the three rules. C0=R0, C4=R4 with C9=R9, and
+  R5=0 are sampled at the start of the character, before any write in it.
+- **Tested by:** `t08n`, `t08o`, `t08w` and `t13e` to `t13m` in `crtc-test`, and
+  `classic-rfd-aperture-test`.
+- **Open:** The ACCC gives the outcomes, not the sampling instant. The CPU cannot
+  write twice in one character, so it cannot show the difference.
+
 ### C1-RFD-R0-WIDEN
 
 - **Rule:** Widening R0 on C0=R0 of the last line of the frame does not end that

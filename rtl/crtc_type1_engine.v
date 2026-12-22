@@ -217,24 +217,8 @@ wire [4:0] pc9_toggled = {4'b0000, R9_v_max_line[0] ? parity_c9
 
 wire [4:0] crtc1_line_max = R9_v_max_line;
 
-// RFD ("Rupture For Dummies") is armed by an R5 write from zero to nonzero on
-// C0=R0 (ACCC §11.6 pp.89-90). Test the old R5 and C0 on the first clock of
-// the write, because the register file updates at once. Hold the event until
-// CLKEN, or use it directly if the write falls on CLKEN. A write held over
-// several clocks cannot trigger twice.
 wire r5_write_hit = CRTC_TYPE & r5_write;
-wire rfd_r5_accept = nRESET && !SNA_LOAD && hcc_last && r5_write_hit &&
-                     (R5_v_total_adj == 0) && (|DI[4:0]);
-reg rfd_r5_write_pending;
-wire rfd_arm = nRESET && !SNA_LOAD && CRTC_TYPE && CLKEN &&
-               (rfd_r5_accept || rfd_r5_write_pending);
-wire [4:0] crtc1_rollover_r5 = (CLKEN && rfd_r5_accept) ? DI[4:0] : R5_v_total_adj;
-always @(posedge CLOCK) begin
-    if(!nRESET || SNA_LOAD || !CRTC_TYPE || CLKEN)
-        rfd_r5_write_pending <= 0;
-    else if(rfd_r5_accept)
-        rfd_r5_write_pending <= 1;
-end
+wire [4:0] crtc1_rollover_r5 = (CLKEN && r5_write_hit) ? DI[4:0] : R5_v_total_adj;
 
 // Adjustment ends when C5+1 equals R5 at a line end. R5=0 never matches (ACCC
 // v1.10 §11.3.2).
@@ -285,32 +269,29 @@ wire       adj_retired_origin;
 wire       crtc1_adj_end_eff = crtc1_adj_end || adj_retired_origin ||
 							   (type1_add_line_active && line_new);
 
-// An R4 or R9 write on C0=R0 cannot cancel adjustment when the old C4=R4 and
-// C9=R9 both matched (ACCC §11.2.4 p.85). Record the match before the
-// register file changes. Only the entry is kept. The new R4/R9 still control
-// C4 and C9.
-wire adj_terminal_write_accept = nRESET && !SNA_LOAD && CRTC_TYPE &&
-                                hcc_last && !in_adj && !type1_add_line_active &&
-                                ordinary_frame_match &&
-                                (|R5_v_total_adj) && (r4_write || r9_write);
-wire adj_terminal_positive_r4 = adj_terminal_write_accept &&
-                                r4_write && (|DI[6:0]);
-reg adj_terminal_write_pending;
-reg adj_terminal_positive_r4_pending;
+// MODEL LIMIT [C1-START-COMPARE]: CRTC 1 is taken to compare at the start of a
+// character. A write during C0=R0 comes later and cannot take the result
+// back: an R4 or R9 write does not cancel adjustment (ACCC §11.2.4 p.85), an
+// R5 write from zero arms RFD (§11.6 pp.89-90), and an R0 write that widens
+// the frame's last line extends it (§13.7.1.2 p.126). The new values still
+// control what follows.
+reg char_start, line_was_last, frame_was_matched, r5_was_zero;
 always @(posedge CLOCK) begin
-    if(!nRESET || SNA_LOAD || !CRTC_TYPE || CLKEN) begin
-        adj_terminal_write_pending <= 0;
-        adj_terminal_positive_r4_pending <= 0;
+    char_start <= CLKEN;
+    if(!nRESET || SNA_LOAD || !CRTC_TYPE) begin
+        line_was_last     <= 0;
+        frame_was_matched <= 0;
+        r5_was_zero       <= 0;
     end
-    else if(adj_terminal_write_accept) begin
-        adj_terminal_write_pending <= 1;
-        adj_terminal_positive_r4_pending <= adj_terminal_positive_r4;
+    else if(char_start) begin
+        line_was_last     <= hcc_last;
+        frame_was_matched <= ordinary_frame_match && !in_adj && !type1_add_line_active;
+        r5_was_zero       <= R5_v_total_adj == 0;
     end
 end
-// Consumed once, at the character boundary. If a changed R0 moves the line
-// end, the exception does not carry over to a later character.
-wire adj_terminal_entry = hcc_end &&
-                          (adj_terminal_write_accept || adj_terminal_write_pending);
+
+// RFD ("Rupture For Dummies"): R5 goes from zero to nonzero on C0=R0.
+wire rfd_arm = CRTC_TYPE && CLKEN && hcc_last && r5_was_zero && rollover_r5_positive;
 
 wire       line_limit_match = type1_add_line_active ? 1'b1 : in_adj ? crtc1_adj_end_eff :
                                 ordinary_row_last;
@@ -348,25 +329,10 @@ end
 // MODEL LIMIT [C1-RFD-R0-WIDEN]: the extension is limited to the frame's last
 // line, the only case described. Whether R0 widening on C0=R0 extends other
 // lines is unknown.
-// Every term below requires CRTC_TYPE.
-wire r0_write_hit = CRTC_TYPE & r0_write;
-wire rfd_r0_write_accept = nRESET & ~SNA_LOAD & hcc_last & r0_write_hit &
-                                 ({1'b0, DI} > {1'b0, R0_h_total}) &
-                                 (line == crtc1_line_max) &
-                                 (row == R4_v_total) &
-                                 (R5_v_total_adj == 0) & ~in_adj;
-// Capture C0=R0 and the last-line match before the register write changes
-// them. The extended line starts at the next CLKEN. Later R4/R9 writes are
-// read when it ends.
-reg rfd_r0_write_pending;
-wire rfd_r0_widen_at_last_line = nRESET && !SNA_LOAD && CRTC_TYPE && CLKEN &&
-                                (rfd_r0_write_accept || rfd_r0_write_pending);
-always @(posedge CLOCK) begin
-    if(!nRESET || SNA_LOAD || !CRTC_TYPE || CLKEN)
-        rfd_r0_write_pending <= 0;
-    else if(rfd_r0_write_accept)
-        rfd_r0_write_pending <= 1;
-end
+wire [7:0] r0_now = r0_write ? DI : R0_h_total;
+wire rfd_r0_widen_at_last_line = CRTC_TYPE && CLKEN && line_was_last && (r0_now > hcc) &&
+                                 (line == crtc1_line_max) && row_last_w &&
+                                 (R5_v_total_adj == 0) && !in_adj;
 assign rfd_r0_extend = rfd_r0_widen_at_last_line;
 
 // If C9 differs from R9 at the end of the extended line, RFD always arms. If
@@ -403,7 +369,7 @@ end
 // priority over frame_new_w.
 wire       frame_adj_CRTC1 = !in_adj && !type1_add_line_active &&
                              rollover_r5_positive &&
-                             (ordinary_frame_match || adj_terminal_entry);
+                             (ordinary_frame_match || (frame_was_matched && !stage_a_edge));
 assign     frame_adj = frame_adj_CRTC1;
 // R5=0 stops C5 from ending adjustment but leaves the ordinary C4=R4 reset
 // active (ACCC §11.3.2 p.87, confirmed by Longshot on 2026-08-31). That reset is separate from row_frame_last, so
@@ -543,11 +509,8 @@ wire rfd_r1_gt_r0_disarm = rfd_vma_flag &
 // If C4 was 0 just before adjustment began, VMA loads from R12/R13 while C4=1
 // in adjustment (ACCC §11.2.4 p.85). A positive R4 write on the C0=R0 entry
 // edge suppresses this reload. An R9 write there does not.
-wire r4_positive_write_at_adj_entry = CRTC_TYPE & CLKEN & hcc_last &
-									 r4_write & (|DI[6:0]);
-wire crtc1_adj_entry_from_row0 = CRTC_TYPE & frame_adj_CRTC1 & (row == 0) &
-                                    ~r4_positive_write_at_adj_entry &
-                                    ~(adj_terminal_entry & adj_terminal_positive_r4_pending);
+wire [6:0] r4_now = r4_write ? DI[6:0] : R4_v_total;
+wire crtc1_adj_entry_from_row0 = CRTC_TYPE & frame_adj_CRTC1 & (row == 0) & (r4_now == 0);
 assign adj_from_row0 = crtc1_adj_entry_from_row0;
 // The reload applies on the line end that enters C4=1 as well as within that
 // row (ACCC §11.2.4 p.85). A terminal R9 write can delay that line end until
