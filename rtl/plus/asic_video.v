@@ -441,35 +441,21 @@ wire       frame_restart = frame_wrap | adj_frame_wrap |
 wire       row_parity_n = R9_v_max_line[0] ? ~parity_c9 : parity_c9;
 wire       frame_parity_n = ~parity_frame;
 wire [4:0] ivm_step = (raster + 5'd2) | {4'b0000, parity_c9};
-wire [4:0] ivm_row_reload = frame_wrap ? {4'b0000, frame_parity_n} :
-                                    enter_adj ? 5'd0 :
-                                                {4'b0000, row_parity_n};
+
+// C4 advances when a row ends and is not the last one. Entering adjustment or
+// the additional line holds it.
+wire       row_advance = c9_done & ~last_charline;
 
 // Values after the line-end edge, shared with the video pointer and display
-// enable so that all of them agree. The end of adjustment starts the
-// additional interlace line or restarts the frame; only a restart moves C4/C9
-// to the origin.
-wire [4:0] raster_n      = interlace_line ?
-                           (ivm_active ? {4'b0000, frame_parity_n} : 5'd0) :
-                           in_adj ?
-                           (adj_end_n ?
-                            (enter_interlace_line ? 5'd0 :
-                             (ivm_active ?
-                              {4'b0000, frame_parity_n} : 5'd0)) :
-                            raster + 5'd1) :
-                           c9_done ?
-                           (enter_interlace_line ? 5'd0 :
-                            (ivm_active ? ivm_row_reload : 5'd0)) :
-                           ivm_active ? ivm_step : raster + 5'd1;
-wire [6:0] charline_n    = interlace_line ? 7'd0 :
-                           (in_adj & adj_end_n) ?
-                           (enter_interlace_line ? charline : 7'd0) :
-                           in_adj ? charline :
-                           enter_adj ? charline :
-                           frame_wrap ? 7'd0 :
-                           c9_done ?
-                           (enter_interlace_line ? charline :
-                            charline + 7'd1) : charline;
+// enable so that all of them agree. In IVM a new frame or row starts on its
+// own parity. Adjustment and the additional line start at 0, and adjustment
+// lines count by one in every mode.
+wire [4:0] raster_n      = frame_restart ? {4'd0, ivm_active & frame_parity_n} :
+                           (enter_adj | enter_interlace_line) ? 5'd0 :
+                           c9_done ? {4'd0, ivm_active & row_parity_n} :
+                           (ivm_active & ~in_adj) ? ivm_step : raster + 5'd1;
+wire [6:0] charline_n    = frame_restart ? 7'd0 :
+                           row_advance ? charline + 7'd1 : charline;
 wire       adj_n         = in_adj ? !adj_end_n : enter_adj;
 wire       interlace_line_n = interlace_line ? 1'b0 :
                               enter_interlace_line;
@@ -513,8 +499,7 @@ always @(posedge CLOCK) begin
 	                                  (presentation_interlace | presentation_sync_start);
 				parity_c9    <= frame_parity_n;
 			end
-			else if (ivm_active && c9_done && !enter_adj &&
-			         R9_v_max_line[0]) begin
+			else if (ivm_active && row_advance && R9_v_max_line[0]) begin
 				parity_c9 <= row_parity_n;
 			end
 		end
@@ -820,10 +805,7 @@ end
 // to C4=R7, C9=0, including the start of adjustment and the additional line.
 // In IVM a row can start on an odd C9, so a real C4 change is also a target.
 // Only that case can take the one-line odd-frame delay.
-wire        vsync_new_c4_start = hcc_last &&
-                                  (frame_restart ||
-                                   (!in_adj && !interlace_line && c9_done &&
-                                    !last_charline));
+wire        vsync_new_c4_start = hcc_last && (frame_restart | row_advance);
 wire        vsync_new_c4_target = vsync_new_c4_start &&
                                    (charline_n == R7_v_sync_pos);
 wire        vsync_zero_target = hcc_last &&
