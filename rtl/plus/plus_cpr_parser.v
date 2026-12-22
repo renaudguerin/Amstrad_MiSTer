@@ -1,11 +1,9 @@
 // Amstrad Plus CPR (RIFF) cartridge image parser.
 //
-// Parses a sequential ioctl stream carrying a .cpr image, validating the RIFF
-// container and block chunks ("cb00".."cb31"), forwarding page data to
-// plus_cartridge_memory, and pulsing control lines (load_begin, load_commit,
-// load_abort).  A cbNN chunk declaring more than one 16 KiB page is malformed
-// and aborts the load (fail closed); see the Plus architecture contract,
-// "CPR parser policy (P0)".
+// Parses the ioctl stream of a .cpr image, checks the RIFF container and its
+// block chunks ("cb00".."cb31"), forwards page data to plus_cartridge_memory,
+// and pulses load_begin, load_commit and load_abort. A cbNN chunk that
+// declares more than one 16 KiB page is malformed and aborts the load.
 
 module plus_cpr_parser
 (
@@ -183,10 +181,10 @@ always @(posedge clk) begin
 		end
 		else if (cpr_download_d && !cpr_download) begin
 			load_valid <= 1'b0;
-			// Bounded outer-size tolerance: permit commit when stream ends cleanly
-			// at the exact RIFF boundary (STATE_DONE) or between complete chunks
-			// (STATE_CHUNK_ID with sub_idx == 0) with at least one block delivered
-			// and no pending writes or errors.
+			// Commit when the stream ends cleanly, either at the exact RIFF
+			// boundary (STATE_DONE) or between complete chunks (STATE_CHUNK_ID
+			// with sub_idx == 0). At least one block must have been delivered,
+			// with no pending write and no error.
 			if ((state == STATE_DONE || (state == STATE_CHUNK_ID && sub_idx == 2'd0)) && has_block && !load_valid && !load_error) begin
 				load_commit <= 1'b1;
 			end
@@ -382,10 +380,10 @@ always @(posedge clk) begin
 										state      <= STATE_ERROR;
 									end
 									else if (is_block && (full_chunk_len > 32'd16384)) begin
-										// A cbNN page is exactly 16 KiB; a longer
-										// declared block cannot be valid cartridge
-										// data. Abort instead of silently dropping
-										// the excess (A5a, review cd47d7d).
+										// A cbNN page is exactly 16 KiB, so a
+										// longer block is not valid cartridge
+										// data. Abort rather than drop the
+										// excess silently.
 										load_abort <= 1'b1;
 										state      <= STATE_ERROR;
 									end

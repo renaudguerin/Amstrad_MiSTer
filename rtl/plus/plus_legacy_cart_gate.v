@@ -1,7 +1,6 @@
-// Legacy expansion devices keep their loaded image across ordinary CPC
-// resets, like physical hardware. Their bus ownership is nevertheless a
-// machine-level capability: a previously loaded classic cartridge must not
-// claim memory while a Plus/GX4000 cartridge is running.
+// Classic expansion devices keep their loaded image across a CPC reset, as the
+// hardware does. They must not claim memory while a Plus or GX4000 cartridge
+// is running, so their bus access depends on the machine model.
 
 module plus_legacy_cart_gate
 (

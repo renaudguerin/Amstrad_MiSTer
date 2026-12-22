@@ -1,13 +1,11 @@
 //============================================================================
-//  Amstrad Plus ASIC (AMS40489 "Arnold V") integrated video — CRTC type 3
-//  foundation: register file and horizontal character counter.
+//  Amstrad Plus ASIC (AMS40489) integrated video: CRTC type 3 and the pixel
+// path.
 //
-//  This module is the Plus-stream counterpart of the classic rtl/CRTC.v
-//  wrapper. Per the Plus architecture contract the ASIC's CRTC-3 is a new
-//  behavioural implementation, never a third personality inside the classic
-//  core. P1 scope (roadmap §5, architecture §4): CRTC3 counters, MA/RA, DE,
-//  both sync widths, VSYNC gate, +1µs display alignment; exact readback
-//  quirks stay in P5.
+// Contains the CRTC type 3 registers and counters, sync generation, register
+// readback, the split screen and soft scroll, and the pixel and palette
+// output. It is separate from the classic CRTC in rtl/CRTC.v. ASIC_40226
+// selects the CRTC type 4 variant used for the cost-reduced CPC.
 //
 //  Technical information sourced from the "Amstrad CPC CRTC Compendium" by
 //  Longshot (CC BY-NC-ND).
@@ -19,30 +17,30 @@
 //  in the credits of any distributed product built from them. Individual
 //  rules cite their ACCC section at the point of implementation.
 //
-//  Deliberate exclusions (each must land with its own vectors later):
-//   - IVM C9/C4 counting, frame/C9 parity, the even-frame additional line,
-//     MID-VSYNC, and the odd-frame/odd-C4 VSYNC correction are implemented
-//     below for R8=3.  R8=1 sync-only interlace keeps ordinary body-line
-//     raster/address generation, adds the CRTC3/4 even-frame line, and applies
-//     its alternate-field VSYNC midpoint (FR §19.6.4 p.218 / §19.7.3 p.219;
-//     EN pp.218-219).
-//   - Light pen R16/R17: no light-pen strobe source is emulated. The
-//     registers are stored and readable since P5 (mod-8 map slots 0/1) and
-//     seedable from an SNA header (B8-5), but nothing at runtime ever writes
-//     them (named assumption at the readback section).
-//   - R4 deadline outcomes (French §12.5 p.103) follow from registers
-//     storing when the board-shaped write strobe ends. There is no explicit
-//     ROM-select decode here; READY/A13 qualification remains upstream.
+// Plus references cited below:
+// - [ARNOLD] Arnold V specification
+// - [ARNOLD-REV] revised Arnold V specification
+// - [KT] Kevin Thacker, "Extra CPC Plus Hardware Information",
+//   cpctech.cpc-live.com/docs/cpcplus.html
+// - Grimware Gate Array page,
+//   grimware.org/doku.php/documentations/devices/gatearray
 //
-//  P5 scope landed here: the mod-8 read map with stored R14/R15, the
-//  R10/R11 status group, and the full readback contract (section at the
-//  bottom of this file). The IN-performs-write trap is a property of the
-//  upstream bus wiring (the write strobe deliberately does not distinguish
-//  read from write cycles); the motherboard pins it.
+// Scope:
+// - Both interlace modes are implemented. R8=3 (IVM) changes the C9/C4
+//   counting. R8=1 keeps ordinary raster counting and adds the extra line of
+//   the even frame and the half-line VSYNC (ACCC FR v1.11 §19.6.4 p.218,
+//   §19.7.3 p.219).
+// - Light pen: R16/R17 are stored, readable and restored from a snapshot, but
+//   there is no strobe source, so nothing else writes them.
+// - Registers store when the write strobe ends. The R4 deadlines of ACCC FR
+//   v1.11 §12.5 p.103 follow from that. READY and A13 are handled upstream.
+// - An IN from a CRTC write port also performs a write. That comes from the
+//   motherboard wiring, whose write strobe does not depend on the bus
+//   direction.
 //============================================================================
 
 module asic_video #(
-	// The 40226 profile selects its horizontal RGB blank and Mode 2 phase.
+	// Selects the 40226 horizontal RGB blank and Mode 2 phase
 	parameter ASIC_40226 = 1'b0
 )
 (
@@ -58,10 +56,9 @@ module asic_video #(
 	input      [7:0] DI,
 	output reg [7:0] DO,
 
-	// Raster timing outputs. DE follows the SKEW-DISPTMG programming
-	// (ACCC §19.2, types 0/3/4); MA is the current video pointer VMA and
-	// RA the scanline address C9 (which carries the adjustment index on
-	// types 3/4, ACCC §11.2.6).
+	// Raster timing outputs. DE follows the R8 display skew (ACCC §19.2, types
+	// 0/3/4). MA is the current video pointer VMA. RA is the scanline address;
+	// on types 3/4 C9 also counts the adjustment lines (ACCC §11.2.6).
 	output reg       HSYNC,
 	output           HSYNC_WRAP_REARM,
 	output reg       VSYNC,
@@ -72,45 +69,32 @@ module asic_video #(
 	output    [13:0] MA,
 	output     [4:0] RA,
 
-	// Horizontal counter tap for later raster consumers (PRI/sprites/DMA)
+	// Horizontal counter C0 for the interrupt, sprite and DMA logic
 	output     [7:0] HCC,
 
-	// Vertical counter taps: C4 char-row counter, C9 scanline-in-row
-	// counter (which doubles as the vertical-adjustment line index on
-	// types 3/4, ACCC §11.2.6), and the adjustment-active flag.
+	// Vertical counters: C4 (character row), C9 (line in the row, and the
+	// adjustment line index on types 3/4, ACCC §11.2.6) and the
+	// adjustment-active flag.
 	output     [6:0] LINE,
 	output     [4:0] ROW,
 	output           ADJ,
 
-	// Screen split & soft scroll control registers (P6, from asic_regs)
+	// Split screen and soft scroll registers (asic_regs)
 	input      [7:0] SPLT,
 	input     [13:0] SSA,
 	input      [7:0] SSCR,
 
-	// ---- Locked-ASIC pixel path (P1 remainder, architecture §4/§7) ----
+	// ---- Pixel path ----
 	//
-	// Behavioral locked-ASIC Gate-Array emulation: decodes the video-memory
-	// word addressed by MA into pen numbers at the documented mode-dependent
-	// rate and translates pens plus border into 4-bit-per-channel RGB
-	// through the fixed legacy-colour table. Sources, cited at each point of
-	// use below:
-	//  - [KT] Kevin Thacker, "Extra CPC Plus Hardware Information",
-	//    cpctech.cpc-live.com/docs/cpcplus.html (via web.archive.org capture
-	//    20230923001014), Palette section: measured 32-entry hardware-colour
-	//    -> R,G,B table (mid level = 6). Cross-checked entry by entry against
-	//    this repository's own ga40010 netlist DAC equations during P1
-	//    extraction; all 32 agree.
-	//  - Byte/pixel structure per video mode: Grimware Gate Array page
-	//    (grimware.org/doku.php/documentations/devices/gatearray, §RMR,
-	//    "Byte/Pixel structure" table; already cited by rtl/color_mix.sv).
-	//    The checked-in netlist corroborates it: the mode-0 leftmost pixel
-	//    nibble {b1,b5,b3,b7} is exactly the netlist cidx tap order
-	//    {shift_reg[1],[5],[3],[7]} sampled on a freshly loaded register
-	//    (rtl/GA40010/video.sv).
-	//  - Two video bytes per CRTC character: ga40010 latches VIDEO_BUF twice
-	//    per character (vidbuf_clk_en, rtl/GA40010/ga40010.sv) and every CPC
-	//    display line spans 80 bytes at R1=40 characters — MA is a word
-	//    address. This port models that word directly.
+	// Decodes the video word addressed by MA into pens at the rate of the
+	// current mode, and converts pens and border to 4 bits per channel.
+	// - The colour table holds the [KT] measured values, with a middle level
+	//   of 6. All 32 entries agree with the ga40010 DAC equations.
+	// - The pixel layout of each mode is from the Grimware "Byte/Pixel
+	//   structure" table. For Mode 0 it matches the ga40010 tap order
+	//   {shift_reg[1],[5],[3],[7]} (rtl/GA40010/video.sv).
+	// - Each CRTC character displays two bytes. MA is a word address, and
+	//   VIDEOD carries that word.
 	input               PIXEN,     // 16 MHz dot enable; 16 dots per character
 	input      [15:0]   VIDEOD,    // VRAM word for the current MA address:
 	                               // {odd byte (second half), even byte}
@@ -122,51 +106,37 @@ module asic_video #(
 	output reg [3:0]    RGB_R,     // 4-bit levels per channel ([KT]: 0/6/15)
 	output reg [3:0]    RGB_G,
 	output reg [3:0]    RGB_B,
-	output reg [4:0]    PEN,       // observability for later raster consumers:
+	output reg [4:0]    PEN,       // for tests:
 	                               // {showing_border, decoded ink nibble}
 
-	// Sprite-plane interface (P4). HWRAP strobes the line seam for the
-	// sprite engine's horizontal scale. SPR_* is the composited sprite pixel,
-	// shown between the screen and the border (asic-reference §5
-	// priority: border > sprites > screen), under HSYNC force-blank.
+	// Sprite plane. HWRAP marks the line seam for the sprite engine. SPR_* is
+	// the selected sprite pixel. Priority is border > sprites > screen
+	// ([ARNOLD §2.1]), and HSYNC blanks everything.
 	output           HWRAP,
 	input            SPR_EN,
 	input     [11:0] SPR_RGB,
 
-	// ---- ASIC 12-bit palette port (asic-reference §6) ----
+	// ---- 12-bit palette port ([ARNOLD §2.2]) ----
 	//
-	// On a Plus the pen/border lookup is the 32-entry 12-bit palette held
-	// in asic_regs, not the fixed 27-colour Gate-Array ROM: PAL_ADDR names
-	// the entry this dot needs (pen 0-15 inside DE, entry 16 for the
-	// border) and PAL_RGB returns it as {G,R,B} nibbles. asic_regs
-	// registers that read, so PAL_RGB lags PAL_ADDR by one CLOCK — which
-	// still lands a dot early relative to the RGB register here, because
-	// PIXEN is one clock in four.
+	// PAL_ADDR names the entry for this dot (pens 0-15 inside DE, 16 for the
+	// border) and PAL_RGB returns it as {G,R,B}. asic_regs registers the read.
+	// The one-clock delay is hidden because PIXEN is active one clock in four.
 	//
-	// PAL_EN low keeps the internal [KT] legacy-colour ROM below. That is
-	// the standalone-bench path (sim/plus/asic_video_test.cpp and
-	// p1_video_test_top.v elaborate this module with no asic_regs beside
-	// it); the production motherboard ties it high. Legacy PENR/INKR
-	// writes still reach the screen with PAL_EN high because asic_regs
-	// shadows them into palette entries 0-16.
+	// PAL_EN high selects this port; legacy PENR/INKR writes still reach the
+	// screen because asic_regs copies them into entries 0-16. PAL_EN low
+	// selects the internal colour table, for the 40226 variant and for unit
+	// tests without asic_regs.
 	input            PAL_EN,
 	output     [4:0] PAL_ADDR,
 	input     [11:0] PAL_RGB,
 
-	// ---- B8-5 snapshot apply (SNA v1 register file + v3 counters) ----
+	// ---- Snapshot restore (CRTC registers and v3 counters) ----
 	//
-	// SNA_LOAD is the shared sna_apply pulse. Every input here is a
-	// SETTLED header value: the drain finished several clocks earlier, so
-	// nothing sampled on this edge can be a same-edge owner output. The
-	// registered owner reset released one clock before the pulse, so this
-	// module is out of reset while it applies.
-	//
-	// Scope note (Plus probe results): SNA v3 does
-	// serialize the counters below, but it does NOT serialize the video
-	// pointer latches, frame/C9 parity, interlace pending events or the
-	// pixel-serializer phase. Those take an explicit deterministic seed
-	// (VMA/VMA' from the settled R12/R13, everything else its reset value);
-	// arbitrary mid-frame pixel fidelity is therefore not promised.
+	// SNA_LOAD is the shared sna_apply pulse and every input is a settled
+	// header value. This module is already out of reset when it arrives. SNA
+	// v3 does not record the pointer latches, the field parity, pending
+	// interlace events or the pixel shifter. The pointers restart from R12/R13
+	// and the rest from reset values, so the first frame may differ.
 	input            SNA_LOAD,
 	input      [4:0] SNA_ADDR,   // header 42: selected register index
 	// The header carries whole bytes while several CRTC registers are
@@ -197,11 +167,9 @@ module asic_video #(
 //----------------------------------------------------------------------
 // Register file
 //
-// Writes decode the full five-bit index (ACCC §28.1.9 notes reads are
-// mod-8 on types 3/4 while writes reach the selected storage register;
-// software stores into R14/R15 and reads them back through slots 6/7).
-// Select indices 10/11 (ASIC status, read-only), 16/17 (light pen) have
-// no storage here (§21.2.3 table, p.247).
+// Writes decode the full five-bit index; reads on types 3/4 use only the low
+// three bits (ACCC §28.1.9). R10/R11 are read-only status registers with no
+// storage, and R16/R17 (light pen) cannot be written (§21.2.3 table p.247).
 //----------------------------------------------------------------------
 
 reg  [4:0] addr;
@@ -209,8 +177,6 @@ reg  [4:0] addr;
 /* verilator lint_off UNUSEDSIGNAL */
 reg [7:0] R0_h_total;
 reg [7:0] R1_h_displayed;
-// R1/R2/R3 gain consumers with the display and sync phases; this scaffold
-// pragma block shrinks as each phase lands.
 /* verilator lint_off UNUSEDSIGNAL */
 reg [7:0] R2_h_sync_pos;
 reg [3:0] R3_h_sync_width;
@@ -219,33 +185,27 @@ reg [6:0] R6_v_displayed;
 reg [6:0] R7_v_sync_pos;
 reg [1:0] R8_skew;         // bits 5:4, SKEW-DISPTMG (types 0/3/4, §19.1)
 /* verilator lint_on UNUSEDSIGNAL */
-// R8 bits 1:0 select interlace modes.  Mode 3 drives the IVM counter below;
-// modes 0/1/2 retain the ordinary body-line C9 cadence. Mode 1 still seeds
-// ParityC9 on entry as required by §19.8.4; §19.6.4/§19.7.3 additionally give
-// it the CRTC3/4 even-frame line and MID-VSYNC phase.
+// R8 bits 1:0 select the interlace mode. Mode 3 is IVM. Modes 0, 1 and 2 keep
+// ordinary C9 counting. Mode 1 also seeds ParityC9 on entry (§19.8.4) and has
+// the extra line and half-line VSYNC (§19.6.4, §19.7.3).
 reg [1:0] R8_interlace;
 assign PROGRESSIVE = R8_interlace == 2'b00;
 reg [6:0] R4_v_total;
 reg [4:0] R5_v_total_adj;
 reg [4:0] R9_v_max_line;
-// Full 8-bit storage (P5): bits 7:6 are the §20.5 (p.245) extended
-// start-address bits ("These 2 bits represent bits 14 and 15 of the video
-// pointer"). The 14-bit VMA reload below consumes R12[5:0] only; the
-// >16K carry mechanism those bits take part in is not modelled, but the
-// bits are stored and readable (§21.2.3 slot 4 returns the full register).
+// All eight bits are stored and readable (§21.2.3 slot 4). Bits 7:6 are the
+// extended start address, bits 14 and 15 of the video pointer (§20.5 p.245).
+// The carry beyond 16K that uses them is not modelled, and VMA loads R12[5:0]
+// only.
 reg [7:0] R12_start_addr_h;
 reg [7:0] R13_start_addr_l;
-// Cursor address (§21.2.3 slots 6/7): stored and readable on types 3/4 —
-// "it is perfectly possible to store values in these registers and then
-// read them back" (§21.2.3 note). R14 is 6-bit (bits 7:6 read 0); R15
-// full 8-bit. The cursor itself is not managed on the CPC (no CUDISP
-// consumer); only the storage exists. ACCC v1.10 supersedes [KT]'s
-// earlier "always return 0" observation for these slots.
+// Cursor address: stored and readable on types 3/4 (§21.2.3 slots 6/7). R14
+// has 6 bits and R15 has 8. The CPC does not use the cursor. [KT] says these
+// slots always read 0; the ACCC supersedes it.
 reg [5:0] R14_cursor_h;
 reg [7:0] R15_cursor_l;
-// Light pen (§21.2.3 slots 0/1): readable pointer registers with no
-// CPC-side strobe source. Nothing at runtime writes them; only reset and an
-// SNA header restore set them (named assumption; see the readback section).
+// Light pen (§21.2.3 slots 0/1): readable, but the CPC has no strobe source.
+// Only reset and a snapshot restore set them.
 reg [5:0] R16_pen_h;
 reg [7:0] R17_pen_l;
 
@@ -260,12 +220,11 @@ assign SNAP_REGS = {
 };
 /* verilator lint_on UNUSEDSIGNAL */
 
-// Registers and the index store on the first clock after the board-shaped
-// write strobe ends, or when RS changes within one continuous strobe.
-// French ACCC v1.11 §4.4.3 p.26 places the Plus OUT (C),r update in the
-// fourth microsecond, not at the start of the strobe. A13=0 fragmented
-// strobes (§12.5 p.103) therefore store at the end of their first fragment.
-// Hardware observation: original Plus SHAKER A2/C 0009 (R8 live skew).
+// HARDWARE VERIFIED [ASIC-REG-WRITE]: registers and the index store when the
+// write strobe ends, or when RS changes within one strobe (ACCC FR v1.11
+// §4.4.3 p.26, §12.5 p.103).
+// For OUT (C),r that is the fourth microsecond. The fragmented strobes of a
+// write with A13=0 store at the end of their first fragment.
 reg       wr_q, wr_rs_q;
 reg [7:0] wr_d_q;
 wire      wr_now = ENABLE & ~nCS & ~R_nW;
@@ -274,9 +233,8 @@ wire      wr_commit = wr_q & (~wr_now | (RS != wr_rs_q));
 wire      wr_data_now = wr_now && RS;
 wire      wr_data_pending = wr_q && wr_rs_q;
 
-// Pending data writes to R0/R2/R3: set from the clock after sampling
-// through the commit clock. Consumers that must act before storage take
-// wr_d_q while set; the register file still stores on release or RS handover.
+// Data writes to R0/R2/R3 that have been sampled but not stored. Logic that
+// must act before the store uses wr_d_q while these are set.
 wire r0_write_pending = wr_data_pending && (addr == 5'd0);
 wire r2_write_pending = wr_data_pending && (addr == 5'd2);
 wire r3_write_pending = wr_data_pending && (addr == 5'd3);
@@ -310,11 +268,9 @@ always @(posedge CLOCK) begin
 		R17_pen_l        <= 8'd0;
 	end
 	else if (SNA_LOAD) begin
-		// Header 42/43-54. R10/R11 are the read-only type-3 status groups
-		// (§21.2.3) and have no storage here, so their serialized bytes are
-		// deliberately dropped rather than inventing writable cursor
-		// registers. R16/R17 DO have storage (light-pen latches with no CPC
-		// strobe source), so the header seeds them.
+		// Header 42/43-54. The serialised R10/R11 bytes are dropped, because
+		// those registers are read-only status on type 3 (§21.2.3). The header
+		// does seed R16/R17.
 		addr             <= SNA_ADDR;
 		R0_h_total       <= SNA_REGS[  0 +: 8];
 		R1_h_displayed   <= SNA_REGS[  8 +: 8];
@@ -339,9 +295,8 @@ always @(posedge CLOCK) begin
 		end
 		else begin
 			case (addr)
-			// Writes keep the full five-bit decode (§21.2.3 truncates
-			// READS to three bits only): aliased selects 4/20 must
-			// program R4/R12 distinctly, exactly as software assumes.
+			// Writes decode all five bits. Only reads are truncated to three
+			// (§21.2.3), so selects 4 and 20 must stay distinct.
 			5'd00: R0_h_total     <= wr_d_q;
 			5'd01: R1_h_displayed <= wr_d_q;
 			5'd02: R2_h_sync_pos  <= wr_d_q;
@@ -364,55 +319,51 @@ always @(posedge CLOCK) begin
 end
 
 //----------------------------------------------------------------------
-// Horizontal character counter C0 ("HCC")
+// Horizontal character counter C0
 //
-// C0 counts 0..R0 inclusive (ACCC FR v1.11 §13.1 p.104). Use the
-// stored R0 for the terminal comparison. This preserves the ordinary
-// OUT(C)/OUTI deadlines (§13.6.3 p.125 and original Plus SHAKER A4).
-// Original Plus B31R0.CPR and R0REST.CPR (22 November 2026) distinguish
-// the ordinary and ROM-select alias deadlines and show that a late
-// restore to the current C0 can miss the wrap. The stored comparison
-// models these outcomes; the physical comparator phase is unmeasured.
-//
-// If stored R0 is below C0 outside a terminal match, C0 increments
-// through eight-bit overflow (unverified lowering model, t01e).
+// C0 counts 0..R0 inclusive (ACCC FR v1.11 §13.1 p.104).
+// HARDWARE VERIFIED [ASIC-R0-TERMINAL]: the end of line compares C0 with the
+// stored R0, so a late write back to the current C0 can miss the wrap (ACCC FR
+// v1.11 §13.6.3 p.125).
+// MODEL LIMIT [ASIC-R0-TERMINAL]: the phase of the physical comparator is
+// unmeasured. If R0 is lowered below C0, C0 is assumed to count on through its
+// eight-bit overflow.
 //----------------------------------------------------------------------
 
 reg [7:0] hcc;
 
-// Status, split capture, VSYNC phase and zero entry see the sampled
-// write byte from the first strobe clock. On release the same byte
-// commits to R0, so the pending write is the only live override.
+// Status, split capture, VSYNC phase and the R0=0 entry see the written byte
+// from the first clock of the strobe. The same byte is stored on release.
 wire [7:0]  r0_live = r0_write_pending ? wr_d_q : R0_h_total;
 
-// An index committing on this clock is the select in force for the data.
+// An index stored on this clock already selects the register for the data.
 wire [4:0]  r0_addr_now = (wr_commit & ~wr_rs_q) ? wr_d_q[4:0] : addr;
 wire r0_write_now = wr_data_now && (r0_addr_now == 5'd0);
-// Supply the filter with real Plus raster geometry. A short physical R0
-// can alias to a nominal learned period after masking multiple raw rises.
+// Tell crt_filter when the Plus line length is realistic. A very short R0 can
+// otherwise look like a normal line period once several HSYNC rises have been
+// masked.
 assign HSYNC_WRAP_REARM = !ASIC_40226 &&
     nRESET && !SNA_LOAD && !r0_write_now && !r0_write_pending &&
-    // crt_filter WRAPPED_MIN_PERIOD is 190 + 60 + 2 = 252 CE4 ticks, i.e.
-    // 63 four-tick characters; C0 runs 0..R0, so R0 >= 62. Change both
-    // together. The two checks stay distinct.
+    // crt_filter WRAPPED_MIN_PERIOD is 190 + 60 + 2 = 252 CE4 ticks, i.e. 63
+    // four-tick characters. C0 runs 0..R0, so R0 >= 62. Change both together.
     (R0_h_total >= 8'd62);
 
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
-// The R6 border latch takes the state its rule implies for the restored
-// row: set once C4 has reached R6. The restore line itself stays blank.
+// The R6 border latch takes the state that its rule gives for the restored
+// row: set once C4 has reached R6. The restored line itself stays blank.
 wire        sna_vde    = SNA_LINE < SNA_REGS[48 +: 7];
 
-// Status and terminal split capture use the live total. Line end and
-// STATUS1 bit 7 retain the stored comparison.
+// Status and the terminal split capture use the live total. Line end and
+// STATUS1 bit 7 use the stored one.
 wire        hcc_stored_match = (hcc == R0_h_total);
 wire        hcc_equal = (hcc == r0_live);
-// Original Plus SHAKER AI/008D needs the zero stretch when an R0=0
-// write starts at C0=0 and straddles the next character edge. Count
-// that seam so C4/C9 keep running (§13.5 p.123) and the deferred VSYNC
-// can be armed. This models the photographed PPI samples; the ASIC's
-// zero-entry phase is unmeasured.
-// A stored zero already matches at C0=0. Only a pending zero can
-// add a seam, so HWRAP does not need the full live-byte mux.
+// HARDWARE VERIFIED [ASIC-R0-ZERO]: writing R0=0 while C0=0 ends the line at
+// the next character edge, and C4/C9 keep counting (ACCC FR v1.11 §13.5
+// p.123).
+// MODEL LIMIT [ASIC-R0-ZERO]: the phase at which the ASIC accepts the zero is
+// unmeasured.
+// A stored zero already matches at C0=0. Only a pending zero needs this term,
+// so HWRAP does not depend on the whole live byte.
 wire        hcc_zero_entry = (hcc == 8'd0) && r0_write_pending && (wr_d_q == 8'd0);
 wire        hcc_last = hcc_stored_match || hcc_zero_entry;
 wire [7:0]  hcc_next = hcc_last ? 8'h00 : hcc + 8'd1;
@@ -424,28 +375,23 @@ always @(posedge CLOCK) begin
 end
 
 //----------------------------------------------------------------------
-// Vertical counters: C9 (raster line within the character row) and C4
-// (character row within the frame), plus the vertical-adjustment state.
+// Vertical counters: C9 (line in the character row), C4 (character row) and
+// the vertical-adjustment state.
 //
-// Vertical decisions use live registers at the line-end edge. A write on
-// the decision edge itself is seen by the next decision in this model.
+// Vertical decisions use the stored registers at the line-end edge. A write
+// stored on that edge affects the next decision.
 //
-// C9/R9 completion uses ">=" not equality: on types 3/4 an R9 lowered
-// below the current C9 forces next-C9=0 with normal row accounting,
-// "it is impossible to overflow C9" (ACCC §10.3.4 p.78). Equality alone
-// is the natural case; the greater-than term is the forced reset.
+// C9 ends the row on ">=", not "=". On types 3/4, an R9 lowered below C9 makes
+// the next C9 zero with normal row counting, and C9 cannot overflow (ACCC
+// §10.3.4 p.78).
 //
-// Entering adjustment from the last character row does NOT increment C4:
-// it stays equal to R4 for every adjustment line (ACCC §11.2.6 p.85),
-// and R6==R4 consequently covers those lines too (§18.2.4 note).
-// Adjustment ends when the next adjustment-line index C9+1 has reached
-// R5 — or would pass it after a mid-adjustment R5 shrink; both end the
-// management on the same line ("Whether with R5 or R9, it is impossible
-// to overflow C9", ACCC §11.3.3 p.87).
+// Entering adjustment from the last row does not increment C4. It stays equal
+// to R4 on every adjustment line (ACCC §11.2.6 p.85), so R6=R4 blanks those
+// lines too (§18.2.4 note). Adjustment ends when C9+1 reaches R5, or passes it
+// because R5 was lowered (ACCC §11.3.3 p.87).
 //
-// An R4 lowered below the current C4 makes the frame-end equality
-// unreachable: C4 free-runs through its seven-bit range (ACCC §12.5
-// p.102, "overflow of the C4 counter"), in contrast to C9 above.
+// If R4 is lowered below C4, C4 counts on through its seven-bit range (ACCC
+// §12.5 p.102).
 //----------------------------------------------------------------------
 
 reg  [6:0] charline;
@@ -461,24 +407,22 @@ reg        parity_c9;
 wire       ivm_active    = (R8_interlace == 2'b11);
 wire       sync_interlace_active = (R8_interlace == 2'b01);
 wire       c9_done       = in_adj ? 1'b0 : (raster >= R9_v_max_line);
-// The R4 deadline outcomes of French ACCC v1.11 §12.5 p.103 (ordinary
-// early, ordinary late, ROM-shaped fragmented windows) follow from registers
-// storing when the board-shaped write strobe ends (see wr_commit); no
-// separate match retention is needed.
+// The R4 deadlines of ACCC FR v1.11 §12.5 p.103 follow from storing registers
+// at the end of the write strobe (see wr_commit).
 wire       last_charline = (charline == R4_v_total);
-// The additional line follows the completed R5 block and exits directly at
-// the real frame origin (§19.6.4 p.218).  Its forced C9=0 must not re-enter
-// adjustment when R9 is also zero.
+// The additional interlace line follows the last R5 line and leads directly to
+// the frame origin (§19.6.4 p.218). Its forced C9=0 must not start adjustment
+// again when R9 is also zero.
 wire       enter_adj     = ~interlace_line & c9_done & last_charline &
                            (R5_v_total_adj != 5'd0);
 wire       adj_end_n     = ((raster + 5'd1) >= R5_v_total_adj);
 wire       body_frame_end = c9_done & last_charline &
                             (R5_v_total_adj == 5'd0);
 
-// ACCC v1.11 FR §19.6.4 p.218 (EN p.218): either R8=3 or R8=1 gives the even frame exactly
-// one line after its R5 lines (or directly after the body when R5=0).
-// CRTC3/4 keep C4 on its last value and force C9=0 for that line. The current
-// ParityFrame is sampled before it toggles at the following real origin.
+// With R8=1 or 3 the even frame has one more line after its R5 lines, or after
+// the last row when R5=0 (ACCC FR v1.11 §19.6.4 p.218). CRTC 3/4 hold C4 and
+// force C9=0 on that line. ParityFrame is sampled before it toggles at the
+// next frame origin.
 wire       extra_line_due = (ivm_active | sync_interlace_active) &
                              ~parity_frame;
 wire       enter_interlace_line = extra_line_due &
@@ -490,12 +434,10 @@ wire       interlace_frame_wrap = interlace_line;
 wire       frame_restart = frame_wrap | adj_frame_wrap |
                            interlace_frame_wrap;
 
-// §19.8.4 pp.236-241: IVM advances C9 by two while retaining ParityC9.
-// Odd R9 toggles the parity at each ordinary C4 increment; a frame restart
-// instead aligns it to the newly toggled ParityFrame.  These terms are
-// deliberately IVM-gated so never-entered R8=0 counting is bit-identical
-// to the pre-IVM implementation.  On exit, the next C9<R9 seam therefore
-// resumes the documented +1 progression and the ordinary row end reloads 0.
+// IVM advances C9 by two and keeps its parity in ParityC9 (§19.8.4
+// pp.236-241). An odd R9 toggles that parity at each C4 increment, and a frame
+// restart aligns it with the new ParityFrame. Outside IVM these terms have no
+// effect. After leaving IVM, C9 counts by one again from its current value.
 wire       row_parity_n = R9_v_max_line[0] ? ~parity_c9 : parity_c9;
 wire       frame_parity_n = ~parity_frame;
 wire [4:0] ivm_step = (raster + 5'd2) | {4'b0000, parity_c9};
@@ -503,10 +445,10 @@ wire [4:0] ivm_row_reload = frame_wrap ? {4'b0000, frame_parity_n} :
                                     enter_adj ? 5'd0 :
                                                 {4'b0000, row_parity_n};
 
-// Next-state values at the line-end edge, shared with the video-pointer
-// and display-enable logic so every consumer sees one consistent seam.
-// Adjustment end either starts the scheduled interlace line or restarts the
-// frame; only the latter changes C4/C9 to the new frame origin.
+// Values after the line-end edge, shared with the video pointer and display
+// enable so that all of them agree. The end of adjustment starts the
+// additional interlace line or restarts the frame; only a restart moves C4/C9
+// to the origin.
 wire [4:0] raster_n      = interlace_line ?
                            (ivm_active ? {4'b0000, frame_parity_n} : 5'd0) :
                            in_adj ?
@@ -543,14 +485,13 @@ always @(posedge CLOCK) begin
 		parity_c9    <= 1'b0;
 	end
 	else if (SNA_LOAD) begin
-		// Headers AB/AC/AD/B0 bit 7. During vertical total adjust the
-		// serialized adjustment counter (AD) is the live index and AC is
-		// meaningless (format note 4); on types 3/4 that index lives in C9
-		// itself (ACCC §11.2.6 p.85), so it lands in `raster` either way.
+		// Headers AB/AC/AD and B0 bit 7. During vertical adjustment AD is the
+		// live index and AC has no meaning (format note 4). On types 3/4 that
+		// index is C9 (ACCC §11.2.6 p.85), so it loads into raster either way.
 		charline       <= SNA_LINE;
 		raster         <= SNA_ADJ ? SNA_VTA : SNA_RASTER;
 		in_adj         <= SNA_ADJ;
-		// Not serialized by the format: deterministic reset seed.
+		// Not in the format, so start from the reset value.
 		interlace_line <= 1'b0;
 		parity_frame   <= 1'b0;
 		parity_c9      <= 1'b0;
@@ -563,10 +504,9 @@ always @(posedge CLOCK) begin
 			raster   <= raster_n;
 			charline <= charline_n;
 
-			// ParityFrame runs at every real frame origin, independent of
-			// the current R8 mode (§19.5.5).  ParityC9 alignment is visible
-			// only to IVM counting, but is maintained here so a later entry
-			// starts from a well-defined frame state.
+			// ParityFrame toggles at every frame origin, whatever R8 is
+			// (§19.5.5). ParityC9 matters only in IVM, but is kept aligned
+			// here so that a later entry into IVM starts from a known state.
 			if (frame_restart) begin
 				parity_frame <= frame_parity_n;
 				frame_interlace <= R8_interlace[0] &
@@ -579,9 +519,8 @@ always @(posedge CLOCK) begin
 			end
 		end
 
-		// §19.8.4 p.237: changing R8 to either interlace mode seeds
-		// ParityC9 from the current C9 when the R8 write commits (the
-		// same instant R8 itself stores), not one clock later.
+		// Selecting either interlace mode seeds ParityC9 from the current C9
+		// on the clock that stores R8 (§19.8.4 p.237).
 		if (wr_commit & wr_rs_q & (addr == 5'd8) &
 		    ((wr_d_q[1:0] == 2'b01) | (wr_d_q[1:0] == 2'b11)) &
 		    (wr_d_q[1:0] != R8_interlace)) begin
@@ -591,53 +530,46 @@ always @(posedge CLOCK) begin
 end
 
 //----------------------------------------------------------------------
-// Video pointer: VMA (current) and VMA' (row-start latch).
+// Video pointer: VMA (current) and VMA' (row start).
 //
-// Two-stage {R12,R13} -> VMA' -> VMA behaviour, as on type 0. The ACCC
-// v1.11 §20.3.4 p.244 opening-sentence/current-pointer-model reading (the
-// later prose drops C9; hardware confirmation remains open) is used here:
-// at the frame origin C4=C9=C0=0 BOTH pointers reload from R12/R13, except
-// that a terminal-line split inhibits the VMA' reload (see split_held).
-// At any other line start VMA loads the updated VMA'. The row-end
-// capture VMA' <- VMA fires at C0==R1 on the live row-end test
-// (row_latch_done: displayed RA >= R9 outside IVM) and is suppressed during
-// vertical adjustment, which instead re-solidifies the captured row base
-// each adjustment line ("without updating the video pointer", ACCC §11.2.6
-// p.85).
+// {R12,R13} feeds VMA', which feeds VMA, as on type 0. At the frame origin
+// (C4=C9=C0=0) both load from R12/R13 (ACCC FR v1.11 §20.3.4 p.244), except
+// that a split captured on the last line keeps VMA' (see split_held). A later
+// passage of that section omits C9 from the condition. This follows its
+// opening sentence, and hardware has not confirmed the choice.
+// At any other line start VMA loads VMA'. VMA' captures VMA at C0=R1 on the
+// last line of a row (row_latch_done). During vertical adjustment the row base
+// is held instead (ACCC §11.2.6 p.85).
 //
-// With R1>R0 the capture can never fire, so every row re-displays the
-// frozen VMA' base — character-line repetition (ACCC §17.2.2 p.179) with
-// no spurious border substitution on types 3/4 (§17.6.2/§19.2.4).
+// With R1 > R0 the capture never happens, so every row repeats the same data
+// (ACCC §17.2.2 p.179). Types 3/4 add no border in that case (§17.6.2,
+// §19.2.4).
 //----------------------------------------------------------------------
 
 reg [13:0] vma;
 reg [13:0] vma_latch;
 
-// Selected §20.3.4 frame-origin reading; see the source-conflict note above.
+// Frame origin according to §20.3.4 (see above)
 wire pointer_frame_origin = (ivm_active | sync_interlace_active) ?
                             frame_restart :
                             (!adj_n && (charline_n == 7'd0) &&
                              (raster_n == 5'd0));
 
-// P6: Soft scroll vertical scanline offset (SSCR[6:4], asic-reference §8)
+// Soft scroll: vertical line offset SSCR[6:4] ([ARNOLD §2.5])
 wire [4:0] ra_eff = {raster[4:3], (raster[2:0] + SSCR[6:4]) & 3'd7};
 
-// Row-end VMA latch update: outside IVM, a level test ra_eff >= R9 at
-// C0=R1 advances the source row, so it moves before SSCR wraps RA to 0
-// (Arnold V §2.5, asic-reference §8).  For R9 = 7 the wrapped ra_eff stays
-// in 0..7 and this is the equality test; for R9 < 7 with a nonzero offset it
-// captures on several lines of a row (original Plus probe V3 screen 25:
-// R9=3, offset 2 captures on raw rasters 1-3).  With R9 > 7 only RA's low three
-// bits wrap, and ra_eff can pass R9 on several lines of one row: R9=11,
-// offset 5 displays 5,6,7,0,1,2,3,4,13,14,15,8 and captures on raw raster
-// 8, 9 and 10, advancing three source rows per character row. Original Plus
-// probe 15 shows exactly that (rows 00,03,06,...; AmSpirit identical;
-// Plus timing observations). In IVM the §19.8.4 C9>=R9 decision is
-// the terminal-line test, including the even-parity overshoot line.
-// MODEL LIMIT (B26): SHAKER AO 009A needs the 40489 R1 comparison
-// sampled on character entry and used for VMA' at the outgoing edge.
-// A later store changes R1 without changing the captured comparison.
-// The physical write aperture is unmeasured (ACCC FR v1.11 §17.3 p.181).
+// VMA' captures at C0=R1 when the displayed line ra_eff is at or past R9. A
+// nonzero scroll offset therefore moves the source row on before RA wraps to 0
+// ([ARNOLD §2.5]).
+// HARDWARE VERIFIED [ASIC-ROW-LATCH]: this is a level test (ra_eff >= R9), so
+// with R9 other than 7 it can capture on several lines of one row.
+// With R9=7 it is the usual equality. In IVM the test is the last-line
+// decision C9 >= R9 (§19.8.4), including the even-parity overshoot line.
+//
+// HARDWARE VERIFIED [ASIC-R1-ENTRY]: an R1 write after C0 has reached R1 does
+// not cancel the capture (ACCC FR v1.11 §17.3 p.181).
+// MODEL LIMIT [ASIC-R1-ENTRY]: R1 is compared on entry to the character and
+// the result is used at its end. The physical write window is unmeasured.
 reg r1_match_on_entry;
 always @(posedge CLOCK) begin
     if (!nRESET)
@@ -655,43 +587,41 @@ wire row_latch_event = CLKEN && !in_adj && !interlace_line &&
                        row_r1_match &&
                        row_latch_done;
 
-// P6: Eight-bit split compare (asic-reference §8). Ordinary capture is
-// at R1. The R5=0 normal terminal line uses R0 when C4=R4 and C9=R9
-// [ARNOLD-REV §2.3]; original Plus V3 screen21 captures an SSA rewrite
-// after R1. Equality is deliberate: an R9 overshoot keeps R1 (t08l).
+// Split screen: eight-bit line compare ([ARNOLD §2.3]). The capture is
+// normally at C0=R1.
+// HARDWARE VERIFIED [ASIC-SPLIT-TERMINAL]: with R5=0, the last line of the
+// frame captures the split address at C0=R0 instead ([ARNOLD-REV §2.3]).
+// The test is an equality on purpose: a line past R9 still captures at R1.
 wire split_match = (SPLT != 8'd0) && ({charline[4:0], raster[2:0]} == SPLT);
-// PA3: with R5>0 the last normal line keeps R1 (V4 screen28 late enable
-// misses; AmSpirit early enable captures). The actual adjustment-ending
-// line instead accepts a late enable in AmSpirit Lite1.15.1, then carries
-// SSA to frame1 onwards. R0 is the selected sampling model; the exact edge
-// and both original-Plus early/late controls remain unmeasured. Restrict
-// this added case to non-interlace: extra-line timing remains unprobed.
-// See Plus timing observations; t08n/t08o pin the oracle outcomes.
+// With R5>0 the last normal line still captures at R1.
+// MODEL LIMIT [ASIC-SPLIT-ADJUST]: the last adjustment line captures at C0=R0,
+// as in the AmSpirit emulator; the exact edge on a real Plus is unmeasured.
+// The rule is limited to non-interlaced modes, because the additional
+// interlace line has not been tested.
 wire split_adj_end = in_adj && adj_end_n &&
                      !ivm_active && !sync_interlace_active;
 wire split_at_r0 = (last_charline && (raster == R9_v_max_line) &&
                     !in_adj && (R5_v_total_adj == 5'd0)) ||
                    split_adj_end;
-// split_at_r0 shares the R4 deadline with the vertical counters; that
-// sharing is not independently evidenced for screen split. The capture
-// compares C0 with r0_live. Ordering against the stored-R0 terminal when
-// an R0 write straddles line end remains unmeasured.
-// Original 6128 Plus V4 screen27 captures at adjustment indexes 0, 1
-// and 8 (the low-three-bit alias); adjustment must not mask the comparator.
+// split_at_r0 uses the same end-of-line position as the vertical counters, but
+// with the live R0. No measurement confirms that sharing, or the order when an
+// R0 write straddles the line end.
+// HARDWARE VERIFIED [ASIC-SPLIT-ADJUST]: the split comparator also works on
+// vertical-adjustment lines.
 wire split_latch_event = CLKEN && split_match &&
                          (split_at_r0 ? hcc_equal : (hcc == R1_h_displayed));
 
-// A split captured on the terminal line of a frame survives the frame
-// origin in VMA' while VMA still reloads from R12/R13 (original Plus probe
-// 11, SPLT=55 matching line 311 through the eight-bit compare; AmSpirit
-// identical): frame line 0 shows R12/R13, line 1 onwards SSA.
-// A split earlier on this line blocks only the origin seed. A new row
-// capture can still replace it. A current split wins even at C0=R1=R0.
+// HARDWARE VERIFIED [ASIC-SPLIT-HELD]: a split captured on the last line of a
+// frame survives in VMA', so line 0 shows R12/R13 and line 1 onwards shows the
+// split address.
+// An earlier split on the line blocks only the load from R12/R13. A row
+// capture can still replace it. A split on the current edge always wins, even
+// with C0=R1=R0.
 reg split_held;
 wire frame_origin = CLKEN && hcc_last && pointer_frame_origin;
 wire [13:0] frame_address = {R12_start_addr_h[5:0], R13_start_addr_l};
 
-// VMA' capture priority is split > origin seed > row.
+// VMA' priority: split, then frame origin, then row capture.
 reg [13:0] vma_latch_next;
 always @* begin
 	if (split_latch_event)
@@ -723,43 +653,37 @@ always @(posedge CLOCK) begin
 		else if (split_latch_event) split_held <= 1'b1;
 
 		if (hcc_last) begin
-			// §20.3.4: VMA always starts the frame at R12/R13. Other
-			// lines use the capture on this edge, including C0=R1=R0
-			// (ACCC §17.1 p.177 / §17.6.1 p.186).
+			// VMA always starts the frame at R12/R13 (§20.3.4). Other lines
+			// use the value captured on this edge, including C0=R1=R0 (ACCC
+			// §17.1 p.177, §17.6.1 p.186).
 			if (pointer_frame_origin)
 				vma <= frame_address;
 			else
 				vma <= vma_latch_next;
 		end
 		else if (!hcc_last) begin
-			// VMA increments on every character cell processed,
-			// displayed or border (ACCC §17.1 p.177).
+			// VMA increments on every character, displayed or border (ACCC
+			// §17.1 p.177).
 			vma <= vma + 14'd1;
 		end
 	end
 end
 
 //----------------------------------------------------------------------
-// Display enable.
+// Display enable
 //
-// Horizontal: DISPTMG on at C0=0, off from C0=R1 (ACCC §17.1 p.176).
-// The registered clear makes an R1==R0 line show exactly one border
-// character at C0=R0 (the interline blip, §17.6.1), while R1>R0 keeps
-// the whole line displayed because the equality never fires (types 3/4
-// substitute nothing, §17.6.2). R1=0 clears every line start: no
-// characters are ever displayed (§17.1/§18.3.1).
+// Horizontal: on at C0=0, off from C0=R1 (ACCC §17.1 p.176). R1=R0 leaves one
+// border character at C0=R0 (§17.6.1). With R1>R0 the whole line is displayed
+// (§17.6.2). R1=0 displays nothing (§17.1, §18.3.1).
 //
-// Vertical: the R6 test runs ONLY at the beginning of a line on types
-// 3/4 — mid-line R6 updates are not considered until the next line
-// start ("The update of R6 during the line is therefore not considered",
-// ACCC §18.2.4 p.190). There is no R6==0 special case (§18.3.4). Because
-// C4 stays ==R4 through adjustment, R6==R4 borders those lines too
+// Vertical: types 3/4 test R6 only at the start of a line, so a write during
+// the line waits for the next one (ACCC §18.2.4 p.190). R6=0 is not special
+// (§18.3.4). C4 stays at R4 during adjustment, so R6=R4 blanks those lines too
 // (§18.2.4 note).
 //
-// SKEW-DISPTMG (R8 bits 5:4; types 0/3/4, §19.2): 00 immediate, 01/10
-// delay both border edges by one/two characters, 11 BORDER ON (output
-// suppressed). Only the visible edges shift; pointer bookkeeping is
-// unaffected (§19.2.3 p.195).
+// R8 bits 5:4 (types 0/3/4, §19.2): 00 no delay, 01/10 delay both border edges
+// by one or two characters, 11 border everywhere. The video pointer is not
+// affected (§19.2.3 p.195).
 //----------------------------------------------------------------------
 
 reg       hde;
@@ -768,12 +692,12 @@ reg [1:0] dde;
 
 wire      disp_raw = hde & vde;
 
-// The R6 border is a latch (ACCC v1.11 FR §18.1/§18.2.1 p.189, §18.2.4
-// p.190): it sets at a line start with C4=R6 and only the frame origin
-// clears it, so a later R6 rewrite neither cancels it nor, below C4 and
-// without equality, sets it. The origin is C4=C9=C0=0, which a C4 overflow
-// wrap also reaches without a frame end (§12.5 p.103), so the shared
-// pointer_frame_origin clears it rather than frame_restart.
+// The R6 border is a latch (ACCC FR v1.11 §18.1, §18.2.1 p.189, §18.2.4
+// p.190). It sets at a line start with C4=R6, and only the frame origin clears
+// it. A later R6 write therefore cannot cancel it, or set it without equality.
+// The origin is C4=C9=C0=0, which C4 also reaches by overflow without a frame
+// end (§12.5 p.103), so this uses pointer_frame_origin rather than
+// frame_restart.
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
 		hde <= 1'b0;
@@ -781,8 +705,8 @@ always @(posedge CLOCK) begin
 		dde <= 2'b00;
 	end
 	else if (SNA_LOAD) begin
-		// A snapshot blanks the restore line (hde low) and seeds the
-		// R6 latch from C4 (sna_vde); hde re-derives at the next line seam.
+		// A restore blanks the current line (hde low) and seeds the R6 latch
+		// from C4. hde follows the normal rule from the next line.
 		hde <= 1'b0;
 		vde <= sna_vde;
 		dde <= 2'd0;
@@ -803,37 +727,25 @@ always @(posedge CLOCK) begin
 end
 
 //----------------------------------------------------------------------
-// HSYNC (ACCC §14/§15).
+// HSYNC (ACCC §14, §15)
 //
-// HSYNC starts when C0 reaches R2 and lasts R3l characters. Types 3/4
-// generate a 16-character HSYNC when R3l=0 ("it is impossible not to
-// generate HSYNC", §14.6 p.142). The width counter is a free-running
-// nibble compared against the LIVE R3l: a mid-HSYNC rewrite below the
-// already-counted value wraps the full nibble before the new equality
-// can hit, so an interrupted HSYNC never ends early (§14.5 general rule;
-// compendium-02 §4). There is no R3.JIT on types 3/4 (§14.5).
+// HSYNC starts when C0 reaches R2 and lasts R3l characters. On types 3/4 R3l=0
+// gives 16 (§14.6 p.142). The width counter is a free-running nibble compared
+// with the live R3l. If R3l is written below the count, the nibble must wrap
+// before it matches (§14.5).
 //
-// The start comparison keys on the ENTERING edge (hcc_next == R2) so the
-// registered HSYNC is visible during character R2 itself, matching the
-// §15.2.2 chronograms where C3l=0 sits under C0=R2 — the same
-// registered-output convention the DISPTMG logic uses for C0=R1.
+// The start compares hcc_next with R2, so the registered HSYNC is active
+// during character R2 itself (§15.2.2).
 //
-// Type-1..4 re-entrancy bug (§15.3.1 p.149): when C0 reaches R2 on the
-// same edge that C3 reaches R3l, the active pulse does not end. C3 keeps
-// counting through its wrapped nibble until the next equality. This is a
-// live collision, not a static register relation: §15.3.5 p.152 shows a
-// CRTC3 R2 rewrite from 11 to 21 creating the collision at the natural
-// end of an already-active pulse. The R0=0, R2=0, R3l=1 extreme makes
-// every end edge collide and therefore produces infinite HSYNC
-// (§15.3.2).
-//
-// HARDWARE VERIFIED 6128 Plus, P6.CPR, 19 Dec 2026, both runs:
-// HS16 (R0=15, R2=0, R3l=0) gave 00 FFFF over 480 IRQ polling iterations.
-// HS15 and HS17 gave 01 00C2 and 01 0079. See plus_session_hardware_test.py
-// and local/captures/hardware-session-2026-12-19/6128-plus/phone/
-// IMG_4512.HEIC and IMG_4539.HEIC.
-// MODEL LIMIT: apply the same collision rule at the nibble wrap (R3l=0).
-// The IRQ window does not measure raw HSYNC or prove indefinite extension.
+// If C0 reaches R2 on the edge where C3 reaches R3l, the pulse does not end,
+// and C3 counts on through its nibble to the next match (types 1 to 4, §15.3.1
+// p.149). A live R2 write can cause the same collision (§15.3.5 p.152). With
+// R0=0, R2=0, R3l=1 every end collides and HSYNC never ends (§15.3.2).
+// HARDWARE VERIFIED [ASIC-HSYNC-COLLISION]: R0=15, R2=0, R3l=0 gives no
+// interrupts, while lines one character shorter or longer do.
+// MODEL LIMIT [ASIC-HSYNC-COLLISION]: applying the collision rule to the
+// 16-character width (R3l=0) is inferred from the missing interrupts, not from
+// HSYNC itself.
 //----------------------------------------------------------------------
 
 reg [3:0] hsc;
@@ -843,19 +755,18 @@ reg       vsync_mid_pending;
 reg       vsync_delay_pending;
 reg       vsync_r0_zero_pending;
 
-// During a selected R2 write, HSYNC starts on the comparator edge even
-// when storage commits later. The original Plus SHAKER AR B1/B2 and A3
-// A1/A2 callers lose that edge if they use only stored R2. The same start
-// comparison participates in the live collision of French §15.3.5 p.152.
+// HARDWARE VERIFIED [ASIC-HSYNC-LIVE-R2]: the start comparison sees an R2
+// write before it is stored (ACCC FR v1.11 §15.3.5 p.152).
+// The same comparison feeds the collision rule above.
 wire [7:0] hsync_position            = r2_write_pending ? wr_d_q : R2_h_sync_pos;
 wire       hsync_start               = (hcc_next == hsync_position);
 wire [3:0] hsc_next                  = hsc + 4'd1;
-// MODEL LIMIT (B26): The HSYNC comparator sees the captured low nibble
-// during an R3 data write. French ACCC v1.11 §14.5.3 p139 and Plus SHAKER
-// AY/F (00C9) end the pulse at C3=5 for the OUT(C) at C0vs=13. Waiting for
-// wr_commit misses that equality on the production bus and adds 16 clocks
-// of C3 (one full nibble wrap). The physical comparator aperture remains
-// unmeasured. Keep the register's strobe-end store for other consumers.
+// HARDWARE VERIFIED [ASIC-HSYNC-LIVE-R3]: the end comparison sees an R3 write
+// before it is stored (ACCC FR v1.11 §14.5.3 p.139).
+// MODEL LIMIT [ASIC-HSYNC-LIVE-R3]: the physical comparator window is
+// unmeasured.
+// Waiting for the store would miss the match and add a full nibble wrap. Other
+// users of R3 keep the stored value.
 wire [3:0] hsync_width               = r3_write_pending ? wr_d_q[3:0] : R3_h_sync_width;
 wire       hsync_end_hit             = (hsc_next == hsync_width);
 
@@ -867,9 +778,8 @@ always @(posedge CLOCK) begin
 		hsc   <= 4'd0;
 	end
 	else if (SNA_LOAD) begin
-		// Header B0 bit 1 + AE. The width counter is only meaningful while
-		// HSYNC is executing (format note 9), so an inactive restore starts
-		// the counter at 0 rather than carrying a stale count.
+		// Header B0 bit 1 and AE. The width counter has a meaning only during
+		// HSYNC (format note 9), so an inactive restore starts it at 0.
 		HSYNC <= SNA_HS;
 		hsc   <= SNA_HS ? SNA_HSW : 4'd0;
 	end
@@ -879,7 +789,7 @@ always @(posedge CLOCK) begin
 			if (hsync_end_hit && !hsync_start) begin
 				HSYNC <= 1'b0;
 			end
-			// else: bug path — keep the pulse asserted and let hsc roll on
+			// else: collision. HSYNC stays active and hsc counts on.
 		end
 		else if (hsync_start) begin
 			HSYNC <= 1'b1;
@@ -889,31 +799,27 @@ always @(posedge CLOCK) begin
 end
 
 //----------------------------------------------------------------------
-// VSYNC.  Outside IVM, ACCC §16.4.4 p.171 (FR §16.4.4 p.172) starts only at line starts where
-// C4==R7 AND C9==0 AND C0==0 hold simultaneously; rewriting R7 to the
-// current C4 while C0>0 does not trigger.  In IVM, FR §19.5.5 pp.214-216
-// (EN pp.214-216) and FR §19.7.3 p.219 (EN p.219) move the even-frame start to C0=R0/2 on the first line of
-// C4=R7.  On an odd frame with odd R9 and odd R7, the start is delayed to
-// the following line.  The R7=0 priority exception naturally samples the
-// outgoing ParityFrame here because frame_restart and the parity NBA share
-// the same edge: outgoing even schedules MID-VSYNC in the new odd frame;
-// outgoing odd starts a seam pulse in the new even frame.
+// VSYNC
 //
-// There is no re-entrancy protection — a condition that persists across a
-// finished pulse restarts it immediately. Width is R3h lines with 0 meaning
-// 16 (§14.2).  §16.1 p.160 advances that line count at C0=0: MID-VSYNC
-// changes the pulse's start only, not the C3h count phase.  Dynamic R3h
-// rewrites follow the CRTCs-0/3/4 rule (compendium-02 §2).  The ASIC needs
-// >=3 active lines to emit monitor C-VSYNC, which belongs to the integrated
-// pipeline phase.
+// Outside IVM it starts only at a line start with C4=R7, C9=0 and C0=0.
+// Writing R7 = C4 later in the line does not start it (ACCC FR v1.11 §16.4.4
+// p.172).
+// In interlace modes the even frame starts it at C0=R0/2 on the first line of
+// C4=R7. In IVM, an odd frame with odd R9 and odd R7 starts it one line later
+// (§19.5.5 pp.214-216, §19.7.3 p.219). For R7=0 the decision uses the parity
+// of the frame that is ending: even gives a half-line VSYNC in the new odd
+// frame, odd gives a line-start VSYNC in the new even frame.
+//
+// A condition that still holds when a pulse ends starts another at once. The
+// width is R3h lines, and 0 means 16 (§14.2). Lines are counted at C0=0 (§16.1
+// p.160), so a half-line start moves the start only. The width is compared
+// with the live R3h.
 //----------------------------------------------------------------------
 
-// `charline_n`/`raster_n` preserve the original type-3 condition on every
-// seam exposing C4=R7,C9=0, including entry into R5 and the interlace line.
-// IVM can also begin a C4 on odd C9, so the true new-C4 seam is an additional
-// target even when raster_n!=0.  Only that new-C4 case is eligible for the
-// odd-frame/odd-C4 one-line delay; R5/interlace-line refires retain the
-// ordinary seam condition unless MID-VSYNC moves them to R0/2.
+// charline_n and raster_n apply the ordinary rule at every line end that leads
+// to C4=R7, C9=0, including the start of adjustment and the additional line.
+// In IVM a row can start on an odd C9, so a real C4 change is also a target.
+// Only that case can take the one-line odd-frame delay.
 wire        vsync_new_c4_start = hcc_last &&
                                   (frame_restart ||
                                    (!in_adj && !interlace_line && c9_done &&
@@ -924,9 +830,9 @@ wire        vsync_zero_target = hcc_last &&
                                  (charline_n == R7_v_sync_pos) &&
                                  (raster_n == 5'd0);
 wire        vsync_target_seam = vsync_new_c4_target | vsync_zero_target;
-// ACCC v1.11 FR §19.7.3 p.219 (EN p.219): on CRTC3/4 either R8=3 or R8=1 moves VSYNC to
-// C0=R0/2 when the target C4 belongs to the even ParityFrame. Reuse the
-// established outgoing-parity phase so the R7=0 priority rule stays intact.
+// On CRTC 3/4 both interlace modes start VSYNC at C0=R0/2 when the target row
+// belongs to the even ParityFrame (ACCC FR v1.11 §19.7.3 p.219). Sampling the
+// outgoing parity keeps the R7=0 rule above.
 wire        vsync_mid_schedule = vsync_target_seam &&
                                   (ivm_active || sync_interlace_active) &&
                                   !parity_frame;
@@ -942,25 +848,22 @@ wire        vsync_delay_fire = ivm_active && vsync_delay_pending && hcc_last;
 wire        vsync_seam_fire = vsync_target_seam &&
                                !vsync_mid_schedule &&
                                !vsync_delay_schedule;
-// MODEL LIMIT (B26), B29 lead 2: the original 6128 Plus SHAKER AI/008D
-// photograph has VSYNC OFF in the R0=0 stretch and ON after R0 is widened
-// (https://shaker.logonsystem.eu/images/cpc/CPC/AI_CRTC3_A.webp).
-// FR ACCC v1.11 §13.5 p.123 keeps C4/C9 running; §16.4.4 p.172 does
-// not define this onset topology. Retain an inactive ordinary seam event
-// until C0 first moves: C4 may already have left R7 by then. This narrow
-// model does not change active-pulse width/renewal or interlace half-line
-// and full-line events. Exact release sub-character phase and register
-// rewrites while pending remain unmeasured hardware boundaries.
+// HARDWARE VERIFIED [ASIC-VSYNC-R0-ZERO]: VSYNC stays off while R0=0 holds C0
+// at 0, and is on after R0 is widened.
+// MODEL LIMIT [ASIC-VSYNC-R0-ZERO]: the event is held until C0 first moves,
+// because C4 may have left R7 by then. The exact phase, and register writes
+// while it is held, are unmeasured (ACCC FR v1.11 §13.5 p.123 and §16.4.4
+// p.172 do not define them).
+// Pulse width, renewal and interlace starts are not affected.
 wire        vsync_r0_zero_schedule = vsync_seam_fire && !VSYNC &&
                                       (r0_live == 8'd0);
 wire        vsync_r0_zero_fire = vsync_r0_zero_pending && (hcc_next != 8'd0);
 wire        vsync_fire = (vsync_seam_fire && !vsync_r0_zero_schedule) |
                           vsync_mid_fire | vsync_delay_fire |
                           vsync_r0_zero_fire;
-// Several raw ParityFrame origins can occur between successive visible
-// VSYNCs. Admit interlaced presentation when the most recent raw VSYNC
-// was generated with interlace enabled. Keep field identity bound to the
-// real origin so the scaler's DE-start ownership retains its parity.
+// Several frame origins can pass between two visible VSYNCs. Present the
+// picture as interlaced if the latest VSYNC started with interlace enabled.
+// The field identity still follows the frame origin, which the scaler needs.
 assign presentation_sync_start = CLKEN && vsync_fire && !VSYNC;
 always @(posedge CLOCK) begin
     if (!nRESET)
@@ -972,19 +875,17 @@ always @(posedge CLOCK) begin
 end
 
 wire [3:0]  vsc_next = vsc + 4'd1;
-// FR ACCC v1.11 §§16.1, 19.7.3 and 21.3.4.1 separate C0=0 width
-// counts, MID onset and the last STATUS1 line. Original Plus DU G16
-// (and directed widths 1/2 in AmSpirit) excludes the initial partial
-// IVM raster from the positive programmed width. Keep the width live.
+// HARDWARE VERIFIED [ASIC-IVM-VSYNC-WIDTH]: a half-line VSYNC in IVM does not
+// count its first partial line in the programmed width (ACCC FR v1.11 §16.1,
+// §19.7.3, §21.3.4.1).
+// R3h stays live.
 wire [3:0]  vsync_last_count = (vsync_ivm_mid_width && R3_v_sync_width != 0) ?
                                R3_v_sync_width : R3_v_sync_width - 4'd1;
 wire        vsync_last_line = (vsc == vsync_last_count);
 wire        vsync_count_tick = hcc_last;
 
-// Snapshot headers do not serialize deferred events. Consume this event
-// once, including when another start has already made the pulse active.
-// nRESET is the motherboard video-owner reset; no separate profile state
-// is owned by this module.
+// A snapshot does not record held events. Consume this one once, even if
+// another start has already made the pulse active.
 always @(posedge CLOCK) begin
     if (!nRESET)
         vsync_r0_zero_pending <= 1'b0;
@@ -998,16 +899,16 @@ always @(posedge CLOCK) begin
     end
 end
 
-// Latch the first-line decision at its seam.  Reading parity only at the
-// later half-line would be wrong for R7=0, because ParityFrame has toggled by
-// then (§19.7.3).  The delay latch is consumed at the next line seam.
+// Take the first-line decision at the line end. At the half-line, ParityFrame
+// has already toggled when R7=0 (§19.7.3). The delay latch is used at the next
+// line end.
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
 		vsync_mid_pending   <= 1'b0;
 		vsync_delay_pending <= 1'b0;
 	end
 	else if (SNA_LOAD) begin
-		// Interlace pending events are not serialized: deterministic clear.
+		// Pending interlace events are not in the format: clear them.
 		vsync_mid_pending   <= 1'b0;
 		vsync_delay_pending <= 1'b0;
 	end
@@ -1030,10 +931,9 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// The width counts LINE boundaries while the pulse is active (R3h is a
-// line count), and a condition that persists across the expiring edge
-// renews the pulse on that same edge — there is no re-entrancy
-// protection, so with R7=R4=R9=0 the pin never visibly drops (§16.4.4).
+// The width counts line starts while the pulse is active. A condition that
+// still holds on the last edge renews the pulse on that edge, so with
+// R7=R4=R9=0 VSYNC never drops (§16.4.4).
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
 		VSYNC <= 1'b0;
@@ -1041,11 +941,11 @@ always @(posedge CLOCK) begin
 		vsync_ivm_mid_width <= 1'b0;
 	end
 	else if (SNA_LOAD) begin
-		// Header B0 bit 0 + AF, same "only meaningful while executing" rule
-		// as HSYNC above (format note 8).
+		// Header B0 bit 0 and AF. As for HSYNC, the count has a meaning only
+		// while the pulse is active (format note 8).
 		VSYNC <= SNA_VS;
 		vsc   <= SNA_VS ? SNA_VSW : 4'd0;
-		// v3 carries the elapsed count with no partial-launch state.
+		// v3 does not record a partial first line.
 		vsync_ivm_mid_width <= 1'b0;
 	end
 	else if (CLKEN) begin
@@ -1053,7 +953,7 @@ always @(posedge CLOCK) begin
 			if (vsync_count_tick) begin
 				vsc <= vsc_next;
 				if (vsync_last_line) begin
-					// Renewal here starts at the raster seam.
+					// A renewal starts at a line start.
 					vsync_ivm_mid_width <= 1'b0;
 					if (vsync_fire) begin
 						vsc <= 4'd0;   // renewed without a gap
@@ -1067,9 +967,9 @@ always @(posedge CLOCK) begin
 		else if (vsync_fire) begin
 			VSYNC <= 1'b1;
 			vsc   <= 4'd0;
-			// MODEL LIMIT (B26): original Plus SHAKER DU G16 (03D2)
-			// and its width controls qualify ordinary IVM body launches.
-			// Keep origin, adjustment and added-line launch conventions.
+			// MODEL LIMIT [ASIC-IVM-VSYNC-WIDTH]: only ordinary body rows use
+			// this rule. The frame origin, adjustment and additional lines
+			// keep the normal count.
 			vsync_ivm_mid_width <= !ASIC_40226 && ivm_active &&
 			                       vsync_mid_fire && !hcc_last &&
 			                       !in_adj && !interlace_line && charline != 7'd0;
@@ -1087,99 +987,70 @@ assign HCC  = hcc;
 assign LINE = charline;
 assign ROW  = raster;
 assign ADJ  = in_adj;
-// B8-2 selected-field ownership (ACCC v1.11 FR §19.5.5 pp.214-216,
-// EN pp.214-216; FR §19.6.4 p.218; FR §19.7.3 p.219): ParityFrame toggles
-// every frame whatever R8, and either interlace mode (R8=1 or 3) schedules
-// the additional line and the MID-VSYNC on the ParityFrame-even frame,
-// except R7=0 which samples the OUTGOING parity (so MID then carries the
-// opposite FIELD; FIELD itself is never inverted by R7). FIELD is therefore
-// 1 on the even field and 0 on the odd field for ordinary R7, and 0
-// constantly when progressive. Polarity is a SOURCE-DERIVED MiSTer
-// convention from sys/ascal.vhd:1233-1252 (FIELD1 writes the first woven
-// line, FIELD0 the one-line-offset line; settled even-R9 IVM aligns C9
-// parity to frame parity): it is not hardware-measured ASCAL clearance, and
-// the classic FIELD=~field resemblance (separate legacy flop) is not
-// evidence. Transition C9/frame mismatch after an odd-C9 entry is real per
-// FR §19.5.5 p.214: FIELD follows frame parity, not raster parity.
-// Live ASIC FIELD follows the retained parity and the stored R8 mode.
+// FIELD is 1 on the even field and 0 on the odd field, and 0 when progressive.
+// It follows the frame parity and the stored R8 mode, not the raster parity,
+// which can differ after an entry on an odd C9 (ACCC FR v1.11 §19.5.5 p.214).
+// For R7=0 the half-line VSYNC uses the outgoing parity and so falls in the
+// opposite field (§19.5.5 pp.214-216, §19.6.4 p.218, §19.7.3 p.219).
+// The polarity is a MiSTer convention, not a hardware result: sys/ascal.vhd
+// writes the first woven line for field 1 and the offset line for field 0.
 assign FIELD = ~parity_frame & R8_interlace[0];
-// Platform frame identity changes at ParityFrame update, after a VSYNC
-// witnesses the interlaced presentation. The ASIC FIELD remains live.
+// FRAME_FIELD changes with ParityFrame once a VSYNC has shown the picture to
+// be interlaced. FIELD itself stays live.
 assign FRAME_FIELD = ~parity_frame & frame_interlace;
 assign MA   = vma;
-// P6: Soft scroll vertical scanline offset (SSCR[6:4], asic-reference §8)
+// Scanline address after the vertical soft scroll ([ARNOLD §2.5])
 assign RA   = ra_eff;
 
 //----------------------------------------------------------------------
-// P5: register readback, status groups (ACCC §21.2.3 p.247, FR p.246, §21.3.4
-// pp.249-250, FR pp.248-249).
+// Register readback and status (ACCC FR v1.11 §21.2.3 p.246, §21.3.4
+// pp.248-249)
 //
-// Reads decode ONLY the three least significant bits of the selected
-// register number through the fixed map
+// A read uses only the low three bits of the selected index:
 //   {R16, R17, STATUS1, STATUS2, R12, R13, R14, R15}
-// ("Reading R4 therefore also means reading register 12", §21.2.3;
-// §21.3.4's note that "bit 3 of the register number is forced to 1"
-// describes the same truncation for slots 2/3). Writes keep the full
-// five-bit decode. The two documented read ports (&BE00/&BF00) differ
-// only in RS (A8); type 3 ignores RS while reading, so both return the
-// selected register (§21.2.3). DO is HIGH-NEUTRAL (wired-AND) whenever
-// this module does not answer, the same open-bus convention as asic_regs.
+// so reading R4 returns R12. Writes decode all five bits. &BE00 and &BF00
+// differ only in RS, which type 3 ignores on reads, so both return the
+// selected register. DO is FF when this module does not answer.
 //
-// [KT] (cpctech cpcplus.html, CRTC section) first published this map
-// with slots 6/7 returning 0; ACCC v1.10 §21.2.3 supersedes that with
-// stored, writable R14/R15. R12 reads return all eight stored bits:
-// bits 7:6 are the §20.5 (p.245) extended start-address bits, kept for
-// readback while the VMA reload consumes R12[5:0] only.
+// STATUS1 and STATUS2 are combinational views of the counters, and some bits
+// hold for one character only. They use the live R0 (§21.3.4.1-2 pp.248-249,
+// §28.1.10 p.293), while counter and line events use the stored R0. STATUS1
+// bit 4 is low at C0=R2+R3l. Unlike the HSYNC pulse, that comparison does not
+// treat R3l=0 as 16.
 //
-// Status comparisons remain live: FR §21.3.4.1–2 pp.248–249 and
-// §28.1.10 p.293 (S1.0 is zero otherwise). The counter and line events
-// use the stored terminal comparison with the zero-entry exception.
-// STATUS 1 (slot 2) and STATUS 2 (slot 3) are live combinational levels
-// of the counter/pointer state — several bits hold for one character
-// only (§21.3.4 "requires great precision"). The HSYNC/VSYNC boundary
-// boundaries follow the literal §21.3.4 comparators. In particular STATUS1
-// bit 4 is low at C0=R2+R3l; unlike HSYNC pulse generation, that comparator
-// does not substitute 16 for R3l=0. Bit 5 has opposite event polarity at
-// R3h=0 (FR §21.3.4.1 p.248): fifteen HIGH lines from VSYNC, LOW outside
-// that band, as checked by original DU03C0's 297 LOW / 15 HIGH reads.
-//
-// Named assumptions (each would need its own vector against new
-// evidence):
-//  - Status 1 bit 5 uses live R3h even for mid-VSYNC writes; the status
-//    readback transition for those writes is not independently evidenced.
-//  - R16/R17 change only at reset or SNA restore: no light-pen strobe
-//    source is emulated.
-//  - Status 2 bit 3 resets to 0 and toggles at every 16th frame origin
-//    (§21.3.4.2 "Timer 16 CRTC frames"; §28.1.10 p.294 notes this bit
-//    differs between CRTC 3 and CRTC 4 — type 3 only here).
-//  - Writes to selects 16+ are ignored (ACCC documents read truncation
-//    only; aliased-select write behaviour is not evidenced).
+// Assumptions:
+// - STATUS1 bit 5 uses the live R3h, even for a write during a half-line
+//   VSYNC.
+// - STATUS2 bit 3 resets to 0 and toggles at every 16th frame origin
+//   (§21.3.4.2). It differs between CRTC 3 and CRTC 4 (§28.1.10 p.294); only
+//   type 3 is implemented.
+// - Data writes with an index of 16 or more are ignored. The ACCC documents
+//   truncation for reads only.
 //----------------------------------------------------------------------
 
-// STATUS 1 (ACCC FR §21.3.4.1 p.248): horizontal-event group.
+// STATUS1 (ACCC FR §21.3.4.1 p.248): horizontal events
 wire s1_bit0 = hcc_equal;                                    // 1 at C0=R0
 wire s1_bit1 = ~(hcc == {1'b0, R0_h_total[7:1]});           // 0 at C0=R0/2
 wire s1_bit2 = ~((R0_h_total >= R1_h_displayed) &&
                  (hcc == (R1_h_displayed - 8'd1)));         // 0 at C0=R1-1
 wire s1_bit3 = ~(hcc == R2_h_sync_pos);                     // 0 at C0=R2
 wire s1_bit4 = ~(hcc == hsync_end_char);                 // 0 at C0=R2+R3l
-// FR §21.3.4.1 p248 gives opposite event polarity at R3h=0:
-// fifteen HIGH lines, LOW outside that band (original DU03C0 check).
+// HARDWARE VERIFIED [ASIC-STATUS1-R3H0]: with R3h=0, bit 5 is high for the
+// fifteen lines from VSYNC and low elsewhere, the opposite of other widths
+// (ACCC FR v1.11 §21.3.4.1 p.248).
 wire s1_bit5 = (R3_v_sync_width == 0) ?
                  (VSYNC && !vsync_last_line) :
                  ~(VSYNC && vsync_last_line);
-// C0=0..R0-1 with VMA LSB 0xFF, or C0=R0 with VMA' LSB 0x00: the next
-// character resets the video-pointer low byte (§21.3.4.1 prose).
+// Low when the next character resets the low byte of the video pointer: C0 <
+// R0 with VMA low byte FF, or C0=R0 with VMA' low byte 00 (§21.3.4.1).
 wire s1_bit7 = ~((!hcc_stored_match && (vma[7:0] == 8'hFF)) ||
                  (hcc_stored_match && (vma_latch[7:0] == 8'h00)));
 
-// STATUS 2 (ACCC FR §21.3.4.2 p.249): vertical-event group.
-// CRTC3 DU03C0 (t07h) places bit 0 at body end, never in adjustment
-// (FR §11.2.6 pp.85–86). HARDWARE VERIFIED 6128 Plus, P1V3.CPR,
-// IMG_4544.HEIC (2026-12-19): R8=3 R9=7 has two lows per field pair,
-// 36/37 lines apart at R5=0 and 44/45 at R5=8 (t07k, plus-status2-hardware).
-// MODEL LIMIT: use the IVM row terminal (FR §19.8.4 pp.235–236) when
-// C9 steps past R9. Live R9 writes and other bits remain unmeasured.
+// STATUS2 (ACCC FR §21.3.4.2 p.249): vertical events
+// HARDWARE VERIFIED [ASIC-STATUS2-B0]: bit 0 is low at the end of the last
+// body line, never during adjustment (ACCC FR v1.11 §11.2.6 pp.85-86).
+// MODEL LIMIT [ASIC-STATUS2-B0]: when C9 steps past R9 in IVM, the row-end
+// condition is used (§19.8.4 pp.235-236). Live R9 writes are unmeasured.
 wire s2_last_raster = ivm_active ? c9_done : (raster == R9_v_max_line);
 wire s2_bit0 = ~(!in_adj && last_charline && s2_last_raster && hcc_equal);
 wire s2_bit1 = ~((charline == (R6_v_displayed - 7'd1)) &&
@@ -1187,31 +1058,26 @@ wire s2_bit1 = ~((charline == (R6_v_displayed - 7'd1)) &&
 wire s2_bit2 = ~((charline == (R7_v_sync_pos - 7'd1)) &&
                  (raster == R9_v_max_line) && hcc_equal);
 wire s2_bit3 = frame16_toggle;
-// Original CRTC3 SHAKER DU observes bit 4 high throughout R5=0 and
-// a pulse at the final character with R5=8, qualifying French ACCC
-// v1.11 §21.3.4.2 p.249. Original Plus STAT2EDG.CPR extends this to
-// R8=1: the short field pulses at the end of R5, and the long field
-// at the end of the additional interlace line (§19.6.4 p.218).
-// Use the existing frame-wrap conditions and keep the R0 comparison.
-// R8=3, live R5/R0 writes, and decoder topology remain unmeasured.
+// HARDWARE VERIFIED [ASIC-STATUS2-B4]: bit 4 stays high when R5=0 and
+// otherwise pulses high on the last character of the frame, including the
+// additional interlace line (refines ACCC FR v1.11 §21.3.4.2 p.249).
+// MODEL LIMIT [ASIC-STATUS2-B4]: the frame-end condition is reused. R8=3 and
+// live writes to R5 or R0 are unmeasured.
 wire s2_bit4 = (R5_v_total_adj == 5'd0) ||
                  ((adj_frame_wrap || interlace_frame_wrap) && hcc_equal);
-// HARDWARE VERIFIED 6128 Plus, P1V3 and P1R96 (IMG_4544/4546.HEIC,
-// 2026-12-19, plus-status2-hardware). Both modes give the C9=0 pattern
-// without adjustment (FR §19.6.4 p.218, §21.3.4.2 p.249). R5=1 R9=6
-// keeps B5 high but clears B7. R5=7/8 R9=7 clears both (STAT2B57,
-// IMG_4257.HEIC, 2026-11-22, t07j). P1SWEEP (IMG_4547.HEIC, 2026-12-19)
-// places the B5 transition at R5=R9 for R8=1 with R9=3, 6 and 7.
-// MODEL LIMIT: use the live registers. Static settings cannot distinguish
-// a live comparison from state retained during adjustment.
+// HARDWARE VERIFIED [ASIC-STATUS2-B57]: the additional interlace line gives
+// the C9=0 pattern without adjustment; with adjustment, bits 5 and 7 depend on
+// R5 and R9 (ACCC FR v1.11 §19.6.4 p.218, §21.3.4.2 p.249).
+// MODEL LIMIT [ASIC-STATUS2-B57]: the live registers are compared. Static
+// settings cannot rule out a value held from adjustment.
 wire s2_bit5 = interlace_line ? (R5_v_total_adj < R9_v_max_line) :
                                 (raster != R9_v_max_line);
 wire s2_bit7 = !(interlace_line && R5_v_total_adj != 5'd0) &&
                ((!in_adj && (raster == R9_v_max_line) && hcc_equal) ||
                 ((raster == 5'd0) && !hcc_stored_match));
 
-// The 16-frame timer uses frame_origin, defined with the VMA' capture
-// logic at the R12/R13 reload edge (§20.3.4 p.244, FR p.243).
+// The 16-frame timer counts frame_origin, the edge that loads R12/R13 (§20.3.4
+// p.244).
 reg  [3:0] frame16_cnt;
 reg        frame16_toggle;
 
@@ -1254,42 +1120,31 @@ always @(*) begin
 end
 
 //----------------------------------------------------------------------
-// Locked-ASIC pixel path (P1 remainder).
+// Pixel path
 //
-// Contract: one video word per character arrives on VIDEOD; the even byte
-// is displayed during dots 0-7 and the odd byte during dots 8-15. Within
-// each byte half the documented nibble/bit groups are emitted leftmost
-// first at the mode-dependent rate:
-//   mode 0 (%00): 2 px/half, 4 dots each, pen = {b1,b5,b3,b7} then
-//                 {b0,b4,b2,b6}          (Grimware "Byte/Pixel structure";
-//                 == netlist cidx taps {r1,r5,r3,r7} / post-shift state)
-//   mode 1 (%01): 4 px/half, 2 dots each, pens {b3,b7} {b2,b6} {b1,b5}
-//                 {b0,b4}                (== netlist taps {r3,r7} family)
-//   mode 2 (%10): 8 px/half, 1 dot each,  bit b7 first
-//                 (== netlist tap r7)
-//   mode 3 (%11): 2 px/half, 4 dots each, pens {b3,b7} then {b2,b6}
-//                 (Grimware documents this layout for the undocumented
-//                 VM=3; the netlist decodes it through the mode-1 mux)
-// Pens select INKR_I entries (mode 2 uses only inks 0/1); outside DE the
-// border colour is substituted; RGB is forced to black while HSYNC is
-// active — the netlist FORCE_BLANK analogue (video.sv FORCE_BLANK term).
-// The vertical-blank region blanking of ga40010 (HCNTLT28) needs the
-// monitor-side timing that lands with motherboard integration.
+// VIDEOD carries one word per character. The even byte is displayed on dots
+// 0-7 and the odd byte on dots 8-15. Pens from left to right in each byte
+// (Grimware "Byte/Pixel structure"):
+//   mode 0: 2 pixels of 4 dots, {b1,b5,b3,b7} {b0,b4,b2,b6}
+//   mode 1: 4 pixels of 2 dots, {b3,b7} {b2,b6} {b1,b5} {b0,b4}
+//   mode 2: 8 pixels of 1 dot,  b7 first
+//   mode 3: 2 pixels of 4 dots, {b3,b7} {b2,b6}
+// Outside DE the border colour is shown. RGB is black during the delayed
+// HSYNC. Vertical blanking comes from asic_ga_timing and is applied by the
+// motherboard.
 //
-// P1/Pre-P6 pixel pipeline contract (validated by p1_video and motherboard benches):
-// the first pixel of a character's even byte is presented on dot 0 and
-// RGB is registered once per dot (one-dot presentation latency). The
-// registered output and de_hold capture reproduce the documented Plus GA
-// emulation pipeline latency (INKR effects at ~1/4-1/2 character per [KT]
-// and Grimware timings).
+// The first pixel of a character is decoded on dot 0, and RGB is registered
+// once per dot, so the output is one dot late. An ink change shows about 1/4
+// to 1/2 character after the write ([KT], Grimware).
 //----------------------------------------------------------------------
 
 reg  [3:0] pix_cnt;    // dot index within the character (0..15)
 reg        de_hold;    // DE captured at the character edge (post-skew)
-// MODEL LIMIT (40489): the original SHAKER A2/C 0009 comparison places
-// the display response 31–94 master clocks after the current stored-R8
-// aperture. Use the preceding character's selector at the display sample.
-// French ACCC v1.11 §19.2.3 pp.194–195 describes live skew within a line.
+// HARDWARE VERIFIED [ASIC-DISPLAY-SKEW]: a change of the R8 display skew
+// within a line reaches the display after the register is stored (ACCC FR
+// v1.11 §19.2.3 pp.194-195).
+// MODEL LIMIT [ASIC-DISPLAY-SKEW]: the delay is modelled as one character; the
+// measurement only bounds it.
 reg [1:0] display_skew;
 always @(posedge CLOCK) begin
     if (!nRESET) display_skew <= 2'd0;
@@ -1322,22 +1177,21 @@ always @(posedge CLOCK) begin
 	else if (PIXEN && CLKEN) de_hold <= display_sample_de;
 end
 
-// The GA qualifies one character after a short raw HSYNC falls. Its
-// two-character case arrives with the samples low/high/high/low.
-// A later R3 write cannot change the completed pulse.
+// A short raw HSYNC is accepted one character after it falls. The
+// two-character case arrives with the samples low/high/high/low. A later R3
+// write cannot change a finished pulse.
 always @(posedge CLOCK) begin
 	if (!nRESET) mode_hsync_history <= 4'b0000;
 	else if (SNA_LOAD) mode_hsync_history <= {4{SNA_HS}};
 	else if (CLKEN) mode_hsync_history <= {mode_hsync_history[2:0], HSYNC};
 end
 
-// ACCC v1.11 FR §§9.3.1–9.3.3 pp.52–53: a valid >=2us HSYNC
-// qualifies the requested mode in the ASIC's delayed GA window. The GA
-// owns that event; raw HSYNC assertion cannot establish either condition.
-// Capture the one-clock GA request on CLOCK. The 40226's documented
-// two-character HSYNC transition resumes one old dot before changing
-// decoder (§9.3.4.1 p.54 and §9.3.4.5 pp.69–73). Qualification of
-// other raw HSYNC widths and bus phases remains open.
+// The Gate Array side accepts a mode change after an HSYNC of at least 2 us
+// (ACCC FR v1.11 §§9.3.1-9.3.3 pp.52-53). MODE_UPDATE_EN is that decision, and
+// raw HSYNC alone must not change the mode. For a two-character HSYNC the
+// 40226 shows one more old dot before it changes decoder (§9.3.4.1 p.54,
+// §9.3.4.5 pp.69-73). Other HSYNC widths and bus phases are unverified on the
+// 40226.
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
 		mode_q <= 2'b00;
@@ -1347,8 +1201,7 @@ always @(posedge CLOCK) begin
 		type3_mixed_byte <= 1'b0;
 	end
 	else if (SNA_LOAD) begin
-		// The settled header owns the decoder while the GA restores its
-		// shadow on this same edge; sampling GAMODE would read old state.
+		// Use the header value. GAMODE still holds the old mode on this edge.
 		mode_q <= SNA_MODE;
 		// V3 has no in-flight mode change.
 		type4_mode_pending <= 1'b0;
@@ -1378,36 +1231,23 @@ end
 wire [2:0] s = pix_cnt[2:0];
 wire [1:0] serializer_mode = type4_mode_start ? type4_requested_mode : mode_q;
 
-// HARDWARE VERIFIED (CPC 6128 Plus / Type 3 ASIC): on short mode handoffs
-// (!ASIC_40226 && short_mode_handoff), any single visible
-// dot at the end of horizontal blank uses the outgoing decoder; within the next
-// byte (s=0..7) the incoming pen decoder reads the shift-register taps for all
-// 8 dots while only the shift rate follows the outgoing mode for dots 0..3
-// (s[2]=0) before advancing at the incoming rate for
-// dots 4..7 (s[2]=1). All 32 single-bit bands agree
-// (0->2, 2->0 in IMG_4431.HEIC and 2->1, 1->0 in IMG_4432.HEIC,
-// local/captures/plus-probe-20261207-hardware/). See plus-followup-hardware.
-// AR 0x55/0xAA and BI 0xF6/0x28 are multi-bit simulation controls.
-// The BI photos resolve the blank band but leave glyph-dot phase open.
-// HARDWARE VERIFIED: original CPC 6128 Plus, 2026-12-08, Open-items Probe
-// P2/6-P4/6 (IMG_4436-IMG_4438.HEIC under local/captures/plus-openitems-20261208-hardware/): the same rule gives
-// all 48 single-bit bands of 0->1, 1->2, 1->3, 3->1, 2->3 and 3->2, with
-// Mode 3 shifting at the Mode 0 rate (e.g. 0->1 band 0x80 shows YYYY....,
-// 2->3 band 0x08 shows C...YYYY). Regression: sim/plus plus-openitems-hardware.
-// 0->3 and 3->0 are untested: this rule and a clean decode agree there.
+// Mode change inside a visible byte, after a short HSYNC.
+// HARDWARE VERIFIED [ASIC-MIXED-BYTE]: on the 40489 the new mode selects the
+// pens for the whole byte, while the old mode sets the shift rate for its
+// first four dots.
+// A dot still visible at the end of the horizontal blank uses the old decoder.
+// MODEL LIMIT [ASIC-MIXED-BYTE]: a one-way shifter like the 40010's
+// (rtl/GA40010/video.sv) is inferred, in which a mode change alters the rate
+// and the decoder but never bits already shifted out. The 40226 rule comes
+// from the ACCC only (FR v1.11 §9.3.4.5 pp.69-73).
 //
-// MODEL LIMIT (B26): the 40489 photographs above fix the pens and the 40226
-// rule is French ACCC only. Neither shows the circuit. Both fit a one-way
-// shifter like the 40010's (rtl/GA40010/video.sv), where a mode change
-// alters the rate and the decoder, never bits already shifted out.
-// The byte loads on the edge before its first dot: the even byte at CLKEN
-// (every 16 dots), the odd byte at the end of dot 7. Every other dot reads the taps after
-// that dot's step. Dot 0 steps only for the 40226 Mode 2 lead, decided
-// there because the GA can still change the mode after the load. Dot 4
-// steps at every rate. During a 40489 handoff dots 1..3 keep the outgoing
-// rate. On the 40226 the decoder changes on enabled dot 2 while mode_q
-// still clocks that step at the old rate (French ACCC v1.11 §9.3.4.5
-// pp.69–73).
+// The byte loads on the edge before its first dot: the even byte at CLKEN, the
+// odd byte at the end of dot 7. Every other dot reads the taps after its step.
+// Dot 0 steps only for the early 40226 Mode 2 dot, and that is decided there
+// because the mode can still change after the load. Dot 4 steps at every rate.
+// After a 40489 mode change dots 1..3 keep the old rate. On the 40226 the
+// decoder changes on dot 2, while mode_q still clocks that step at the old
+// rate.
 wire [1:0] shift_mode = type3_mixed_byte && !s[2] ? type3_previous_mode : mode_q;
 wire advance = s == 3'd0 ? (ASIC_40226 && mode_q == 2'd2) :
                (shift_mode == 2'd2 || (shift_mode == 2'd1 && !s[0]) || s == 3'd4);
@@ -1415,23 +1255,22 @@ wire advance = s == 3'd0 ? (ASIC_40226 && mode_q == 2'd2) :
 reg [7:0] shift_q;
 wire [7:0] taps = advance ? {shift_q[6:0], 1'b0} : shift_q;
 always @(posedge CLOCK) begin
-	// Discard pre-restore fetches.
+	// Discard fetches made before the restore.
 	if (!nRESET || SNA_LOAD) shift_q <= 8'd0;
 	else if (PIXEN) shift_q <= CLKEN ? VIDEOD[7:0] :
 	                           pix_cnt == 4'd7 ? VIDEOD[15:8] : taps;
 end
 
-// French ACCC v1.11 §9.1 pp.47–48. Only the first pen bit can
-// precede byte capture at the 40226 Mode 2 seam. Sample the live bus.
+// Only the first pen bit can precede the byte capture, at the start of a 40226
+// Mode 2 byte (ACCC FR v1.11 §9.1 pp.47-48). Sample the live bus.
 wire early_msb = ASIC_40226 && serializer_mode == 2'd2 && s == 3'd7;
 wire [3:0] pen_nib = {serializer_mode == 2'd0 && taps[1],
                       serializer_mode == 2'd0 && taps[5],
                       serializer_mode != 2'd2 && taps[3],
                       early_msb ? (pix_cnt[3] ? VIDEOD[7] : VIDEOD[15]) : taps[7]};
 
-// [KT] measured legacy-colour table (Palette section): hardware colour
-// number -> {R,G,B} nibbles, mid level = 6. Verified entry-by-entry
-// against the ga40010 netlist DAC equations during P1 extraction.
+// [KT] measured colour table: hardware colour number -> {R,G,B}, with a middle
+// level of 6. It agrees with the ga40010 DAC equations.
 function [11:0] legacy_colour(input [4:0] hw);
 	begin
 		case (hw)
@@ -1472,7 +1311,7 @@ function [11:0] legacy_colour(input [4:0] hw);
 	end
 endfunction
 
-// P6: Soft scroll horizontal delay line (SSCR[3:0]) and border mask (SSCR[7]).
+// Horizontal soft scroll delay line (SSCR[3:0]) and border mask (SSCR[7]).
 reg [3:0] pen_delay [0:14];
 integer p_idx;
 always @(posedge CLOCK) begin
@@ -1481,11 +1320,8 @@ always @(posedge CLOCK) begin
 			pen_delay[p_idx] <= 4'd0;
 	end
 	else if (SNA_LOAD) begin
-		// Soft-scroll delay line holds pre-restore pens: discard.
-		// MODEL LIMIT: SNA v3 omits the delay line, so with
-		// SSCR[3:0] != 0 up to 15 pixels after the restored edge show pen 0
-		// where the uninterrupted run shows its pending pens
-		// (sna-round-trip-test runs with SSCR = 0).
+		// MODEL LIMIT [ASIC-SNA-SCROLL-LINE]: SNA v3 omits the delay line, so
+		// with SSCR[3:0] != 0 up to 15 pixels after a restore show pen 0.
 		for (p_idx = 0; p_idx < 15; p_idx = p_idx + 1)
 			pen_delay[p_idx] <= 4'd0;
 	end
@@ -1498,7 +1334,7 @@ end
 
 wire [3:0] pen_delayed = (SSCR[3:0] == 4'd0) ? pen_nib : pen_delay[SSCR[3:0] - 4'd1];
 
-// Tracks the first character of active display on each line for SSCR[7] border masking.
+// First displayed character of each line, for the SSCR[7] border mask.
 reg de_first_char;
 always @(posedge CLOCK) begin
 	if (!nRESET || SNA_LOAD) de_first_char <= 1'b0;
@@ -1507,15 +1343,15 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// At the character seam the 40226's first advanced Mode 2 dot belongs
-// to the incoming byte and its coincident display qualification.
+// At the character edge the early Mode 2 dot of the 40226 belongs to the new
+// byte, and to its display enable.
 wire mode2_display_seam = ASIC_40226 && mode_q == 2'b10 && CLKEN;
 wire eff_de   = (mode2_display_seam ? DE : de_hold) & ~(SSCR[7] & de_first_char);
 
-// FR §9.2.2 pp.49–50: the 40226 presents the new legacy colour on
-// the second video byte. Mode 2 presents that byte one dot earlier.
-// The input pins carry the accepted Gate Array values. Sample them
-// at the presentation boundary, including for the dot on that edge.
+// The 40226 shows a new colour from the second video byte, and Mode 2 shows
+// that byte one dot earlier (ACCC FR v1.11 §9.2.2 pp.49-50). Sample the
+// accepted Gate Array values at that boundary, including for the dot on the
+// same edge.
 wire [84:0] legacy_palette = {BORDER_I, INKR_I};
 reg type4_palette_restore;
 wire type4_ink_commit = type4_palette_restore ||
@@ -1526,8 +1362,8 @@ always @(posedge CLOCK) begin
 		type4_palette_restore <= 0;
 		type4_palette <= {5'd16, 80'd0};
 	end else begin
-		// The Gate Array restores its shadows on the SNA_LOAD edge.
-		// Rebase to the settled palette before the first resumed dot.
+		// The Gate Array restores its registers on the SNA_LOAD edge. Load the
+		// settled palette before the first resumed dot.
 		type4_palette_restore <= SNA_LOAD;
 		if (!SNA_LOAD && type4_ink_commit) type4_palette <= legacy_palette;
 	end
@@ -1537,50 +1373,40 @@ wire [84:0] displayed_palette = ASIC_40226 && !type4_ink_commit ?
 wire [4:0] hw_sel = eff_de ? displayed_palette[pen_delayed*5 +: 5] :
                              displayed_palette[80 +: 5];
 
-// Palette entry for this dot: the decoded pen inside active display, entry
-// 16 (border) outside it (asic-reference §6).
+// Palette entry for this dot: the pen inside the display area, 16 (border)
+// outside it ([ARNOLD §2.2]).
 assign PAL_ADDR = eff_de ? {1'b0, pen_delayed} : 5'd16;
 
 // asic_regs stores the word as {G,R,B}; this pipeline carries {R,G,B}.
 wire [11:0] asic_rgb = {PAL_RGB[7:4], PAL_RGB[11:8], PAL_RGB[3:0]};
 
 wire [11:0] rgb_mux = PAL_EN ? asic_rgb : legacy_colour(hw_sel);
-// Horizontal blank is aligned to the registered pixel stream with a 15-dot
-// output offset (first measured on AmSpirit Lite1.17.1). Raw HSYNC and its
-// mode/IRQ consumers retain their original timing; only the final RGB mask
-// is delayed.
-// HARDWARE VERIFIED: original CPC 6128 Plus (40489), 2026-12-09, Window-edge
-// Probe P1/4 (IMG_4441.heic under local/captures/plus-window-20261209-hardware/),
-// R2=49, R3=15, R1=64: with HSYNC on C0=49..63 the presented blank covers
-// C0=48 dot 15 .. C0=63 dot 14. The hidden character's last dot (63.15) is
-// shown before C0=0 and 63.14/63.13 are black; 48.13/48.14 are shown and
-// 48.15, 49.0, 49.1 and all of C0=49 are black. Both edges are one dot ahead
-// of the character grid, as this offset gives.
-// Regression: sim/plus plus-window-probe (P1).
-// The 40226 starts on the 19th mode-2 pixel where the 40489 reference
-// uses the 17th (French ACCC v1.11 §14.7.2 p.144). Keep the two-dot
-// difference here so that no raw HSYNC consumer changes phase.
+// Delay only the RGB blank. Raw HSYNC and the mode and interrupt logic keep
+// their own timing.
+// HARDWARE VERIFIED [ASIC-HBLANK]: on the 40489 both edges of the horizontal
+// blank are one dot ahead of the character grid, which is a 15-dot delay in
+// this pipeline.
+// On the 40226 it starts two pixels later in Mode 2 (ACCC FR v1.11 §14.7.2
+// p.144).
 localparam HORIZONTAL_BLANK_DOTS = ASIC_40226 ? 17 : 15;
 reg [HORIZONTAL_BLANK_DOTS-1:0] horizontal_blank_history;
 always @(posedge CLOCK) begin
     if (!nRESET) horizontal_blank_history <= {HORIZONTAL_BLANK_DOTS{1'b0}};
-    // Pixel history is not serialized. Normalize to the settled incoming pin
-    // (HSYNC itself updates on this edge), discarding old pending transitions.
-    // Seeding from old HSYNC or zero would leak color on an active-HS restore.
+    // The pixel history is not in the format. Fill it with the restored HSYNC
+    // level, because HSYNC itself changes on this edge and an older value
+    // would show colour during a restored HSYNC.
     else if (SNA_LOAD) horizontal_blank_history <= {HORIZONTAL_BLANK_DOTS{SNA_HS}};
     else if (PIXEN) horizontal_blank_history <=
         {horizontal_blank_history[HORIZONTAL_BLANK_DOTS-2:0], HSYNC};
 end
 wire        blank = horizontal_blank_history[HORIZONTAL_BLANK_DOTS-1];
 
-// Line seam strobe for the sprite engine: the character-counter wrap edge.
+// Line seam for the sprite engine: the edge on which C0 wraps.
 assign HWRAP = CLKEN & hcc_last;
 
-// Final precedence (asic-reference §5): HSYNC force-blank beats
-// everything; the border beats sprites, including SSCR[7]'s extension over
-// the first character (Arnold V §2.5 "causes the border to extend", §2.1
-// border > sprites); a sprite pixel beats the decoded screen ink inside DE.
-// SPR_RGB carries {R,G,B} nibbles.
+// Priority: HSYNC blank, then border, then sprites, then screen ([ARNOLD
+// §2.1]). The border includes the first character when SSCR[7] extends it
+// ([ARNOLD §2.5]), so it covers sprites there too. SPR_RGB is {R,G,B}.
 wire show_spr = eff_de & SPR_EN;
 
 always @(posedge CLOCK) begin

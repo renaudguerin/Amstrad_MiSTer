@@ -1,10 +1,12 @@
-// B16: the running Plus model is the menu value latched at reset_apply. A
-// cartridge or Plus SNA load selects a model only while the applied model is Off. It
-// takes effect before the load's reset/apply releases and is published to
-// Main so the menu shows the running model. hps_io only latches a request on a rising
-// status_set; status itself changes later when Main echoes that request.
-// Keep changed fields locally until that echo, merging unrelated live OSD
-// fields on every publication. F1 shares this publisher so a held key cannot
+// The running Plus model is the menu value latched at reset_apply. Loading a
+// cartridge or a Plus snapshot selects a model only while the running model is
+// Off. The selection takes effect before the reset of that load is released,
+// and is published to Main so that the menu shows it.
+// hps_io only latches a request on a rising status_set; status itself changes
+// later, when Main echoes the request. Changed fields are held here until that
+// echo, and every publication includes the other live OSD fields. F1 uses the
+// same publisher, so a held key cannot hide a load request or undo a
+// tape-sound toggle that Main has not echoed yet.
 // hide a load request or undo a still-unacknowledged tape-sound toggle.
 module plus_load_model (
  input clk,
@@ -46,8 +48,8 @@ module plus_load_model (
  // The menu value, or a load selection that Main has not yet echoed.
  assign plus_model_requested = model_pending ? selected : status[34:33];
  wire effective_sound = sound_pending ? sound : status[20];
- // Reset/apply, detach, board clear and snapshot-save are actions, not persisted settings.
- // Do not replay a momentary high value through a delayed Main echo.
+ // Reset/apply, detach, board clear and snapshot save are actions, not
+ // settings. A delayed Main echo must not repeat one.
  wire [63:0] effective_status = {status[63:35], plus_model_requested,
                                1'b0,
                                status[31:21], effective_sound, status[19:0]} &
@@ -56,10 +58,10 @@ module plus_load_model (
   old_fn <= fn_toggle;
   old_reset_apply <= reset_apply;
   // Without a cartridge a Plus model reads &FF and never programs the video,
-  // so the previous screen stays up and the reset looks ignored. Pulse once
-  // on release for the OSD notice. The first release after configuration is
-  // the core-start reset (status[0] also holds the boot ROM load); skip it so
-  // a GX4000 MGL that loads its cartridge afterwards does not flash the notice.
+  // so the old screen stays up and the reset seems to have been ignored. Pulse
+  // once on release for the OSD notice. Skip the first release after
+  // configuration, which is the core-start reset, so that a GX4000 MGL that
+  // loads its cartridge afterwards does not show the notice.
   no_cartridge <= old_reset_apply && !reset_apply && booted &&
                   plus_model != 2'd0 && !cpr_image_valid;
   if (old_reset_apply && !reset_apply) booted <= 1'b1;
@@ -71,8 +73,8 @@ module plus_load_model (
   end
   if (sna_header_wr) begin
    if (sna_addr == 8'h10) sna_version <= sna_data;
-   // the cited specification, header offset 6D.
-   // Classic/unknown headers preserve the current Plus model (separate policy).
+   // SNA header offset 6D is the machine type. A classic or unknown type keeps
+   // the current Plus model.
    if (sna_addr == 8'h6d) begin
     case (sna_data)
      8'd4: sna_plus_model <= 2'd2;

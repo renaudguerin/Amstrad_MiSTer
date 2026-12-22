@@ -14,17 +14,16 @@
 // cold_reset is deliberately a machine reset, not a power-on reset: it cancels
 // transient loader/CPU activity but preserves image_valid and SDRAM contents.
 // detach invalidates either slot without scrubbing SDRAM.
-// load_ready is a one-cycle completion pulse for both accepted writes and
-// consumed address rejections.  A rejection produces no backend request and
-// makes load_error sticky until load_begin, load_abort, detach, or cold_reset;
-// an errored session cannot be committed.
-// Dropping cpu_valid cancels that logical CPU request. Any physical SDRAM read
-// already in flight is held until acknowledgement and discarded; cpu_ready is
-// never pulsed for it. A later asserted cpu_valid is a fresh request.
-// Simultaneous controls have explicit dominance:
-// detach > load_abort > cold_reset > load_begin > load_commit.  Every asserted
-// control is consumed even when a higher-priority control wins, so a held
-// lower-priority input cannot take effect on a later cycle.
+// load_ready is a one-cycle completion pulse for an accepted write and for a
+// rejected address. A rejection makes no SDRAM request and sets load_error
+// until load_begin, load_abort, detach or cold_reset. A load with an error
+// cannot be committed.
+// Dropping cpu_valid cancels the CPU request. An SDRAM read already in flight
+// is held until acknowledged and then discarded, without a cpu_ready pulse.
+// Raising cpu_valid again is a new request.
+// Simultaneous controls have a fixed priority: detach > load_abort >
+// cold_reset > load_begin > load_commit. Every asserted control is consumed
+// even when a higher one wins, so a held input cannot take effect later.
 
 module plus_cartridge_memory #(
 	parameter [19:0] CLEAR_BYTES = 20'd524288
@@ -125,8 +124,9 @@ reg commit_consumed;
 reg abort_consumed;
 reg detach_consumed;
 
-// CRO integration guide §5.3 and CPCSyntaxError memory.cpp:276-291.
-// Use the raw address for the protocol and apply GMSK only to SDRAM reads.
+// CRO command protocol (CRO integration guide §5.3; CPCSyntaxError is a second
+// implementation). The protocol uses the raw address, and GMSK applies only to
+// SDRAM reads.
 localparam [2:0] CRO_IDLE   = 3'd0;
 localparam [2:0] CRO_ARMED  = 3'd1;
 localparam [2:0] CRO_CMD    = 3'd2;
@@ -247,9 +247,9 @@ always @(posedge clk) begin
 	abort_consumed  <= load_abort;
 	detach_consumed <= detach;
 
-	// Control operations outrank an acknowledgement in the same cycle.  The
-	// physical request is nevertheless held until acknowledged; its logical
-	// completion is discarded after the control operation invalidates it.
+	// Control operations have priority over an acknowledgement in the same
+	// cycle. The physical request is still held until acknowledged, and its
+	// result is then discarded.
 	if (detach_event) begin
 		image_valid     <= 1'b0;
 		load_active     <= 1'b0;
@@ -282,9 +282,8 @@ always @(posedge clk) begin
 		end
 	end
 	else if (cold_reset) begin
-		// CPCSyntaxError emulator.cpp:1880 calls GXMemory::reset
-		// (memory.cpp:38-47), which clears contact/transfer/status but
-		// preserves the selected CRO mapping. A new commit starts at group 0.
+		// Reset clears the protocol state but keeps the selected CRO mapping,
+		// as CPCSyntaxError does. A new commit starts at group 0.
 		cro_state       <= CRO_IDLE;
 		cro_unknown_id  <= 1'b0;
 		load_active     <= 1'b0;
@@ -301,10 +300,10 @@ always @(posedge clk) begin
 		end
 	end
 	else if (begin_event) begin
-		// A download holds the machine in reset without cold_reset
-		// (Amstrad.sv reset_base excludes cart_download). Clear the protocol
-		// as that reset would, so a refused load cannot leave a pending
-		// reply or a stale status for the first boot fetches.
+		// A download holds the machine in reset without raising cold_reset
+		// (see reset_base in Amstrad.sv). Clear the protocol here as well, so
+		// that a refused load cannot leave a pending reply or an old status
+		// for the first boot fetches.
 		cro_state      <= CRO_IDLE;
 		cro_unknown_id <= 1'b0;
 		load_slot      <= image_slot ^ (load_preserve && image_valid);
@@ -316,8 +315,8 @@ always @(posedge clk) begin
 		commit_pending <= 1'b0;
 		load_error     <= 1'b0;
 		load_consumed  <= load_valid;
-		// A CPU cycle held through the load is deferred, not consumed: after
-		// atomic publication it must be replayed against the new image.
+		// A CPU cycle held during the load is deferred, not consumed. It is
+		// repeated against the new image after publication.
 		cpu_consumed   <= 1'b0;
 		if (mem_req && !mem_ack)
 			discard_request <= 1'b1;
@@ -401,9 +400,9 @@ always @(posedge clk) begin
 				end
 			end
 			else if ((request_kind == REQUEST_CPU) && !cpu_valid) begin
-				// The MMU ended or timed out the logical bus cycle. Keep the
-				// physical request stable until SDRAM acknowledges it, but do
-				// not let that old completion escape through cpu_ready.
+				// The MMU ended or timed out the bus cycle. Hold the SDRAM
+				// request until it is acknowledged, but do not pass its result
+				// on through cpu_ready.
 				discard_request <= 1'b1;
 			end
 		end
@@ -418,8 +417,8 @@ always @(posedge clk) begin
 			end
 			else if (load_valid && !load_consumed) begin
 				load_consumed <= 1'b1;
-				// Reject before truncating either address field.  The error is
-				// sticky for this load and makes commit fail closed.
+				// Reject before truncating either address field. The error
+				// lasts for the whole load and makes the commit fail.
 				if (load_page[5] || load_offset[14]) begin
 					load_ready <= 1'b1;
 					load_error <= 1'b1;

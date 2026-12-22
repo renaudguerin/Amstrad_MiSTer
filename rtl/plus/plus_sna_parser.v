@@ -1,8 +1,8 @@
-// Amstrad Plus SNA v3 "CPC+" chunk parser and loader (Phase P8).
+// Amstrad Plus SNA v3 "CPC+" chunk parser and loader.
 //
-// Interprets the optional "CPC+" chunk in SNA v3 snapshot files,
-// restoring ASIC sprite RAM, sprite attributes, 12-bit palette entries,
-// raster/interrupt control registers, sound DMA registers, and ASIC lock state.
+// Reads the optional "CPC+" chunk of a v3 snapshot and restores the sprite
+// RAM, sprite attributes, 12-bit palette, raster and interrupt registers,
+// sound DMA registers and ASIC lock state.
 //
 // Reference: SNA v3 file format
 
@@ -28,10 +28,9 @@ module plus_sna_parser
 	output reg  [7:0] asic_sna_rmr2,
 	output reg        asic_sna_unlock,
 
-	// B8-5 slice A: CPC+ DMA internal-state shadows (chunk 0x8E0-0x8F4,
-	// three seven-byte records) and unlock sequence state (0x8F7).
-	// SNA format map: per channel LE16 loop count (lower 12 bits), LE16
-	// loop address, LE16 pause count (lower 12 bits), prescaler8.
+	// Internal DMA state (chunk 8E0-8F4) and unlock sequence position (8F7).
+	// Each channel has a seven-byte record: LE16 loop count (12 bits used),
+	// LE16 loop address, LE16 pause count (12 bits used), prescaler.
 	output [11:0] asic_sna_loop_cnt0,
 	output [11:0] asic_sna_loop_cnt1,
 	output [11:0] asic_sna_loop_cnt2,
@@ -83,23 +82,22 @@ module plus_sna_parser
 	assign asic_sna_pause_presc2 = sna_pause_presc[2];
 	assign asic_sna_seq_state    = sna_seq_state_r;
 
-	// Channel and sub-offset of a 0x8E0-0x8F4 internal-register byte.
-	// The record boundaries (0x8E0/0x8E7/0x8EE) select the channel; the
-	// low 3 bits relative to the record base select the sub-offset 0..6
-	// with 3-bit wrap, keeping the 7-record framing without division.
+	// Channel and offset of a DMA state byte. The record starts (8E0, 8E7,
+	// 8EE) select the channel. The low three bits relative to the record start
+	// give the offset 0..6, which avoids a division by seven.
 	wire [1:0] sna_int_ch = (chunk_byte_cnt >= 16'h08EE) ? 2'd2 :
 	                        (chunk_byte_cnt >= 16'h08E7) ? 2'd1 : 2'd0;
 	wire [2:0] sna_int_base_l3 = (sna_int_ch == 2'd2) ? 3'd6 :
 	                             (sna_int_ch == 2'd1) ? 3'd7 : 3'd0;
 	wire [2:0] sna_int_sub = chunk_byte_cnt[2:0] - sna_int_base_l3;
-	// A sprite payload byte expands to two writes.  The producer can already
-	// have two accepted bytes in flight when it observes ioctl_wait, so assert
-	// with five physical slots left: both bytes fit even without relying on a
-	// simultaneous dequeue, and one slot remains to keep the ring unambiguous.
+	// A sprite byte expands to two writes, and two accepted bytes can already
+	// be in flight when the producer sees ioctl_wait. Assert it with five
+	// slots left: both bytes then fit without relying on a simultaneous read,
+	// and one slot stays free so that full and empty differ.
 	assign ioctl_wait     = (fifo_count >= 4'd3);
-	// The top-level registers each accepted payload byte and its strobe.  The
-	// last registered strobe can therefore reach this module one clock after
-	// sna_download falls; keep the lifecycle busy and accept that tail byte.
+	// The top level registers each payload byte and its strobe, so the last
+	// strobe can arrive one clock after sna_download falls. Stay busy and
+	// accept it.
 	assign busy           = sna_download || cpc_plus_byte_wr ||
 	                        !fifo_empty || asic_sna_wr;
 
@@ -133,12 +131,10 @@ module plus_sna_parser
 		else begin
 			sna_download_d <= sna_download;
 
-			// A later classic snapshot must not inherit the prior CPC+ shadow
-			// state when it contains no CPC+ chunk of its own.  A new download
-			// also aborts any residual write tail from the previous snapshot;
-			// the top-level pulses plus_asic_reset on this same edge, so neither
-			// the queued entries nor an already-presented asic_sna_wr can leak
-			// into the new ASIC image.
+			// A new download clears the CPC+ state, so a snapshot without a
+			// CPC+ chunk does not inherit the previous one. It also drops any
+			// writes left from the previous snapshot. The top level resets the
+			// ASIC on the same edge, so none of them can reach the new state.
 			if (sna_download && !sna_download_d) begin
 				chunk_byte_cnt  <= 16'd0;
 				asic_sna_wr     <= 1'b0;
@@ -170,8 +166,8 @@ module plus_sna_parser
 				fifo_rd_ptr     <= 4'd0;
 			end
 
-			// Enqueue registered payload strobes even on the first clock after
-			// sna_download falls; that is the production pipeline's tail.
+			// Accept a payload strobe on the first clock after sna_download
+			// falls (see busy).
 			if (cpc_plus_byte_wr) begin
 				chunk_byte_cnt <= chunk_byte_cnt + 16'd1;
 
@@ -227,12 +223,11 @@ module plus_sna_parser
 				end
 				else if (chunk_byte_cnt >= 16'h08E0 &&
 				         chunk_byte_cnt <= 16'h08F4) begin
-					// DMA channel internal registers: each record is
-					// LE16 loop count (12 meaningful bits), LE16 loop
-					// address, LE16 pause count (12 bits), prescaler8.
-					// The pause field is a remaining prescaled tick count
-					// and the prescaler field its remaining phase
-					// (audit: Arnold V PAUSE + runtime, B8-5 doc).
+					// DMA channel state, one seven-byte record per channel:
+					// LE16 loop count (12 bits), LE16 loop address, LE16 pause
+					// count (12 bits), prescaler. The pause field is the
+					// number of prescaled ticks left, and the prescaler field
+					// is its remaining phase.
 					case (sna_int_sub)
 					3'd0: pair_lo <= cpc_plus_byte_data;
 					3'd1: sna_loop_cnt[sna_int_ch] <=
@@ -250,10 +245,10 @@ module plus_sna_parser
 				end
 			end
 
-			// Dequeue writes to asic_regs.  A new snapshot edge has priority:
-			// fifo_empty still reflects the old pointers during this clock, so
-			// allowing the normal branch would re-present one stale write even
-			// though the restart block above cleared the queue.
+			// Send queued writes to asic_regs. A new download has priority:
+			// fifo_empty still describes the old pointers on this clock, so
+			// the normal branch would repeat one old write after the queue was
+			// cleared.
 			if (sna_download && !sna_download_d) begin
 				asic_sna_wr <= 1'b0;
 			end

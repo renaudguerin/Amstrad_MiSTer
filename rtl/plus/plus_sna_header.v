@@ -1,6 +1,5 @@
 //============================================================================
-//  SNA header capture for the selected video / Gate-Array restore fields
-//  (B8-5 slice B).
+//  SNA header capture for the video and Gate Array restore fields.
 //
 //  The video and Gate Array fields below apply to both classic and Plus
 //  machines. rtl/sna_cpu_header.v decodes the Z80, PPI, PSG, RAM mapping
@@ -27,15 +26,14 @@
 //               B3        GA interrupt scanline counter       (note 12)
 //               B4        interrupt request flag              (note 13)
 //
-//  The v3 group is gated by `v3`: a v1/v2 file never writes those offsets, so
-//  publishing zeroes keeps the owners on their deterministic reset phase
-//  instead of applying a field the file does not contain. Every field also
-//  clears on each new download, so a CPC+ snapshot cannot leak state into a
-//  following plain one (or vice versa).
+// The v3 group is used only when the version is 3. A v1/v2 file does not
+// contain those offsets, so its owners keep their reset phase. Every field
+// clears on each new download, so one snapshot cannot leak state into the
+// next.
 //
-//  AE/AF are documented as 0-16 while the counters they seed are free-running
-//  nibbles compared against R3l/R3h. 16 and 0 are the same nibble, so the low
-//  four bits are the faithful mapping.
+// AE/AF are documented as 0-16, but the counters are free-running nibbles
+// compared with R3l/R3h. 16 and 0 are the same nibble, so the low four bits
+// are enough.
 //============================================================================
 
 module plus_sna_header
@@ -82,9 +80,8 @@ module plus_sna_header
 	reg   [4:0] crtc_addr_r;
 	reg [143:0] crtc_regs_r;
 	reg   [7:0] rom_select_r;
-	// Each v3 field is stored at its documented width, not as a raw byte: the
-	// unused high bits are reserved/zero in the format and keeping them would
-	// only be dead state.
+	// Each v3 field is stored at its documented width. The unused high bits
+	// are zero in the format.
 	reg   [7:0] crtc_hcc_r;    // A9: 0-255
 	reg   [6:0] crtc_line_r;   // AB: 0-127
 	reg   [4:0] crtc_raster_r; // AC: 0-31

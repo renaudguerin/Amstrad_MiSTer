@@ -14,9 +14,9 @@ module asic_unlock
 
 	input            sna_load,
 	input            sna_unlock,
-	// B8-5 slice A: SNA CPC+ 0x8F7 next-expected-unlock-byte state.
-	// 0 waits nonzero, 1 waits zero, 2..E wait FF..8A, F waits CD, 10h
-	// waits the terminal EE (which never alters the lock decision).
+	// Snapshot restore of the next expected unlock byte (CPC+ chunk byte 8F7).
+	// 0 waits for a nonzero byte, 1 for zero, 2..E for FF..8A, F for CD, and
+	// 10h for the final EE, which never changes the lock.
 	input      [4:0] sna_seq_state,
 	// Raw detector state, encoded as a file byte only after capture.
 	output     [5:0] snap_unlock_progress
@@ -57,15 +57,11 @@ always @(posedge clk or negedge RESET_N) begin
 		sequence_index    <= 4'd0;
 	end
 	else if (sna_load) begin
-		// 8F6 restores the lock independently; 8F7 restores the next
-		// expected sequence state (SNA format note 10). Mid-sequence
-		// states resume with the previous byte's nonzero status so a
-		// later mismatch re-arms exactly as if the prefix had been
-		// written live: only the state-2 prefix (after the sync zero)
-		// resumes with previous_nonzero clear. The terminal EE state
-		// (10h) is the ordinary post-CD unsynchronised state with a
-		// pending nonzero: the EE byte itself never touches the lock,
-		// and no CD is replayed.
+		// Chunk byte 8F6 restores the lock and 8F7 the sequence position (SNA
+		// format note 10). Restore the "previous byte was nonzero" flag too,
+		// so that a later mismatch restarts the search as it would have live.
+		// It is clear only in state 2, just after the sync zero. State 10h is
+		// the ordinary unsynchronised state after CD, with the flag set.
 		unlocked <= sna_unlock;
 		case (sna_seq_state)
 		5'd0: begin
@@ -117,9 +113,9 @@ always @(posedge clk or negedge RESET_N) begin
 				sequence_index <= sequence_index + 4'd1;
 			end
 			else if (sequence_index == 4'd0 && write_data == 8'h00) begin
-				// Arnold V §2.11 defines nonzero/zero synchronization. The
-				// original Switchblade stream inserts another zero before FF;
-				// keep waiting for the fixed prefix (as AmSpirit does).
+				// The Arnold V specification (§2.11) requires a nonzero byte
+				// then zero. Switchblade sends a second zero before FF, so
+				// keep waiting for the fixed sequence.
 				matching_sequence <= 1'b1;
 				sequence_index    <= 4'd0;
 			end
@@ -132,8 +128,8 @@ always @(posedge clk or negedge RESET_N) begin
 			end
 		end
 		else begin
-			// The state byte takes effect immediately; the published trailing
-			// EE byte is not part of the lock/unlock decision.
+			// The state byte (CD) takes effect immediately. The trailing EE
+			// byte is not part of the decision.
 			unlocked <= (write_data == 8'hCD);
 			matching_sequence <= previous_nonzero &&
 			                     (write_data == 8'h00);

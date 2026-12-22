@@ -6,10 +6,9 @@
 //   2'b10: CPC 6128 Plus
 //   2'b11: CPC 464 Plus
 //
-// A reset high-cartridge-page output is intentionally not decoded here.
-// GX4000 always selects page 1, but the 464 Plus and 6128 Plus select page 1
-// or page 3 according to the external /EXP line. That dynamic input belongs
-// in the later cartridge/MMU integration rather than this static decoder.
+// The cartridge page at reset is decoded in plus_mmu, because it depends on
+// the live /EXP line: GX4000 always selects page 1, while the 464 Plus and
+// 6128 Plus select page 1 or 3.
 
 module plus_model_select
 (
