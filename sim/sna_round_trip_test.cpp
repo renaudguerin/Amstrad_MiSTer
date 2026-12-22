@@ -467,6 +467,47 @@ void check_type2_frame_end() {
     require((b.obs.crtc & 0xfffff) == 0, "Type 2 missed frame end after a mid-HSYNC restore");
 }
 
+// French ACCC v1.11 §19.7.2 p.219. In an even interlaced frame the type 0 VSYNC
+// pin rises half a line after the pulse that B0 records. Save between the two.
+// The pin and the Gate Array count must then follow the uninterrupted machine,
+// or the VSYNC interrupt is lost.
+void check_type0_half_line_vsync() {
+    Program p(false, 0);
+    const uint8_t regs[] = {63, 40, 46, 0x8e, 38, 0, 25, 30, 1, 7, 0, 0, 0x10, 0};
+    std::copy(std::begin(regs), std::end(regs), p.header.begin() + 0x43);
+    const SavePoint sp = {"type 0 half-line VSYNC", 0,
+        [](const Bench& b, bool, const Program&) {
+            return ((b.obs.crtc >> 8) & 0xfff) == 30 && (b.obs.crtc & 0xff) == 8;
+        },
+        [](const std::vector<uint8_t>& s) {
+            return (s[0xb0] & 1) && !(s[0x57] & 1) ? std::string() :
+                   "B0 must hold the pulse and 57h the low pin, 57h=" + hex(s[0x57]);
+        }};
+    const Saved s = save(false, 0, p, sp);
+    Bench reference(false, 0), restored(false, 0);
+    start(reference, p);
+    for (uint64_t i = 0; i < s.edge; ++i) reference.tick();
+    restored.load(s.image, 64);
+    restored.until([&] { return restored.dut.sna_load; }, 4096, sp.name + ": apply");
+    restored.tick();
+    unsigned rises = 0, old = 0;
+    for (unsigned i = 0; i < 10 * 64 * clocks_per_character; ++i) {
+        // C0, C4, C9 and VSYNC, then the Gate Array counters and INT.
+        const uint64_t crtc = 0x4fffff, ga = 0xfff;
+        require(!((reference.obs.crtc ^ restored.obs.crtc) & crtc) &&
+                    !((reference.obs.ga ^ restored.obs.ga) & ga),
+                sp.name + ": clock +" + std::to_string(i) + ": CRTC " + hex(reference.obs.crtc & crtc) +
+                    " restored " + hex(restored.obs.crtc & crtc) + ", GA " +
+                    hex(reference.obs.ga & ga) + " restored " + hex(restored.obs.ga & ga));
+        const unsigned pin = (reference.obs.crtc >> 22) & 1;
+        rises += pin && !old;
+        old = pin;
+        reference.tick();
+        restored.tick();
+    }
+    require(rises == 1 && !old, sp.name + ": the fixture must contain one whole pin pulse");
+}
+
 // A v1/v2 register file still programs R0. V3 counters must not affect it.
 void check_legacy(bool plus, unsigned type, const Saved& saved) {
     for (unsigned version : {1u, 2u}) {
@@ -503,6 +544,7 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
     for (auto& sp : points) {
         saved.push_back(save(plus, type, p, sp));
         if (sp.name == "after-add-hl-bc") {
+            if (type == 0) check_type0_half_line_vsync();
             if (type == 2) check_type2_frame_end();
             if (type == 4) check_first_fetch(saved.back());
             check_legacy(plus, type, saved.back());

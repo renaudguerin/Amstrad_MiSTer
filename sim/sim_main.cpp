@@ -249,6 +249,9 @@ public:
         dut_->SNA_HSC = saved.dut_->SNAP_HSC;
         dut_->SNA_HS = saved.dut_->SNAP_HSYNC;
         dut_->SNA_VS = saved.dut_->SNAP_VSYNC_R;
+        // The motherboard reads the pin from PPI port B only where it can differ.
+        dut_->SNA_VS_PIN = !saved.dut_->CRTC_TYPE && (saved.dut_->SNAP_REGS[2] & 1) ?
+            saved.dut_->VSYNC : saved.dut_->SNAP_VSYNC_R;
         dut_->SNA_VSW = saved.dut_->SNAP_VSW_ELAPSED;
         dut_->SNA_V3 = 1;
         dut_->SNA_LOAD = 1;

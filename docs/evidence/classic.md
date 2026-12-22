@@ -26,6 +26,10 @@ is never evidence of what the chip does.
   (ACCC §19.5.2 p.207 table). ParityFrame is then C4.0, and ParityR6 its inverse
   once C4 has reached R6. Every other raster fits both fields, and both parities
   restart even.
+- **VSYNC pin:** Header B0 holds the logical pulse. In interlace the type 0 pin
+  shows it later (C0-VSYNC-PIN-DELAY), so the pin, its delayed copies and the
+  edge detector of the Gate Array restart from PPI port B, bit 0 of header 57h.
+  A save between the two then keeps the VSYNC interrupt.
 - **Blocked VSYNC:** A type 0 row C4=R7 without VSYNC is taken as blocked when
   R0<2, with R0 standing for the length of the line before
   (C0-VSYNC-SHORT-LINE).

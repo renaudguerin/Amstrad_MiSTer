@@ -72,7 +72,8 @@ module CRTC
 	input      [4:0] SNA_VTA,      // header AD
 	input      [3:0] SNA_HSC,      // header AE
 	input      [3:0] SNA_VSW,      // header AF
-	input            SNA_VS,       // header B0 bit 0
+	input            SNA_VS,       // header B0 bit 0, the logical pulse
+	input            SNA_VS_PIN,   // the VSYNC pin at the save
 	input            SNA_HS,       // header B0 bit 1
 	input            SNA_ADJ,      // header B0 bit 7
 	input            SNA_V3,
@@ -1047,8 +1048,8 @@ always @(posedge CLOCK) begin
         type0_vsync_half <= 0;
         type0_vsync_late <= 0;
     end else if (sna_seed) begin
-        type0_vsync_half <= SNA_VS;
-        type0_vsync_late <= SNA_VS;
+        type0_vsync_half <= SNA_VS_PIN;
+        type0_vsync_late <= SNA_VS_PIN;
     end else if (CLKEN) begin
         if (e0_field_count_tick) type0_vsync_half <= VSYNC_r;
         if (line_new) type0_vsync_late <= VSYNC_r;
@@ -1072,7 +1073,7 @@ always @(posedge CLOCK) begin
     end else begin
         vsync_publication_type <= CRTC_TYPE;
         if (sna_seed) begin
-            VSYNC <= SNA_VS;
+            VSYNC <= SNA_VS_PIN;
             type1_vsync_publication <= {4{SNA_VS}};
         end else if (SNA_LOAD || CRTC_TYPE != vsync_publication_type) begin
             // A context change discards the delay history and restarts it
