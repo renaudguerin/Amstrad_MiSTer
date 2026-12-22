@@ -75,7 +75,7 @@ reg phase_fall_valid, phase_check_fall, phase_hold_step;
 // MODEL LIMIT [VID-EARLY-RELOCK]: recovering this offset is a display policy
 // (ACCC §16.6 pp.174-176). No monitor measurement is recorded for it.
 reg signed [10:0] relock_phase, relock_sample, relock_previous;
-reg [8:0] relock_rise_count, relock_fall_count;
+reg [8:0] relock_rise_count;
 reg [1:0] relock_complete;
 reg [4:0] relock_pulse_left;
 reg relock_sample_valid, relock_departure, relock_covered;
@@ -84,7 +84,6 @@ initial begin
     relock_sample = 0;
     relock_previous = 0;
     relock_rise_count = 0;
-    relock_fall_count = 0;
     relock_complete = 0;
     relock_pulse_left = 0;
     relock_sample_valid = 0;
@@ -367,7 +366,6 @@ always @(posedge CLK) begin : syncgen
     reg [9:0] phase_interval;
     reg phase_one_tick, phase_midpoint;
     reg [5:0] regular_rise, regular_fall, output_rise, output_fall;
-    reg [9:0] relock_fall_target;
     reg relock_rise, relock_fall, relock_open, relock_regular;
     reg relock_source_bad, relock_ordinary, relock_release, relock_acquire;
     reg h_midpoint_busy, h_relock_busy, h_wide_owner, h_arbitrate_open;
@@ -753,14 +751,10 @@ always @(posedge CLK) begin : syncgen
                                    phase_value < -11'sd8;
             if (relock_regular && relock_complete == 2 &&
                     relock_previous == phase_value && !HSYNC_O) begin
-                // A completed sample has phase < -8. Its rise is eight counts
-                // ahead, before the wrap. Only the fall can wrap.
+                // A completed sample has phase < -8, so its rise eight counts
+                // ahead comes before the wrap.
                 relock_phase <= phase_value;
                 relock_rise_count <= hSyncCount + 9'd8;
-                relock_fall_target = {1'b0, hSyncCount} + 10'd24;
-                if (relock_fall_target >= {1'b0, hSyncSize})
-                    relock_fall_target = relock_fall_target - {1'b0, hSyncSize};
-                relock_fall_count <= relock_fall_target[8:0];
                 relock_acquire = 1;
             end
         end else if (relock_fall) begin
@@ -815,13 +809,12 @@ always @(posedge CLK) begin : syncgen
         h_cover_set         = h_launch_wide || (phase_anchor && h_midpoint_busy);
         h_cover_clear       = (hSyncCount == {3'd0, regular_rise});
 
-        // Timed 16-tick falls own active launches. Comparator falls run when
-        // arbitration is open and win over a rise on the same sample.
+        // A timed 16-tick fall ends each wide or midpoint pulse. The comparator
+        // ends ordinary pulses and wins over a rise on the same sample.
         h_complete_timed    = (h_midpoint_busy && midpoint_slot_left == MIDPOINT_FALL_LEFT) ||
                               (h_relock_busy   && relock_pulse_left == 5'd1);
-        h_complete_compare  = h_arbitrate_open &&
-                              (h_wide_owner ? (hSyncCount == relock_fall_count)
-                                            : (hSyncCount == {3'd0, output_fall}));
+        h_complete_compare  = h_arbitrate_open && !h_wide_owner &&
+                              (hSyncCount == {3'd0, output_fall});
 
         if (h_midpoint_busy)        midpoint_slot_left <= midpoint_slot_left - 5'd1;
         else if (h_launch_midpoint) midpoint_slot_left <= MIDPOINT_SLOT_TICKS;
