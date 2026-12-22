@@ -2192,7 +2192,11 @@ assign AUDIO_R   = {audio_sys_r + (playcity_ena ? playcity_audio_r : audio_sys_r
 
 //////////////////////////////////////////////////////////////////////
 
-wire tape_play = tape_ready ? tape_read : tape_adc;
+// The tape ADC runs on CLK_50M. The PPI and the audio mix read its output on
+// clk_sys.
+reg [1:0] tape_adc_sync;
+always @(posedge clk_sys) tape_adc_sync <= {tape_adc_sync[0], tape_adc};
+wire tape_play = tape_ready ? tape_read : tape_adc_sync[1];
 
 wire tape_adc, tape_adc_act;
 ltc2308_tape ltc2308_tape
