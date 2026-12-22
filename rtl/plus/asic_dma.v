@@ -1,6 +1,5 @@
 // Amstrad Plus / GX4000 three-channel DMA sound engine
 //
-// Author: Gemini (Claude / Codex independent cross-provider review)
 // Target: MiSTer FPGA (Quartus 17.0.2 target, DE10-Nano)
 //
 // Sources:
