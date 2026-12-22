@@ -118,10 +118,7 @@ module crtc_type1_engine
 	output           line_poke_bit,
 
 	// Type-1 status register view (readback multiplexed by the wrapper).
-	output           status_bit5,
-
-	// Frame origin shared by display enable and the sampled R6 status.
-	output           r6_origin
+	output           status_bit5
 `ifdef SSM_S_PASSIVE_TRACE
  , output [3:0] S_TRACE_STATE
 `endif
@@ -223,9 +220,10 @@ wire [4:0] crtc1_rollover_r5 = (CLKEN && r5_write_hit) ? DI[4:0] : R5_v_total_ad
 // Adjustment ends when C5+1 equals R5 at a line end. R5=0 never matches (ACCC
 // v1.10 §11.3.2).
 // HARDWARE VERIFIED [C1-ADDED-LINE-COUNT]: every even interlace frame gains one
-// physical line after its R5 lines, if any. It continues the ordinary C9/C4
-// count, also when R9+1 is a multiple of R5 (ACCC §19.6.2 p.217).
-// MODEL LIMIT [C1-ADDED-LINE-COUNT]: only R8=1 with R9=7 was measured.
+// physical line after its R5 lines, if any. C4 does not advance once more on it
+// when R9+1 is a multiple of R5 (ACCC §19.6.2 p.217).
+// MODEL LIMIT [C1-ADDED-LINE-COUNT]: C9 is taken to continue its ordinary count
+// on that line. Only C4 was observed, with R8=1 and R9=7.
 wire       type1_add_armed = R8_interlace[0] && !parity_frame;
 wire       rollover_r5_positive = |crtc1_rollover_r5;
 wire       crtc1_adj_end = CRTC_TYPE & in_adj & ({1'b0, c5} + 6'd1 == {1'b0, crtc1_rollover_r5}) & rollover_r5_positive;
@@ -346,15 +344,11 @@ assign     row_next = row_frame_last ? 7'd0 : row + 1'd1;
 assign     row_new = line_new & line_row_event;
 
 wire       frame_new_w = row_new & row_frame_last;
-// Display enable and the sampled R6 status share one origin (ACCC §18.1,
-// §18.2.1 p.189, §21.3.3 p.247). A seven-bit wrap of C4 is not one.
-assign r6_origin = frame_new_w;
 
 // At the origin, ParityC9 equals the new ParityFrame and an odd IVM frame
 // starts at C9=1 (ACCC §19.5.3 p.209). C9 must restart from the newly toggled
 // parity, not from the ordinary row-end value.
 assign line_next = frame_new_w ? (count_ivm ? {4'b0000, ~parity_frame} : 5'd0)
-                 : (in_adj && type1_adj_counter_end) ? 5'd0
                  : count_ivm  ? (ordinary_row_last ? pc9_toggled : c9_ivm_step)
                  :              (ordinary_row_last ? 5'd0 : line + 5'd1);
 
@@ -557,8 +551,9 @@ always @(posedge CLOCK) begin
 	end
 	else if(CRTC_TYPE) begin
 		if(CLKEN && row_new) begin
-			// C4=C9=C0=0 clears the condition, even when R6=0 matches there.
-			if(r6_origin) r6_border_condition <= 0;
+			// C4=C9=C0=0 clears the condition, even when R6=0 matches there
+			// (ACCC §21.3.3 p.247). A seven-bit wrap of C4 does not.
+			if(frame_new_w) r6_border_condition <= 0;
 			else if(row_next == R6_v_displayed) r6_border_condition <= 1;
 		end
 
@@ -567,7 +562,7 @@ always @(posedge CLOCK) begin
 		if(CLKEN && hcc_end) begin
 			// A row change on this edge can set or clear the condition, so
 			// sample its new state.
-			if(r6_origin) status_bit5_r <= 0;
+			if(frame_new_w) status_bit5_r <= 0;
 			else if(row_new && row_next == R6_v_displayed) status_bit5_r <= 1;
 			else status_bit5_r <= r6_border_condition;
 		end
