@@ -30,11 +30,17 @@ is never evidence of what the chip does.
   R0<2, with R0 standing for the length of the line before
   (C0-VSYNC-SHORT-LINE).
 - **Open:** The state of these latches at the moment of saving is not in the
-  file. The first frame after a load can differ from an uninterrupted run:
+  file. A restored run can differ from an uninterrupted one:
   - With R8=1 or 3 and an unknown field, the restored run can start with the
     other field. The rows of IVM with odd R9 and the additional line then differ
     in number, so that frame ends up to two lines early or late and the fields
-    can change places.
+    can change places. They stay exchanged in the frames that follow.
+  - The FIELD and FRAME_FIELD outputs always restart at the first field, also
+    where ParityFrame is recovered. VSYNC and RA are then right, but the field
+    reported to the scaler can stay inverted.
+  - With R6=0 the restored ParityR6 takes C4 as having reached R6, but the frame
+    origin of an uninterrupted run does not. In IVM the parity then stays
+    inverted.
   - A save on the additional interlace line, or on the single additional line of
     R0<2 with R5=0, restarts as an R5 line. C9 has already reached R5, so
     adjustment goes on for up to 32 lines.
