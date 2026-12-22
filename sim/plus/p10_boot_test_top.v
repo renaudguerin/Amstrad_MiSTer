@@ -584,6 +584,7 @@ module p10_boot_test_top #(
 		.plus_sna_wr(1'b0),
 		.plus_sna_addr(14'd0),
 		.plus_sna_data(8'd0),
+		.sna_last_raster(1'b0),
 		.plus_asic_reset(sys_reset),
 		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(),
 		.snap_dma_idle(), .snap_asic(),

@@ -28,6 +28,9 @@ module plus_sna_parser
 	output reg  [7:0] asic_sna_rmr2,
 	output reg        asic_sna_unlock,
 
+	// Interface to asic_ga_timing: DCSR bit 7, last acknowledge was raster
+	output reg        asic_sna_last_raster,
+
 	// Internal DMA state (chunk 8E0-8F4) and unlock sequence position (8F7).
 	// Each channel has a seven-byte record: LE16 loop count (12 bits used),
 	// LE16 loop address, LE16 pause count (12 bits used), prescaler.
@@ -111,6 +114,7 @@ module plus_sna_parser
 			asic_sna_active <= 1'b0;
 			asic_sna_rmr2   <= 8'd0;
 			asic_sna_unlock <= 1'b0;
+			asic_sna_last_raster <= 1'b0;
 			sna_loop_cnt[0]  <= 12'd0;
 			sna_loop_cnt[1]  <= 12'd0;
 			sna_loop_cnt[2]  <= 12'd0;
@@ -141,6 +145,7 @@ module plus_sna_parser
 				asic_sna_active <= 1'b0;
 				asic_sna_rmr2   <= 8'd0;
 				asic_sna_unlock <= 1'b0;
+				asic_sna_last_raster <= 1'b0;
 				sna_loop_cnt[0]  <= 12'd0;
 				sna_loop_cnt[1]  <= 12'd0;
 				sna_loop_cnt[2]  <= 12'd0;
@@ -204,7 +209,8 @@ module plus_sna_parser
 					fifo_wr_ptr <= fifo_wr_ptr + 4'd1;
 				end
 				else if (chunk_byte_cnt == 16'h08DF) begin
-					// DCSR at &6C0F
+					// DCSR at &6C0F. asic_ga_timing owns bit 7.
+					asic_sna_last_raster <= cpc_plus_byte_data[7];
 					fifo_mem[fifo_wr_idx0] <= {14'h2C0F, cpc_plus_byte_data};
 					fifo_wr_ptr <= fifo_wr_ptr + 4'd1;
 				end

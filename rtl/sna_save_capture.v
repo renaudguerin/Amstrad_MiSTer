@@ -20,7 +20,7 @@ module sna_save_capture
 	input          admit,          // 1 when outside reset, download and snapshot apply
 	input          snapshot_ready, // Plus DMA is between scanline transactions
 	input          plus_mode,
-	input [1036:0] plus_live,      // raw ASIC and MMU FFs, excluding sprite pixel RAM
+	input [1035:0] plus_live,      // raw ASIC and MMU FFs, excluding sprite pixel RAM
 	input          rampage_ok,     // MMU RAMpage == 3 (no expansion page mapped)
 	input          release_req,    // one-clock pulse from the stream (4b) or the test
 	input          insn_start,     // T80pa INSN_START
@@ -35,7 +35,7 @@ module sna_save_capture
 	output reg     cancelled,      // one-clock pulse: pending request cancelled
 	output         busy,           // armed or holding
 	output reg [2047:0] header,    // latched 256-byte SNA v3 header, byte o at [o*8 +: 8]
-	output reg [1036:0] plus_state // immutable for the lifetime of a Plus stream
+	output reg [1035:0] plus_state // immutable for the lifetime of a Plus stream
 );
 
 	localparam [1:0] S_IDLE  = 2'd0;

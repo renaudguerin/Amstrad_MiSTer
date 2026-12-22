@@ -134,6 +134,7 @@ module plus_vblank_release_top (
 		.plus_sna_wr(1'b0),
 		.plus_sna_addr(14'd0),
 		.plus_sna_data(8'd0),
+		.sna_last_raster(1'b0),
 		.plus_asic_reset(reset),
 
 		.tape_in(1'b0),

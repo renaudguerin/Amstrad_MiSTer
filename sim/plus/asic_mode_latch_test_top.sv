@@ -61,7 +61,7 @@ module asic_mode_latch_test_top(input clk, RESET_N, sna_load,
 		.GAMODE_O(gamode),
         .SNA_LOAD(sna_load), .SNA_HS(snapshot_hs), .SNA_VS(1'b0),
         .SNA_INKSEL(5'd0), .SNA_PALETTE(136'd0), .SNA_CONFIG({6'd0,snapshot_mode}),
-        .SNA_INTCNT(6'd0), .SNA_INT(1'b0), .SNA_VSDELAY(2'd0),
+        .SNA_INTCNT(6'd0), .SNA_INT(1'b0), .SNA_LAST_RASTER(1'b0), .SNA_VSDELAY(2'd0),
         .SNAP_INKSEL(), .SNAP_HROMEN(), .SNAP_LROMEN(),
         .SNAP_INTCNT(), .SNAP_HCNT()
 	);

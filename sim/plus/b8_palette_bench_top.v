@@ -97,6 +97,7 @@ module b8_palette_bench_top (
 		.plus_sna_wr(1'b0),
 		.plus_sna_addr(14'd0),
 		.plus_sna_data(8'd0),
+		.sna_last_raster(1'b0),
 		// Production split: machine reset drives the GA/CPU, ASIC-only
 		// reset pulses plus_asic_reset while the GA shadows are retained.
 		.plus_asic_reset(reset | asic_reset_i),

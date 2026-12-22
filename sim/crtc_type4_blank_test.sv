@@ -35,7 +35,7 @@ module crtc_type4_blank_test;
 		.LEGACY_PAL_WR(), .LEGACY_PAL_ADDR(), .LEGACY_PAL_DATA(),
 		.SNA_LOAD(sna_load), .SNA_INKSEL(5'd0), .SNA_PALETTE(136'd0),
 		.SNA_CONFIG({6'd0, snapshot_mode}), .SNA_VSDELAY(2'd0), .SNA_INTCNT(6'd0),
-		.SNA_INT(1'b0), .SNA_VS(1'b0), .SNA_HS(sna_hs),
+		.SNA_INT(1'b0), .SNA_LAST_RASTER(1'b0), .SNA_VS(1'b0), .SNA_HS(sna_hs),
 		.SNAP_INKSEL(), .SNAP_HROMEN(), .SNAP_LROMEN(),
 		.SNAP_INTCNT(), .SNAP_HCNT()
 	);

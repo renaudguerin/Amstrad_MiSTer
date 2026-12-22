@@ -77,7 +77,7 @@ module asic_regs
 	output [7:0] pri, splt, sscr, ivr, ssa_hi, ssa_lo, dcsr,
 
 	// DCSR bit 7, "last acknowledge was raster". asic_ga_timing owns the
-	// level; this module only reflects it.
+	// level, snapshot restore included; this module only reflects it.
 	input        intack_raster,
 
 	// Interrupt vector. On every acknowledge the ASIC drives (IVR & &F8) |
@@ -118,7 +118,7 @@ module asic_regs
 	input  [10:0]  snap_spr_addr,
 	output reg [7:0] snap_spr_rdata,
 	output [383:0] snap_pal,
-	output   [7:0] snap_dcsr_sources,
+	output   [6:0] snap_dcsr,    // DCSR without bit 3 (dma_exec)
 
 	output [159:0] spr_x_view,   // sprite n X[9:0] at [n*10 +: 10]
 	output [143:0] spr_y_view,   // sprite n Y[8:0] at [n*9 +: 9]
@@ -199,7 +199,6 @@ module asic_regs
 	reg [7:0] ivr_r;
 	reg [7:0] ssa_hi_r;
 	reg [7:0] ssa_lo_r;
-	reg       dcsr_stat;
 	reg       intack_d;
 	reg [2:0] dcsr_flags; // [0]=ch0, [1]=ch1, [2]=ch2
 	reg [2:0] dcsr_ena;   // [0]=ch0, [1]=ch1, [2]=ch2
@@ -216,16 +215,11 @@ module asic_regs
 	assign ivr    = ivr_r;
 	assign ssa_hi = ssa_hi_r;
 	assign ssa_lo = ssa_lo_r;
-	// DCSR: bit 7 = last acknowledge was raster, bits 6/5/4 = channel 0/1/2
-	// interrupt, bit 3 = DMA execute cycle, bits 2:0 = channel enables. The
-	// snapshot probe takes flip-flops only; its formatter combines the two
-	// sources of bit 7.
-	assign snap_dcsr_sources = {dcsr_stat, intack_raster, dcsr_flags[0],
-	                            dcsr_flags[1], dcsr_flags[2], dcsr_ena};
-	// Bit 7 resets to 1 and changes only on an acknowledge [ASIC-DCSR-B7].
-	// dcsr_stat carries a restored bit 7 until the first acknowledge. Bit 3
-	// comes from asic_dma [ASIC-DMA-EXEC-FLAG].
-	assign dcsr   = {dcsr_stat | intack_raster, dcsr_flags[0], dcsr_flags[1], dcsr_flags[2], dma_exec, dcsr_ena};
+	// DCSR: bit 7 = last acknowledge was raster [ASIC-DCSR-B7], bits 6/5/4 =
+	// channel 0/1/2 interrupt, bit 3 = DMA execute cycle [ASIC-DMA-EXEC-FLAG],
+	// bits 2:0 = channel enables.
+	assign snap_dcsr = {intack_raster, dcsr_flags[0], dcsr_flags[1], dcsr_flags[2], dcsr_ena};
+	assign dcsr      = {snap_dcsr[6:3], dma_exec, snap_dcsr[2:0]};
 
 	// Page access. eff_addr and eff_data follow the snapshot while sna_wr is
 	// high, and the decode below serves CPU reads, CPU writes and snapshot
@@ -382,7 +376,6 @@ module asic_regs
 			ivr_r    <= 8'b00000001; // bit 0 = 1 at reset
 			ssa_hi_r <= 8'd0;
 			ssa_lo_r <= 8'd0;
-			dcsr_stat  <= 1'b0;
 			dcsr_flags <= 3'd0;
 			dcsr_ena   <= 3'd0;
 			sar_lo[0]<= 8'd0; sar_hi[0] <= 8'd0; ppr[0] <= 8'd0;
@@ -413,13 +406,8 @@ module asic_regs
 			if (dcsr_sna_hit) begin
 				dcsr_flags <= {sna_data[4], sna_data[5], sna_data[6]}; // bit 6=ch0, bit 5=ch1, bit 4=ch2
 				dcsr_ena   <= sna_data[2:0];
-				dcsr_stat  <= sna_data[7];
 			end
 			else begin
-				// The first acknowledge drops the restored level and hands
-				// DCSR bit 7 to intack_raster.
-				if (ack_start)
-					dcsr_stat <= 1'b0;
 				dcsr_flags <= ((dcsr_flags | dma_int_set) &
 				              (dcsr_w1c_hit ? ~dcsr_w1c_mask : 3'b111)) &
 				              (auto_clr_dma ? ~dma_winner : 3'b111);
@@ -716,7 +704,7 @@ module asic_regs
 	initial begin
 		pri_r = 8'd0; splt_r = 8'd0; sscr_r = 8'd0;
 		ivr_r = 8'b00000001; ssa_hi_r = 8'd0; ssa_lo_r = 8'd0;
-		dcsr_stat = 1'b0; dcsr_flags = 3'd0; dcsr_ena = 3'd0;
+		dcsr_flags = 3'd0; dcsr_ena = 3'd0;
 		import_pending = 1'b1;
 		pal_r = 12'd0;
 		sar_wr_q = 3'd0;

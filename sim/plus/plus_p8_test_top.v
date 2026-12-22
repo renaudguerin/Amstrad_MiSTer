@@ -322,6 +322,7 @@ module plus_p8_test_top (
 	wire aregs_dma_int_req;
 	wire hdr_ga_int_pending = hdr_int_pending & ~aregs_dma_int_req;
 
+	wire asic_sna_last_raster;
 	plus_sna_parser sna_parser
 	(
 		.clk(clk),
@@ -338,6 +339,7 @@ module plus_p8_test_top (
 		.asic_sna_active(asic_sna_active),
 		.asic_sna_rmr2(asic_sna_rmr2),
 		.asic_sna_unlock(asic_sna_unlock),
+		.asic_sna_last_raster(asic_sna_last_raster),
 		.asic_sna_loop_cnt0(sna_loop_cnt0),
 		.asic_sna_loop_cnt1(sna_loop_cnt1),
 		.asic_sna_loop_cnt2(sna_loop_cnt2),
@@ -418,7 +420,7 @@ module plus_p8_test_top (
 		.spr_wr_data(),
 
 		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(),
-		.snap_pal(), .snap_dcsr_sources(),
+		.snap_pal(), .snap_dcsr(),
 		.spr_x_view(aregs_spr_x_view),
 		.spr_y_view(aregs_spr_y_view),
 		.spr_mag_view(aregs_spr_mag_view),
@@ -605,6 +607,7 @@ module plus_p8_test_top (
 		.SNA_VSDELAY(hdr_ga_vsdelay),
 		.SNA_INTCNT(hdr_ga_intcnt),
 		.SNA_INT(hdr_ga_int_pending),
+		.SNA_LAST_RASTER(asic_sna_last_raster),
 		.SNA_VS(hdr_crtc_vs),
 		.SNA_HS(hdr_hsync),
 		.SNAP_INKSEL(), .SNAP_HROMEN(), .SNAP_LROMEN(),

@@ -105,10 +105,10 @@ module b18_snapshot_top #(
     wire spr_rd;
     wire [10:0] spr_addr;
     wire [7:0] spr_rdata;
-    wire [1023:0] snap_asic;
+    wire [1022:0] snap_asic;
     wire [12:0] snap_plus_mapping;
     wire [7:0] snap_plus_romsel;
-    wire [1036:0] saved_plus_state;
+    wire [1035:0] saved_plus_state;
     wire [4:0] asic_word_index;
     wire [63:0] asic_word;
     wire save_cart_req, save_cart_ack;
@@ -253,7 +253,7 @@ sna_cpu_header sna_cpu_header
 	.model(sna_hdr_model)
 );
 
-    wire plus_sna_busy, plus_sna_active, plus_sna_wr, plus_sna_unlock;
+    wire plus_sna_busy, plus_sna_active, plus_sna_wr, plus_sna_unlock, plus_sna_last_raster;
     wire [13:0] plus_sna_addr;
     wire [7:0] plus_sna_data, plus_sna_rmr2;
     wire [4:0] plus_sna_seq_state;
@@ -296,7 +296,8 @@ sna_cpu_header sna_cpu_header
             .asic_sna_active(plus_sna_active),
             .asic_sna_wr(plus_sna_wr), .asic_sna_addr(plus_sna_addr),
             .asic_sna_data(plus_sna_data), .asic_sna_rmr2(plus_sna_rmr2),
-            .asic_sna_unlock(plus_sna_unlock), .asic_sna_seq_state(plus_sna_seq_state),
+            .asic_sna_unlock(plus_sna_unlock),
+            .asic_sna_last_raster(plus_sna_last_raster), .asic_sna_seq_state(plus_sna_seq_state),
             .asic_sna_loop_cnt0(sna_loop_cnt[0+:12]), .asic_sna_loop_cnt1(sna_loop_cnt[12+:12]),
             .asic_sna_loop_cnt2(sna_loop_cnt[24+:12]), .asic_sna_loop_addr0(sna_loop_addr[0+:16]),
             .asic_sna_loop_addr1(sna_loop_addr[16+:16]), .asic_sna_loop_addr2(sna_loop_addr[32+:16]),
@@ -362,7 +363,7 @@ sna_cpu_header sna_cpu_header
         assign {plus_unlocked, plus_aspage_on, cart_owned, plus_cart_stall, plus_cart_dout} = '0;
         assign {snap_plus_mapping, snap_plus_romsel, asic_word} = '0;
         assign {cart_wr, cart_load_ready, cart_service_busy, cart_wdata, sna_wait} = '0;
-        assign {plus_sna_busy, plus_sna_active, plus_sna_wr, plus_sna_unlock} = '0;
+        assign {plus_sna_busy, plus_sna_active, plus_sna_wr, plus_sna_unlock, plus_sna_last_raster} = '0;
         assign {plus_sna_addr, plus_sna_data, plus_sna_rmr2, plus_sna_seq_state} = '0;
         assign {sna_loop_cnt, sna_pause_cnt, sna_loop_addr, sna_pause_presc} = '0;
         assign {cart_req, cart_bank, cart_addr} = {save_cart_req, save_cart_bank, save_cart_addr};
@@ -452,6 +453,7 @@ sna_cpu_header sna_cpu_header
         .plus_sna_wr(plus_sna_wr),
         .plus_sna_addr(plus_sna_addr),
         .plus_sna_data(plus_sna_data),
+        .sna_last_raster(plus_sna_last_raster),
         .plus_asic_reset(plus_asic_reset),
         .tape_in(1'b1),
         .tape_out(),

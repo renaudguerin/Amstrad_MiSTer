@@ -157,6 +157,7 @@ module asic_ga_diff_top (
 		.SNA_VSDELAY(2'd0),
 		.SNA_INTCNT(6'd0),
 		.SNA_INT(1'b0),
+		.SNA_LAST_RASTER(1'b0),
 		.SNA_VS(1'b0),
 		.SNA_HS(1'b0),
 		.CCLK(as_CCLK),

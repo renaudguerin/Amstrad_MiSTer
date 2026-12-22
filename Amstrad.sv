@@ -505,6 +505,7 @@ wire  [7:0] plus_sna_data;
 wire        plus_sna_active;
 wire  [7:0] plus_sna_rmr2;
 wire        plus_sna_unlock;
+wire        plus_sna_last_raster;
 wire        plus_sna_ioctl_wait;
 wire        plus_sna_busy;
 
@@ -805,7 +806,7 @@ wire        save_spr_rd;
 wire [10:0] save_spr_addr;
 wire  [7:0] save_spr_rdata;
 wire        snap_dma_idle;
-wire [1023:0] snap_asic;
+wire [1022:0] snap_asic;
 wire [12:0] snap_plus_mapping;
 wire  [7:0] snap_plus_romsel;
 
@@ -1451,6 +1452,7 @@ plus_sna_parser plus_sna_parser
 	.asic_sna_active(plus_sna_active),
 	.asic_sna_rmr2(plus_sna_rmr2),
 	.asic_sna_unlock(plus_sna_unlock),
+	.asic_sna_last_raster(plus_sna_last_raster),
 	.asic_sna_loop_cnt0(plus_sna_loop_cnt0),
 	.asic_sna_loop_cnt1(plus_sna_loop_cnt1),
 	.asic_sna_loop_cnt2(plus_sna_loop_cnt2),
@@ -1672,6 +1674,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.plus_sna_wr(plus_sna_wr),
 	.plus_sna_addr(plus_sna_addr),
 	.plus_sna_data(plus_sna_data),
+	.sna_last_raster(plus_sna_last_raster),
 	.plus_asic_reset(plus_asic_reset),
 
 	.joy1((status[21] ? amouse_dout : 7'd0) | (status[18] ? joy2 : joy1)),
@@ -1990,7 +1993,7 @@ wire save_rampage_ok = (snap_mmu_rampage == 5'd3) &&
 
 wire [8*135-1:0] save_hw_hdr;
 wire [2047:0]    save_header;
-wire [1036:0]    save_plus_state;
+wire [1035:0]    save_plus_state;
 wire [4:0]       save_asic_word_index;
 wire [63:0]      save_asic_word;
 wire             save_captured, save_refused, save_cancelled, save_done;

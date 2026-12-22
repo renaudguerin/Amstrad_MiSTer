@@ -8,7 +8,7 @@ module sprite_rgb_phase_lane (
 	input [7:0] data,
 	output [70:0] pixels,
 	output [230:0] video_state,
-	output [400:0] page_state,
+	output [399:0] page_state,
 	output hwrap
 );
 	wire [7:0] hcc, cpu_data, crtc_data, fq_data, snap_spr_data;
@@ -24,7 +24,7 @@ module sprite_rgb_phase_lane (
 	wire [63:0] spr_mag;
 	wire [179:0] spr_pal;
 	wire [383:0] snap_pal;
-	wire [7:0] snap_dcsr;
+	wire [6:0] snap_dcsr;
 	wire [7:0] sscr, splt, ssa_hi, ssa_lo;
 	wire hs, hs_rearm, vs, de, field, frame_field, progressive, adj;
 	wire fq_req, fq_ack, acc_en, wr_en, spr_en, read_driven;
@@ -42,7 +42,7 @@ module sprite_rgb_phase_lane (
 		.spr_wr_en(wr_en), .spr_wr_addr(wr_addr), .spr_wr_data(wr_data),
 		.spr_x_view(spr_x), .spr_y_view(spr_y), .spr_mag_view(spr_mag), .spr_pal_view(spr_pal),
 		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(snap_spr_data),
-		.snap_pal(snap_pal), .snap_dcsr_sources(snap_dcsr),
+		.snap_pal(snap_pal), .snap_dcsr(snap_dcsr),
 		.sna_wr(1'b0), .sna_addr(14'd0), .sna_data(8'd0)
 	);
 
@@ -96,14 +96,14 @@ module sprite_rgb_phase_test;
 	wire hwrap;
 	wire [70:0] pixels;
 	wire [230:0] video_state;
-	wire [400:0] page_state;
+	wire [399:0] page_state;
 	sprite_rgb_phase_lane dut (.*);
 
 `ifdef SPRITE_RGB_REFERENCE
 	wire ref_hwrap;
 	wire [70:0] ref_pixels;
 	wire [230:0] ref_video_state;
-	wire [400:0] ref_page_state;
+	wire [399:0] ref_page_state;
 	sprite_rgb_phase_lane_ref reference_lane (
 		.pixels(ref_pixels), .video_state(ref_video_state), .page_state(ref_page_state),
 		.hwrap(ref_hwrap), .*

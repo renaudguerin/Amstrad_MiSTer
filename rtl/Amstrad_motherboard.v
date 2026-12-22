@@ -122,6 +122,7 @@ module Amstrad_motherboard #(
 	input         plus_sna_wr,
 	input  [13:0] plus_sna_addr,
 	input   [7:0] plus_sna_data,
+	input         sna_last_raster, // DCSR bit 7, restored into asic_ga_timing
 	input         plus_asic_reset,
 
 	input         tape_in,
@@ -239,14 +240,13 @@ module Amstrad_motherboard #(
 
 	output  [7:0] snap_printer_data,
 
-	// Plus state for the CPC+ chunk. The 1024-bit bundle excludes the MMU
-	// state (owned at top level) and the sprite pixel RAM (read through this
-	// port).
+	// Plus state for the CPC+ chunk. The bundle excludes the MMU state
+	// (owned at top level) and the sprite pixel RAM (read through this port).
 	input         snap_spr_rd,
 	input  [10:0] snap_spr_addr,
 	output  [7:0] snap_spr_rdata,
 	output        snap_dma_idle,
-	output [1023:0] snap_asic,
+	output [1022:0] snap_asic,
 
 	// Snapshot save: CPU state.
 	output [211:0] cpu_reg,
@@ -788,6 +788,7 @@ asic_ga_timing asic_ga
 	.SNA_VSDELAY(sna_ga_vsdelay),
 	.SNA_INTCNT(sna_ga_intcnt),
 	.SNA_INT(sna_ga_int_pending),
+	.SNA_LAST_RASTER(sna_last_raster),
 	.SNA_VS(sna_crtc_vs),
 	.SNA_HS(sna_hsync),
 	.SNAP_INKSEL(plus_snap_ga_inksel),
@@ -950,7 +951,7 @@ wire [7:0] asic_ssa_hi;
 wire [7:0] asic_ssa_lo;
 wire [7:0] asic_ivr;
 wire [383:0] snap_asic_pal;
-wire [7:0] snap_dcsr_sources;
+wire [6:0] snap_dcsr;
 wire [15:0] snap_dma_sar0, snap_dma_sar1, snap_dma_sar2;
 wire [143:0] snap_dma_phase;
 wire       asic_int_last_raster;
@@ -1046,7 +1047,7 @@ asic_regs asic_page
 	.snap_spr_addr(snap_spr_addr),
 	.snap_spr_rdata(snap_spr_rdata),
 	.snap_pal(snap_asic_pal),
-	.snap_dcsr_sources(snap_dcsr_sources),
+	.snap_dcsr(snap_dcsr),
 	.spr_x_view(plus_spr_x),
 	.spr_y_view(plus_spr_y),
 	.spr_mag_view(plus_spr_mag),
@@ -1812,7 +1813,7 @@ assign {snap_ga_inksel, snap_ga_border, snap_ga_inkr, snap_ga_hromen, snap_ga_lr
 // Same word order as plus_sna_chunk_words.
 assign snap_asic = {plus_spr_x, plus_spr_y, plus_spr_mag, snap_asic_pal,
                     asic_ivr, asic_sscr, asic_ssa_lo, asic_ssa_hi, asic_splt, asic_pri,
-                    snap_dcsr_sources, dma_ppr2, dma_ppr1, dma_ppr0,
+                    snap_dcsr, dma_ppr2, dma_ppr1, dma_ppr0,
                     snap_dma_sar2, snap_dma_sar1, snap_dma_sar0, snap_dma_phase};
 
 wire [7:0] kbd_out;

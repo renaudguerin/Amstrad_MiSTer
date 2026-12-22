@@ -3,7 +3,7 @@
 // little-endian words only after the capture edge.
 module plus_sna_chunk_words
 (
-	input  [1036:0] plus_state,
+	input  [1035:0] plus_state,
 	input     [4:0] word_index,
 	output   [63:0] word_data
 );
@@ -12,7 +12,7 @@ module plus_sna_chunk_words
 	wire [63:0] sprite_mag;
 	wire [383:0] palette;
 	wire [47:0] control_regs;
-	wire [7:0] dcsr_sources;
+	wire [6:0] dcsr_state;       // DCSR without bit 3
 	wire [23:0] ppr;
 	wire [47:0] sar;
 	wire [143:0] dma_phase;
@@ -22,7 +22,7 @@ module plus_sna_chunk_words
 	wire [3:0] unlock_index;
 
 	assign {sprite_x, sprite_y, sprite_mag, palette, control_regs,
-	        dcsr_sources, ppr, sar, dma_phase,
+	        dcsr_state, ppr, sar, dma_phase,
 	        asic_page_on, rmr2_pos, rmr2_page, unlocked,
 	        unlock_matching, unlock_nonzero, unlock_index} = plus_state;
 
@@ -50,8 +50,7 @@ module plus_sna_chunk_words
 		end
 	endgenerate
 
-	wire [7:0] dcsr = {dcsr_sources[7] | dcsr_sources[6], dcsr_sources[5:3],
-	                   1'b0, dcsr_sources[2:0]};
+	wire [7:0] dcsr = {dcsr_state[6:3], 1'b0, dcsr_state[2:0]};
 	wire [7:0] rmr2 = {3'b101, (asic_page_on ? 2'b11 : rmr2_pos), rmr2_page};
 	// The detector's post-CD state already waits for a new sync zero.
 	wire [3:0] unlock_seq = unlock_matching ? unlock_index + 4'd2 :

@@ -148,6 +148,7 @@ module asic_ga_timing
 	input   [1:0] SNA_VSDELAY,  // header B2, REMAINING delayed-HSYNC count
 	input   [5:0] SNA_INTCNT,   // header B3, interrupt scanline counter 0..51
 	input         SNA_INT,      // header B4 (already attributed to this owner)
+	input         SNA_LAST_RASTER, // CPC+ chunk DCSR bit 7, 0 without a chunk
 	input         SNA_VS,       // header B0 bit 0, raw CRTC VSYNC level
 	input         SNA_HS,       // header B0 bit 1, raw CRTC HSYNC level
 
@@ -719,12 +720,10 @@ module asic_ga_timing
 		if (reset || SNA_LOAD || M1_N) raster_ack_seen <= 1'b0;
 		else if (intack && !intack_d)  raster_ack_seen <= 1'b1;
 
-		// asic_regs holds a restored DCSR bit 7 (CPC+ chunk byte 8DF) until
-		// the first acknowledge, so this level needs no snapshot input.
 		// HARDWARE VERIFIED [ASIC-DCSR-B7]: bit 7 is 1 after power-on, before
 		// any interrupt, and only an interrupt acknowledge changes it.
 		if (reset)                                        last_raster <= 1'b1;
-		else if (SNA_LOAD)                                last_raster <= 1'b0;
+		else if (SNA_LOAD)                                last_raster <= SNA_LAST_RASTER;
 		else if (intack && !intack_d && !raster_ack_seen) last_raster <= !INT_N;
 	end
 	assign int_last_raster = last_raster;
