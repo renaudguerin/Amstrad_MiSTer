@@ -378,6 +378,8 @@ wire        sna_finish_pending;
 wire        sna_load;
 wire        sna_hold;
 wire        sna_v3;
+wire  [7:0] sna_version;
+wire  [1:0] sna_plus_model;
 wire        sna_owner_reset_hold;
 reg         old_sna_download_reset = 1'b0;
 reg   [2:0] cart_apply_cnt = 3'd0;
@@ -409,7 +411,7 @@ plus_sna_header sna_header
 	.addr(ioctl_addr[7:0]),
 	.data(ioctl_dout),
 
-	.version(),
+	.version(sna_version),
 	.v3(sna_v3),
 
 	.ga_inksel(sna_ga_inksel),
@@ -468,7 +470,8 @@ sna_cpu_header sna_cpu_header
 	.psg_addr(sna_psg_addr),
 	.psg_regs(sna_psg_regs),
 	.mem_size(sna_mem_size),
-	.model(sna_hdr_model)
+	.model(sna_hdr_model),
+	.plus_model(sna_plus_model)
 );
 
 wire [11:0] plus_sna_loop_cnt0;
@@ -728,9 +731,8 @@ plus_load_model load_model
  .cpr_apply(cart_load_published),
  .cpr_image_valid(cart_image_valid),
  .sna_download(sna_download),
- .sna_header_wr(sna_header_wr),
- .sna_addr(ioctl_addr[7:0]),
- .sna_data(ioctl_dout),
+ .sna_version(sna_version),
+ .sna_plus_model(sna_plus_model),
  .sna_prepare(!sna_parser_reset && sna_apply_cnt == 3'd5),
  .plus_model(plus_model),
  .plus_model_requested(plus_model_requested),

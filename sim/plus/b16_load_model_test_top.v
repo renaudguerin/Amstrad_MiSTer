@@ -30,11 +30,23 @@ module b16_load_model_test_top (
   .finish_pending(), .apply_cnt(apply_cnt), .sna_load(sna_load),
   .sna_hold(sna_hold), .owner_reset_hold(owner_reset_hold)
  );
+ // The production header decoders, fed by the test's byte stream.
+ wire [7:0] sna_version;
+ wire [1:0] sna_plus_model;
+ plus_sna_header video_header (
+  .clk(clk), .sna_download(sna_download), .wr(sna_header_wr),
+  .addr(sna_addr), .data(sna_data), .version(sna_version)
+ );
+ sna_cpu_header cpu_header (
+  .clk(clk), .sna_download(sna_download), .wr(sna_header_wr),
+  .addr(sna_addr), .data(sna_data), .menu_model(2'd0),
+  .plus_model(sna_plus_model)
+ );
  plus_load_model selection (
   .clk(clk), .status(status), .reset_apply(reset_apply),
   .fn_toggle(fn_toggle), .cpr_apply(cpr_apply), .cpr_image_valid(cpr_image_valid),
-  .sna_download(sna_download), .sna_header_wr(sna_header_wr),
-  .sna_addr(sna_addr), .sna_data(sna_data), .sna_prepare(apply_cnt == 3'd5),
+  .sna_download(sna_download), .sna_version(sna_version),
+  .sna_plus_model(sna_plus_model), .sna_prepare(apply_cnt == 3'd5),
   .plus_model(plus_model), .plus_model_requested(plus_model_requested),
   .status_in(status_in), .status_set(status_set),
   .no_cartridge(no_cartridge)

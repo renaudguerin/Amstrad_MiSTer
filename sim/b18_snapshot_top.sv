@@ -250,7 +250,8 @@ sna_cpu_header sna_cpu_header
 	.psg_addr(sna_psg_addr),
 	.psg_regs(sna_psg_regs),
 	.mem_size(sna_mem_size),
-	.model(sna_hdr_model)
+	.model(sna_hdr_model),
+	.plus_model()
 );
 
     wire plus_sna_busy, plus_sna_active, plus_sna_wr, plus_sna_unlock, plus_sna_last_raster;

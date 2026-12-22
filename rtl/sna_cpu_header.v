@@ -42,7 +42,7 @@
 //               5a        PSG select       -> psg_addr (bits 3:0; note 17)
 //               5b-6a     PSG regs 0-15    -> psg_regs[k*8 +: 8], k = addr-5b
 //               6b-6c     memory size KB   -> mem_size (little-endian; note 18)
-//    v2 header  6d        CPC type         -> model (see decision logic below)
+//    v2 header  6d        CPC type         -> model, plus_model (see below)
 //
 //  The cpu_dir bit layout is the T80pa DIR vector documented in
 //  rtl/T80/T80pa.vhd (REG/DIR comment: IFF2, IFF1, IM, IY, HL', DE', BC', IX,
@@ -59,13 +59,16 @@
 //    * at 6d (CPC type): size > 64K forces model 0; otherwise type 0 -> 2
 //      (464), 1 -> 1 (664), 2/4/5/6 -> 0 (6128 map, incl. Plus/GX4000
 //      snapshots); any other type value leaves the model unchanged.
+//  plus_model names the machine for the Plus selection (plus_load_model):
+//  type 4 -> 2 (6128+), 5 -> 3 (464+), 6 -> 1 (GX4000), any other -> 0.
+//
 //  Amstrad.sv ORs a registered "chunk forces 128K" flag over `model`: a MEM1
 //  or CPC+ chunk header completing later in the file forces the 128K map.
 //  The flag is registered in sna_chunks.
 //
 //  Reset behaviour (copied verbatim from the inline code, quirks included):
-//  cpu_dir, psg_regs, mem_size (=64), model (=menu_model) and ppi_control
-//  (=0x9b) clear on each new download. ram_config, ppi_a/b/c and psg_addr are
+//  cpu_dir, psg_regs, mem_size (=64), model (=menu_model), plus_model and
+//  ppi_control (=0x9b) clear on each new download. ram_config, ppi_a/b/c and psg_addr are
 //  NOT cleared: offset 0x41 is always present in a real file, and the PPI/PSG
 //  owners apply the freshly decoded bytes at sna_load either way.
 //============================================================================
@@ -95,7 +98,8 @@ module sna_cpu_header
 	output   [3:0] psg_addr,
 	output [127:0] psg_regs,
 	output  [15:0] mem_size,
-	output   [1:0] model
+	output   [1:0] model,
+	output   [1:0] plus_model
 );
 
 	reg [211:0] cpu_dir_r;
@@ -108,6 +112,7 @@ module sna_cpu_header
 	reg [127:0] psg_regs_r;
 	reg  [15:0] mem_size_r;
 	reg   [1:0] model_r;
+	reg   [1:0] plus_model_r;
 
 	reg         sna_download_d;
 
@@ -121,6 +126,7 @@ module sna_cpu_header
 	assign psg_regs    = psg_regs_r;
 	assign mem_size    = mem_size_r;
 	assign model       = model_r;
+	assign plus_model  = plus_model_r;
 
 	always @(posedge clk) begin
 		sna_download_d <= sna_download;
@@ -144,6 +150,7 @@ module sna_cpu_header
 			psg_regs_r    <= 128'd0;
 			mem_size_r    <= 16'd64;
 			model_r       <= menu_model;
+			plus_model_r  <= 2'd0;
 			ppi_control_r <= 8'h9b;
 		end
 		else if (wr) begin
@@ -190,6 +197,12 @@ module sna_cpu_header
 					else if (cpu_dir_r[79:64] == 16'h0038) model_r <= 2'd2;
 				end
 				8'h6d: begin
+					case (data)
+						8'd4: plus_model_r <= 2'd2;    // 6128+
+						8'd5: plus_model_r <= 2'd3;    // 464+
+						8'd6: plus_model_r <= 2'd1;    // GX4000
+						default: plus_model_r <= 2'd0;
+					endcase
 					if (mem_size_r > 16'd64) model_r <= 2'd0;
 					else begin
 						case (data)
@@ -219,6 +232,7 @@ module sna_cpu_header
 		psg_regs_r     = 128'd0;
 		mem_size_r     = 16'd64;
 		model_r        = 2'd0;
+		plus_model_r   = 2'd0;
 		sna_download_d = 1'b0;
 	end
 

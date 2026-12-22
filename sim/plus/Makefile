@@ -1192,6 +1192,7 @@ $(B6_DYNAMIC_BIN): b6_dynamic_test.cpp
 $(B6_LAYERS_BIN): b6_plus_layers_test.cpp
 
 B16_RTL := $(abspath b16_load_model_test_top.v) $(abspath ../../rtl/plus/plus_load_model.v) $(abspath ../../rtl/sna_apply.v) \
+	$(abspath ../../rtl/sna_cpu_header.v ../../rtl/plus/plus_sna_header.v) \
 	$(abspath ../../rtl/plus/plus_model_select.v) $(abspath ../../rtl/classic_crtc_select.v) \
 	$(abspath ../../rtl/hardware_apply_pending.v) $(abspath ../../rtl/plus/plus_legacy_cart_gate.v) \
 	$(abspath ../../rtl/plus/plus_menu_capability_mask.v)

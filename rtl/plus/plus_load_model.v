@@ -1,7 +1,8 @@
 // The running Plus model is the menu value latched at reset_apply. Loading a
 // cartridge or a Plus snapshot selects a model only while the running model is
 // Off. The selection takes effect before the reset of that load is released,
-// and is published to Main so that the menu shows it.
+// and is published to Main so that the menu shows it. A snapshot of a classic
+// or unknown machine keeps the current model.
 // hps_io only latches a request on a rising status_set; status itself changes
 // later, when Main echoes the request. Changed fields are held here until that
 // echo, and every publication includes the other live OSD fields. F1 uses the
@@ -15,9 +16,8 @@ module plus_load_model (
  input cpr_apply,
  input cpr_image_valid,
  input sna_download,
- input sna_header_wr,
- input [7:0] sna_addr,
- input [7:0] sna_data,
+ input [7:0] sna_version,     // plus_sna_header, header byte 10
+ input [1:0] sna_plus_model,  // sna_cpu_header, header byte 6D; 0 = not a Plus
  input sna_prepare,
  output reg [1:0] plus_model = 2'd0,
  output [1:0] plus_model_requested,
@@ -37,9 +37,6 @@ module plus_load_model (
  reg old_fn = 1'b0;
  reg old_reset_apply = 1'b0;
  reg booted = 1'b0;
- reg old_sna_download = 1'b0;
- reg [7:0] sna_version = 8'd0;
- reg [1:0] sna_plus_model = 2'd0;
  wire fn_edge = fn_toggle && !old_fn;
  wire select_sna = sna_prepare && !sna_download && (sna_version >= 8'd3) &&
                    (sna_plus_model != 2'd0) && (plus_model == 2'd0);
@@ -64,25 +61,6 @@ module plus_load_model (
   no_cartridge <= old_reset_apply && !reset_apply && booted &&
                   plus_model != 2'd0 && !cpr_image_valid;
   if (old_reset_apply && !reset_apply) booted <= 1'b1;
-  old_sna_download <= sna_download;
-  // A newly started or aborted restore must not reuse an older header.
-  if (sna_download && !old_sna_download) begin
-   sna_version <= 8'd0;
-   sna_plus_model <= 2'd0;
-  end
-  if (sna_header_wr) begin
-   if (sna_addr == 8'h10) sna_version <= sna_data;
-   // SNA header offset 6D is the machine type. A classic or unknown type keeps
-   // the current Plus model.
-   if (sna_addr == 8'h6d) begin
-    case (sna_data)
-     8'd4: sna_plus_model <= 2'd2;
-     8'd5: sna_plus_model <= 2'd3;
-     8'd6: sna_plus_model <= 2'd1;
-     default: sna_plus_model <= 2'd0;
-    endcase
-   end
-  end
   if (request_in_flight &&
       ((status & OWNED_FIELDS) == (status_in & OWNED_FIELDS)))
    request_in_flight <= 1'b0;
