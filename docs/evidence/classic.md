@@ -125,12 +125,17 @@ is never evidence of what the chip does.
 ### C0-R9-TERMINAL-R4
 
 - **Rule:** An unequal R4 selects the C9/R5 comparison (ACCC §11.2.2 p.83). An
-  R9 write on the last character then holds C4 while R4 stays unequal.
-- **Replayed by:** `type0_03fc_terminal_r9_after_r4_break`.
-- **Open:** SHAKER 03FC agrees with holding C4. A paired progressive program
-  restores R4 earlier on the line and recovers the first poll at R7=39 in the
-  AmSpirit emulator. An R4 write at the same line end on the original chip, and
-  the interaction with IVM, are not measured.
+  R9 write on the last character then holds C4 while R4 stays unequal. If R4 is
+  restored earlier on the line, C4 advances.
+- **Measured:** CPC 664, CRTC 0, SHAKER E 03FC, stock and program Z4,
+  2026-12-19. Z4 breaks R4 and restores it before the R9 write. All 12 words
+  agree between the two; rows 9 and 12 read `0001` and `081D`.
+- **Tested by:** `type0_03fc_terminal_r9_after_r4_break`. It checks C4, C9 and
+  VSYNC at the pins, not the twelve words.
+- **Source:** `IMG_4567.HEIC` (stock) and `IMG_4571.HEIC` (Z4) in
+  `local/captures/hardware-session-2026-12-19/664/phone/`.
+- **Open:** An R4 write at the same line end, and the interaction with IVM, are
+  not measured.
 
 ### C0-R9-TERMINAL-STEP
 

@@ -548,9 +548,10 @@ assign frame_adj_keep = !(hcc == 2 || type0_ordinary_entry) || |type0_effective_
 wire       type0_adjustment_selected = type0_c0_1_adjust || (frame_adj_r && frame_adj_keep);
 wire       type0_forced_adjust_end = type0_r9_zero_adjust_end | type0_c0_1_r5_end;
 // An unequal R4 selects C9/R5 (ACCC §11.2.2 p.83).
-// MODEL LIMIT [C0-R9-TERMINAL-R4]: a terminal R9 write holds C4 while R4 is
-// unequal. Restoring R4 earlier on the line lets C4 advance. An R4 write on
-// the same line end, and the interaction with IVM, are not measured.
+// HARDWARE VERIFIED [C0-R9-TERMINAL-R4]: a terminal R9 write holds C4 while R4
+// is unequal. Restoring R4 earlier on the line lets C4 advance.
+// MODEL LIMIT [C0-R9-TERMINAL-R4]: an R4 write on the same line end, and the
+// interaction with IVM, are not measured.
 wire       type0_r9_use_latched_row_step = type0_r9_at_r0_active &&
                                          (!type0_r4_adjust_switch || row == R4_v_total);
 // A snapshot load has priority over a data write on the same edge and cancels
