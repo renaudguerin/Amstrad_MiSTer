@@ -343,9 +343,9 @@ end
 // Second RFD trigger on CRTC 1 (ACCC §13.7.1.2 p.126). An OUT(C),reg8 that
 // widens R0 on C0=R0 of the frame's last line (C9=R9, C4=R4, R5=0, no
 // adjustment) does not end that line, because the new total already applies
-// to this line end (§13.6.2 p.124). The line runs on. If a write to R9 or R4
-// has cancelled the last-line match by the time the line really ends, RFD
-// arms there.
+// to this line end (§13.6.2 p.124). The line runs on. Where it really ends,
+// RFD arms if C9 differs from R9. If only C4 differs from R4, it arms on an
+// even ParityFrame only.
 // MODEL LIMIT [C1-RFD-R0-WIDEN]: the extension is limited to the frame's last
 // line, the only case described. Whether R0 widening on C0=R0 extends other
 // lines is unknown.
@@ -407,7 +407,7 @@ wire       frame_adj_CRTC1 = !in_adj && !type1_add_line_active &&
                              (ordinary_frame_match || adj_terminal_entry);
 assign     frame_adj = frame_adj_CRTC1;
 // R5=0 stops C5 from ending adjustment but leaves the ordinary C4=R4 reset
-// active (ACCC §11.3.2 p.87). That reset is separate from row_frame_last, so
+// active (ACCC §11.3.2 p.87, confirmed by Longshot on 2026-08-31). That reset is separate from row_frame_last, so
 // C5 and adjustment continue. It uses the IVM row end (§11.8 p.93). An RFD
 // write on this edge already counts as a positive R5 and takes the normal end
 // instead.
@@ -433,9 +433,9 @@ assign r6_origin = row_origin;
 
 // R5 cleared to 0 during adjustment. The adjustment state is separate from
 // C5: C5 loops, and the ordinary C4=R4 reset remains (ACCC §11.3.2 p.87).
-// HARDWARE VERIFIED [C1-R5-CLEAR-RETIRE]: clearing a positive R5 on any
-// adjustment line after C5=0, or on C0=R0 of a terminal C5=0 line, retires
-// adjustment. The next R4/R9 match then starts a true frame. Clearing it on
+// HARDWARE VERIFIED [C1-R5-CLEAR-RETIRE]: in progressive mode, clearing a
+// positive R5 on any adjustment line after C5=0, or on C0=R0 of a terminal
+// C5=0 line, retires adjustment. The next R4/R9 match then starts a true frame. Clearing it on
 // C5=0 before C0=R0 keeps adjustment active.
 // MODEL LIMIT [C1-R5-CLEAR-RETIRE]: applying this to every C0 and to later
 // adjustment rows is inferred. So are clears during interlace and the exact

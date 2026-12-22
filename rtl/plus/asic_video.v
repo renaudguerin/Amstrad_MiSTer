@@ -194,7 +194,7 @@ reg [6:0] R4_v_total;
 reg [4:0] R5_v_total_adj;
 reg [4:0] R9_v_max_line;
 // All eight bits are stored and readable (§21.2.3 slot 4). Bits 7:6 are the
-// extended start address, bits 14 and 15 of the video pointer (§20.5 p.245).
+// extended start address, bits 14 and 15 of the video pointer (§20.5 p.244).
 // The carry beyond 16K that uses them is not modelled, and VMA loads R12[5:0]
 // only.
 reg [7:0] R12_start_addr_h;
@@ -220,9 +220,11 @@ assign SNAP_REGS = {
 };
 /* verilator lint_on UNUSEDSIGNAL */
 
-// HARDWARE VERIFIED [ASIC-REG-WRITE]: registers and the index store when the
-// write strobe ends, or when RS changes within one strobe (ACCC FR v1.11
-// §4.4.3 p.26, §12.5 p.103).
+// HARDWARE VERIFIED [ASIC-REG-WRITE]: a change of the R8 skew takes effect
+// within the line.
+// MODEL LIMIT [ASIC-REG-WRITE]: registers and the index store when the write
+// strobe ends, or when RS changes within one strobe (ACCC FR v1.11 §4.4.3
+// p.26, §12.5 p.103).
 // For OUT (C),r that is the fourth microsecond. The fragmented strobes of a
 // write with A13=0 store at the end of their first fragment.
 reg       wr_q, wr_rs_q;
@@ -322,11 +324,10 @@ end
 // Horizontal character counter C0
 //
 // C0 counts 0..R0 inclusive (ACCC FR v1.11 §13.1 p.104).
-// HARDWARE VERIFIED [ASIC-R0-TERMINAL]: the end of line compares C0 with the
-// stored R0, so a late write back to the current C0 can miss the wrap (ACCC FR
-// v1.11 §13.6.3 p.125).
-// MODEL LIMIT [ASIC-R0-TERMINAL]: the phase of the physical comparator is
-// unmeasured. If R0 is lowered below C0, C0 is assumed to count on through its
+// HARDWARE VERIFIED [ASIC-R0-TERMINAL]: a late write of R0 back to the current
+// C0 can miss the wrap (ACCC FR v1.11 §13.6.3 p.125).
+// MODEL LIMIT [ASIC-R0-TERMINAL]: comparing C0 with the stored R0 gives the
+// measured deadlines. The phase of the physical comparator is unmeasured. If R0 is lowered below C0, C0 is assumed to count on through its
 // eight-bit overflow.
 //----------------------------------------------------------------------
 
@@ -388,10 +389,10 @@ end
 // Entering adjustment from the last row does not increment C4. It stays equal
 // to R4 on every adjustment line (ACCC §11.2.6 p.85), so R6=R4 blanks those
 // lines too (§18.2.4 note). Adjustment ends when C9+1 reaches R5, or passes it
-// because R5 was lowered (ACCC §11.3.3 p.87).
+// because R5 was lowered (ACCC §11.3.3 p.88).
 //
 // If R4 is lowered below C4, C4 counts on through its seven-bit range (ACCC
-// §12.5 p.102).
+// §12.5 p.103).
 //----------------------------------------------------------------------
 
 reg  [6:0] charline;
@@ -533,7 +534,7 @@ end
 // Video pointer: VMA (current) and VMA' (row start).
 //
 // {R12,R13} feeds VMA', which feeds VMA, as on type 0. At the frame origin
-// (C4=C9=C0=0) both load from R12/R13 (ACCC FR v1.11 §20.3.4 p.244), except
+// (C4=C9=C0=0) both load from R12/R13 (ACCC FR v1.11 §20.3.4 p.243), except
 // that a split captured on the last line keeps VMA' (see split_held). A later
 // passage of that section omits C9 from the condition. This follows its
 // opening sentence, and hardware has not confirmed the choice.
@@ -542,7 +543,7 @@ end
 // is held instead (ACCC §11.2.6 p.85).
 //
 // With R1 > R0 the capture never happens, so every row repeats the same data
-// (ACCC §17.2.2 p.179). Types 3/4 add no border in that case (§17.6.2,
+// (ACCC §17.2.2 p.180). Types 3/4 add no border in that case (§17.6.2,
 // §19.2.4).
 //----------------------------------------------------------------------
 
@@ -655,7 +656,7 @@ always @(posedge CLOCK) begin
 		if (hcc_last) begin
 			// VMA always starts the frame at R12/R13 (§20.3.4). Other lines
 			// use the value captured on this edge, including C0=R1=R0 (ACCC
-			// §17.1 p.177, §17.6.1 p.186).
+			// §17.1 p.177, §17.6.1 p.187).
 			if (pointer_frame_origin)
 				vma <= frame_address;
 			else
@@ -672,7 +673,7 @@ end
 //----------------------------------------------------------------------
 // Display enable
 //
-// Horizontal: on at C0=0, off from C0=R1 (ACCC §17.1 p.176). R1=R0 leaves one
+// Horizontal: on at C0=0, off from C0=R1 (ACCC §17.1 p.177). R1=R0 leaves one
 // border character at C0=R0 (§17.6.1). With R1>R0 the whole line is displayed
 // (§17.6.2). R1=0 displays nothing (§17.1, §18.3.1).
 //
@@ -730,7 +731,7 @@ end
 // HSYNC (ACCC §14, §15)
 //
 // HSYNC starts when C0 reaches R2 and lasts R3l characters. On types 3/4 R3l=0
-// gives 16 (§14.6 p.142). The width counter is a free-running nibble compared
+// gives 16 (§14.6 p.143). The width counter is a free-running nibble compared
 // with the live R3l. If R3l is written below the count, the nibble must wrap
 // before it matches (§14.5).
 //
@@ -739,7 +740,7 @@ end
 //
 // If C0 reaches R2 on the edge where C3 reaches R3l, the pulse does not end,
 // and C3 counts on through its nibble to the next match (types 1 to 4, §15.3.1
-// p.149). A live R2 write can cause the same collision (§15.3.5 p.152). With
+// p.150). A live R2 write can cause the same collision (§15.3.5 p.153). With
 // R0=0, R2=0, R3l=1 every end collides and HSYNC never ends (§15.3.2).
 // HARDWARE VERIFIED [ASIC-HSYNC-COLLISION]: R0=15, R2=0, R3l=0 gives no
 // interrupts, while lines one character shorter or longer do.
@@ -755,16 +756,18 @@ reg       vsync_mid_pending;
 reg       vsync_delay_pending;
 reg       vsync_r0_zero_pending;
 
-// HARDWARE VERIFIED [ASIC-HSYNC-LIVE-R2]: the start comparison sees an R2
-// write before it is stored (ACCC FR v1.11 §15.3.5 p.152).
+// HARDWARE VERIFIED [ASIC-HSYNC-LIVE-R2]: an R2 write can start HSYNC in the
+// same character (ACCC FR v1.11 §15.3.5 p.153).
+// MODEL LIMIT [ASIC-HSYNC-LIVE-R2]: the start comparison uses the written value
+// before it is stored. The physical comparator window is unmeasured.
 // The same comparison feeds the collision rule above.
 wire [7:0] hsync_position            = r2_write_pending ? wr_d_q : R2_h_sync_pos;
 wire       hsync_start               = (hcc_next == hsync_position);
 wire [3:0] hsc_next                  = hsc + 4'd1;
-// HARDWARE VERIFIED [ASIC-HSYNC-LIVE-R3]: the end comparison sees an R3 write
-// before it is stored (ACCC FR v1.11 §14.5.3 p.139).
-// MODEL LIMIT [ASIC-HSYNC-LIVE-R3]: the physical comparator window is
-// unmeasured.
+// HARDWARE VERIFIED [ASIC-HSYNC-LIVE-R3]: an R3 write by OUT (C) at C0vs=13
+// ends HSYNC at C3=5 (ACCC FR v1.11 §14.5.3 p.139).
+// MODEL LIMIT [ASIC-HSYNC-LIVE-R3]: the end comparison uses the written value
+// before it is stored. The physical comparator window is unmeasured.
 // Waiting for the store would miss the match and add a full nibble wrap. Other
 // users of R3 keep the stored value.
 wire [3:0] hsync_width               = r3_write_pending ? wr_d_q[3:0] : R3_h_sync_width;
@@ -1022,8 +1025,8 @@ assign RA   = ra_eff;
 // - STATUS1 bit 5 uses the live R3h, even for a write during a half-line
 //   VSYNC.
 // - STATUS2 bit 3 resets to 0 and toggles at every 16th frame origin
-//   (§21.3.4.2). It differs between CRTC 3 and CRTC 4 (§28.1.10 p.294); only
-//   type 3 is implemented.
+//   (§21.3.4.2). §28.1.10 p.293 suggests that it may tell CRTC 3 from CRTC 4,
+//   pending further tests. Only type 3 is implemented.
 // - Data writes with an index of 16 or more are ignored. The ACCC documents
 //   truncation for reads only.
 //----------------------------------------------------------------------
@@ -1077,7 +1080,7 @@ wire s2_bit7 = !(interlace_line && R5_v_total_adj != 5'd0) &&
                 ((raster == 5'd0) && !hcc_stored_match));
 
 // The 16-frame timer counts frame_origin, the edge that loads R12/R13 (§20.3.4
-// p.244).
+// p.243).
 reg  [3:0] frame16_cnt;
 reg        frame16_toggle;
 

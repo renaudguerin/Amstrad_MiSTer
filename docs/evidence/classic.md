@@ -458,8 +458,8 @@ is never evidence of what the chip does.
 ### C1-R5-CLEAR-RETIRE
 
 - **Rule:** When R5 becomes 0 during adjustment, C5 loops and the ordinary C4=R4
-  reset remains (ACCC §11.3.2 p.87). Clearing a positive R5 on any adjustment
-  line after C5=0, or on C0=R0 of a C5=0 line that was ending, also retires the
+  reset remains (ACCC §11.3.2 p.87, and Longshot's reply of 2026-08-31). In
+  progressive mode, clearing a positive R5 on any adjustment line after C5=0, or on C0=R0 of a C5=0 line that was ending, also retires the
   adjustment state. The next R4/R9 match then starts a true frame, not only a
   new row. Clearing it on C5=0 before C0=R0 keeps adjustment active.
 - **Measured:** CPC 6128, CRTC 1.
@@ -507,9 +507,10 @@ is never evidence of what the chip does.
 ### C1-RFD-R0-WIDEN
 
 - **Rule:** Widening R0 on C0=R0 of the last line of the frame does not end that
-  line. If R9 or R4 has cancelled the last-line match by the real line end, RFD
-  arms there (ACCC §13.7.1.2 p.126, §13.6.2 p.124).
-- **Replayed by:** `t13e` to `t13l` in `crtc-test`.
+  line. At the real line end, RFD arms if C9 differs from R9. If only C4 differs
+  from R4, it arms on an even ParityFrame only (ACCC §13.7.1.2 p.126, §13.6.2
+  p.124).
+- **Replayed by:** `t13e` to `t13m` and `t13o` in `crtc-test`.
 - **Open:** Only the last-line case is described. Whether the same write on
   another line extends that line is unknown.
 
@@ -636,7 +637,7 @@ is never evidence of what the chip does.
 
 ### BOARD-R4-STORE
 
-- **Rule:** On CRTC 0 an R4 write takes effect when its strobe ends.
+- **Rule:** On CRTC 0 an R4 write acts as if it is stored when its strobe ends.
 - **Measured:** CPC 664, CRTC 0, SHAKER 03FB, 2026-11-29. The base photograph
   and the one that only delays the R4 write change their counts one character
   earlier than a model that stores R4 at the start of the strobe.

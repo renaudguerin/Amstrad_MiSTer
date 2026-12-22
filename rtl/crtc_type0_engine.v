@@ -849,7 +849,8 @@ end
 // selected.
 reg        type0_vsync_wait_line_start;
 
-// C0 must actually reach 2 on the line before C4=R7 (ACCC §16.4.1.2 p.170).
+// C0 must actually reach 2 on the line before C4=R7 (ACCC §16.4.1.2 p.170,
+// confirmed by Longshot on 2026-08-31).
 // This is line history, not a test of the current R0: changing R0 from above
 // 2 to 0 or 1 at C0=0 of the target line still starts VSYNC.
 reg type0_vsync_c0_2_seen;

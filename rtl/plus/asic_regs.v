@@ -358,13 +358,12 @@ module asic_regs
 	                          (sna_addr[13:12] == 2'b10) && (sna_addr[11:4] == 8'hC0) &&
 	                          (sna_addr[3:0] == 4'hF);
 	wire [2:0] dcsr_w1c_mask = {D_in[4], D_in[5], D_in[6]}; // [2]=ch2, [1]=ch1, [0]=ch0
-	// HARDWARE VERIFIED [ASIC-DMA-ENABLE]: the DCSR enable bits take effect
-	// when the CPU write strobe ends, not while it is active.
-	// MODEL LIMIT [ASIC-DMA-ENABLE]: where the write strobe starts and ends
-	// inside the character comes from the T80 model.
-	// They store on the first clock after the strobe, like the ASIC CRTC
-	// registers (wr_commit in asic_video.v). SAR and PPR have their own
-	// sampling boundaries in asic_dma.v.
+	// HARDWARE VERIFIED [ASIC-DMA-ENABLE]: three forms of write all start the
+	// DMA on the current line at C0=53 and on the next line at C0=54.
+	// MODEL LIMIT [ASIC-DMA-ENABLE]: the enables store on the first clock after
+	// the strobe, like the ASIC CRTC registers (wr_commit in asic_video.v). The
+	// phase of the strobe inside the character comes from the T80 model.
+	// SAR and PPR have their own sampling boundaries in asic_dma.v.
 	reg       dcsr_ena_wr_q;
 	reg [2:0] dcsr_ena_d_q;
 	wire      dcsr_ena_store = dcsr_ena_wr_q && !dcsr_w1c_hit;

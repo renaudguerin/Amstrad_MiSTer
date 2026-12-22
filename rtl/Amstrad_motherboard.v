@@ -351,7 +351,6 @@ wire ga_int_n;
 wire classic_crtc4 = !plus_mode && (crtc_type == 2'd3);
 wire integrated_timing = plus_mode || classic_crtc4;
 wire classic_crtc2 = !plus_mode && (crtc_type == 2'd2);
-wire classic_type1 = crtc_type == 2'd1;
 
 // HARDWARE VERIFIED [BOARD-IRQ-DELAY]: the classic Z80 sees /INT 6 to 21
 // master clocks after the Gate Array raises it on CRTC 0 (ACCC §27.7.2
@@ -502,8 +501,8 @@ wire  [7:0] plus_crtc_dout;
 wire  [7:0] crtc_dout_sel = plus_mode ? plus_crtc_dout :
                             classic_crtc4 ? type4_crtc_dout : crtc_dout;
 
-// HARDWARE VERIFIED [BOARD-R4-STORE]: on CRTC 0 an R4 write takes effect when
-// its strobe ends.
+// HARDWARE VERIFIED [BOARD-R4-STORE]: on CRTC 0 the counts of SHAKER 03FB
+// change one character earlier than if R4 were stored when the strobe starts.
 // MODEL LIMIT [BOARD-R4-STORE]: the write is stored once, at strobe release.
 // The Type 0 last-line comparison can also sample the registered byte before
 // release (ACCC §12.2 pp.94-95). The adjustment comparison keeps its

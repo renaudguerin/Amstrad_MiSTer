@@ -327,7 +327,7 @@ module asic_ga_timing
 //
 // HARDWARE VERIFIED [ASIC-HSYNC-DEFER]: the Gate Array side of CRTC 3/4 sees
 // HSYNC 1 us (one character) after the CRTC does (ACCC FR v1.11 §9.3.1 p.52,
-// §15.2.2 p.149, §16.2.2 p.166, §16.2.5 p.167).
+// §15.2.2 p.149, §16.2.2 p.166, §16.2.5 p.168).
 // MODEL LIMIT [ASIC-HSYNC-DEFER]: the phase of interrupt delivery inside that
 // character is inferred.
 //
@@ -431,7 +431,7 @@ module asic_ga_timing
 	// HARDWARE VERIFIED [ASIC-VSYNC-PARITY]: hcnt[0] survives the VSYNC reset,
 	// so the parity of the HSYNC count before VSYNC moves the
 	// resynchronisation by one line (ACCC FR v1.11 §16.2.2 p.166, §16.2.5
-	// p.167).
+	// p.168).
 	wire [4:0] hcnt_comb_base = hcnt_cnt ? hcnt_next : hcnt_reg;
 	wire hcnt_res0 = ~RESET_N | (hcnt_cnt & hcnt_next[2] & hcnt_next[3] & hcnt_next[4]);
 	wire hcnt_res1 = VSYNC_I & ~vsync_d;
@@ -637,8 +637,8 @@ module asic_ga_timing
 	// HSYNC starts, and also when a PRI write or a line change makes the
 	// compare true while the delayed HSYNC is high.
 	// MODEL LIMIT [ASIC-PRI-COMPARE]: the single delayed comparator is
-	// inferred, as is its request when raw HSYNC ends exactly at the start of
-	// the PRI line.
+	// inferred. It gives the two requests seen when raw HSYNC ends exactly at
+	// the start of the PRI line.
 	// HARDWARE VERIFIED [ASIC-PRI-LINE8]: line bit 8 is compared with 0, so
 	// lines 256 and above never match.
 	//

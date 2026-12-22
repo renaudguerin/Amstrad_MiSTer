@@ -28,7 +28,7 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 - **Rule:** the Gate Array side of CRTC 3/4 sees HSYNC 1 us (one character)
   after the CRTC does. ACCC FR v1.11 §9.3.1 p.52, §15.2.2 p.149, §16.2.2 p.166,
-  §16.2.5 p.167.
+  §16.2.5 p.168.
 - **Measured:** CPC 6128 Plus, 2026-12-07, Probe Batch page 2 of 9. All 8 cases
   (R2=50 with R3l=12..15, R2=51 with R3l=11..14) show one more line (+08 ticks
   of 8 us) between R3l=13 and 14 at R2=50, and between R3l=12 and 13 at R2=51.
@@ -45,7 +45,7 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 - **Rule:** bit 0 of the 26-line sync counter survives the reset at VSYNC, so
   the parity of the number of HSYNCs before VSYNC moves the interrupt
-  resynchronisation by one line. ACCC FR v1.11 §16.2.2 p.166, §16.2.5 p.167.
+  resynchronisation by one line. ACCC FR v1.11 §16.2.2 p.166, §16.2.5 p.168.
 - **Measured:** CPC 6128 Plus, 2026-12-07, Probe Batch page 3 of 9. All 6 cases
   (R2=50, R3l=14 and 13, gaps of 7, 8 and 28 lines) show one more line for the
   even gap (EVEN8) than for the odd one (ODD7). The parked counter (PARK28)
@@ -105,13 +105,16 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
     at C0=45..60 gives an interrupt and one at 61..63 does not (IRQ/FRAME=16).
   - Probes 05 to 09 (R3=8, PRI=7): R2=49, 57, 58, 62 and 63 give
     IRQ/FRAME=01, 02, 02, 02 and 02.
+  - Probes 19 and 20 (V2 cartridge, 2026-09-27, PRI=7): raw HSYNC ends exactly at
+    the start of the PRI line. R2=56 with R3=8 and R2=50 with R3=14 both give
+    IRQ/FRAME=02, one request at the line entry and one ordinary request.
 - **Replayed by:** `make -C sim/plus run/asic_pri_tests` (pr09 to pr12).
+- **Source:** probes 19 and 20 are
+  `local/task-archives/plus-hw-probes-2026-09-27/real_hw/19.jpg` and `20.jpg`.
 - **Open:** the single comparator on inputs delayed by one character is
   inferred. AmSpirit matches every original-Plus probe screen.
-  - Raw HSYNC ending exactly at the start of the PRI line (probes 19 and 20) has
-    no hardware capture. AmSpirit gives 02 for both, and the plasma, sphere and
-    Wolverine scenes of the CRTC3 demo (R2=50, R3=14) need that request. A run
-    of probes 19 and 20 on a Plus would settle it.
+  - The plasma, sphere and Wolverine scenes of the CRTC3 demo (R2=50, R3=14) need
+    the line-entry request of probe 20.
   - Written accounts of the ordinary phase differ: the revised Arnold V
     specification names the trailing edge of the monitor HSYNC, and Kevin
     Thacker's notes give about 10 us.
@@ -122,10 +125,12 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 - **Rule:** PRI is compared with a nine-bit line number whose top bit must be 0,
   so lines 256 and above never match. Revised Arnold V specification §2.4.
-- **Measured:** original Plus, PRI alias probe: 32 interrupts in all four cases.
-  PRI=&37 fires on line 55 only, not on line 311 of a 312-line frame. The title
-  screen of Copter 271 depends on this.
-- **Replayed by:** `make -C sim/plus run/asic_pri_tests` (pr02).
+- **Measured:** original Plus, 2026-09-27, PRI alias probe. The four PRI/R6 pairs
+  100/25, 10/25, 10/34 and 255/25 (decimal) each give 32 interrupts in 32
+  intervals.
+- **Regression:** `make -C sim/plus run/asic_pri_tests` (pr02) checks the same rule
+  with the PRI=&37 of Copter 271, whose title screen depends on it. It fires on
+  line 55 and skips line 311.
 
 ### ASIC-PRI-MASK
 
@@ -177,9 +182,8 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 ### ASIC-DMA-ENABLE
 
-- **Rule:** the DCSR enable bits take effect when the CPU write strobe ends. An
-  enable written in C0=53 or earlier starts its channel on the current line, and
-  one written in C0=54 on the next. A running lower channel leaves one more slot
+- **Rule:** a DCSR enable written in C0=53 or earlier starts its channel on the
+  current line, and one written in C0=54 on the next. A running lower channel leaves one more slot
   for a higher channel.
 - **Measured:** CPC 6128 Plus.
   - 2026-12-05, PA8 page 1 (R0=63, R2=51, R3=&8C), eight identical repetitions
@@ -202,7 +206,8 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   `local/captures/pa9-write-phase-probe/hardware-6128plus-2026-12-05/`
   (`IMG_4391`),
   `local/captures/hardware-session-2026-12-06/plus-6128plus/IMG_4394`.
-- **Open:** the RTL samples the enables at the CCLK that closes each fetch slot.
+- **Open:** the RTL stores the enables when the write strobe ends and samples
+  them at the CCLK that closes each fetch slot.
   A C0=53 write strobe ends 11 core ticks before the first slot closes, and the
   exact point inside that interval is unmeasured. In the T80 model the IX write
   strobe of C0=54 starts before the closing CCLK of the first fetch cycle and
@@ -345,9 +350,11 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   ends, or when RS changes within one strobe. ACCC FR v1.11 §4.4.3 p.26 puts the
   update by `OUT (C),r` in the fourth microsecond. The fragmented strobes of a
   write with A13=0 store at the end of the first fragment (§12.5 p.103).
-- **Measured:** original Plus, SHAKER A2/C 0009 (live change of the R8 display
-  skew).
+- **Measured:** original Plus, SHAKER A2/C 0009: a change of the R8 display skew
+  takes effect within the line.
 - **Replayed by:** `make -C sim/plus run/asic_video_tests`.
+- **Open:** the photograph shows a live change, not the storage edge. Storing at
+  the end of the strobe, for every register and the index, is inferred.
 
 ## CRTC counters and addressing
 
@@ -396,7 +403,8 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   whose displayed raster (after vertical soft scroll) is at or past R9. Arnold V
   specification §2.5.
 - **Measured:** original Plus, hardware probes.
-  - V3 screens 24 and 25 (R9=3, offset 2): captures on raw rasters 1 to 3.
+  - V3 screen 24 (R9=3, offset 0) advances once per four-line row. Screen 25
+    (R9=3, offset 2) advances on raw rasters 1, 2 and 3 of each row.
   - Probe 15 (R9=11, offset 5): the displayed rasters are
     5,6,7,0,1,2,3,4,13,14,15,8 and the capture happens on raw rasters 8, 9 and
     10. The address moves on by three source rows per character row, and the
@@ -454,7 +462,7 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 ### ASIC-HSYNC-COLLISION
 
 - **Rule:** if C0 reaches R2 on the edge that should end HSYNC, the pulse does
-  not end. ACCC FR v1.11 §15.3.1 p.149, §15.3.2, §15.3.5 p.152.
+  not end. ACCC FR v1.11 §15.3.1 p.150, §15.3.2, §15.3.5 p.153.
 - **Measured:** CPC 6128 Plus, 19 December 2026, P6.CPR, both runs. HS16 (R0=15,
   R2=0, R3l=0) gives 00 FFFF, no interrupt in 480 polling iterations. HS15 gives
   01 00C2 and HS17 gives 01 0079.
@@ -468,10 +476,12 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 ### ASIC-HSYNC-LIVE-R2
 
 - **Rule:** the HSYNC start comparison sees an R2 write before the register
-  stores it. ACCC FR v1.11 §15.3.5 p.152.
+  stores it. ACCC FR v1.11 §15.3.5 p.153.
 - **Measured:** original Plus, SHAKER AR B1/B2 (00B5/00B6) and A3 A1/A2. These
   tests lose their HSYNC if only the stored R2 is compared.
 - **Replayed by:** `make -C sim asic-r0-terminal-test`.
+- **Open:** using the written value before it is stored is inferred. The physical
+  comparator window is unmeasured.
 
 ### ASIC-HSYNC-LIVE-R3
 

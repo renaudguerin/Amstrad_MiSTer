@@ -7,7 +7,6 @@
 // echo, and every publication includes the other live OSD fields. F1 uses the
 // same publisher, so a held key cannot hide a load request or undo a
 // tape-sound toggle that Main has not echoed yet.
-// hide a load request or undo a still-unacknowledged tape-sound toggle.
 module plus_load_model (
  input clk,
  input [63:0] status,
