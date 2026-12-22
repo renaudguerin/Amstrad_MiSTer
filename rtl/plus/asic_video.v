@@ -162,8 +162,6 @@ module asic_video #(
 	output     [3:0] SNAP_VSC
 );
 
-/* verilator lint_off WIDTH */
-
 //----------------------------------------------------------------------
 // Register file
 //
@@ -174,17 +172,14 @@ module asic_video #(
 
 reg  [4:0] addr;
 
-/* verilator lint_off UNUSEDSIGNAL */
 reg [7:0] R0_h_total;
 reg [7:0] R1_h_displayed;
-/* verilator lint_off UNUSEDSIGNAL */
 reg [7:0] R2_h_sync_pos;
 reg [3:0] R3_h_sync_width;
 reg [3:0] R3_v_sync_width;
 reg [6:0] R6_v_displayed;
 reg [6:0] R7_v_sync_pos;
 reg [1:0] R8_skew;         // bits 5:4, SKEW-DISPTMG (types 0/3/4, §19.1)
-/* verilator lint_on UNUSEDSIGNAL */
 // R8 bits 1:0 select the interlace mode. Mode 3 is IVM. Modes 0, 1 and 2 keep
 // ordinary C9 counting. Mode 1 also seeds ParityC9 on entry (§19.8.4) and has
 // the extra line and half-line VSYNC (§19.6.4, §19.7.3).
@@ -218,7 +213,6 @@ assign SNAP_REGS = {
 	{3'b0, R5_v_total_adj}, {1'b0, R4_v_total}, {R3_v_sync_width, R3_h_sync_width},
 	R2_h_sync_pos, R1_h_displayed, R0_h_total
 };
-/* verilator lint_on UNUSEDSIGNAL */
 
 // HARDWARE VERIFIED [ASIC-REG-WRITE]: registers and the index store when the
 // write strobe ends, or when RS changes within one strobe (ACCC FR v1.11
@@ -1016,7 +1010,7 @@ wire s1_bit1 = ~(hcc == {1'b0, R0_h_total[7:1]});           // 0 at C0=R0/2
 wire s1_bit2 = ~((R0_h_total >= R1_h_displayed) &&
                  (hcc == (R1_h_displayed - 8'd1)));         // 0 at C0=R1-1
 wire s1_bit3 = ~(hcc == R2_h_sync_pos);                     // 0 at C0=R2
-wire s1_bit4 = ~(hcc == hsync_end_char);                 // 0 at C0=R2+R3l
+wire s1_bit4 = ~({1'b0, hcc} == hsync_end_char);         // 0 at C0=R2+R3l
 // HARDWARE VERIFIED [ASIC-STATUS1-R3H0]: with R3h=0, bit 5 is high for the
 // fifteen lines from VSYNC and low elsewhere, the opposite of other widths
 // (ACCC FR v1.11 §21.3.4.1 p.248).

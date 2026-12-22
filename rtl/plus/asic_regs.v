@@ -183,7 +183,7 @@ module asic_regs
 	reg [1:0] spr_x_hi [0:15];
 	reg [7:0] spr_y_lo [0:15];
 	reg       spr_y_hi [0:15];
-	reg [7:0] spr_mag  [0:15];
+	reg [3:0] spr_mag  [0:15];
 
 	// Palette entries 0..31 ([ARNOLD §2.2]), stored as {G[3:0], R[3:0],
 	// B[3:0]}
@@ -227,22 +227,37 @@ module asic_regs
 	// comes from asic_dma [ASIC-DMA-EXEC-FLAG].
 	assign dcsr   = {dcsr_stat | intack_raster, dcsr_flags[0], dcsr_flags[1], dcsr_flags[2], dma_exec, dcsr_ena};
 
+	// Page access. eff_addr and eff_data follow the snapshot while sna_wr is
+	// high, and the decode below serves CPU reads, CPU writes and snapshot
+	// writes. A CPU access cannot coincide with sna_wr: the top level holds the
+	// CPU in reset until the snapshot writes have drained, and the T80 keeps
+	// its bus strobes high in reset. This module's own reset is not held during
+	// the drain, so the writes land.
 	wire        eff_cs   = (asic_cs && mem_wr) || sna_wr;
-	// host_addr follows the snapshot address while sna_wr is high. A CPU read
-	// cannot coincide with it: the top level holds the CPU in reset until the
-	// snapshot writes have drained, and the T80 keeps RD_n and MREQ_n high in
-	// reset. This module's own reset is not held during the drain, so the
-	// writes land.
-	wire [13:0] eff_addr = sna_wr ? sna_addr : A[13:0];
+	wire [13:0] eff_addr = sna_wr ? sna_addr : A;
 	wire  [7:0] eff_data = sna_wr ? sna_data : D_in;
-	wire  [1:0] eff_wsel = eff_addr[13:12];
+
+	// Address decode (page offsets; &4000 stripped)
+	//   &4000-&4FFF  sprite pixel RAM          (wsel 00)
+	//   &5000-&5FFF  unused                    (wsel 01)
+	//   &6000-&607F  sprite registers          (wsel 10, A[11:7]==0)
+	//   &6400-&643F  palette                   (wsel 10, A[11:6]==6'h10)
+	//   &6800-&680F  raster/interrupt bytes    (wsel 10, A[11:4]==8'h80)
+	//   &6C00-&6C0F  DMA registers             (wsel 10, A[11:4]==8'hC0)
+	//   rest         unused / unmapped         (open bus on read)
+	wire  [1:0] wsel     = eff_addr[13:12];
+	wire        r_sprreg = (wsel == 2'b10) && (eff_addr[11:7] == 5'd0);
+	wire        r_pal    = (wsel == 2'b10) && (eff_addr[11:6] == 6'h10);
+	wire        r_raster = (wsel == 2'b10) && (eff_addr[11:4] == 8'h80);
+	wire        r_dma    = (wsel == 2'b10) && (eff_addr[11:4] == 8'hC0);
+	// Palette entry: 64 bytes / 2 bytes per entry over &6400-&643F
+	wire  [4:0] pal_idx  = eff_addr[5:1];
 
 	// CPU writes to the DMA registers &6C00-&6C0F. Snapshot writes are
 	// excluded because they must not raise a SAR strobe, a PPR event or a flag
 	// clear. Channel n owns offsets 4n..4n+3: SAR at +0/+1, PPR at +2, +3
 	// unused. Offsets C-E are unused and F is DCSR.
-	wire       cpu_dma_page = !reset && asic_cs && mem_wr && !sna_wr &&
-	                          (wsel == 2'b10) && (A[11:4] == 8'hC0);
+	wire       cpu_dma_page = !reset && asic_cs && mem_wr && !sna_wr && r_dma;
 	wire [2:0] cpu_dma_chan = {A[3:2] == 2'd2, A[3:2] == 2'd1, A[3:2] == 2'd0};
 	wire [2:0] sar_dec = {3{cpu_dma_page && !A[1]}} & cpu_dma_chan;
 	wire [2:0] ppr_dec = {3{cpu_dma_page && (A[1:0] == 2'b10)}} & cpu_dma_chan;
@@ -329,34 +344,10 @@ module asic_regs
 	reg import_pending;
 	integer k;
 
-	//------------------------------------------------------------------
-	// Address decode helpers (page offsets; &4000 stripped)
-	//   &4000-&4FFF  sprite pixel RAM          (wsel 00)
-	//   &5000-&5FFF  unused                    (wsel 01)
-	//   &6000-&607F  sprite registers          (wsel 10, A[11:7]==0)
-	//   &6400-&643F  palette                   (wsel 10, A[11:6]==6'h10)
-	//   &6800-&680F  raster/interrupt bytes    (wsel 10, A[11:4]==8'h80)
-	//   &6C00-&6C0F  DMA registers             (wsel 10, A[11:4]==8'hC0)
-	//   rest         unused / unmapped         (open bus on read)
-	//------------------------------------------------------------------
-
-	wire [1:0] wsel = A[13:12];
-	wire       r_sprreg = (wsel == 2'b10) && (A[11:7] == 5'd0);
-	wire       r_pal    = (wsel == 2'b10) && (A[11:6] == 6'h10);
-	wire       r_raster = (wsel == 2'b10) && (A[11:4] == 8'h80);
-	wire       r_dma    = (wsel == 2'b10) && (A[11:4] == 8'hC0);
-
-	wire eff_r_sprreg = (eff_wsel == 2'b10) && (eff_addr[11:7] == 5'd0);
-	wire eff_r_pal    = (eff_wsel == 2'b10) && (eff_addr[11:6] == 6'h10);
-	wire eff_r_raster = (eff_wsel == 2'b10) && (eff_addr[11:4] == 8'h80);
-	wire eff_r_dma    = (eff_wsel == 2'b10) && (eff_addr[11:4] == 8'hC0);
-
 	// DCSR flags clear when a &6C0F write has a 1 in their bit ([ARNOLD
 	// §2.6]). Bit 6 = channel 0, bit 5 = channel 1, bit 4 = channel 2.
 	wire       dcsr_w1c_hit = cpu_dma_page && (A[3:0] == 4'hF);
-	wire       dcsr_sna_hit = !reset && sna_wr &&
-	                          (sna_addr[13:12] == 2'b10) && (sna_addr[11:4] == 8'hC0) &&
-	                          (sna_addr[3:0] == 4'hF);
+	wire       dcsr_sna_hit = !reset && sna_wr && r_dma && (sna_addr[3:0] == 4'hF);
 	wire [2:0] dcsr_w1c_mask = {D_in[4], D_in[5], D_in[6]}; // [2]=ch2, [1]=ch1, [0]=ch0
 	// HARDWARE VERIFIED [ASIC-DMA-ENABLE]: the DCSR enable bits take effect
 	// when the CPU write strobe ends, not while it is active.
@@ -386,10 +377,6 @@ module asic_regs
 	                        dcsr_flags[0] ? 3'b001 : 3'b000;
 	wire       auto_clr_dma = ack_start && !int_pending && !ivr_r[0];
 
-	// Palette entry index: 64 bytes / 2 bytes per entry over &6400-&643F.
-	wire [4:0] pal_idx     = A[5:1];
-	wire [4:0] eff_pal_idx = eff_addr[5:1];
-
 	always @(posedge clk) begin
 		if (reset) begin
 			pri_r    <= 8'd0;   // reset value 0
@@ -412,7 +399,7 @@ module asic_regs
 				spr_x_hi[k] <= 2'd0;
 				spr_y_lo[k] <= 8'd0;
 				spr_y_hi[k] <= 1'b0;
-				spr_mag[k]  <= 8'd0; // magnification cleared at reset
+				spr_mag[k]  <= 4'd0; // magnification cleared at reset
 			end
 			// The import below sets entries 0-16 on the first clock after
 			// reset. Sprite entries stay 0.
@@ -461,26 +448,26 @@ module asic_regs
 		end
 
 		if (!reset && eff_cs) begin
-			if (eff_wsel == 2'b10) begin
-				if (eff_r_sprreg) begin
+			if (wsel == 2'b10) begin
+				if (r_sprreg) begin
 					case (eff_addr[2:0])
 					3'd0: spr_x_lo[eff_addr[6:3]] <= eff_data;
 					3'd1: spr_x_hi[eff_addr[6:3]] <= eff_data[1:0]; // 10-bit signed
 					3'd2: spr_y_lo[eff_addr[6:3]] <= eff_data;
 					// +3 stores Y high only (see the header)
 					3'd3: spr_y_hi[eff_addr[6:3]] <= eff_data[0];   // 9-bit signed
-					default: spr_mag[eff_addr[6:3]] <= eff_data;    // +4..+7 all write magnification
+					default: spr_mag[eff_addr[6:3]] <= eff_data[3:0]; // +4..+7 all write magnification
 					endcase
 				end
-				else if (eff_r_pal) begin
+				else if (r_pal) begin
 					// Low byte: D7-D4 red, D3-D0 blue. High byte: D3-D0 green,
 					// D7-D4 ignored.
 					if (!eff_addr[0])
-						pal[eff_pal_idx] <= {pal[eff_pal_idx][11:8], eff_data[7:4], eff_data[3:0]};
+						pal[pal_idx] <= {pal[pal_idx][11:8], eff_data[7:4], eff_data[3:0]};
 					else
-						pal[eff_pal_idx] <= {eff_data[3:0], pal[eff_pal_idx][7:4], pal[eff_pal_idx][3:0]};
+						pal[pal_idx] <= {eff_data[3:0], pal[pal_idx][7:4], pal[pal_idx][3:0]};
 				end
-				else if (eff_r_raster) begin
+				else if (r_raster) begin
 					case (eff_addr[3:0])
 					4'h0: pri_r    <= eff_data;
 					4'h1: splt_r   <= eff_data;
@@ -491,7 +478,7 @@ module asic_regs
 					default: ; // &6806/&6807: writes have no effect
 					endcase
 				end
-				else if (eff_r_dma) begin
+				else if (r_dma) begin
 					case (eff_addr[3:0])
 					4'h0: sar_lo[0] <= eff_data;
 					4'h1: sar_hi[0] <= eff_data;
@@ -507,7 +494,7 @@ module asic_regs
 					endcase
 				end
 			end
-			// eff_wsel 01/11 (&5000 / &7000): writes ignored
+			// wsel 01/11 (&5000 / &7000): writes ignored
 		end
 
 		// Reset import: on the first clock after reset, translate the current
@@ -574,19 +561,19 @@ module asic_regs
 			end
 			else if (wsel == 2'b10) begin
 				if (r_sprreg) begin
-					case (A[2:0])
+					case (eff_addr[2:0])
 					// +4..+7 read as +0..+3. Magnification is write-only.
-					3'd0, 3'd4: begin rdata = spr_x_lo[A[6:3]]; renable = 1'b1; end
-					3'd1, 3'd5: begin rdata = xhi_read(spr_x_hi[A[6:3]]); renable = 1'b1; end
-					3'd2, 3'd6: begin rdata = spr_y_lo[A[6:3]]; renable = 1'b1; end
-					3'd3, 3'd7: begin rdata = yhi_read(spr_y_hi[A[6:3]]); renable = 1'b1; end
+					3'd0, 3'd4: begin rdata = spr_x_lo[eff_addr[6:3]]; renable = 1'b1; end
+					3'd1, 3'd5: begin rdata = xhi_read(spr_x_hi[eff_addr[6:3]]); renable = 1'b1; end
+					3'd2, 3'd6: begin rdata = spr_y_lo[eff_addr[6:3]]; renable = 1'b1; end
+					3'd3, 3'd7: begin rdata = yhi_read(spr_y_hi[eff_addr[6:3]]); renable = 1'b1; end
 					endcase
 				end
 				else if (r_pal) begin
 					// Even byte: red, blue. Odd byte: green, with the top
 					// nibble 0.
-					rdata   = A[0] ? {4'h0, pal[pal_idx][11:8]}
-					               : {pal[pal_idx][7:4], pal[pal_idx][3:0]};
+					rdata   = eff_addr[0] ? {4'h0, pal[pal_idx][11:8]}
+					                      : {pal[pal_idx][7:4], pal[pal_idx][3:0]};
 					renable = 1'b1;
 				end
 				else if (r_dma) begin
@@ -595,10 +582,10 @@ module asic_regs
 					rdata   = dcsr;
 					renable = 1'b1;
 				end
-				else if (r_raster && A[3]) begin
+				else if (r_raster && eff_addr[3]) begin
 					// Analogue inputs &6808-&680F, fixed at their default
 					// readings
-					case (A[2:0])
+					case (eff_addr[2:0])
 					3'h0: begin rdata = 8'h3F; renable = 1'b1; end
 					3'h1: begin rdata = 8'h3F; renable = 1'b1; end
 					3'h2: begin rdata = 8'h3F; renable = 1'b1; end
@@ -672,7 +659,7 @@ module asic_regs
 	//------------------------------------------------------------------
 	wire sprq_grant = sprq_req && !(asic_cs && mem_rd);
 
-	wire spr_host_wr = !reset && eff_cs && (eff_wsel == 2'b00);
+	wire spr_host_wr = !reset && spr_wr_en;
 	wire spr_host_rd = asic_cs && mem_rd && (wsel == 2'b00);
 
 	wire [7:0] snap_spr_read;
@@ -710,9 +697,9 @@ module asic_regs
 	// Any CPU cycle inside the sprite images (&4000-&4FFF), read or write
 	assign spr_acc_en   = asic_cs && (mem_rd || mem_wr) && (wsel == 2'b00);
 	assign spr_acc_idx  = A[11:8];
-	assign spr_wr_en    = (asic_cs && mem_wr && (wsel == 2'b00)) || (sna_wr && (sna_addr[13:12] == 2'b00));
-	assign spr_wr_addr  = sna_wr ? sna_addr[11:0] : A[11:0];
-	assign spr_wr_data  = sna_wr ? sna_data[3:0] : D_in[3:0];
+	assign spr_wr_en    = eff_cs && (wsel == 2'b00);
+	assign spr_wr_addr  = eff_addr[11:0];
+	assign spr_wr_data  = eff_data[3:0];
 
 	// Live attribute and palette views for the sprite engine
 	genvar gi;
@@ -720,7 +707,7 @@ module asic_regs
 		for (gi = 0; gi < 16; gi = gi + 1) begin: g_sprview
 			assign spr_x_view[gi*10 +: 10] = {spr_x_hi[gi], spr_x_lo[gi]};
 			assign spr_y_view[gi*9  +: 9 ] = {spr_y_hi[gi], spr_y_lo[gi]};
-			assign spr_mag_view[gi*4 +: 4] = spr_mag[gi][3:0];
+			assign spr_mag_view[gi*4 +: 4] = spr_mag[gi];
 		end
 		for (gi = 0; gi < 32; gi = gi + 1) begin: g_snap_pal
 			assign snap_pal[gi*12 +: 12] = pal[gi];
