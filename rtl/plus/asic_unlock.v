@@ -49,6 +49,9 @@ function [7:0] sequence_byte;
 	end
 endfunction
 
+// Snapshot states 2..15 wait for sequence byte state-2, where byte 13 is CD.
+wire sna_matching = sna_seq_state >= 5'd2 && sna_seq_state <= 5'd15;
+
 always @(posedge clk or negedge RESET_N) begin
 	if (!RESET_N) begin
 		unlocked          <= 1'b0;
@@ -60,81 +63,36 @@ always @(posedge clk or negedge RESET_N) begin
 		// Chunk byte 8F6 restores the lock and 8F7 the sequence position (SNA
 		// format note 10). Restore the "previous byte was nonzero" flag too,
 		// so that a later mismatch restarts the search as it would have live.
-		// It is clear only in state 2, just after the sync zero. State 10h is
-		// the ordinary unsynchronised state after CD, with the flag set.
-		unlocked <= sna_unlock;
-		case (sna_seq_state)
-		5'd0: begin
-			matching_sequence <= 1'b0;
-			previous_nonzero  <= 1'b0;
-			sequence_index    <= 4'd0;
-		end
-		5'd1: begin
-			matching_sequence <= 1'b0;
-			previous_nonzero  <= 1'b1;
-			sequence_index    <= 4'd0;
-		end
-		5'd15: begin
-			matching_sequence <= 1'b1;
-			previous_nonzero  <= 1'b1;
-			sequence_index    <= 4'd13;
-		end
-		5'd16: begin
-			matching_sequence <= 1'b0;
-			previous_nonzero  <= 1'b1;
-			sequence_index    <= 4'd0;
-		end
-		default: begin
-			if (sna_seq_state >= 5'd2 && sna_seq_state <= 5'd14) begin
-				matching_sequence <= 1'b1;
-				previous_nonzero  <= (sna_seq_state == 5'd2) ? 1'b0 : 1'b1;
-				sequence_index    <= sna_seq_state[3:0] - 4'd2;
-			end
-			else begin
-				matching_sequence <= 1'b0;
-				previous_nonzero  <= 1'b0;
-				sequence_index    <= 4'd0;
-			end
-		end
-		endcase
+		// It is clear in state 0 and in state 2, just after the sync zero.
+		// State 10h is the ordinary unsynchronised state after CD, with the
+		// flag set.
+		unlocked          <= sna_unlock;
+		matching_sequence <= sna_matching;
+		previous_nonzero  <= sna_seq_state == 5'd1 ||
+		                     (sna_seq_state >= 5'd3 && sna_seq_state <= 5'd16);
+		sequence_index    <= sna_matching ? sna_seq_state[3:0] - 4'd2 : 4'd0;
 	end
 	else if (write_strobe) begin
-		previous_nonzero <= (write_data != 8'h00);
+		previous_nonzero <= |write_data;
 
-		if (!matching_sequence) begin
-			// Any adjacent nonzero, zero pair starts (or restarts) matching.
-			if (previous_nonzero && (write_data == 8'h00)) begin
-				matching_sequence <= 1'b1;
-				sequence_index    <= 4'd0;
-			end
-		end
-		else if (sequence_index < 4'd13) begin
-			if (write_data == sequence_byte(sequence_index)) begin
-				sequence_index <= sequence_index + 4'd1;
-			end
-			else if (sequence_index == 4'd0 && write_data == 8'h00) begin
-				// The Arnold V specification (§2.11) requires a nonzero byte
-				// then zero. Switchblade sends a second zero before FF, so
-				// keep waiting for the fixed sequence.
-				matching_sequence <= 1'b1;
-				sequence_index    <= 4'd0;
-			end
-			else begin
-				// A mismatch cannot unlock the ASIC. It may itself finish a
-				// fresh nonzero, zero sync pair.
-				matching_sequence <= previous_nonzero &&
-				                     (write_data == 8'h00);
-				sequence_index <= 4'd0;
-			end
-		end
+		if (matching_sequence && sequence_index < 4'd13 &&
+		    write_data == sequence_byte(sequence_index))
+			sequence_index <= sequence_index + 4'd1;
 		else begin
-			// The state byte (CD) takes effect immediately. The trailing EE
-			// byte is not part of the decision.
-			unlocked <= (write_data == 8'hCD);
-			matching_sequence <= previous_nonzero &&
-			                     (write_data == 8'h00);
-			sequence_index <= 4'd0;
+			// Any adjacent nonzero, zero pair starts or restarts the match,
+			// including one that ends in a mismatch. Switchblade sends a
+			// second zero before FF, where the Arnold V specification (§2.11)
+			// has only one, so a zero also keeps a match at its start.
+			matching_sequence <= write_data == 8'h00 &&
+			                     (previous_nonzero ||
+			                      (matching_sequence && sequence_index == 4'd0));
+			sequence_index    <= 4'd0;
 		end
+
+		// The state byte (CD) takes effect immediately. The trailing EE byte
+		// is not part of the decision.
+		if (matching_sequence && sequence_index == 4'd13)
+			unlocked <= write_data == 8'hCD;
 	end
 end
 

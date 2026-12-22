@@ -14,10 +14,7 @@
 // cold_reset is deliberately a machine reset, not a power-on reset: it cancels
 // transient loader/CPU activity but preserves image_valid and SDRAM contents.
 // detach invalidates either slot without scrubbing SDRAM.
-// load_ready is a one-cycle completion pulse for an accepted write and for a
-// rejected address. A rejection makes no SDRAM request and sets load_error
-// until load_begin, load_abort, detach or cold_reset. A load with an error
-// cannot be committed.
+// load_ready is a one-cycle completion pulse for an accepted write.
 // Dropping cpu_valid cancels the CPU request. An SDRAM read already in flight
 // is held until acknowledged and then discarded, without a cpu_ready pulse.
 // Raising cpu_valid again is a new request.
@@ -41,11 +38,10 @@ module plus_cartridge_memory #(
 	input             load_commit,
 	input             load_abort,
 	input             load_valid,
-	input      [5:0]  load_page,
-	input      [14:0] load_offset,
+	input      [4:0]  load_page,
+	input      [13:0] load_offset,
 	input      [7:0]  load_data,
 	output reg        load_ready,
-	output reg        load_error,
 	output reg        load_published, // one-cycle pulse on publication
 
 	input             cpu_valid,
@@ -169,6 +165,8 @@ wire begin_event  = load_begin && !begin_consumed && !cold_reset &&
 	                  !load_abort && !detach;
 wire commit_event = load_commit && !commit_consumed && !load_begin &&
 	                  !cold_reset && !load_abort && !detach;
+// Every control but commit ends the load and any request in progress.
+wire cancel = detach_event || abort_event || cold_reset || begin_event;
 
 assign busy = load_active;
 
@@ -176,7 +174,6 @@ assign busy = load_active;
 // cold_reset intentionally does not restore image_valid to this value.
 initial begin
 	load_ready      = 1'b0;
-	load_error      = 1'b0;
 	load_published  = 1'b0;
 	cpu_ready       = 1'b0;
 	cpu_granted     = 1'b0;
@@ -236,7 +233,7 @@ always @(posedge clk) begin
 
 	if (!load_valid)
 		load_consumed <= 1'b0;
-	if (!cpu_valid || detach_event || abort_event || cold_reset || begin_event)
+	if (!cpu_valid || cancel)
 		select_prepared <= 1'b0;
 	if (!cpu_valid)
 		cpu_consumed <= 1'b0;
@@ -250,79 +247,38 @@ always @(posedge clk) begin
 	// Control operations have priority over an acknowledgement in the same
 	// cycle. The physical request is still held until acknowledged, and its
 	// result is then discarded.
-	if (detach_event) begin
-		image_valid     <= 1'b0;
-		load_active     <= 1'b0;
+	if (cancel) begin
+		load_active     <= begin_event;
 		clear_index     <= 19'd0;
 		commit_pending  <= 1'b0;
-		load_error      <= 1'b0;
 		load_consumed   <= load_valid;
-		cpu_consumed    <= cpu_valid;
-		if (mem_req && !mem_ack)
-			discard_request <= 1'b1;
-		else begin
-			mem_req <= 1'b0;
-			discard_request <= 1'b0;
-		end
-	end
-	else if (abort_event) begin
-		// An inactive-slot load has no effect on the published cartridge.
-		if (!load_active || load_slot == image_slot) image_valid <= 1'b0;
-		load_active    <= 1'b0;
-		clear_index    <= 19'd0;
-		commit_pending <= 1'b0;
-		load_error     <= 1'b0;
-		load_consumed  <= load_valid;
-		cpu_consumed   <= cpu_valid;
-		if (mem_req && !mem_ack)
-			discard_request <= 1'b1;
-		else begin
-			mem_req <= 1'b0;
-			discard_request <= 1'b0;
-		end
-	end
-	else if (cold_reset) begin
-		// Reset clears the protocol state but keeps the selected CRO mapping,
-		// as CPCSyntaxError does. A new commit starts at group 0.
-		cro_state       <= CRO_IDLE;
-		cro_unknown_id  <= 1'b0;
-		load_active     <= 1'b0;
-		clear_index     <= 19'd0;
-		commit_pending  <= 1'b0;
-		load_error      <= 1'b0;
-		load_consumed   <= load_valid;
-		cpu_consumed    <= cpu_valid;
-		if (mem_req && !mem_ack)
-			discard_request <= 1'b1;
-		else begin
-			mem_req <= 1'b0;
-			discard_request <= 1'b0;
-		end
-	end
-	else if (begin_event) begin
-		// A download holds the machine in reset without raising cold_reset
-		// (see reset_base in Amstrad.sv). Clear the protocol here as well, so
-		// that a refused load cannot leave a pending reply or an old status
-		// for the first boot fetches.
-		cro_state      <= CRO_IDLE;
-		cro_unknown_id <= 1'b0;
-		load_slot      <= image_slot ^ (load_preserve && image_valid);
-		if (!load_preserve) image_valid <= 1'b0;
-		load_active    <= 1'b1;
-		load_cro       <= load_preserve;
-		groups_cleared <= 4'd0;
-		clear_index    <= 19'd0;
-		commit_pending <= 1'b0;
-		load_error     <= 1'b0;
-		load_consumed  <= load_valid;
-		// A CPU cycle held during the load is deferred, not consumed. It is
+		// A CPU cycle held during a new load is deferred, not consumed. It is
 		// repeated against the new image after publication.
-		cpu_consumed   <= 1'b0;
-		if (mem_req && !mem_ack)
-			discard_request <= 1'b1;
+		cpu_consumed    <= cpu_valid && !begin_event;
+		mem_req         <= mem_req && !mem_ack;
+		discard_request <= mem_req && !mem_ack;
+
+		if (detach_event)
+			image_valid <= 1'b0;
+		else if (abort_event) begin
+			// An inactive-slot load has no effect on the published cartridge.
+			if (!load_active || load_slot == image_slot) image_valid <= 1'b0;
+		end
 		else begin
-			mem_req <= 1'b0;
-			discard_request <= 1'b0;
+			// Reset clears the protocol state but keeps the selected CRO
+			// mapping, as CPCSyntaxError does. A download holds the machine in
+			// reset without raising cold_reset (see reset_base in Amstrad.sv),
+			// so it clears the protocol here as well. A refused load then
+			// cannot leave a pending reply or an old status for the first boot
+			// fetches.
+			cro_state      <= CRO_IDLE;
+			cro_unknown_id <= 1'b0;
+			if (begin_event) begin
+				load_slot      <= image_slot ^ (load_preserve && image_valid);
+				load_cro       <= load_preserve;
+				groups_cleared <= 4'd0;
+				if (!load_preserve) image_valid <= 1'b0;
+			end
 		end
 	end
 	else begin
@@ -417,23 +373,14 @@ always @(posedge clk) begin
 			end
 			else if (load_valid && !load_consumed) begin
 				load_consumed <= 1'b1;
-				// Reject before truncating either address field. The error
-				// lasts for the whole load and makes the commit fail.
-				if (load_page[5] || load_offset[14]) begin
-					load_ready <= 1'b1;
-					load_error <= 1'b1;
-				end
-				else begin
-					request_kind <= REQUEST_LOAD;
-					mem_req      <= 1'b1;
-					mem_write    <= 1'b1;
-					mem_bank     <= write_location[5:4];
-					mem_addr     <= {write_location[3:0], load_page[4:0],
-					                 load_offset[13:0]};
-					mem_wdata    <= load_data;
-				end
+				request_kind  <= REQUEST_LOAD;
+				mem_req       <= 1'b1;
+				mem_write     <= 1'b1;
+				mem_bank      <= write_location[5:4];
+				mem_addr      <= {write_location[3:0], load_page, load_offset};
+				mem_wdata     <= load_data;
 			end
-			else if (commit_pending && !load_error) begin
+			else if (commit_pending) begin
 				image_valid    <= 1'b1;
 				image_slot     <= load_slot;
 				image_cro           <= load_cro;
@@ -489,8 +436,7 @@ end
 // operation, completion, cancellation or discard of an older request clears
 // it, so a stale admission can never release a newer CPU cycle.
 always @(posedge clk) begin
-	if (detach_event || abort_event || cold_reset || begin_event ||
-	    !mem_req || mem_ack || (request_kind != REQUEST_CPU) ||
+	if (cancel || !mem_req || mem_ack || (request_kind != REQUEST_CPU) ||
 	    discard_request || !cpu_valid)
 		cpu_granted <= 1'b0;
 	else if (mem_grant)

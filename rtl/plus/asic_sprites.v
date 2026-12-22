@@ -114,8 +114,6 @@ module asic_sprites
 	output      [15:0]  SPR_WIN     // per-dot window&line active mask
 );
 
-/* verilator lint_off WIDTH */
-
 // ROW feeds the compare formula through bits [2:0] only.
 wire unused = &{ROW[4:3], 1'b0};
 
@@ -141,12 +139,26 @@ reg [3:0]  c_srow [0:15];   // source row index within the image
 reg [15:0] c_lact;          // line-active (vertical window) mask
 reg [15:0] c_ena;           // sprite enabled (both mag codes nonzero)
 
+// Source index for an offset inside the window, from the magnification code.
+// Code zero decodes as x4, but c_ena disables that sprite.
+function [3:0] source_index;
+	input [5:0] offset;
+	input [1:0] mag_code;
+	begin
+		case (mag_code)
+			2'd1: source_index = offset[3:0];
+			2'd2: source_index = offset[4:1];
+			default: source_index = offset[5:2];
+		endcase
+	end
+endfunction
+
 integer i;
 always @(*) begin
 	for (i = 0; i < 16; i = i + 1) begin
 		c_xa[i]   = SPR_X[i*10 +: 10];
 		c_xneg[i] = &SPR_X[i*10+9 -: 2];
-		c_xmag[i] = (~SPR_X[i*10 +: 10]) + 10'd1;
+		c_xmag[i] = (~SPR_X[i*10 +: 9]) + 9'd1;
 		c_xc[i]   = SPR_MAG[i*4+3 -: 2];
 		c_yc[i]   = SPR_MAG[i*4+1 -: 2];
 		c_xsh[i]  = (c_xc[i] == 2'd1) ? 3'd0 :
@@ -158,7 +170,7 @@ always @(*) begin
 		c_diff[i] = vline - {{2{SPR_Y[i*9+8]}}, SPR_Y[i*9 +: 8]};
 		c_ena[i]  = (c_xc[i] != 2'd0) && (c_yc[i] != 2'd0);
 		c_lact[i] = c_ena[i] && (c_diff[i] < c_hgt[i]);
-		c_srow[i] = c_diff[i][5:0] >> c_ysh[i];  // diff < hgt keeps [3:0]
+		c_srow[i] = source_index(c_diff[i][5:0], c_yc[i]);
 	end
 end
 
@@ -195,21 +207,6 @@ reg [3:0]  c_spix [0:15];// source pixel index after magnification
 reg [15:0] n_on;        // next-state window enables
 reg [111:0] n_cnt;
 
-// Select the source pixel before the window mux. This keeps the mux out of the
-// shifter input. The offset is truncated to six bits. Code zero decodes as x4
-// but c_ena disables that sprite.
-function [3:0] source_pixel;
-	input [5:0] offset;
-	input [1:0] mag_code;
-	begin
-		case (mag_code)
-			2'd1: source_pixel = offset[3:0];
-			2'd2: source_pixel = offset[4:1];
-			default: source_pixel = offset[5:2];
-		endcase
-	end
-endfunction
-
 always @(*) begin
 	for (i = 0; i < 16; i = i + 1) begin
 		c_xeq[i] = !c_xneg[i] && (hp == c_xa[i]);
@@ -217,13 +214,14 @@ always @(*) begin
 		               ({2'b00, c_xmag[i]} < {4'b0000, c_wid[i]});
 		c_chg[i] = (xs_q[i*10 +: 10] != c_xa[i]);
 		c_keep[i] = sx_on[i] && !c_chg[i] &&
-		            ({1'b0, sx_cnt[i*7 +: 7]} != c_wid[i]);
+		            (sx_cnt[i*7 +: 7] != c_wid[i]);
 		// A live X that differs from the shadow is never displayed, so on a
 		// displayed dot xs_hit equals the live comparison. The window updates
-		// below still sample the live X.
-		c_spix[i]= c_xleft[i] ? source_pixel(c_xmag[i][5:0], c_xc[i]) :
+		// below still sample the live X. Each term selects its source pixel
+		// before the mux, which keeps the mux out of the shifter input.
+		c_spix[i]= c_xleft[i] ? source_index(c_xmag[i][5:0], c_xc[i]) :
 		             xs_hit[i] ? 4'd0 :
-		             source_pixel(sx_cnt[i*7 +: 6], c_xc[i]);
+		             source_index(sx_cnt[i*7 +: 6], c_xc[i]);
 		n_on[i]  = c_xleft[i] || c_xeq[i] || c_keep[i];
 		if (c_xleft[i])
 			n_cnt[i*7 +: 7] = {1'b0, c_xmag[i][5:0]} + 7'd1;
@@ -330,7 +328,7 @@ always @(*) begin
 		end
 		else begin
 			c_predok[i] = c_ena[i] && (!SPR_Y[i*9+8] || (c_entrydiff[i] < c_hgt[i]));
-			c_predrow[i] = SPR_Y[i*9+8] ? (c_entrydiff[i][5:0] >> c_ysh[i]) : 4'd0;
+			c_predrow[i] = SPR_Y[i*9+8] ? source_index(c_entrydiff[i][5:0], c_yc[i]) : 4'd0;
 		end
 	end
 end
@@ -564,7 +562,7 @@ always @(posedge CLOCK) begin
 		if (!walk_act) begin
 			if (d2w) begin
 				walk_act <= 1'b1;
-				walk     <= 6'd0;
+				walk     <= 8'd0;
 			end
 		end
 		else if (!FQ_REQ) begin
@@ -661,8 +659,6 @@ assign SPR_EN  = win_found;
 assign SPR_IDX = win_idx;
 assign SPR_WIN = c_wact & c_lact;
 assign SPR_RGB = {win_word[7:4], win_word[11:8], win_word[3:0]};
-
-/* verilator lint_on WIDTH */
 
 endmodule
 

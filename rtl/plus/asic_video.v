@@ -162,8 +162,6 @@ module asic_video #(
 	output     [3:0] SNAP_VSC
 );
 
-/* verilator lint_off WIDTH */
-
 //----------------------------------------------------------------------
 // Register file
 //
@@ -174,17 +172,14 @@ module asic_video #(
 
 reg  [4:0] addr;
 
-/* verilator lint_off UNUSEDSIGNAL */
 reg [7:0] R0_h_total;
 reg [7:0] R1_h_displayed;
-/* verilator lint_off UNUSEDSIGNAL */
 reg [7:0] R2_h_sync_pos;
 reg [3:0] R3_h_sync_width;
 reg [3:0] R3_v_sync_width;
 reg [6:0] R6_v_displayed;
 reg [6:0] R7_v_sync_pos;
 reg [1:0] R8_skew;         // bits 5:4, SKEW-DISPTMG (types 0/3/4, §19.1)
-/* verilator lint_on UNUSEDSIGNAL */
 // R8 bits 1:0 select the interlace mode. Mode 3 is IVM. Modes 0, 1 and 2 keep
 // ordinary C9 counting. Mode 1 also seeds ParityC9 on entry (§19.8.4) and has
 // the extra line and half-line VSYNC (§19.6.4, §19.7.3).
@@ -218,7 +213,6 @@ assign SNAP_REGS = {
 	{3'b0, R5_v_total_adj}, {1'b0, R4_v_total}, {R3_v_sync_width, R3_h_sync_width},
 	R2_h_sync_pos, R1_h_displayed, R0_h_total
 };
-/* verilator lint_on UNUSEDSIGNAL */
 
 // HARDWARE VERIFIED [ASIC-REG-WRITE]: a change of the R8 skew takes effect
 // within the line.
@@ -442,35 +436,21 @@ wire       frame_restart = frame_wrap | adj_frame_wrap |
 wire       row_parity_n = R9_v_max_line[0] ? ~parity_c9 : parity_c9;
 wire       frame_parity_n = ~parity_frame;
 wire [4:0] ivm_step = (raster + 5'd2) | {4'b0000, parity_c9};
-wire [4:0] ivm_row_reload = frame_wrap ? {4'b0000, frame_parity_n} :
-                                    enter_adj ? 5'd0 :
-                                                {4'b0000, row_parity_n};
+
+// C4 advances when a row ends and is not the last one. Entering adjustment or
+// the additional line holds it.
+wire       row_advance = c9_done & ~last_charline;
 
 // Values after the line-end edge, shared with the video pointer and display
-// enable so that all of them agree. The end of adjustment starts the
-// additional interlace line or restarts the frame; only a restart moves C4/C9
-// to the origin.
-wire [4:0] raster_n      = interlace_line ?
-                           (ivm_active ? {4'b0000, frame_parity_n} : 5'd0) :
-                           in_adj ?
-                           (adj_end_n ?
-                            (enter_interlace_line ? 5'd0 :
-                             (ivm_active ?
-                              {4'b0000, frame_parity_n} : 5'd0)) :
-                            raster + 5'd1) :
-                           c9_done ?
-                           (enter_interlace_line ? 5'd0 :
-                            (ivm_active ? ivm_row_reload : 5'd0)) :
-                           ivm_active ? ivm_step : raster + 5'd1;
-wire [6:0] charline_n    = interlace_line ? 7'd0 :
-                           (in_adj & adj_end_n) ?
-                           (enter_interlace_line ? charline : 7'd0) :
-                           in_adj ? charline :
-                           enter_adj ? charline :
-                           frame_wrap ? 7'd0 :
-                           c9_done ?
-                           (enter_interlace_line ? charline :
-                            charline + 7'd1) : charline;
+// enable so that all of them agree. In IVM a new frame or row starts on its
+// own parity. Adjustment and the additional line start at 0, and adjustment
+// lines count by one in every mode.
+wire [4:0] raster_n      = frame_restart ? {4'd0, ivm_active & frame_parity_n} :
+                           (enter_adj | enter_interlace_line) ? 5'd0 :
+                           c9_done ? {4'd0, ivm_active & row_parity_n} :
+                           (ivm_active & ~in_adj) ? ivm_step : raster + 5'd1;
+wire [6:0] charline_n    = frame_restart ? 7'd0 :
+                           row_advance ? charline + 7'd1 : charline;
 wire       adj_n         = in_adj ? !adj_end_n : enter_adj;
 wire       interlace_line_n = interlace_line ? 1'b0 :
                               enter_interlace_line;
@@ -514,8 +494,7 @@ always @(posedge CLOCK) begin
 	                                  (presentation_interlace | presentation_sync_start);
 				parity_c9    <= frame_parity_n;
 			end
-			else if (ivm_active && c9_done && !enter_adj &&
-			         R9_v_max_line[0]) begin
+			else if (ivm_active && row_advance && R9_v_max_line[0]) begin
 				parity_c9 <= row_parity_n;
 			end
 		end
@@ -823,10 +802,7 @@ end
 // to C4=R7, C9=0, including the start of adjustment and the additional line.
 // In IVM a row can start on an odd C9, so a real C4 change is also a target.
 // Only that case can take the one-line odd-frame delay.
-wire        vsync_new_c4_start = hcc_last &&
-                                  (frame_restart ||
-                                   (!in_adj && !interlace_line && c9_done &&
-                                    !last_charline));
+wire        vsync_new_c4_start = hcc_last && (frame_restart | row_advance);
 wire        vsync_new_c4_target = vsync_new_c4_start &&
                                    (charline_n == R7_v_sync_pos);
 wire        vsync_zero_target = hcc_last &&
@@ -1037,7 +1013,7 @@ wire s1_bit1 = ~(hcc == {1'b0, R0_h_total[7:1]});           // 0 at C0=R0/2
 wire s1_bit2 = ~((R0_h_total >= R1_h_displayed) &&
                  (hcc == (R1_h_displayed - 8'd1)));         // 0 at C0=R1-1
 wire s1_bit3 = ~(hcc == R2_h_sync_pos);                     // 0 at C0=R2
-wire s1_bit4 = ~(hcc == hsync_end_char);                 // 0 at C0=R2+R3l
+wire s1_bit4 = ~({1'b0, hcc} == hsync_end_char);         // 0 at C0=R2+R3l
 // HARDWARE VERIFIED [ASIC-STATUS1-R3H0]: with R3h=0, bit 5 is high for the
 // fifteen lines from VSYNC and low elsewhere, the opposite of other widths
 // (ACCC FR v1.11 §21.3.4.1 p.248).

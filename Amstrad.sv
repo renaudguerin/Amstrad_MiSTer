@@ -1487,11 +1487,10 @@ wire        cart_load_abort;
 wire        cart_load_refused;
 wire        cart_load_refused_classic;
 wire        cart_load_valid;
-wire [5:0]  cart_load_page;
-wire [14:0] cart_load_offset;
+wire [4:0]  cart_load_page;
+wire [13:0] cart_load_offset;
 wire [7:0]  cart_load_data;
 wire        cart_load_ready;
-wire        cart_load_error;
 wire        cart_load_skipped;
 wire [3:0]   cart_load_group_count;
 wire [255:0] cart_load_group_numbers;
@@ -1527,7 +1526,6 @@ plus_cartridge_loader cartridge_loader
 	.load_offset(cart_load_offset),
 	.load_data(cart_load_data),
 	.load_ready(cart_load_ready),
-	.load_error(cart_load_error),
 	.ignored_roms(),
 	.load_skipped(cart_load_skipped)
 );
@@ -1552,7 +1550,6 @@ plus_cartridge_memory cartridge_memory
 	.load_offset(cart_load_offset),
 	.load_data(cart_load_data),
 	.load_ready(cart_load_ready),
-	.load_error(cart_load_error),
 
 	.cpu_valid(plus_cart_valid),
 	.cpu_page(plus_cart_page),

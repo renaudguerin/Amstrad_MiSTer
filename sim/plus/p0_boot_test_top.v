@@ -61,11 +61,11 @@ module p0_boot_test_top
 );
 
 wire        load_begin, load_preserve, load_commit, load_abort;
-wire        load_valid, load_ready, load_error;
+wire        load_valid, load_ready;
 wire        cart_wait;
 wire        cro_use_cart, cro_use_rom_set, cro_needs_classic;
-wire  [5:0] load_page;
-wire [14:0] load_offset;
+wire  [4:0] load_page;
+wire [13:0] load_offset;
 wire  [7:0] load_data;
 
 wire        mem_req, mem_write, mem_ack, mem_grant;
@@ -158,7 +158,6 @@ plus_cartridge_loader loader
 	.load_offset(load_offset),
 	.load_data(load_data),
 	.load_ready(load_ready),
-	.load_error(load_error),
 	.ignored_roms(),
 	.load_skipped()
 );
@@ -243,7 +242,6 @@ plus_cartridge_memory service
 	.load_offset(load_offset),
 	.load_data(load_data),
 	.load_ready(load_ready),
-	.load_error(load_error),
 
 	.cpu_valid(service_cpu_valid),
 	.cpu_page(service_cpu_page),
