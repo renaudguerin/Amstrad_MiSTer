@@ -873,7 +873,7 @@ static void ctm644_pulse_selection() {
 static void ctm644_hold() {
     bool passed=true;
     static const PulsePage pages[]={
-        {12,6,1,5,0,64,{}}, {13,6,1,5,0,96,{}}, {14,6,1,5,0,140,{}}
+        {12,6,1,5,0,64,{}}, {13,6,1,5,0,96,{}}, {14,6,1,5,0,140,{}}, {15,5,0,0,3,140,{}}
     };
     for(const PulsePage& p:pages) {
         auto d=pulse_page(p,3);
@@ -882,6 +882,9 @@ static void ctm644_hold() {
             for(const auto& r:kHold) if(r.page==p.page) {
                 // Half a dot of registration error and a half-dot output
                 // quantum, plus a line of timing uncertainty on the bends.
+                // With only the upper reference the baseline can be off by
+                // 2.3 dots at the bottom. The return there moves 5 dots/line.
+                const bool drift=p.page==15;
                 const int end=80+p.lines;
                 double sum=0, back=0;
                 for(int y=80;y<=230;y++) {
@@ -890,9 +893,18 @@ static void ctm644_hold() {
                     if(y>end && y<=end+10) back+=e*e;
                 }
                 const double rms=std::sqrt(sum/151), recovery=std::sqrt(back/10);
-                bool ok=rms<=1.5 && recovery<=4;
-                for(int y=90;y<=end-2;y++) ok &= std::abs(paper[y]-r.dots[y-80])<=1.5;
-                ok &= std::abs(paper[end+10])<=1;
+                bool ok=rms<=(drift ? 3.5 : 1.5) && recovery<=(drift ? 6 : 4);
+                if(drift) {
+                    // The last 32 lines still move left, more slowly than
+                    // the previous 32. A reversal or flat tail fails even
+                    // when a good early fit keeps the average error low.
+                    int early=paper[154]-paper[186], late=paper[186]-paper[218];
+                    ok &= early>late && late>0 && paper[208]>paper[218];
+                    for(int y=155;y<=218;y++) ok &= paper[y]<=paper[y-1];
+                } else {
+                    for(int y=90;y<=end-2;y++) ok &= std::abs(paper[y]-r.dots[y-80])<=1.5;
+                    ok &= std::abs(paper[end+10])<=1;
+                }
                 std::printf("%s HOLD %02d IMG_%d field %d: RMS %.2f, return %.2f dots, py160/176/218/230 %d %d %d %d\n",
                     ok ? "PASS" : "FAIL",p.page,r.photo,field+1,rms,recovery,
                     paper[160],paper[176],paper[218],paper[230]);

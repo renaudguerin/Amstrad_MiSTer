@@ -336,8 +336,9 @@ module crt_response (
     // a held peak: full weight at or above the peak, one 64th less per loss
     // unit below it, nothing from 64 units (30% down). The peak follows a
     // stronger window by an eighth of the difference and forgets 18/64 of a
-    // unit per window. Below full weight a tip acts as a shorter one; without
-    // weight it is absent, and a window left empty is a missing line.
+    // unit per window, 26/64 when no tip gets through. Below full weight
+    // a tip acts as a shorter one. At zero weight it is absent, and a
+    // window left empty is a missing line.
     // HARDWARE VERIFIED: 69-clock extras move the line by about a dot at most
     // beside a primary of 133 to 256 clocks, and a 133-clock extra beside 256
     // holds it 6 dots left. A sole primary that narrows from 256 to 69 clocks
@@ -346,10 +347,18 @@ module crt_response (
     // lines to return (CPC 6128 CRTC1 UM6845R + 40010 + CTM644, PULSE.DSK,
     // IMG_4851..IMG_4857, 2026-12-21; ctm644_pulse_selection in
     // sim/crt_response_test.cpp).
-    // MODEL LIMIT: the photographs give the selection, not the circuit. The
-    // filter, the logarithmic weight and both rates are fitted. Page 07 alone
-    // sets the attack and release rates. How VS charges the real separator is
-    // unmeasured: an empty window under VS holds the peak here.
+    // HARDWARE VERIFIED: narrowing a sole 197-clock pulse to 69 clocks
+    // gives nearly free drift at first, slowing to -87 dots after 138 lines
+    // without reversing (CPC 6128 CRTC1 + CTM644, FOLLOWUP.DSK HOLD 15,
+    // IMG_5120, 2026-12-22, sim/crt_response_hold.h).
+    // MODEL LIMIT: the filter and weights are fitted. PULSE 07 alone sets
+    // attack and occupied release. HOLD 15 sets the faster empty release
+    // and residual drift. One empty window starts coasting. Weak tips then
+    // pull phase but leave 3/4 of the free-running drift and do not drive
+    // the velocity integrator. The half-weight exit is unmeasured. PULSE 07
+    // has no empty window at eight disturbed lines, but nine give one and
+    // a much longer return in simulation. How VS charges the separator is
+    // unknown. Empty VS windows preserve the peak and coasting state here.
     // Loss is -176*ln(level), level in 64ths, entry 63 first.
     localparam logic [63:0][7:0] SEP_LOSS = {
         8'd1,8'd4,8'd7,8'd10,8'd13,8'd16,8'd19,8'd22,8'd25,8'd28,8'd32,8'd35,8'd38,8'd42,8'd45,8'd49,
@@ -357,7 +366,9 @@ module crt_response (
         8'd125,8'd130,8'd136,8'd142,8'd149,8'd155,8'd162,8'd169,8'd176,8'd184,8'd192,8'd200,8'd209,8'd218,8'd228,8'd239,
         8'd250,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255};
     localparam logic [13:0] PEAK_NONE = {8'd255,6'd0}; // admits any tip
-    localparam logic [13:0] PEAK_RELEASE = 14'd18;
+    localparam logic [13:0] PEAK_RELEASE = 14'd18, EMPTY_RELEASE = 14'd26;
+    localparam logic [6:0] HALF_WEIGHT = 7'd32;
+    localparam int COAST_DRIFT = (FREE_RUN*3)/4;
     // MODEL LIMIT: forward-trace terms were fitted on 64 us lines. They need
     // the flyback window and the forward trace up to CLIFF_B to be disjoint
     // intervals of one line. Shorter learned periods keep primary tracking
@@ -447,28 +458,28 @@ module crt_response (
     logic [13:0] acc_ext;            // dots of non-coincident pulses
     logic [12:0] acc_dist, acc_tsa;  // Regime A minima
     logic [6:0] acc_regw;            // Regime A dots, saturating
-    logic acc_has;
+    logic acc_has, acc_strong;
     logic [7:0] acc_loss;            // loss of the strongest tip
     logic acc_weak;                  // primary tip below half weight
     // Finalization path: F0 at t+7 reads the accumulators, F1 the
     // velocity, F2 writes x, v and charge at t+9.
     logic [6:1] fin_d, fin_vs_d;
-    logic g_v, g_hold, g_empty, g_weak; logic [1:0] g_mode;
+    logic g_v, g_hold, g_empty, g_weak, g_coast; logic [1:0] g_mode;
     logic signed [23:0] g_raw; logic signed [11:0] g_knee; logic signed [15:0] g_cdd;
-    logic h_v, h_empty; logic [1:0] h_mode; logic signed [11:0] h_dx; logic [7:0] h_cd;
+    logic h_v, h_coast; logic [1:0] h_mode; logic signed [11:0] h_dx; logic [7:0] h_cd;
     // Clear applies at t+9, behind every earlier event.
     logic [8:1] clr_d;
 
     logic signed [19:0] b_ts, b_sd, b_sd_end, b_tsw, b_tew, b_mag, b_diff, b_p, b_s;
     logic signed [11:0] b_err, b_span;
     logic [2:0] b_kind;
-    logic b_primary, b_hold;
+    logic b_primary, b_hold, b_coast;
     logic [7:0] b_loss;
     logic signed [8:0] b_below;
     logic [6:0] b_a;
     logic [12:0] b_wa;
     logic [11:0] b_base;
-    logic [13:0] b_strongest, b_peak;
+    logic [13:0] b_strongest, b_peak, b_release;
     logic signed [15:0] b_margin, b_penalty;
     logic signed [11:0] b_m, b_const;
     logic signed [19:0] b_lo_pp, b_hi_pp;
@@ -532,9 +543,11 @@ module crt_response (
         b_s = s4_kind==K_CLIFF ? (b_p>>>5)+(b_p>>>6) : (b_p>>>4)+(b_p>>>5);
         // F0: the peak follows the strongest tip of the window.
         b_hold = !acc_has && (fin_vs_d[6] || !calibrated);
+        b_coast = !acc_has || (g_coast && !acc_strong);
+        b_release = acc_has ? PEAK_RELEASE : EMPTY_RELEASE;
         b_strongest = {acc_loss,6'd0};
         b_peak = b_strongest<sep_peak ? sep_peak-((sep_peak-b_strongest)>>3) :
-                 (b_strongest-sep_peak>PEAK_RELEASE ? sep_peak+PEAK_RELEASE : b_strongest);
+                 (b_strongest-sep_peak>b_release ? sep_peak+b_release : b_strongest);
         // HARDWARE VERIFIED: the -14 to -15 dot hold lasts at least
         // 140 lines (CPC 6128 CRTC1 + CTM644, FOLLOWUP.DSK HOLD 14,
         // IMG_5119, 2026-12-22, sim/crt_response_hold.h).
@@ -562,9 +575,9 @@ module crt_response (
         // F2: phase and velocity.
         b_x = 17'(afc_x) + 17'(h_dx);
         b_x = b_x<-(17'(X_MAX)) ? -(17'(X_MAX)) : (b_x>17'(X_MAX) ? 17'(X_MAX) : b_x);
-        b_vn = h_empty ? 12'(afc_v)-12'(afc_v>>>3) :
+        b_vn = h_coast ? 12'(afc_v)-12'(afc_v>>>3) :
                12'(afc_v)-12'(afc_v>>>vdec_m(h_mode))+12'(h_dx>>>ki_m(h_mode));
-        if(!h_empty) b_vn = b_vn<-(12'(vmax_m(h_mode))) ? -(12'(vmax_m(h_mode))) :
+        if(!h_coast) b_vn = b_vn<-(12'(vmax_m(h_mode))) ? -(12'(vmax_m(h_mode))) :
                             (b_vn>12'(vmax_m(h_mode)) ? 12'(vmax_m(h_mode)) : b_vn);
     end
 
@@ -593,7 +606,8 @@ module crt_response (
         s3_lo<=s2_sd<-(20'(CD_EARLY)) ? -(20'(CD_EARLY)) : s2_sd;
         s3_hi<=b_sd_end>20'(CD_LATE) ? 20'(CD_LATE) : b_sd_end;
         s3_dist<=13'(20'(CLIFF_A)-s2_tew); s3_tsa<=13'(s2_tsw);
-        if(s2_v && b_primary && s2_a<7'd32) acc_weak<=1;
+        if(s2_v && s2_a>=HALF_WEIGHT) acc_strong<=1;
+        if(s2_v && b_primary && s2_a<HALF_WEIGHT) acc_weak<=1;
         // Stage 4.
         s4_v<=s3_v; s4_kind<=s3_kind; s4_lo_pp<=b_lo_pp; s4_hi_pp<=b_hi_pp; s4_const<=s3_const;
         s4_gate<=s3_gate; s4_ext<=s3_ext; s4_ov<=b_ov; s4_wd<=s3_wd; s4_dist<=s3_dist; s4_tsa<=s3_tsa;
@@ -620,20 +634,20 @@ module crt_response (
         g_v<=fin_d[6];
         if(fin_d[6]) begin
             g_empty<=!acc_has; g_hold<=b_hold; g_weak<=acc_weak;
-            if(!b_hold) sep_peak<=b_peak;
+            if(!b_hold) begin sep_peak<=b_peak; g_coast<=b_coast; end
             g_mode<=afc_mode;
-            g_raw<=acc_q+24'(afc_v);
+            g_raw<=acc_q+24'(afc_v)+(b_coast ? 24'(COAST_DRIFT) : 24'sd0);
             g_knee<=knee_m(afc_mode)+12'(b_taper)+12'(b_tlo);
             g_cdd<=b_margin-b_penalty-16'(CD_BIAS);
             acc_q<=0; acc_bal<=0; acc_ext<=0; acc_dist<=13'h1fff; acc_tsa<=13'h1fff;
-            acc_regw<=0; acc_has<=0; acc_loss<=8'd255; acc_weak<=0;
+            acc_regw<=0; acc_has<=0; acc_strong<=0; acc_loss<=8'd255; acc_weak<=0;
             // synthesis translate_off
             if(s5_v) $fatal(1,"pulse accumulated on its window's finalization");
             if(acc_has && (g_v || h_v)) $fatal(1,"loaded finalization within three clocks of another");
             // synthesis translate_on
         end
         // F1: a missing line free-runs from the current velocity.
-        h_v<=g_v && !g_hold; h_empty<=g_empty; h_mode<=g_mode;
+        h_v<=g_v && !g_hold; h_coast<=g_coast; h_mode<=g_mode;
         h_dx<=g_empty ? 12'(FREE_RUN)+12'(afc_v>>>1) : b_dx;
         h_cd<=g_empty ? (afc_cd>8'(CD_MISS) ? afc_cd-8'(CD_MISS) : 8'd0) : b_cd[7:0];
         // F2.
@@ -646,8 +660,8 @@ module crt_response (
         if(clr_d[8]) begin
             afc_x<=0; afc_v<=0; afc_cd<=8'd255; afc_mode<=2'd3;
             acc_q<=0; acc_bal<=0; acc_ext<=0; acc_dist<=13'h1fff; acc_tsa<=13'h1fff;
-            acc_regw<=0; acc_has<=0; acc_loss<=8'd255; acc_weak<=0;
-            sep_peak<=PEAK_NONE; g_v<=0; h_v<=0;
+            acc_regw<=0; acc_has<=0; acc_strong<=0; acc_loss<=8'd255; acc_weak<=0;
+            sep_peak<=PEAK_NONE; g_coast<=0; g_v<=0; h_v<=0;
         end
     end
 
