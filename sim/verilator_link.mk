@@ -20,6 +20,11 @@ TEST_OBJ := $(basename $(notdir $(TEST_SRC))).o
 
 include $(MODEL).mk
 
+# Verilator searches `..` for sources. Here that is the shared obj_dir, where
+# another bench may have left its own verilated.o, and make would then skip the
+# one this directory needs.
+VPATH := $(filter-out ..,$(VPATH))
+
 # The model rule builds Verilator's shared runtime objects once with
 # `globals`, so concurrent bench links in one model directory only compile
 # their own test unit and never race on verilated.o.
