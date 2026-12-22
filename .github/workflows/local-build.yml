@@ -68,6 +68,15 @@ jobs:
           # Overriding to 1 keeps synthesis single-process and allows fast, clean completion.
           sed -i 's/NUM_PARALLEL_PROCESSORS ALL/NUM_PARALLEL_PROCESSORS 1/' Amstrad.qsf
 
+      - name: Stamp the commit into the menu build date
+        shell: bash
+        run: |
+          # sys/ stays identical to the MiSTer template, which shows only the
+          # date. Extend its date format in this checkout, so that a flashed
+          # RBF can be matched to its commit from the OSD.
+          sed -i "s/-format %y%m%d/&_${GITHUB_SHA:0:7}/" sys/build_id.tcl
+          grep -q "%y%m%d_${GITHUB_SHA:0:7}" sys/build_id.tcl
+
       - name: Compile Amstrad core
         shell: bash
         run: |

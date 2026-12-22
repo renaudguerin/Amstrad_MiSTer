@@ -591,6 +591,21 @@ is never evidence of what the chip does.
   line. The absolute onset of R7.JIT, and acceptance of an R7 write on the last
   line of a row, are not settled.
 
+### C1-MID-VSYNC-R8
+
+- **Rule:** VSYNC starts at the half-line in an even frame only while R8 is 1 or
+  3. With R8=0 it starts at C0=0, whatever R8 was before (ACCC §19.7.2 p.219).
+- **Measured:** CPC 6128, CRTC 1, probe disk V2, Q10, 2026-12-22. An even frame
+  ends with R8=1, then R8=0 is written in row 1 of the next frame. The next VSYNC
+  is seen on line `013C` for R5=3, `013D` for R5=4, `013B` for R5=2 and `0141`
+  for R5=8. A half-line start gives one line more in each row. With R5=4 and R8=0
+  throughout, it is seen on line `013C`.
+- **Replayed by:** `classic-crtc1-probe-test`. `t28k_type1_vsync_after_interlace_off`
+  tests the rule at the CRTC pins.
+- **Source:** `IMG_5088.jpeg` in `local/captures/crtc-probe-batch-20261222/`.
+- **Open:** R8=0 written after C4 has reached R7 and before the half-line of the
+  same line is not measured. In the RTL that VSYNC does not start.
+
 ### C1-R7-IMMEDIATE
 
 - **Rule:** An R7 write that matches C4 starts VSYNC at once, also on a line
@@ -615,52 +630,80 @@ is never evidence of what the chip does.
 ### C1-ADDED-LINE-COUNT
 
 - **Rule:** Every even interlace frame gains one physical line after its R5
-  lines, if any (ACCC §19.6.2 p.217).
-- **Open:** The condition on R9+1 and R5 in the next paragraph concerns C4 and
-  not the existence of the line. When R5 divides R9+1, C4 advances into the
-  extra line. Otherwise the ordinary C9/C4 count continues. The wording of p.217
-  ("multiple") and the examples of p.85 disagree.
+  lines, if any. C4 does not advance once more on it when R9+1 is a multiple of
+  R5. The RTL lets the line continue the ordinary C9/C4 count: "le CRTC complète
+  les lignes C4/C9 selon le mode de comptage en vigueur" (ACCC §19.6.2 p.217).
+- **Measured:** CPC 6128, CRTC 1, probe disk V2, Q10, 2026-12-22. R4=38, R9=7,
+  R8=1. With R6=40, status bit 5 is 1 only if the additional line has C4=40. It
+  reads `0000` for R5=2, 3 and 4, and `0C00` for R5=8, where the last R5 line ends
+  a row. The next VSYNC is on lines `013B`, `013C`, `013D` and `0141`, one line
+  more than R5 alone gives.
+- **Replayed by:** `classic-crtc1-probe-test`. `t28a` to `t28j` test the count,
+  duration and VSYNC at the CRTC pins, also in IVM.
+- **Source:** `IMG_5088.jpeg` in `local/captures/crtc-probe-batch-20261222/`.
+- **Open:** C9 on the additional line was not observed. With R5=2 or 4 the
+  readings fit C9 continuing and C9 restarting at 0 with C4 held. IVM and even R9
+  are not measured. ACCC p.217, and p.218 for CRTC 2,
+  say that C4 advances once more when R9+1 is a multiple of R5. C4/C9 on the
+  additional line with R4=2 and R8=3:
 
-### C1-ADJ-RESTART
+  | R9 | R5 | Ordinary count (used) | Literal condition, C9 forced to 0 |
+  |---:|---:|---|---|
+  | 5 | 2 | 3/4 | 4/0 |
+  | 6 | 7 | 5/1 | 5/0 |
 
-- **Rule:** A new C4=R4 and C9=R9 match during adjustment restarts C5.
-- **Measured:** SHAKER CE 02C9, photographed, reads `0080`. This supports the
-  restart after adjustment has been kept active.
-- **Replayed by:** `t08s_type1_positive_r5_reentry_origin_delay`.
-- **Open:** Which matches qualify, beyond the deferred first row that the ACCC
-  documents, is provisional. The row end during IVM follows ACCC §11.8 p.93 and
-  §19.8.2 p.226.
+  Q10 with R8=3, R9=5 and R5=2 would settle it: status bit 5 is 1 only for the
+  literal condition.
 
-### C1-R5-CLEAR-RETIRE
+### C1-ADJ-MATCH
 
-- **Rule:** When R5 becomes 0 during adjustment, C5 loops and the ordinary C4=R4
-  reset remains (ACCC §11.3.2 p.87, and Longshot's reply of 2026-08-31). In
-  the progressive cases below, clearing a positive R5 after C5=0, or on C0=R0
-  of a C5=0 line that was ending, also retires the adjustment state. The next
-  R4/R9 match then starts a true frame, not only a new row. Clearing it earlier
-  on the C5=0 line keeps adjustment active.
-- **Measured:** CPC 6128, CRTC 1.
+- **Rule:** With R5>0, a C4=R4, C9=R9 match during adjustment does not affect
+  C5. C4 advances "sans tenir compte de R4" (ACCC §11.2.4 p.85).
+- **Replayed by:** `t08s_type1_positive_r5_reentry_origin_delay` for IVM.
+- **Open:** Not measured. To settle it on CRTC 1, use R4=38, R9=7, R5=12, R8=0 and
+  write R4=39 on the first additional line. The match comes at C5=7. The next
+  VSYNC is 8 lines later if C5 restarts there.
+
+### C1-R5-ZERO-MATCH
+
+- **Rule:** With R5=0, C5 loops and C4 keeps counting during adjustment. When a
+  line ends with C4=R4, C9=R9 and R5=0, the frame ends and adjustment is off
+  (ACCC §11.3.2 p.87). It does not matter on which line or C0 R5 became 0. The
+  ACCC describes the adjustment as continuing after R5=0. The measurements agree
+  up to that match and show that the match ends it.
+- **Measured:** CPC 6128, CRTC 1, R8=0.
+  - Probe disk V2, 2026-12-22. Q9 clears R5 at C5=0 with C0=12, C5=1 with C0=12
+    and C5=3 with C0=0, 12, 40 and 62. The next VSYNC is on line `013C` in all
+    six rows. Q11 clears it on later rows, at C5=0, 1, 5 and 7 with C0=12 and
+    C5=4 with C0=0, 12 and 62. It is on line `0140` in all seven rows. If
+    adjustment stayed on, it would be on `0141` and `0145`.
   - Q20-C0, Q20-WAIT and the stock readouts, 2026-11-29.
   - Q20-R5-10, 2026-11-29: cadence of 43 lines.
   - ARM2, 2026-12-21: cleared at C5=3, C9=3, C0=8.
   - ARM3, 2026-12-21: R4=12, cleared at C5=1, C9=1, C0=2.
   - SHAKER B1 00D6 and 00DE: ending lines with C5=2, 4 and 6, at C0=8.
   - SHAKER E 02CA to S 02D3: cleared exactly at C0=R0, reads `4E40`.
-  - SHAKER CE 02C9: C5=0 cleared at C0=2, 45 and 57 keeps adjustment, `0080`.
-- **Replayed by:** `t08t_type1_r5_zero_terminal_write_retires_adjustment_state`,
-  `t08u_type1_later_terminal_r5_clear_preserves_b1_origin`,
+  - SHAKER CE 02C9: cleared at C5=0 with C0=2, 45 and 57, reads `0080`.
+- **Replayed by:** `classic-crtc1-probe-test` runs the original program for Q9 and
+  Q11. The others rebuild one consequence of a result at the CRTC pins:
+  `t08j_type1_r5_zero_counts_until_q20_rematch`,
+  `t08x_type1_q20_positive_r5_completes_before_rematch`,
+  `t08s_type1_positive_r5_reentry_origin_delay`,
+  `t08t_type1_r5_zero_terminal_write_retires_adjustment_state` (the frame origin
+  that S 02D3 needs, not its `4E40` readout),
+  `t08u_type1_later_terminal_r5_clear_preserves_b1_origin` (the 338-line frame of
+  one B1 clear, not the photographed stripes),
   `t08v_type1_r5_zero_first_count_during_vsync`,
   `t08w_type1_r5_zero_after_deferred_adjustment_row`,
   `t08y_type1_r5_zero_arming_c9_3_and_changed_r4`.
-- **Source:** Runs `shaker-c1-q20-stock-20261129`, `shaker-q20-wait-20261129`,
+- **Source:** `IMG_5088.jpeg` in `local/captures/crtc-probe-batch-20261222/`. Runs
+  `shaker-c1-q20-stock-20261129`, `shaker-q20-wait-20261129`,
   `shaker-q20-stock-readouts-20261129` and `shaker-q20-r5-10-20261129`.
   `IMG_4585.jpeg` (ARM2) and `IMG_4586.jpeg` (ARM3) in
   `local/captures/crtc1-ctm644-20261221/`.
-- **Open:** Every C0, clears on later adjustment rows that are not ending (for
-  example C5=4 on row 2), clears during interlace, and the boundary on
-  the C5=0 line beyond the three points of CE 02C9 are not measured. In the
-  RTL, a positive R5, interlace, reset or a snapshot load cancels the
-  retirement.
+- **Open:** Interlace and IVM are not measured. In the RTL the same match ends the
+  frame there, after the additional line if the frame is even. Q9 with R8=1 and
+  with R8=3 would settle it.
 
 ### C1-RFD-PARITY
 

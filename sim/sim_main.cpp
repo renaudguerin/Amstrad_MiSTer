@@ -384,8 +384,6 @@ public:
         // Review N-10 (2026-08-25): the toggle direction latches complete
         // the stage machinery's sampled state.
         mix(r.CRTC__DOT__crtc_type1_engine__DOT__tog_enter);
-        // A deferred first adjustment row can still suppress a later C5 restart.
-        mix(r.CRTC__DOT__crtc_type1_engine__DOT__adj_entry_row_pending);
         // The type-0 line mode: random R8 traffic reaches the IVM line ends.
         mix(r.CRTC__DOT__crtc_type0_engine__DOT__ivm_disp_r);
         // F20 R2.JIT fixture stage (2026-08-30): sub-character HSYNC timing
@@ -5295,9 +5293,8 @@ void check_type1_ivm_adjustment_rows(TestBench& test, unsigned parity) {
     test.expect_vsync_observed("real IVM adjustment row77 reaches public VSYNC", seen_public);
 }
 
-// Apply the existing retained-zero and positive-R5 restart contracts at
-// the real IVM row boundary (§11.8 p93 / §19.8.2 p226). This pins mode
-// eligibility; it does not infer a new C5 lifetime or silicon reset rule.
+// A C4=R4 match during adjustment in IVM uses the IVM row end (§11.8 p.93,
+// §19.8.2 p.226), with R5=0 and with R5>0.
 void check_type1_ivm_adjustment_r4_boundary(TestBench& test, bool zero_r5) {
     test.set_crtc_type(1);
     const RegisterProgram registers = {{
@@ -5314,13 +5311,19 @@ void check_type1_ivm_adjustment_r4_boundary(TestBench& test, bool zero_r5) {
     if (zero_r5) test.write_register(5, 0);
     test.write_register(4, 76);
     test.run_characters(4 * 64); // even IVM row: 0,2,4,6 then0
-    test.expect_c4("mode-aware R4 boundary commits its selected row",
-                   zero_r5 ? 0 : 77);
-    test.expect_ra("mode-aware R4 boundary restarts IVM C9", 0);
-    test.expect_c5(zero_r5 ? "retained-zero R4 reset keeps C5 counting" :
-                            "existing positive-R5 restart uses the actual IVM row end",
-                   zero_r5 ? 4 : 0);
-    test.expect_adjustment_active("R4 boundary preserves existing management lifetime");
+    test.expect_c4("IVM row end advances C4", 77);
+    test.expect_ra("IVM row end restarts C9", 0);
+    test.expect_c5("R5=0 ends the count, R5>0 does not (§11.2.4 p.85)",
+                   zero_r5 ? 0 : 4);
+    test.expect_adjustment_active("IVM R4 match is still inside the frame");
+    if (zero_r5) {
+        // R5=0 ends the frame at the match. The frame is even, so this line is
+        // its additional interlace line (§19.6.2 p.217).
+        test.run_characters(64);
+        test.expect_c4("IVM zero-R5 match starts a frame after the added line", 0);
+        test.expect_ra("odd IVM frame starts at C9=1", 1);
+        test.expect_adjustment_inactive("IVM zero-R5 match ends adjustment");
+    }
 }
 
 void test_type1_adjustment_c4_c9_c5_worked_example(TestBench& test) {
@@ -5439,8 +5442,6 @@ void test_type1_r5_zero_counts_until_q20_rematch(TestBench& test) {
     test.expect_c4("adjustment line 32: C4 increments to 19", 19);
     test.expect_ra("adjustment line 32: C9 wraps to 0", 0);
 
-    // Change the raster limit so the Q20 reset lands at a nonzero C5 phase.
-    // This makes continuity distinguishable from an accidental C5 reset.
     test.write_register(9, 2);
 
     // The stock wait window shows a row climb and wrap before the R4/R9
@@ -5450,8 +5451,8 @@ void test_type1_r5_zero_counts_until_q20_rematch(TestBench& test) {
     test.expect_c4("C4 resets to 0 when it reaches R4=10", 0);
     test.expect_ma("Q20 C4=0 line scans from the reloaded R12/R13 base", 0x2051);
 
-    // Sample the published VSYNC consequence rather than a post-rematch
-    // internal C5 value. Retaining adjustment here delays the pulse.
+    // Sample the published VSYNC consequence. If adjustment were still on, R5
+    // would end the frame again and delay the pulse.
     test.run_to_c0(20);
     test.write_register(5, 11);
     test.run_to_c0(34);
@@ -5491,106 +5492,74 @@ void test_type1_q20_positive_r5_completes_before_rematch(TestBench& test) {
     }
 }
 
-// French ACCC v1.11 section 11.3.2 p.87: positive live C5+1=R5
-// completion, and R5=0 retained management. The positive R4/R9 re-entry
-// duration is inferred from original-CPC SHAKER CE/02C9's 0080 result;
-// it is an abstract output rule, not a measured silicon C5 reset.
-// See hardware observations (original caller trace).
+// French ACCC v1.11 section 11.3.2 p.87: C5 counts on while R5=0, and a later
+// positive R5 ends the frame at C5+1=R5. The first case is SHAKER CE 02C9, "R5=3 /
+// ON 2ND ADD LINE, R5=1", photographed as 0080 on an original CRTC 1.
 void test_type1_positive_r5_reentry_origin_delay(TestBench& test) {
     check_type1_ivm_adjustment_r4_boundary(test, false);
-    const auto prepare_retained_adjustment = [&]() {
+    const auto enter_with_zero_r5 = [&]() {
         test.set_crtc_type(1);
         program_registers(test, {{{0, 63}, {1, 40}, {2, 46}, {3, 14},
                                  {4, 38}, {5, 1}, {6, 25}, {7, 30},
                                  {8, 0}, {9, 7}}});
         test.reset();
         test.run_characters(312 * 64);
-        test.expect_c4("positive re-entry fixture enters C4=39", 39);
-        test.expect_ra("positive re-entry fixture enters C9=0", 0);
-        test.expect_c5("positive re-entry fixture first additional C5=0", 0);
+        test.expect_c4("zero-R5 fixture enters C4=39", 39);
+        test.expect_ra("zero-R5 fixture enters C9=0", 0);
+        test.expect_c5("zero-R5 fixture first additional C5=0", 0);
         test.write_register(5, 0);
     };
-    const auto reach_original_positive_write = [&]() {
-        prepare_retained_adjustment();
-        // From C4=39/C9=0, the first zero-R5 R4/R9 reset takes1024 lines.
-        // Two further312-line frames then310 lines give1958 lines and
-        // C4/C9/C5=38/6/6. The frozen caller takes4454 lines: removing
-        // eight312-line frames removes2496=78*32 lines, preserving phase.
-        test.run_characters(1958 * 64);
-        test.expect_c4("original positive-write row", 38);
-        test.expect_ra("original positive-write raster", 6);
-        test.expect_c5("original positive-write retained phase", 6);
-        test.run_to_c0(62);
-    };
 
-    reach_original_positive_write();
+    // The program leaves R5=0 from the first additional line on. C4 wraps and
+    // meets R4 after 1024 lines, which ends the adjustment. Two ordinary
+    // 312-line frames and 310 lines later it writes R5=3 on C4=38/C9=6. The
+    // original runs eight more frames, which do not change the phase.
+    enter_with_zero_r5();
+    test.run_characters(1958 * 64);
+    test.expect_c4("CE0080: positive-write row", 38);
+    test.expect_ra("CE0080: positive-write raster", 6);
+    test.expect_adjustment_inactive("CE0080: the earlier match ended adjustment");
+    test.run_to_c0(62);
     test.write_register(5, 3);
-    // Original accepted writes are132us apart: C0=62/C9=6 -> C0=2/C9=1.
-    // This crosses the genuine R4/R9 edge with pre-C5=7. No PC, counter,
-    // snapshot-state injection or special phase hook is used.
+    // The two writes are 132 us apart: C0=62/C9=6 -> C0=2/C9=1.
     test.run_characters(132);
-    test.expect_c4("original lowering write row", 39);
-    test.expect_ra("original lowering write raster", 1);
-    test.expect_byte("original lowering write character", 2, test.c0());
+    test.expect_c4("CE0080: lowering write row", 39);
+    test.expect_ra("CE0080: lowering write raster", 1);
+    test.expect_byte("CE0080: lowering write character", 2, test.c0());
     test.write_register(5, 1);
     test.write_register(7, 0);
-    // The hardware measurement0080 counts128*16us=32 physical64us lines.
-    // At this write the inferred restart has C5=1:31 increments reach0,
-    // then live C5+1=1 completes on the32nd line end. Preserved phase9
-    // completes at24 and wrongly produces0060. Assert the VSYNC consequence,
-    // not an internal post-re-entry C5=0 equation.
+    // 0080 counts 128*16 us = 32 lines. C5=1 here, so C5 wraps and C5+1=1
+    // completes on the 32nd line end.
     test.expect_no_vsync_observed(
-        "CE0080: origin must not fire before the32nd line end",
+        "CE0080: origin must not fire before the 32nd line end",
         test.vsync_within_characters(31 * 64));
     test.run_characters(64);
-    test.expect_vsync_high("CE0080: public VSYNC at the32nd line end");
+    test.expect_vsync_high("CE0080: public VSYNC at the 32nd line end");
     test.expect_c4("CE0080: origin resets C4", 0);
     test.expect_ra("CE0080: origin resets C9", 0);
     test.expect_adjustment_inactive("CE0080: origin completes adjustment");
 
-    // Distinct control: positive writes away from R4 must retain the phase.
-    // C5=4 at C4=39/C9=4; lowering to1 needs28 increments to0 and the
-    //29th completion edge. A general positive-write reset fires too early.
-    prepare_retained_adjustment();
+    // Before any match, C5 keeps counting through R5=0. C5=4 at C4=39/C9=4, so
+    // R5=1 needs 28 increments to 0 and completes on the 29th line end.
+    enter_with_zero_r5();
     test.run_characters(4 * 64);
     test.write_register(5, 3);
     test.write_register(5, 1);
     test.write_register(7, 0);
     test.expect_no_vsync_observed(
-        "off-R4 positive writes preserve the29-line origin delay",
+        "positive writes before a match keep the 29-line origin delay",
         test.vsync_within_characters(28 * 64));
     test.run_characters(64);
-    test.expect_vsync_high("off-R4 positive phase completes at29 line ends");
-    test.expect_adjustment_inactive("off-R4 completion clears adjustment");
-
-    // Preserve existing completion priority rather than infer collision
-    // semantics from CE: R5=8 matches pre-C5=7 on the R4/R9 edge itself.
-    // This control is an implementation compatibility bound, not a new
-    // hardware-derived claim about re-entry/completion priority.
-    reach_original_positive_write();
-    test.write_register(5, 8);
-    test.write_register(7, 0);
-    test.expect_no_vsync_observed(
-        "completion/re-entry collision waits for genuine R4/R9 edge",
-        test.vsync_within_characters(64));
-    test.run_characters(64);
-    test.expect_vsync_high("completion still owns the R4/R9 origin");
-    test.expect_c4("completion/re-entry collision origin C4", 0);
-    test.expect_ra("completion/re-entry collision origin C9", 0);
-    test.expect_adjustment_inactive("completion wins over re-entry");
+    test.expect_vsync_high("the running C5 completes at 29 line ends");
+    test.expect_adjustment_inactive("C5 completion clears adjustment");
 }
 
-// French ACCC v1.11 section 11.3.2 p.87: R5 written to 0 during additional
-// management keeps C5 counting and the C4/C9 reset is lost. MODEL LIMIT
-// (B26) in rtl/crtc_type1_engine.v: when that write lands on C0==R0 of the
-// line where the old C5+1==R5 matches, the management state is retired
-// from the old match, so the next C4==R4, C9==R9 line end is a true frame
-// origin rather than the author-Q20 row-only reset. The expectation is the
-// original SHAKER CRTC1 E->S history: E 02CA's caller writes R5=0 at
-// C0=R0=63 on its terminal line, and the CS/02D3 photograph prints 4E40,
-// which requires S to start from a cleared adjustment. Counts below are
-// paper-derived from section 11.2.4 p.85 (C4 increments past R4 while
-// management is active) and section 11.2.1 p.82 (R5 lines from C4=R4+1).
+// French ACCC v1.11 section 11.3.2 p.87: R5=0 on C0=R0 of the line where
+// C5+1=R5 cancels the C4/C9 reset, and C5 keeps counting. The next C4=R4, C9=R9
+// line end is a true frame end. This is the SHAKER CRTC 1 E->S history: E 02CA
+// writes R5=0 at C0=63 on its last additional line, and the photograph of S 02D3
+// reads 4E40, which needs S to start outside adjustment. The counts below follow
+// section 11.2.4 p.85 and section 11.2.1 p.82.
 void test_type1_r5_zero_terminal_write_retires_adjustment_state(TestBench& test) {
     test.set_crtc_type(1);
     constexpr RegisterProgram kRegisters = {{
@@ -5612,10 +5581,10 @@ void test_type1_r5_zero_terminal_write_retires_adjustment_state(TestBench& test)
     // Section 11.3.2 p.87: the zero stored before the line end loses the
     // C4/C9 reset; C5 and C4 keep counting (line 6).
     test.run_to_c0(0);
-    test.expect_c4("lost terminal keeps C4 counting", 12);
-    test.expect_ra("lost terminal keeps C9 counting", 2);
-    test.expect_c5("lost terminal keeps C5 counting", 6);
-    test.expect_adjustment_active("lost terminal leaves adjustment counting");
+    test.expect_c4("cancelled reset keeps C4 counting", 12);
+    test.expect_ra("cancelled reset keeps C9 counting", 2);
+    test.expect_c5("cancelled reset keeps C5 counting", 6);
+    test.expect_adjustment_active("cancelled reset leaves adjustment counting");
 
     // Section 11.2.3 p.84: an R9 write counts for the current C9. R9=4
     // lets lines 6-8 reach C9=4, so line 9 starts C4=13 and rows take 5
@@ -5638,13 +5607,12 @@ void test_type1_r5_zero_terminal_write_retires_adjustment_state(TestBench& test)
     test.expect_c5("pre-rematch line C5", 638 % 32);
     test.expect_adjustment_active("pre-rematch line is still in adjustment");
 
-    // Line 639 is the next frame. A retained Q20 reset would also give
-    // C4=C9=0 but keep adjustment active with C5=639%32=31.
+    // Line 639 is the next frame.
     test.run_characters(64);
-    test.expect_c4("retired state origin C4", 0);
-    test.expect_ra("retired state origin C9", 0);
-    test.expect_c5("retired state origin clears C5", 0);
-    test.expect_adjustment_inactive("retired state origin ends adjustment");
+    test.expect_c4("zero-R5 match origin C4", 0);
+    test.expect_ra("zero-R5 match origin C9", 0);
+    test.expect_c5("zero-R5 match origin clears C5", 0);
+    test.expect_adjustment_inactive("zero-R5 match origin ends adjustment");
 
     // Output consequence: a positive R5 now waits for the frame end at
     // C4=R4, C9=R9 (line 55 of the frame), then runs R5=3 lines.
@@ -5665,10 +5633,9 @@ void test_type1_r5_zero_terminal_write_retires_adjustment_state(TestBench& test)
 }
 
 // SHAKER B1 clears a positive R5 on a later terminal adjustment raster.
-// French ACCC v1.11 §11.3.2 p.87 retains zero-R5 counting by default.
-// The original B1 strip and independent AmSpirit caller distinguish the
-// later retirement after the next R4/R9 rematch. CE keeps its prior phase
-// on the first adjusted raster. The C0 aperture is a provisional model.
+// French ACCC v1.11 §11.3.2 p.87: C5 and C4 keep counting. The next C4=R4,
+// C9=R9 match then ends the frame, whether R5 was cleared on the first
+// additional line or on a later one.
 unsigned type1_vsync_after_terminal_r5_clear(TestBench& test, std::uint8_t r5,
                                              std::uint8_t clear_c0) {
     test.set_crtc_type(1);
@@ -5732,7 +5699,7 @@ void test_type1_later_terminal_r5_clear_preserves_b1_origin(TestBench& test) {
     const unsigned b1 = type1_vsync_after_terminal_r5_clear(test, 3, 8);
     test.expect_high("B1 waits for the ordinary 338-line origin", b1 == 338);
     const unsigned first = type1_vsync_after_terminal_r5_clear(test, 1, 45);
-    test.expect_high("CE first-raster clear keeps the previous origin", first == 340);
+    test.expect_high("first-line clear waits for the same origin", first == 338);
 }
 
 void run_type1_r5_zero_to_q20_reset(TestBench& test, std::uint8_t r7) {
@@ -5741,10 +5708,8 @@ void run_type1_r5_zero_to_q20_reset(TestBench& test, std::uint8_t r7) {
     test.reset();
 
     test.run_characters(44 * 64);
-    // Clear R5=0 on the first adjustment raster (C5=0, C0=2, matching
-    // SHAKER CE 02C9's measured clear point) to exercise the retained-
-    // adjustment row-only origin; C5>0 clears retire adjustment (6128
-    // Q20/ARM2/ARM3).
+    // Clear R5 on the first adjustment line (C5=0, C0=2, as SHAKER CE 02C9
+    // does). C4 climbs, wraps and meets R4.
     test.run_to_c0(2);
     test.write_register(5, 0);
     test.run_characters(32 * 64 - 1);
@@ -5754,15 +5719,15 @@ void run_type1_r5_zero_to_q20_reset(TestBench& test, std::uint8_t r7) {
 
     test.write_register(9, 2);
     test.run_characters(360 * 64);
-    test.expect_c4("Q20 VSYNC fixture takes the row-only C4 reset", 0);
-    test.expect_c5("Q20 VSYNC fixture preserves C5 continuity", 8);
-    test.expect_adjustment_active("Q20 VSYNC fixture remains in adjustment");
+    test.expect_c4("Q20 VSYNC fixture reaches the frame origin", 0);
+    test.expect_c5("Q20 VSYNC fixture origin clears C5", 0);
+    test.expect_adjustment_inactive("Q20 VSYNC fixture origin ends adjustment");
 }
 
 void check_type1_r5_zero_first_row_during_vsync(TestBench& test, unsigned deferred_rasters) {
     // Stock Q20 R7=10, C5=1 readout: 011111 on lines 2–7
-    // after the later R5 reapplication. The R9 write after wrap
-    // leaves the retained and retired paths at distinct C5 phases.
+    // after the later R5 reapplication. The R9 write after the wrap
+    // would leave an adjustment that is still on at a different C5.
     test.set_crtc_type(1);
     program_registers(test, kType1Q20Registers);
     test.write_register(3, 0x81); // Stock Q20 value. Type 1 ignores the VS width.
@@ -5794,8 +5759,7 @@ void check_type1_r5_zero_first_row_during_vsync(TestBench& test, unsigned deferr
 
     test.run_characters(360 * 64);
     test.expect_c4("Q20 rematch returns to row zero before reapplication", 0);
-    // In the retained path, target the same third-line end even
-    // when the earlier deferred rasters advance the saved C5 phase.
+    // An adjustment that was still on would end on the third line.
     test.write_register(5, 11 + deferred_rasters);
     test.run_to_c0(34);
     test.write_register(7, 1);
@@ -5922,28 +5886,27 @@ void test_type1_r5_zero_arming_c9_3_and_changed_r4(TestBench& test) {
 void test_type1_r5_zero_r4_reset_fires_vsync_at_r7_zero(TestBench& test) {
     test.set_crtc_type(1);
     run_type1_r5_zero_to_q20_reset(test, 0);
-    test.expect_vsync_high("Q20 row_next=0 fires VSYNC for R7=0");
+    test.expect_vsync_high("Q20 origin fires VSYNC for R7=0");
 }
 
 void test_type1_r5_zero_r4_reset_does_not_fire_r4_plus_one_vsync(TestBench& test) {
     test.set_crtc_type(1);
     run_type1_r5_zero_to_q20_reset(test, 11);
-    test.expect_vsync_low("Q20 row_next=0 does not invent C4=R4+1 VSYNC");
+    test.expect_vsync_low("Q20 origin does not invent C4=R4+1 VSYNC");
 }
 
 // French ACCC v1.11 sections 18.1/18.2.1 p.189 restore DISPLAY ENABLE at
-// C4=C9=C0=0. Section 11.3.2 p.87 and author answer Q20 (2026-08-31)
-// permit that origin while R5=0 adjustment remains active. SHAKER C E/P
-// real-CPC photographs (CE 02C9, CP 02CB) show text in this state.
-// The retained-path VSYNC checks t08p/q do not observe display enable.
+// C4=C9=C0=0. The C4=R4 match with R5=0 during adjustment
+// is such an origin. SHAKER C E/P real-CPC photographs (CE 02C9, CP 02CB) show
+// text after it. t08p and t08q check its VSYNC.
 void test_type1_r5_zero_row_origin_reopens_display(TestBench& test) {
     test.set_crtc_type(1);
     run_type1_r5_zero_to_q20_reset(test, 30);
     // The fixture crosses R6=25 before the seven-bit C4 carry wrap, then
-    // reaches the Q20 reset at C4=R4. Its origin is C4=C9=0, C0=1, C5=8.
+    // reaches the frame origin at C4=R4.
     // The repeat below isolates recovery from the preceding carry wrap.
-    test.expect_ra("t08r stuck-adjustment origin resets C9", 0);
-    test.expect_de_high("t08r row-only origin restores visible display");
+    test.expect_ra("t08r zero-R5 origin resets C9", 0);
+    test.expect_de_high("t08r zero-R5 origin restores visible display");
     // French section 21.3.3 p.247 (rendered chronograms): at the origin
     // the sampled BORDER R6 condition is false, independently of R5/C5.
     test.expect_byte("t08r Q20 origin clears sampled R6 border", 0x00,
@@ -5958,19 +5921,16 @@ void test_type1_r5_zero_row_origin_reopens_display(TestBench& test) {
     // R9=2: two character rows contain 2*3=6 scanlines.
     test.run_characters(6u * 64u);
     test.expect_c4("t08r border begins at C4=R6=2", 2);
-    test.expect_de_low("t08r R6 closes display during stuck adjustment");
+    test.expect_de_low("t08r R6 closes display");
     test.expect_byte("t08r C4=R6 sets sampled R6 border", 0x20,
                      test.read_status());
 
     // R4=10: every subsequent origin is (10+1)*3=33 scanlines apart.
-    // There are 27 lines left after C4 reaches 2; C5 advances from 8 to
-    // (8+33) mod 32 = 9 instead of resetting through a true frame end.
+    // There are 27 lines left after C4 reaches 2.
     test.run_characters(27u * 64u);
-    test.expect_c4("t08r next row-only origin resets C4", 0);
-    test.expect_ra("t08r next row-only origin resets C9", 0);
-    test.expect_c5("t08r repeated origin preserves looping C5", 9);
-    test.expect_adjustment_active("t08r display recovery leaves adjustment active");
-    test.expect_de_high("t08r next row-only origin reopens after R6 border");
+    test.expect_c4("t08r next origin resets C4", 0);
+    test.expect_ra("t08r next origin resets C9", 0);
+    test.expect_de_high("t08r next origin reopens after R6 border");
     test.expect_byte("t08r repeated Q20 origin clears sampled R6 border", 0x00,
                      test.read_status());
 
@@ -10650,13 +10610,12 @@ void t27_type0_addline_freeze_even(TestBench& test) {
 
 // ---------------------------------------------------------------------------
 // t28: type-1 additional interlace line. French ACCC v1.11 §19.6.2
-// p.217 adds a line on every even interlace frame, independently of R5.
-// Its following paragraph conditions C4 accounting on R9+1 being a multiple
-// of R5; that must not gate line existence. The established divisible-R5
-// counter vectors below remain, while t28b and t28d-g pin the missing paths.
-// The §11.2.3 p.85 R5=7/8 examples cover both CRTC1 and CRTC2. Their normal
-// C9-wrap accounting does not straightforwardly match the p.217 wording:
-// resolving the general counter rule is separate from physical duration.
+// p.217 adds a line on every even interlace frame, independently of R5. The
+// line continues the ordinary C9/C4 count: C4 advances into it only when the
+// last R5 line ended a row (t28a), as in the §11.2.3 p.85 R5=8 example, and
+// otherwise stays (t28b, t28c). See C1-ADDED-LINE-COUNT in
+// docs/evidence/classic.md for the settings where the literal p.217 condition
+// differs.
 //
 // Fixture frame: R0=63, R4=2 (three rows), R9=7 (type-1 IVM rows are the
 // four lines C9=0,2,4,6 with ParityC9 held -- section 19.8.2 p.226), R5=4,
@@ -10744,8 +10703,7 @@ void t28_type1_addline_basic(TestBench& test) {
 
 // t28c: the same mechanism reached through INTERLACE SYNC (R8=1) -- the
 // section 19.6.2 gate is R8 in 1,3, and every other type-1 F14 vector runs
-// R8=3 (review non-blocking 4).  Plain (non-IVM) rows of eight lines;
-// otherwise identical to t28a.
+// R8=3.  Plain (non-IVM) rows of eight lines, so R5=4 ends mid-row.
 void t28_type1_addline_interlace_sync(TestBench& test) {
     test.set_crtc_type(1);
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
@@ -10766,9 +10724,10 @@ void t28_type1_addline_interlace_sync(TestBench& test) {
         t28_step_adjustment(test, "t28c frame 0 adjustment",
                             static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(i));
     }
-    // The additional line: C4 one past the last adjustment row, C9=0.
-    test.expect_c4("t28c additional line C4 incremented once more", 4);
-    test.expect_line("t28c additional line C9=0", 0);
+    // R5=4 stops halfway through an eight-line row, so the additional line
+    // continues that row (French §19.6.2 p.217, last sentence).
+    test.expect_c4("t28c additional line stays in the adjustment row", 3);
+    test.expect_line("t28c additional line continues C9", 4);
     test.expect_c5("t28c additional line C5 restarts", 0);
     // Origin: ParityFrame toggles, adjustment ends.
     test.run_characters(64);
@@ -10810,6 +10769,55 @@ void t28_type1_addline_nondivisible(TestBench& test) {
     test.expect_line("t28b odd frame 1 opens at C9=1", 1);
     test.expect_parity_frame("t28b frame 1 is odd", 1);
     test.expect_adjustment_inactive("t28b adjustment ended at the origin");
+}
+
+// t28j: with an even R9 the IVM rows alternate C9 parity (§19.8.2 p.226). The
+// additional line keeps that parity: R5=7 fills two adjustment rows (four and
+// three lines), so it opens C4=5 at C9=1.
+void t28_type1_addline_even_r9(TestBench& test) {
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x11, 2, 7, 63, 127, 3, 6});
+    test.reset();
+    test.run_to_c0(8);
+    for (unsigned line = 0; !test.adjustment_active(); ++line) {
+        if (line > 40) throw TestFailure("t28j never reaches adjustment");
+        test.run_characters(64);
+    }
+    test.expect_parity_frame("t28j adjustment belongs to the even frame", false);
+    test.expect_c4("t28j first adjustment row", 3);
+    test.run_characters(7 * 64);
+    test.expect_parity_frame("t28j additional line belongs to the even frame", false);
+    test.expect_c4("t28j additional line opens the next row", 5);
+    test.expect_line("t28j additional line keeps the row parity", 1);
+    test.run_characters(64);
+    test.expect_c4("t28j origin follows", 0);
+    test.expect_parity_frame("t28j odd frame follows", true);
+}
+
+// t28k: the half-line VSYNC needs R8=1 or 3 when C4 reaches R7 (§19.7.2 p.219).
+// Q10 on the CPC 6128 ends an even R8=1 frame and then writes R8=0. The next
+// VSYNC starts on a line boundary, in this frame and in the one after it.
+void t28_type1_vsync_after_interlace_off(TestBench& test) {
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x11, 7, 4, 6, 4, 1, 7});
+    test.reset();
+    test.expect_parity_frame("t28k starts in an even frame", false);
+    unsigned c = 0;
+    while (!test.frame_parity() && ++c < 80 * 64) test.run_characters(1);
+    test.expect_parity_frame("t28k reaches the odd frame", true);
+    test.run_characters(8 * 64 + 20);
+    test.write_register(8, 0);
+    test.run_to_c0(0);
+    for (const unsigned lines : {32u - 9u, 64u + 4u}) {
+        for (unsigned line = 0; line < lines; ++line) {
+            test.expect_byte("t28k VSYNC waits for C4=R7", 0,
+                             test.raw_vsync() && test.c4_reg() < 4);
+            test.run_characters(64);
+        }
+        test.expect_c4("t28k C4 enters R7", 4);
+        test.expect_ra("t28k C9 at the VSYNC row", 0);
+        test.expect_high("t28k VSYNC starts at C0=0 with R8=0", test.raw_vsync());
+    }
 }
 
 // French ACCC v1.11 §19.6.2 p.217: line existence depends only on
@@ -11818,13 +11826,13 @@ int main(int argc, char** argv) {
          "French §11.3.2 p87; stock Q20-R5-10 pulses start at lines 43 and 86",
          test_type1_q20_positive_r5_completes_before_rematch},
         {"t08s_type1_positive_r5_reentry_origin_delay",
-         "French §11.3.2 p87 / §11.8 p93; SHAKER CE02C9 photograph0080 restart policy with IVM row eligibility",
+         "French §11.3.2 p87 / §11.8 p93; SHAKER CE 02C9 photograph 0080",
          test_type1_positive_r5_reentry_origin_delay},
         {"t08t_type1_r5_zero_terminal_write_retires_adjustment_state",
-         "French §11.3.2 p87 / §11.2.4 p85; MODEL LIMIT (B26) SHAKER CRTC1 E02CA->S02D3 photograph 4E40",
+         "French §11.3.2 p87 / §11.2.4 p85; SHAKER CRTC1 E02CA->S02D3 photograph 4E40",
          test_type1_r5_zero_terminal_write_retires_adjustment_state},
         {"t08u_type1_later_terminal_r5_clear_preserves_b1_origin",
-         "French §11.3.2 p87; SHAKER B1 stripe phase and CE first-raster control",
+         "French §11.3.2 p87; SHAKER B1 stripe phase and first-line clear",
          test_type1_later_terminal_r5_clear_preserves_b1_origin},
         {"t08r_type1_r5_zero_row_origin_reopens_display",
          "French ACCC v1.11 sections 18.1/18.2.1 p.189, 11.3.2 p.87; Q20 and SHAKER C E/P photographs",
@@ -11845,10 +11853,10 @@ int main(int argc, char** argv) {
          "ACCC v1.11 section 11.2.4 p.85; F8/A2/B5",
          test_type1_r9_write_at_adjustment_entry_keeps_r12_reload},
         {"t08p_type1_r5_zero_r4_reset_fires_vsync_at_r7_zero",
-         "French §11.3.2 p87; MODEL LIMIT (B26) retained C5=4 clear, actual row-next VSYNC",
+         "French §11.3.2 p87; R5=0 match, VSYNC at C4=0",
          test_type1_r5_zero_r4_reset_fires_vsync_at_r7_zero},
         {"t08q_type1_r5_zero_r4_reset_does_not_fire_r4_plus_one_vsync",
-         "French §11.3.2 p87; MODEL LIMIT (B26) retained C5=4 clear, no hypothetical row+1 VSYNC",
+         "French §11.3.2 p87; R5=0 match, no VSYNC for C4=R4+1",
          test_type1_r5_zero_r4_reset_does_not_fire_r4_plus_one_vsync},
         {"t08v_type1_r5_zero_first_count_during_vsync",
          "French §11.3.2 p87. Stock Q20 C5=1/R7=10 reads 011111 after R5 reapplication",
@@ -12271,6 +12279,10 @@ int main(int argc, char** argv) {
          t28_type1_addline_origin_excludes_adjustment},
         {"t28i_type1_addline_vsync_at_extra_row", "French 16.1 / 19.6.2 / 19.7.2",
          t28_type1_addline_vsync_at_extra_row},
+        {"t28j_type1_addline_even_r9", "French 19.6.2 / 19.8.2",
+         t28_type1_addline_even_r9},
+        {"t28k_type1_vsync_after_interlace_off", "French 19.7.2 p.219; CPC 6128 probe Q10",
+         t28_type1_vsync_after_interlace_off},
         {"t28d_type1_duration_r8_1_r5_0", "French 19.6.2 / 19.7.2",
          [](TestBench& t) { t28_type1_addline_frame_duration(t, 1, 0); }},
         {"t28e_type1_duration_r8_3_r5_0", "French 19.6.2 / 19.7.2",

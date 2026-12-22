@@ -1481,7 +1481,7 @@ void test_tape_image_placement_outside_model_maps(TestState &test) {
 // left out because Main shortens their label to fit the value.
 void test_osd_row_width(TestState &test, const std::string &source) {
     const auto begin = source.find("localparam CONF_STR");
-    const auto end = source.find("`BUILD_ID", begin);
+    const auto end = source.find("`BUILD_DATE", begin);
     test.check(begin != std::string::npos && end != std::string::npos,
                "CONF_STR must be locatable for the OSD width check");
     if (begin == std::string::npos || end == std::string::npos) return;

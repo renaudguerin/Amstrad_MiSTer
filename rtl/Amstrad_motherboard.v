@@ -219,12 +219,6 @@ module Amstrad_motherboard #(
 	output        snap_crtc_hsync,
 	output        snap_crtc_vsync_r,
 	output  [3:0] snap_crtc_vsw_elapsed,
-`ifdef SSM_S_PASSIVE_TRACE
- output [6:0] s_trace_crtc_state,
-`ifdef SSM_DT_PASSIVE_TRACE
- output [3:0] dt_trace_state,
-`endif
-`endif
 
 	output  [2:0] snap_mmu_rammap,
 	output  [4:0] snap_mmu_rampage,
@@ -559,9 +553,6 @@ CRTC crtc
 	.SNAP_HSYNC(classic_snap_crtc_hsync),
 	.SNAP_VSYNC_R(classic_snap_crtc_vsync_r),
 	.SNAP_VSW_ELAPSED(classic_snap_crtc_vsw_elapsed)
-`ifdef SSM_S_PASSIVE_TRACE
- , .S_TRACE_STATE(s_trace_crtc_state)
-`endif
 );
 
 // The discrete Type 2 uses the classic Gate Array and CPU decode.
@@ -1319,11 +1310,6 @@ wire ga_vsync_o, vsync_filtered;
 
 wire hblank_filtered;
 wire ga_vblank_o, vblank_filtered;
-`ifdef SSM_S_PASSIVE_TRACE
-`ifdef SSM_DT_PASSIVE_TRACE
-assign dt_trace_state={ga_vblank_o,vsync_ga,crtc_vs,crtc_hs};
-`endif
-`endif
 
 wire hsync_ga = integrated_timing ? plus_hsync_o : ga_hsync_o;
 wire vsync_ga = integrated_timing ? plus_vsync_o : ga_vsync_o;

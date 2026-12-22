@@ -3,6 +3,8 @@ VERILATOR ?= verilator
 TOP       := CRTC
 RTL       := ../rtl/CRTC.v ../rtl/crtc_type0_engine.v ../rtl/crtc_type1_engine.v
 OBJ_DIR   := obj_dir
+.DEFAULT_GOAL := all
+include video_mixer.mk
 TEST_SRC  := sim_main.cpp
 TEST_BIN  := $(OBJ_DIR)/crtc_tests
 CRTC2_BIN := $(OBJ_DIR)/crtc_type2/Vcrtc_type2_test
@@ -25,7 +27,7 @@ VIDEO_COLOR_BIN := $(OBJ_DIR)/video_color/Vvideo_color_test
 
 # B6: actual core output chain, including the production mixer and crop state.
 VIDEO_OUTPUT_SRC := hq2x.vlt ../rtl/amstrad_video_output.sv ../rtl/amstrad_video_color.sv \
-    ../rtl/color_mix.sv ../rtl/video_interlace.v ../sys/video_mixer.sv \
+    ../rtl/color_mix.sv ../rtl/video_interlace.v $(SIM_VIDEO_MIXER) \
     ../sys/gamma_corr.sv ../sys/video_freezer.sv ../sys/scandoubler.v \
     ../sys/hq2x.sv ../sys/video_freak.sv ../sys/math.sv
 VIDEO_OUTPUT_BIN := $(OBJ_DIR)/video_output/Vamstrad_video_output
@@ -56,7 +58,7 @@ JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 PARALLEL := -j$(JOBS) $(if $(filter 3.%,$(MAKE_VERSION)),,-Otarget)
 SIM_TESTS := crtc-test crtc-type2-test crtc-type4-blank-test \
 	crt-filter-blank-test crtc-cpu-phase-test video-color-test \
-	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test sna-mem-drain-test emu-cdc-test hps-loader-test video-mixer-rgb-test \
+	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test sna-mem-drain-test emu-cdc-test hps-loader-test \
 	ga40010-test u765-test b18-save-admission-test hardware-loop-host-test crt-response-test
 
 .PHONY: full test-run full-run list-tests crtc-test plus-test plus-full ga40010-test u765-test
@@ -64,7 +66,7 @@ test full:
 	@"$(MAKE)" --no-print-directory $(PARALLEL) $@-run
 
 list-tests:
-	@echo $(SIM_TESTS) emu-powerup-test plus-rom-board-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r4-rematch-test classic-rfd-aperture-test classic-parity-ivm-test classic-crtc-probe-batch-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ssm-s-trace-provider-test ascal-field-test crtc-t80-test
+	@echo $(SIM_TESTS) emu-powerup-test plus-rom-board-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r4-rematch-test classic-rfd-aperture-test classic-parity-ivm-test classic-crtc-probe-batch-test classic-crtc1-probe-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test t80-trace-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-b25-test ssm-provider-test ascal-field-test crtc-t80-test
 
 # One sub-make per directory: plus-test and plus-full never run together.
 test-run: $(SIM_TESTS) plus-test
@@ -155,8 +157,8 @@ $(B18_ADMIT_BIN): $(B18_ADMIT_GEN) $(B18_ADMIT_RTL) Makefile
 EMU_LINT_RTL := hq2x.vlt $(addprefix ../,$(shell awk '$$3 ~ /^(SYSTEM)?VERILOG_FILE$$/ {print $$4}' ../files.qip))
 EMU_LINT_RTL += $(addprefix ../rtl/GA40010/,$(shell awk '$$3 ~ /^(SYSTEM)?VERILOG_FILE$$/ {print $$7}' ../rtl/GA40010/ga40010.qip))
 EMU_LINT_RTL += $(addprefix ../sys/,math.sv hps_io.sv hq2x.sv scandoubler.v gamma_corr.sv \
-	video_mixer.sv video_freak.sv video_freezer.sv ltc2308.sv)
-EMU_LINT_RTL += plus/t80pa_lint_stub.v emu_lint_stubs.v
+	video_freak.sv video_freezer.sv ltc2308.sv)
+EMU_LINT_RTL += $(SIM_VIDEO_MIXER) plus/t80pa_lint_stub.v emu_lint_stubs.v
 EMU_LINT_DIR := $(OBJ_DIR)/emu_lint
 
 SNA_MEM_BIN := $(OBJ_DIR)/sna_mem_drain/Vsna_mem_drain_test
@@ -181,16 +183,16 @@ $(EMU_CDC_BIN): emu_cdc_test.sv
 $(EMU_TEST_BINS): EMU_TEST = $(patsubst V%,%,$(@F))
 $(EMU_TEST_BINS): $(EMU_LINT_RTL) ../files.qip emu-lint-waivers.vlt Makefile
 	@mkdir -p "$(@D)"
-	@printf '\140define BUILD_ID "sim"\n' > "$(@D)/build_id.v"
+	@printf '\140define BUILD_DATE "sim"\n' > "$(@D)/build_id.v"
 	$(VERILATOR) --binary --timing --language 1364-2001 +1800-2017ext+.sv -UVERILATOR \
 		--top-module $(EMU_TEST) --Mdir "$(@D)" -I"$(@D)" -I.. \
 		-Wno-fatal -Wno-PINMISSING -Wno-TIMESCALEMOD emu-lint-waivers.vlt $(EMU_TEST).sv $(EMU_LINT_RTL) \
 		> "$(@D)/build.log" 2>&1 || { cat "$(@D)/build.log"; exit 1; }
 
 .PHONY: emu-lint
-emu-lint:
+emu-lint: $(SIM_VIDEO_MIXER)
 	@mkdir -p "$(EMU_LINT_DIR)"
-	@printf '\140define BUILD_ID "lint"\n' > "$(EMU_LINT_DIR)/build_id.v"
+	@printf '\140define BUILD_DATE "lint"\n' > "$(EMU_LINT_DIR)/build_id.v"
 	$(VERILATOR) --lint-only --language 1364-2001 +1800-2017ext+.sv -UVERILATOR \
 		--top-module emu --Mdir "$(EMU_LINT_DIR)" -I"$(EMU_LINT_DIR)" -I.. \
 		-Wall -Wno-fatal -Werror-IMPLICIT -Werror-UNDRIVEN \
@@ -258,7 +260,7 @@ emu-powerup-test: $(POWERUP_BIN)
 
 $(POWERUP_BIN): emu_powerup_test.sv $(BOARD_RTL) ../files.qip emu-lint-waivers.vlt Makefile
 	@mkdir -p "$(@D)"
-	@printf '\140define BUILD_ID "sim"\n' > "$(@D)/build_id.v"
+	@printf '\140define BUILD_DATE "sim"\n' > "$(@D)/build_id.v"
 	$(VERILATOR) --binary --timing --x-initial unique --language 1364-2001 +1800-2017ext+.sv -UVERILATOR \
 		--top-module emu_powerup_test --Mdir "$(@D)" -I"$(@D)" -I.. \
 		-Wno-fatal -Wno-PINMISSING -Wno-TIMESCALEMOD emu-lint-waivers.vlt $< $(BOARD_RTL)
@@ -270,7 +272,7 @@ plus-rom-board-test: $(OBJ_DIR)/plus_rom_board/Vplus_rom_board_test
 $(OBJ_DIR)/plus_rom_board/Vplus_rom_board_test: plus_rom_board_test.sv plus_rom_board_test.cpp \
 		plus/cartridge_test_image.h $(BOARD_RTL) ../files.qip emu-lint-waivers.vlt Makefile
 	@mkdir -p "$(@D)"
-	@printf '\140define BUILD_ID "sim"\n' > "$(@D)/build_id.v"
+	@printf '\140define BUILD_DATE "sim"\n' > "$(@D)/build_id.v"
 	$(VERILATOR) --cc --exe --build --language 1364-2001 +1800-2017ext+.sv -UVERILATOR \
 		--top-module plus_rom_board_test --Mdir "$(@D)" -I"$(@D)" -I.. \
 		-Wno-fatal -Wno-PINMISSING -Wno-TIMESCALEMOD emu-lint-waivers.vlt \
@@ -427,7 +429,7 @@ crtc-t80-old-test: $(CRTC_T80_OLD_BIN)
 # default gate still builds without GHDL. crtc-t80-old-test stays on demand
 # only: it proves the retired pre-B8 engine fails, not that current RTL passes.
 .PHONY: production-t80-test
-production-t80-test: emu-powerup-test t80-trace-test crtc-t80-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r4-rematch-test classic-rfd-aperture-test classic-parity-ivm-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
+production-t80-test: emu-powerup-test t80-trace-test crtc-t80-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ivm-address-test classic-r4-aperture-test classic-r4-rematch-test classic-rfd-aperture-test classic-parity-ivm-test classic-crtc1-probe-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
 
 # Build the netlist in the parent graph before entering Plus, so parallel
 # production/full runs share it with the classic CPU fixtures. Keep both D5
@@ -491,18 +493,6 @@ $(VIDEO_FIELD_BIN): $(VIDEO_FIELD_SRC) video_field_test.cpp Makefile
 		--Mdir $(OBJ_DIR)/video_field -Wno-fatal \
 		-CFLAGS "$(CXXFLAGS)" -o video_field_tests \
 		$(VIDEO_FIELD_SRC) $(abspath video_field_test.cpp)
-
-# Failure-first RGB scoping regression across supported mixer parameter widths.
-MIXER_RGB_SRC := hq2x.vlt video_mixer_rgb_test.sv ../sys/video_mixer.sv ../sys/gamma_corr.sv \
-    ../sys/video_freezer.sv ../sys/scandoubler.v ../sys/hq2x.sv
-MIXER_RGB_BIN := $(OBJ_DIR)/video_mixer_rgb/Vvideo_mixer_rgb_test
-.PHONY: video-mixer-rgb-test
-video-mixer-rgb-test: $(MIXER_RGB_BIN)
-	$<
-$(MIXER_RGB_BIN): $(MIXER_RGB_SRC) Makefile
-	mkdir -p $(@D)
-	$(VERILATOR) --binary --timing --top-module video_mixer_rgb_test \
-		--Mdir $(OBJ_DIR)/video_mixer_rgb -Wno-fatal $(MIXER_RGB_SRC)
 
 # SSM marker detector and DDR3 event ring (B4 phase 1). The executing leg uses
 # the TV80-based T80pa wrapper, the same substitution the Plus boot fixtures

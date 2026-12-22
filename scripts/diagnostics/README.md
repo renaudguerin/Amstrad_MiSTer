@@ -35,8 +35,10 @@ python3 scripts/diagnostics/crtc_probe_batch.py OUTPUT_DIRECTORY
 The script builds `CRTCPROB.DSK` from
 [crtc_probe_batch.asm](crtc_probe_batch.asm) with sjasmplus. `RUN"C` starts it
 on an original CPC. It finds the CRTC type, measures for up to two minutes, and
-prints two pages for CRTC 0 or one page for CRTC 1. The CRTC 0 results of a CPC 664
-are in `C0-PROBE-BATCH` in [the evidence notes](../../docs/evidence/classic.md).
+prints two pages for CRTC 0 or one page for CRTC 1. An original CPC 664 and an
+original CPC 6128 ran it on 2026-12-22. The results are in
+[the evidence notes](../../docs/evidence/classic.md), listed for CRTC 0 under
+`C0-PROBE-BATCH`.
 
 Each row shows 16 VSYNC samples, the line of the next VSYNC, the number of
 repeats that differed, and a match letter. The samples are 32 µs apart, two per
@@ -73,12 +75,15 @@ The C0 labels give the third microsecond of the `OUT`, as the ACCC does. The
 R4 store in the RTL comes one character later
 (`C0-R4-STORE` in [the evidence notes](../../docs/evidence/classic.md)).
 
-`make -C sim classic-crtc-probe-batch-test` replays the disk program on the
-production T80 for both CRTC types. It fails when the number of rows differs from
-the reference. For CRTC 0 it fails when a value differs from the CPC 664. A row
-listed as a known mismatch may instead give the wrong value recorded for it. For
-CRTC 1 it fails when a value matches neither version. The match letter on the
-screen always refers to the two versions.
+Two benches replay the disk program on the production T80. They fail when the
+number of rows or a value differs from the original machine. The match letter on
+the screen always refers to the two recorded RTL versions.
+
+- `make -C sim classic-crtc-probe-batch-test` runs the CRTC 0 pages, measured on a
+  CPC 664. A row listed as a known mismatch may instead give the wrong value
+  recorded for it.
+- `make -C sim classic-crtc1-probe-test` runs the CRTC 1 page, measured on a CPC
+  6128.
 
 ## CPC 664 interlace parity and IVM entry
 

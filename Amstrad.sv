@@ -80,7 +80,7 @@ localparam CONF_STR = {
 	"P2,Expansions;",
 	"P2-;",
 	"P2OO,Playcity,Disabled,Enabled;",
-	"P2OEF,Multiface 2,Disabled,Enabled,Hidden;",
+	"P2OEF,Multiface 2,Enabled,Hidden,Disabled;",
 	"P2OJ,Mouse (Kempston/SF2/MP),On,Off;",
 	"P2OL,AMX Mouse,Disabled,Joystick 1;",
 	"P2-;",
@@ -132,7 +132,7 @@ localparam CONF_STR = {
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
 	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge,Plus ROM refused;",
-	"V,v",`BUILD_ID
+	"V,v",`BUILD_DATE
 };
 
 //////////////////////////////////////////////////////////////////////////
@@ -778,12 +778,6 @@ wire        snap_crtc_in_adj;
 wire  [3:0] snap_crtc_hsc;
 wire        snap_crtc_hsync, snap_crtc_vsync_r;
 wire  [3:0] snap_crtc_vsw_elapsed;
-`ifdef SSM_S_PASSIVE_TRACE
-wire [6:0] s_trace_crtc_state;
-`ifdef SSM_DT_PASSIVE_TRACE
-wire [3:0] dt_trace_state;
-`endif
-`endif
 wire  [2:0] snap_mmu_rammap;
 wire  [4:0] snap_mmu_rampage;
 wire  [7:0] snap_mmu_rom_select_shadow;
@@ -1187,9 +1181,9 @@ always @(posedge clk_sys) begin
 	else mf2_ram_out <= mf2_ram[mf2_ram_a];
 end
 
-// status[15:14]: 0 Disabled (default), 1 Enabled, 2 Hidden; 3 is unused.
-wire mf2_disabled = status[15] == status[14];
-wire mf2_start_hidden = status[15:14] != 2'b01;
+// status[15:14]: 0 Enabled (default), 1 Hidden, 2 Disabled; 3 is unused.
+wire mf2_disabled = status[15];
+wire mf2_start_hidden = |status[15:14];
 
 always @(posedge clk_sys) begin
 	reg old_key_nmi, old_m1, old_io_wr;
@@ -1754,12 +1748,6 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.snap_crtc_hsync(snap_crtc_hsync),
 	.snap_crtc_vsync_r(snap_crtc_vsync_r),
 	.snap_crtc_vsw_elapsed(snap_crtc_vsw_elapsed),
-`ifdef SSM_S_PASSIVE_TRACE
- .s_trace_crtc_state(s_trace_crtc_state),
-`ifdef SSM_DT_PASSIVE_TRACE
- .dt_trace_state(dt_trace_state),
-`endif
-`endif
 
 	.snap_mmu_rammap(snap_mmu_rammap),
 	.snap_mmu_rampage(snap_mmu_rampage),
@@ -1893,14 +1881,6 @@ wire [63:0] ssm_ddr_din;
 wire  [7:0] ssm_ddr_be, ssm_ddr_burstcnt;
 wire        ssm_ddr_we, ssm_ddr_busy;
 
-`ifdef SSM_S_PASSIVE_TRACE
-`ifdef SSM_DT_PASSIVE_TRACE
-wire [32:0] dt_video_observation={12'd0,dt_trace_state[0],ssm_sync_observation[3:2],
- snap_ga_intcnt,snap_ga_hcnt,
- (!hbl&&!vbl&&dt_trace_state[3]&&!(|{r4,g4,b4})),!(|{r4,g4,b4}),
- vbl,hbl,dt_trace_state[3],dt_trace_state[2],dt_trace_state[1]};
-`endif
-`endif
 ssm_marker ssm
 (
 	.clk(clk_sys),
@@ -1910,25 +1890,6 @@ ssm_marker ssm
 	.m1_fetch(ssm_m1_fetch),
 	.bus_data(ssm_bus_data),
 	.sync_observation(ssm_sync_observation),
-`ifdef SSM_S_PASSIVE_TRACE
-    .s_trace_enable(1'b1),
-    .s_trace_addr(cpu_addr),
-    // Same bank and byte address the SDRAM CPU port actually serves.
-    .s_trace_qualified(!plus_mode && (classic_crtc_type == 2'd1) && !romen &&
-        mem_bank==0 && ram_a=={7'd2,cpu_addr} &&
-        !mf2_rom_en && !mf2_ram_en && !dan_ena && !sna_hold && !save_hold && !ioctl_download),
-    .s_trace_snapshot({
-`ifdef SSM_DT_PASSIVE_TRACE
-        dt_video_observation,
-`else
-        33'd0,
-`endif
-        snap_ppi_portb_in,
-        snap_crtc_regs[79:72], snap_crtc_regs[71:64], snap_crtc_regs[63:56],
-        snap_crtc_regs[47:40], snap_crtc_regs[39:32], snap_crtc_regs[7:0],
-        snap_crtc_addr, snap_crtc_vsync_r, s_trace_crtc_state,
-        snap_crtc_in_adj, snap_crtc_c5, snap_crtc_line, snap_crtc_row, snap_crtc_hcc}),
-`endif
 
 	.ce_pix(ce_16),
 	.hsync(hs),

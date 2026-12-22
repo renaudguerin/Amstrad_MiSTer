@@ -77,7 +77,7 @@ hides both. Those media rows and the ROM page follow the running model.
 
 - **Hardware**: Plus model, Model, Firmware language, CRTC, Distributor,
   FDC and CPU timings.
-- **Expansions**: Playcity, Multiface 2 (off by default), mice, and the
+- **Expansions**: Playcity, Multiface 2 (on by default), mice, and the
   Dandanator loader (classic machines only).
 - **Audio & Video**: picture, display, stereo and tape sound settings.
 - **Input**: Joysticks swap, SNAC and keyboard mapping.

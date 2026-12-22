@@ -83,7 +83,7 @@ print(json.dumps({'workflow_runs': [] if mode == 'empty' else [{'head_sha': sha,
                 self.base = head
 
     def test_host_only_and_optional_prose(self):
-        head = self.change('scripts/hardware-loop/test_sna_pull.py', 'scripts/hardware-loop/ssm_dt_trace.py', 'docs/notes.md')
+        head = self.change('scripts/hardware-loop/test_sna_pull.py', 'scripts/hardware-loop/shaker_ssm_inventory.py', 'docs/notes.md')
         self.assertEqual(self.scope(head), 'none')
 
     def test_mixed_and_unknown_fail_closed(self):

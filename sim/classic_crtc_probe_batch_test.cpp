@@ -1,8 +1,8 @@
 // Replay scripts/diagnostics/crtc_probe_batch.asm on the production T80, CRTC
 // and PPI, and read the values that the program prints. It fails when repeats or
-// the number of rows differ. A CRTC 0 row must give the value measured on an
-// original CPC 664, or the exact other value that kKnownMismatch records for it.
-// A CRTC 1 row must match one of the two versions in crtc_probe_predictions.inc.
+// the number of rows differ. Each row must give the value measured on the original
+// machine, a CPC 664 for CRTC 0 and a CPC 6128 for CRTC 1, or the exact other
+// value that kKnownMismatch records for a CRTC 0 row.
 // Usage: classic_crtc_probe_batch_tests PROGRAM TYPE [first last repeats [writes [reads]]]
 // Without a trial range it runs the disk's own settings. With a sixth argument
 // it traces CRTC writes and VSYNC edges for that range instead of judging it.
@@ -10,6 +10,7 @@
 #include "classic_disk_machine.h"
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 // CPC 664, CRTC 0, 2026-12-22, IMG_5089.jpeg (Q1-Q5) and IMG_5090.jpeg (the
 // rest) in local/captures/crtc-probe-batch-20261222/: bits, line of the next
@@ -49,8 +50,18 @@ constexpr struct { int row; unsigned rtl[2]; const char* evidence; } kKnownMisma
     {50, {0x0000, 0x0168}, "C0-IVM-ODD-R9-ENTRY"},  // Q6, C9=7, even frame, R8=3 at C0=1
 };
 
-constexpr int kRows0 = sizeof kMeasured0 / sizeof kMeasured0[0];
-constexpr int kRows1 = 18;  // predictions1 in crtc_probe_predictions.inc
+// CPC 6128, CRTC 1, 2026-12-22, IMG_5088.jpeg in
+// local/captures/crtc-probe-batch-20261222/: bits, line of the next VSYNC. See
+// C1-R5-ZERO-MATCH, C1-ADDED-LINE-COUNT and C1-MID-VSYNC-R8 in
+// docs/evidence/classic.md.
+constexpr unsigned kMeasured1[][2] = {
+    {0x0000, 0x013c}, {0x0000, 0x013c}, {0x0000, 0x013c},  // Q9
+    {0x0000, 0x013c}, {0x0000, 0x013c}, {0x0000, 0x013c},
+    {0x0000, 0x0140}, {0x0000, 0x0140}, {0x0000, 0x0140},  // Q11
+    {0x0000, 0x0140}, {0x0000, 0x0140}, {0x0000, 0x0140}, {0x0000, 0x0140},
+    {0x0000, 0x013c}, {0x0000, 0x013c}, {0x0c00, 0x0141},  // Q10
+    {0x0000, 0x013d}, {0x0000, 0x013b},
+};
 
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
@@ -92,9 +103,10 @@ int main(int argc, char** argv) {
         return 1;
     }
     const bool type0 = m.d.crtc_type == 0;
-    const int rows = m.byte(0x8001), expected = type0 ? kRows0 : kRows1;
+    const auto* measured = type0 ? kMeasured0 : kMeasured1;
+    const int rows = m.byte(0x8001), expected = type0 ? std::size(kMeasured0) : std::size(kMeasured1);
     if (rows != expected) {
-        std::printf("FAIL: %d rows, the reference has %d\n", rows, expected);
+        std::printf("FAIL: %d rows, but %d were measured\n", rows, expected);
         return 1;
     }
     int failures = 0;
@@ -103,8 +115,8 @@ int main(int argc, char** argv) {
         const unsigned row = 0x8100 + 8 * i, changed = m.byte(row + 4), match = m.byte(row + 5);
         const auto gives = [&](const unsigned (&v)[2]) { return m.word(row) == v[0] && m.word(row + 2) == v[1]; };
         std::printf("%d %04X %04X %u %c", i, m.word(row), m.word(row + 2), changed, match);
-        bool wrong = type0 ? !gives(kMeasured0[i]) : match == '?';
-        if (type0 && wrong) std::printf(" measured %04X %04X", kMeasured0[i][0], kMeasured0[i][1]);
+        bool wrong = !gives(measured[i]);
+        if (wrong) std::printf(" measured %04X %04X", measured[i][0], measured[i][1]);
         for (const auto& known : kKnownMismatch) {
             if (!type0 || known.row != i) continue;
             if (!wrong) std::printf(" NOW RIGHT, remove from kKnownMismatch [%s]", known.evidence);

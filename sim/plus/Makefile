@@ -448,6 +448,8 @@ CXXFLAGS ?= -std=c++17 -O2
 
 all: test
 
+include ../video_mixer.mk
+
 build: $(TEST_BINS) $(VSREPHASE_BIN) $(VSREPHASE_LIFE_BIN)
 
 b6-menu-mask: $(B6_MENU_TEST_BIN)
@@ -1148,11 +1150,11 @@ b20-bus-diag: b20-bus-diag-build
 # service are reused; this is not the separate production-T80 timing tier.
 B6_OBJ_DIR := obj_dir/b6_video_boundary
 B6_TEST_BIN := $(B6_OBJ_DIR)/b6_video_boundary_tests
-B6_VIDEO_RTL := $(abspath ../hq2x.vlt) $(abspath ../../rtl/amstrad_video_output.sv) $(abspath ../../rtl/video_interlace.v) $(abspath ../../sys/gamma_corr.sv) $(abspath ../../sys/video_freak.sv) $(abspath ../../sys/math.sv) $(abspath ../../rtl/amstrad_video_color.sv) $(abspath ../../rtl/color_mix.sv) $(abspath ../../sys/video_mixer.sv) $(abspath ../../sys/video_freezer.sv) $(abspath ../../sys/scandoubler.v) $(abspath ../../sys/hq2x.sv)
+B6_VIDEO_RTL := $(abspath ../hq2x.vlt) $(abspath ../../rtl/amstrad_video_output.sv) $(abspath ../../rtl/video_interlace.v) $(abspath ../../sys/gamma_corr.sv) $(abspath ../../sys/video_freak.sv) $(abspath ../../sys/math.sv) $(abspath ../../rtl/amstrad_video_color.sv) $(abspath ../../rtl/color_mix.sv) $(SIM_VIDEO_MIXER) $(abspath ../../sys/video_freezer.sv) $(abspath ../../sys/scandoubler.v) $(abspath ../../sys/hq2x.sv)
 build: $(B6_TEST_BIN)
 lint: b6-video-boundary-lint
 .PHONY: b6-video-boundary-lint
-b6-video-boundary-lint:
+b6-video-boundary-lint: $(SIM_VIDEO_MIXER)
 	$(VERILATOR) --lint-only +1364-2001ext+.v +1800-2017ext+.sv \
 		-UVERILATOR -DB7_DARK_SILICON_MUTATION -DB6_VIDEO_BOUNDARY -DP10_DMA_MOBO_REAL_IO \
 		--public-flat-rw --top-module $(P10BOOT_TOP) -Wall -Wno-fatal \
