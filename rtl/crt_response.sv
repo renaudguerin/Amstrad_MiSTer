@@ -376,9 +376,7 @@ module crt_response (
     // MODEL LIMIT: a tracking loop holding a larger error is an inference. The
     // spans and the band that separates them are fitted: 15.5 to 18 dots hold
     // page 04 alike, and the wider span in a catching band exceeds the D3
-    // regression ceilings. The hold spends about two counts of charge per line
-    // and leaves the tracking bands after about 65 lines, just past the
-    // photographed 64. What the monitor does in a longer band is unmeasured.
+    // regression ceilings. Sustaining tracking depends on coincidence below.
     function automatic logic signed [11:0] span_m(input logic [1:0] m);
         span_m = m>=2'd2 ? 12'sd256 : 12'sd192;
     endfunction
@@ -471,6 +469,7 @@ module crt_response (
     logic [12:0] b_wa;
     logic [11:0] b_base;
     logic [13:0] b_strongest, b_peak;
+    logic signed [15:0] b_margin, b_penalty;
     logic signed [11:0] b_m, b_const;
     logic signed [19:0] b_lo_pp, b_hi_pp;
     logic [6:0] b_ov;
@@ -536,6 +535,15 @@ module crt_response (
         b_strongest = {acc_loss,6'd0};
         b_peak = b_strongest<sep_peak ? sep_peak-((sep_peak-b_strongest)>>3) :
                  (b_strongest-sep_peak>PEAK_RELEASE ? sep_peak+PEAK_RELEASE : b_strongest);
+        // HARDWARE VERIFIED: the -14 to -15 dot hold lasts at least
+        // 140 lines (CPC 6128 CRTC1 + CTM644, FOLLOWUP.DSK HOLD 14,
+        // IMG_5119, 2026-12-22, sim/crt_response_hold.h).
+        // MODEL LIMIT: the additional half-weight discharge from competing
+        // forward-trace pulses tapers to zero as coincident area exceeds
+        // their area. Equal competing tips retain the full discharge.
+        b_margin = 16'(acc_bal)-16'(acc_ext);
+        b_penalty = 16'(acc_ext>>1);
+        if(b_margin>0) b_penalty = b_margin>=b_penalty ? 16'sd0 : b_penalty-b_margin;
         // F0: knee taper near the cliff and for early Regime A starts.
         b_taper = acc_dist<13'(TAPER_SPAN) ? 8'((13'(TAPER_SPAN)-acc_dist)>>3) : 8'd0;
         b_tlo = acc_tsa<13'(LO_SPAN) ? 7'((13'(LO_SPAN)-acc_tsa)>>5) : 7'd0;
@@ -616,9 +624,7 @@ module crt_response (
             g_mode<=afc_mode;
             g_raw<=acc_q+24'(afc_v);
             g_knee<=knee_m(afc_mode)+12'(b_taper)+12'(b_tlo);
-            // Outside dots discharge with weight 1, forward-trace dots 3/2,
-            // against a constant bias.
-            g_cdd<=16'(acc_bal)-16'(acc_ext)-16'(acc_ext>>1)-16'(CD_BIAS);
+            g_cdd<=b_margin-b_penalty-16'(CD_BIAS);
             acc_q<=0; acc_bal<=0; acc_ext<=0; acc_dist<=13'h1fff; acc_tsa<=13'h1fff;
             acc_regw<=0; acc_has<=0; acc_loss<=8'd255; acc_weak<=0;
             // synthesis translate_off

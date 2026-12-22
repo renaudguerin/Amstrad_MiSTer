@@ -818,8 +818,7 @@ static void ctm644_p1() {
 // (07). A 197-clock extra counts almost fully, and the monitor holds it at
 // -14.6 dots instead of slewing (04), which sets the linear span of the
 // tracking gain bands. The stimulus uses the D3 caller schedule.
-// MODEL LIMIT: page 04 tests a hold of 64 lines. The model lets go a few
-// lines later, and no photograph covers a longer band.
+// FOLLOWUP.DSK below extends page 04 through 140 lines.
 #include "crt_response_pulse.h"
 static std::vector<int> pulse_page(const PulsePage& p,int fields,int phase=0) {
     Monitor m; m.lines=fields*kField;
@@ -834,6 +833,17 @@ static std::vector<int> pulse_page(const PulsePage& p,int fields,int phase=0) {
     }
     return displayed(m,phase);
 }
+// Display line f shows paper line f-71. Subtract the median of the upper
+// reference on this page, as a narrow primary can shift the whole ruler.
+static std::vector<int> ruler(const std::vector<int>& d,int field,int last) {
+    auto start=d.begin()+field*kField+71;
+    std::vector<int> paper(start,start+last+1);
+    require(std::find(paper.begin()+55,paper.end(),INT_MIN)==paper.end(),"ruler must be displayed",field);
+    std::vector<int> ref(paper.begin()+55,paper.begin()+78);
+    std::nth_element(ref.begin(),ref.begin()+11,ref.end());
+    for(int y=55;y<=last;y++) paper[y]-=ref[11];
+    return paper;
+}
 static void ctm644_pulse_selection() {
     // Hardware budget: the baseline choice moves a sample by up to 1.8 dots,
     // the display quantum is half a dot and a photograph spans two fields.
@@ -842,13 +852,10 @@ static void ctm644_pulse_selection() {
     for(const PulsePage& p:kPulse) {
         auto d=pulse_page(p,3);
         for(int field:{0,2}) {
-            // Display line f shows paper line f-71.
-            const int* paper=&d[field*kField+71];
-            std::vector<int> ref(paper+55,paper+78);
-            std::nth_element(ref.begin(),ref.begin()+11,ref.end());
+            auto paper=ruler(d,field,214);
             double sum=0;
             for(int i=0;i<68;i++) {
-                const double e=paper[80+2*i]-ref[11]-p.dots[i];
+                const double e=paper[80+2*i]-p.dots[i];
                 sum+=e*e;
             }
             const double rms=std::sqrt(sum/68);
@@ -858,6 +865,42 @@ static void ctm644_pulse_selection() {
         }
     }
     std::printf("PASS CTM644 pulse selection: seven measured pages within %.2f dots RMS\n",worst);
+}
+
+// HOLD uses the PULSE caller with longer bands. Check each photograph
+// separately, including the two CPC 664 observations and the 6128 repeat.
+#include "crt_response_hold.h"
+static void ctm644_hold() {
+    bool passed=true;
+    static const PulsePage pages[]={
+        {12,6,1,5,0,64,{}}, {13,6,1,5,0,96,{}}, {14,6,1,5,0,140,{}}
+    };
+    for(const PulsePage& p:pages) {
+        auto d=pulse_page(p,3);
+        for(int field:{0,2}) {
+            auto paper=ruler(d,field,230);
+            for(const auto& r:kHold) if(r.page==p.page) {
+                // Half a dot of registration error and a half-dot output
+                // quantum, plus a line of timing uncertainty on the bends.
+                const int end=80+p.lines;
+                double sum=0, back=0;
+                for(int y=80;y<=230;y++) {
+                    double e=paper[y]-r.dots[y-80];
+                    sum+=e*e;
+                    if(y>end && y<=end+10) back+=e*e;
+                }
+                const double rms=std::sqrt(sum/151), recovery=std::sqrt(back/10);
+                bool ok=rms<=1.5 && recovery<=4;
+                for(int y=90;y<=end-2;y++) ok &= std::abs(paper[y]-r.dots[y-80])<=1.5;
+                ok &= std::abs(paper[end+10])<=1;
+                std::printf("%s HOLD %02d IMG_%d field %d: RMS %.2f, return %.2f dots, py160/176/218/230 %d %d %d %d\n",
+                    ok ? "PASS" : "FAIL",p.page,r.photo,field+1,rms,recovery,
+                    paper[160],paper[176],paper[218],paper[230]);
+                passed &= ok;
+            }
+        }
+    }
+    require(passed,"HOLD ruler displacement and recovery",0);
 }
 // Legal worst-case GA pin activity on a calibrated line: 8-clock tips every
 // 9 clocks across two windows, one rising exactly on the deadline, then a
@@ -926,6 +969,7 @@ int main(int argc,char**argv) {
     ctm644_vs_hold();
     ctm644_p1();
     ctm644_pulse_selection();
+    ctm644_hold();
     ctm644_burst_stress();
     Vcrt_response control, band;
     constexpr int L=4096, delay=kDelay, lines=104;
