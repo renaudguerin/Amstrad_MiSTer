@@ -122,9 +122,6 @@ module crtc_type1_engine
 
 	// Frame origin shared by display enable and the sampled R6 status.
 	output           r6_origin
-`ifdef SSM_S_PASSIVE_TRACE
- , output [3:0] S_TRACE_STATE
-`endif
 );
 
 
@@ -255,9 +252,6 @@ wire       ordinary_frame_match = row_last_w && ordinary_row_last;
 // The added line follows the end of adjustment, or the ordinary frame end
 // when R5=0. It always ends the frame itself.
 reg        type1_add_line_active;
-`ifdef SSM_S_PASSIVE_TRACE
-assign S_TRACE_STATE = {ivm, tog_stage, type1_add_line_active};
-`endif
 wire       type1_add_intercept = line_new && type1_add_armed &&
                                  !type1_add_line_active &&
                                  (in_adj ? crtc1_adj_end :

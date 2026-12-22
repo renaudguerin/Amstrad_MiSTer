@@ -99,9 +99,6 @@ module CRTC
 	output           SNAP_HSYNC,
 	output           SNAP_VSYNC_R,
 	output     [3:0] SNAP_VSW_ELAPSED
-`ifdef SSM_S_PASSIVE_TRACE
- , output [6:0] S_TRACE_STATE
-`endif
 );
 
 assign FIELD = ~field & interlace;
@@ -419,10 +416,6 @@ wire [4:0] e1_line_next, e1_c5_next;
 wire [6:0] e1_row_next;
 wire [1:0] e1_de_index;
 
-`ifdef SSM_S_PASSIVE_TRACE
-wire [3:0] s_trace_type1;
-assign S_TRACE_STATE = {vsync_allow, parity_frame, parity_c9, s_trace_type1};
-`endif
 crtc_type1_engine crtc_type1_engine
 (
 	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE), .SNA_LOAD(SNA_LOAD),
@@ -455,9 +448,6 @@ crtc_type1_engine crtc_type1_engine
 	.pc9_value(e1_pc9_value),
 	.line_poke(e1_line_poke), .line_poke_bit(e1_line_poke_bit),
 	.status_bit5(e1_status_bit5), .r6_origin(e1_r6_origin)
-`ifdef SSM_S_PASSIVE_TRACE
-	, .S_TRACE_STATE(s_trace_type1)
-`endif
 );
 
 assign status_bit5 = e1_status_bit5;
