@@ -24,7 +24,7 @@
 //  Longshot (CC BY-NC-ND).
 //
 //  The counter, sync, and video-pointer behaviour of this module follows The
-//  Amstrad CPC CRTC Compendium v1.10, Serge Querne (Longshot / Logon System),
+//  Amstrad CPC CRTC Compendium v1.11, Serge Querne (Longshot / Logon System),
 //  https://shaker.logonsystem.eu -- licensed CC BY-NC-ND 4.0. Its attribution
 //  directive requires this notice in the source of CRTC emulation modules and
 //  in the credits of any distributed product built from them. Individual rules
@@ -106,9 +106,7 @@ module CRTC
 `endif
 );
 
-/* verilator lint_off WIDTH */
-
-assign FIELD = ~field & interlace[0];
+assign FIELD = ~field & interlace;
 // Platform frame identity: unlike the raw FIELD pin, its mode mask cannot
 // pulse when software briefly changes R8 within a frame. Use the existing
 // field flop and latch only the mask at its canonical update boundary.
@@ -173,9 +171,9 @@ always @(*) begin
 				// R14/R15: read/write cursor registers on both types (ACCC §21.2.2; F18).
 				// R16/R17: light-pen registers; without LPSTB attached they return 0 (default).
 				// R31: undefined dummy register, returns 0xFF on type 1, 0x00 on type 0 (§21.2.2, §28.1.9).
-				12: DO = CRTC_TYPE ? 8'h00 : R12_start_addr_h;
+				12: DO = CRTC_TYPE ? 8'h00 : {2'b00, R12_start_addr_h};
 				13: DO = CRTC_TYPE ? 8'h00 : R13_start_addr_l;
-				14: DO = R14_cursor_h;
+				14: DO = {2'b00, R14_cursor_h};
 				15: DO = R15_cursor_l;
 				31: DO = CRTC_TYPE ? 8'hFF : 8'h00;
 			 default: DO = 0;
@@ -295,7 +293,7 @@ always @(posedge CLOCK) begin
 	end
 end
 
-wire [4:0] interlace = &R8_interlace[1:0];
+wire       interlace = &R8_interlace;
 
 reg        in_adj;
 
@@ -582,7 +580,7 @@ always @(posedge CLOCK) begin
 		else if(frame_new) begin
 			in_adj <= 0;
 			field <= ~field & R8_interlace[0];
-			frame_interlace <= interlace[0];
+			frame_interlace <= interlace;
 			crtc1_adj_from_row0 <= 0;
 		end
 		else if(row_new && CRTC_TYPE && in_adj && row_next != 1) begin
@@ -1004,7 +1002,7 @@ wire vsync_count_tick = CLKEN && (vsync_tick_mid ?
 // B26 model-confidence inventory / B28 AI short-line investigation.
 wire vsync_holdoff = CRTC_TYPE ? (VSYNC_r && (R0_h_total == 8'd0)) :
                                e0_vsync_holdoff;
-wire vsync_type0_mid_fire = ((row == R7_v_sync_pos && !line &&
+wire vsync_type0_mid_fire = ((row == R7_v_sync_pos && line == 0 &&
     e0_vsync_c0_2_qualified && !e0_vsync_delay_suppress) || e0_vsync_delay_half);
 // French ACCC v1.11 §§16.3–16.4.1.2 pp.169–170 and SHAKER 02EA BLQ:
 // an ordinary C4 advance can leave the blocked equality and reach a
@@ -1026,7 +1024,7 @@ wire vsync_compare_allowed = vsync_allow || type0_vsync_row_entry_rearm;
 // Do not consume a seam predicate on that pulse's midpoint tick (or vice versa).
 wire vsync_fire = (vsync_compare_allowed && (vsync_mid == vsync_tick_mid) && (vsync_mid ?
     (CRTC_TYPE ? (R8_interlace[0] ? vsync_mid_arm :
-        (row == R7_v_sync_pos && !line)) : vsync_type0_mid_fire) : vsync_line_fire)) ||
+        (row == R7_v_sync_pos && line == 0)) : vsync_type0_mid_fire) : vsync_line_fire)) ||
     e1_r7_mid_fire;
 
 // The engine's row comparison describes the line about to start. Latch it

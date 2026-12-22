@@ -5,7 +5,7 @@
 //  Longshot (CC BY-NC-ND).
 //
 //  The counter, sync, and video-pointer behaviour of this module follows The
-//  Amstrad CPC CRTC Compendium v1.10, Serge Querne (Longshot / Logon System),
+//  Amstrad CPC CRTC Compendium v1.11, Serge Querne (Longshot / Logon System),
 //  https://shaker.logonsystem.eu -- licensed CC BY-NC-ND 4.0. Its attribution
 //  directive requires this notice in the source of CRTC emulation modules and
 //  in the credits of any distributed product built from them. Individual rules
@@ -132,7 +132,6 @@ module crtc_type1_engine
 `endif
 );
 
-/* verilator lint_off WIDTH */
 
 // ------------------------------------------------------------------
 // F10: IVM mode flag and the two-stage R8-toggle update (ACCC v1.11
@@ -233,10 +232,10 @@ end
 // when R9 is even, compare with bit 0 masked, and on a match restart C9
 // from the toggled ParityC9; otherwise advance by two regardless of R9
 // parity.  Type 1 has no separate C9.VMA -- C9 itself carries the parity.
-wire [5:0] c9_pre = {1'b0, line} + (R9_v_max_line[0] ? 6'd0 : 6'd1);
-wire ivm_row_end = ((c9_pre[4:0] & 5'b11110) == (R9_v_max_line & 5'b11110));
-wire [4:0] c9_ivm_step = R9_v_max_line[0] ? (c9_pre[4:0] + 5'd2)
-                                          : (c9_pre[4:0] + 5'd1);
+wire [4:0] c9_pre = line + {4'd0, ~R9_v_max_line[0]};
+wire ivm_row_end = (c9_pre[4:1] == R9_v_max_line[4:1]);
+wire [4:0] c9_ivm_step = R9_v_max_line[0] ? (c9_pre + 5'd2)
+                                          : (c9_pre + 5'd1);
 // The concat forces 1-bit context for the invert: a bare `~parity_c9`
 // arm would be widened to 5 bits first and ~{4'b0, pc9} = 5'b11111.
 wire [4:0] pc9_toggled = {4'b0000, R9_v_max_line[0] ? parity_c9
@@ -638,11 +637,11 @@ wire crtc1_adj_row1_reload = CRTC_TYPE &
     (crtc1_adj_entry_from_row0 |
      (in_adj & crtc1_adj_from_row0 &
       (((row == 1) & ~line_row_structure_last) |
-       (row_new & (row == 0) & (row_next == 7'd1))))) & !hcc_next;
+       (row_new & (row == 0) & (row_next == 7'd1))))) & (hcc_next == 0);
 wire crtc1_row0_reload = CRTC_TYPE &
 							 (row_origin |
-							  (~line_row_structure_last & !row & !hcc_next));
-wire crtc1_rfd_reload = CRTC_TYPE & rfd_vma_active & !hcc_next;
+							  (~line_row_structure_last & (row == 0) & (hcc_next == 0)));
+wire crtc1_rfd_reload = CRTC_TYPE & rfd_vma_active & (hcc_next == 0);
 assign reload = crtc1_row0_reload | crtc1_adj_row1_reload | crtc1_rfd_reload;
 assign row0_reload = crtc1_row0_reload;
 

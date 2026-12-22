@@ -5,7 +5,7 @@
 //  Longshot (CC BY-NC-ND).
 //
 //  The counter, sync, and video-pointer behaviour of this module follows The
-//  Amstrad CPC CRTC Compendium v1.10, Serge Querne (Longshot / Logon System),
+//  Amstrad CPC CRTC Compendium v1.11, Serge Querne (Longshot / Logon System),
 //  https://shaker.logonsystem.eu -- licensed CC BY-NC-ND 4.0. Its attribution
 //  directive requires this notice in the source of CRTC emulation modules and
 //  in the credits of any distributed product built from them. Individual rules
@@ -149,7 +149,6 @@ module crtc_type0_engine
 	output     [4:0] address_ra
 );
 
-/* verilator lint_off WIDTH */
 
 // FR §13.6.1 p124: a too-late update does not cancel an equality already
 // sampled. The phase is an implementation inference, not a silicon edge.
@@ -434,7 +433,7 @@ assign     r0_widen_step = type0_r0_widen_pending && !SNA_LOAD && !CRTC_TYPE;
 
 // Type 0 still compares C0 with R0 when both are zero, but that repeated
 // equality pins C0 rather than completing a stream of one-character lines.
-wire       r0_frozen_w = hcc_terminal && !hcc;
+wire       r0_frozen_w = hcc_terminal && (hcc == 0);
 assign     r0_frozen = !CRTC_TYPE && r0_frozen_w;
 
 // F10: the old `& ~interlace` halving of the limit is gone; the IVM limit
@@ -1033,7 +1032,7 @@ wire       vsync_fire_seam = vsync_fire_seam_raw && type0_vsync_line_reached_c0_
 // field the comparison is consumed at its half-line count point, using either
 // retained history or C0=2 reconstructed on the current lifecycle-reset line.
 assign vsync_line_blocked = vsync_mid_phase ?
-	((row == R7_v_sync_pos) && !line && !type0_vsync_field_c0_2) :
+	((row == R7_v_sync_pos) && (line == 0) && !type0_vsync_field_c0_2) :
 	(vsync_fire_seam_raw && !type0_vsync_line_reached_c0_2);
 wire       type0_vsync_delay_arm = R9_v_max_line[0] && ivm_disp_r &&
                                    R7_v_sync_pos[0] && parity_frame && !in_adj;
