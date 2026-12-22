@@ -245,7 +245,8 @@ is never evidence of what the chip does.
   `b1_type0_ivm_real_rollover_before_freeze`, and `t22_type0_steady_ivm_snapshot`
   for a line restored from a snapshot.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
-- **Open:** The measurement covers the counters. RA takes a mode written during
+- **Open:** The measurement covers the counters, with writes at C0=63, 0 and 1. The
+  exact switching instant inside C0=0 is a model. RA takes a mode written during
   C0=0 from C0=1 on, which is inferred. The first two bytes of such a line would
   settle it. C0 wrapping from 255 to 0 latches the mode like a line start, also
   inferred.
@@ -272,23 +273,22 @@ is never evidence of what the chip does.
   `local/captures/hardware-session-2026-12-19/664/phone/`, `IMG_5090.jpeg`
   (C0-PROBE-BATCH).
 - **Open:**
-  - All measurements are on even C4, where ParityC9 equals ParityFrame. That
-    ParityC9 decides on odd C4 is inferred. Z9 on row 7 would settle it.
+  - The program shows where rows and frames end. The comparisons that lead there
+    are a model. All measurements are on even C4, where ParityC9 equals
+    ParityFrame. That ParityC9 decides on odd C4 is inferred. Z9 on row 7 would
+    settle it.
   - Row 39 of Q6 (even R9=6, C9=6, odd frame, R8=3 at C0=12) reads `0000 0137`
     and the RTL gives `0000 0136`. The frame has one line more than expected,
     and C4 does not reach 39. It may be a second line at C4=38, a repeated first
-    line, or an additional interlace line that keeps C4. Q12 with C9=5
-    (R9=5 at C0=1, R8=3 at C0=15) has no such line in either field. A likely
-    rule: the late R8=3 moves the limit to 7, C9=6 misses it at C0=R0 and counts
-    on for one line, and the frame end settled at C0=2 comes after it. In an
-    even frame Q12 misses the limit too, so ParityR6 must take part. Reading C4 on the next
-    line, for C9 on and off the new limit with R9=5, 6 and 7 in both fields,
-    would settle it.
+    line, or an additional interlace line that keeps C4. To settle it, read C4
+    and RA right after the late R8 write. Repeat with R8=3 at C0=2, 3, 12 and 15,
+    with R9=5, 6 and 7, and with ParityR6 set to each value.
   - Row 50 of Q6 (even R9=6, C9=7, even frame, R8=3 at C0=1) reads `0000 0150`
     and the RTL gives `0000 0168`. An adjustment starts, although C9=7 is not the
-    limit 6 of an even frame. A likely rule: the comparison at C0=1 ignores bit
-    0 while ParityC9 settles, and the one at C0=2 uses it. R8=3 at C0=0, 1 and 2
-    for C9=4 to 9, with R9=6 and 7 in both fields, would settle it.
+    limit 6 of an even frame. The program had been in IVM for two lines just
+    before, to bring C9 to 7. To settle it, run that first stay in IVM without
+    the last R8 write, and the last R8 write without the first stay. Then write
+    R8=3 at C0=0, 1 and 2 with C9=6 and 7 in both fields.
 
 ### C0-IVM-PARITY-SEED
 
@@ -320,11 +320,12 @@ is never evidence of what the chip does.
   `type0_b1_odd_r9_ivm_exit`, from SHAKER 0138 and 013A with the 03ED
   calibration.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
-- **Open:** Both rows were measured in an even frame, with R8=0 at C0=30 and
-  26. That the row holds the R9 parity is inferred from Q13. R9=6 to 5 and 7
-  to 6 on the line before and at C0=0, 1, 2 and 12, with a control that stays in
-  IVM, would settle it. The drop for an even R9 follows the exit diagrams of ACCC
-  §19.8.1 pp.221 and 224-225.
+- **Open:** Both programs were measured in an even frame, with R8=0 at C0=30 and
+  26. They show where the row ends. That the row holds the R9 parity it started
+  with, and when it takes it, is inferred from Q13. R9=6 to 5 and 7 to 6 on the
+  line before and at C0=0, 1, 2 and 12, with a control that stays in IVM, would
+  settle it. The drop for an even R9 follows the exit diagrams of ACCC §19.8.1
+  pp.221 and 224-225.
 
 ### C0-ADD-LINE-DECISION
 

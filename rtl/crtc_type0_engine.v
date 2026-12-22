@@ -144,11 +144,11 @@ wire       type0_r8_ivm = (r8_write ? DI[1:0] : R8_interlace) == 2'b11;
 wire       type0_line_start = CLKEN && (hcc_next == 0);
 wire [4:0] type0_r9_now = (r9_write && !SNA_LOAD) ? DI[4:0] : R9_v_max_line;
 
-// HARDWARE VERIFIED [C0-IVM-MODE-LATCH]: the line mode follows R8 during C0=0
-// and then holds, so R8=3 at C0=0 doubles C9 on that line and R8=3 at C0=1 on
-// the next one (ACCC §13.2.1 p.106, §19.8.1 p.220).
-// MODEL LIMIT [C0-IVM-MODE-LATCH]: RA takes a mode written during C0=0 from C0=1
-// on. The measurement covers the counters only.
+// HARDWARE VERIFIED [C0-IVM-MODE-LATCH]: R8=3 at C0=0 already counts for the C9
+// comparison of that line, and R8=3 at C0=1 does not.
+// MODEL LIMIT [C0-IVM-MODE-LATCH]: the line mode follows R8 during C0=0 and then
+// holds (ACCC §13.2.1 p.106, §19.8.1 p.220). RA takes a mode written during C0=0
+// from C0=1 on.
 wire       type0_ivm_line = (hcc == 0) ? type0_r8_ivm : ivm_disp_r;
 wire       type0_ivm_next = type0_line_start ? type0_r8_ivm : type0_ivm_line;
 wire       type0_ivm_turn_on = CLKEN && type0_ivm_next && !ivm_disp_r;
@@ -245,11 +245,12 @@ assign     r0_frozen = !CRTC_TYPE && r0_frozen_w;
 // MODEL LIMIT [C0-IVM-ODD-R9-EXIT]: the rest of the line keeps the extra one of a
 // row that started with odd R9 (pp.221-225).
 wire       type0_parity_differs = parity_c9 ^ type0_r9_now[0];
-// HARDWARE VERIFIED [C0-IVM-ODD-R9-ENTRY]: with odd R9 and even ParityC9, the
-// line of the R8=3 write already needs C9=R9+1, and the first line in IVM still
-// compares C9 with R9.
-// MODEL LIMIT [C0-IVM-ODD-R9-ENTRY]: measured on even C4 only, where ParityC9
-// equals ParityFrame. Two measured lines with even R9 do not fit.
+// HARDWARE VERIFIED [C0-IVM-ODD-R9-ENTRY]: with R9=5 and R8=3 at C0=15 on even
+// C4, C9=4 goes on to 5 in both fields. The next line then ends the row in the
+// even frame and runs on in the odd one.
+// MODEL LIMIT [C0-IVM-ODD-R9-ENTRY]: with odd R9 and even ParityC9, the first line
+// in IVM compares C9 with R9, without doubling or the extra one. Two measured
+// lines with even R9 do not fit.
 wire       type0_first_raw = type0_ivm_first && type0_r8_ivm && type0_parity_differs && !parity_c9;
 wire [4:0] type0_limit_value = (type0_ivm_line && !type0_first_raw) ? line_vma : line;
 wire       type0_limit_extra = type0_parity_differs && !type0_first_raw &&
