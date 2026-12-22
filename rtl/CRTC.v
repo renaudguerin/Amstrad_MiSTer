@@ -157,8 +157,6 @@ wire        sna_vde    = !SNA_ADJ && (SNA_ROW < SNA_REGS[48 +: 7]);
 wire        sna_ll     = SNA_LINE == SNA_REGS[72 +: 5];
 wire        sna_rl     = SNA_ROW == SNA_REGS[32 +: 7];
 wire        sna_t1_hs  = CRTC_TYPE && SNA_HS;
-wire  [3:0] sna_vsc_load = CRTC_TYPE ? 4'd15 : (SNA_REGS[28 +: 4] - 4'd1);
-wire  [3:0] sna_vsc      = SNA_VS ? (sna_vsc_load - SNA_VSW) : 4'd0;
 
 always @(*) begin
 	DO = 8'hFF;
@@ -347,7 +345,6 @@ wire [4:0] e0_line_next, e0_c5_next;
 wire [6:0] e0_row_next;
 wire [1:0] e0_de_index;
 wire       e0_spurious_border_off;
-wire [3:0] e0_vsc_load;
 
 crtc_type0_engine crtc_type0_engine
 (
@@ -357,7 +354,7 @@ crtc_type0_engine crtc_type0_engine
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
 	.r4_data_pending(r4_data_pending),
 	.R0_h_total(R0_h_total), .R1_h_displayed(R1_h_displayed),
-	.R3_h_sync_width(R3_h_sync_width), .R3_v_sync_width(R3_v_sync_width),
+	.R3_h_sync_width(R3_h_sync_width),
 	.R4_v_total(R4_v_total), .R5_v_total_adj(R5_v_total_adj),
 	.R6_v_displayed(R6_v_displayed), .R7_v_sync_pos(R7_v_sync_pos),
 	.R8_skew(R8_skew), .R8_interlace(R8_interlace), .R9_v_max_line(R9_v_max_line),
@@ -383,7 +380,7 @@ crtc_type0_engine crtc_type0_engine
 	.vsync_line_fire(e0_vsync_line_fire), .vsync_c0_2_qualified(e0_vsync_c0_2_qualified),
 	.vsync_line_blocked(e0_vsync_line_blocked),
 	.vsync_delay_suppress(e0_vsync_delay_suppress), .vsync_delay_half(e0_vsync_delay_half),
-	.vsc_load(e0_vsc_load), .r7_write_fire(e0_r7_write_fire),
+	.r7_write_fire(e0_r7_write_fire),
 	.vsync_holdoff(e0_vsync_holdoff), .vde_toggle(e0_vde_toggle),
 	.r6_vder_write(e0_r6_vder_write), .r6_vder_value(e0_r6_vder_value),
 	.pf_write(e0_pf_write), .pf_value(e0_pf_value), .pc9_write(e0_pc9_write),
@@ -404,7 +401,6 @@ wire       e1_line_poke, e1_line_poke_bit;
 wire [4:0] e1_line_next, e1_c5_next;
 wire [6:0] e1_row_next;
 wire [1:0] e1_de_index;
-wire [3:0] e1_vsc_load;
 
 `ifdef SSM_S_PASSIVE_TRACE
 wire [3:0] s_trace_type1;
@@ -434,7 +430,7 @@ crtc_type1_engine crtc_type1_engine
 	.reload(e1_reload), .row0_reload(e1_row0_reload), .row_addr_save(e1_row_addr_save),
 	.field_count_tick(e1_field_count_tick), .hsync_off(e1_hsync_off), .de_index(e1_de_index),
 	.vsync_line_fire(e1_vsync_line_fire),
-	.vsc_load(e1_vsc_load), .r7_write_fire(e1_r7_write_fire),
+	.r7_write_fire(e1_r7_write_fire),
 	.r7_write_defer(e1_r7_write_defer), .r7_mid_fire(e1_r7_mid_fire),
 	.r6_vde_value(e1_r6_vde_value), .r6_write_match(e1_r6_write_match),
 	.rfd_r0_extend(e1_rfd_r0_extend),
@@ -998,7 +994,6 @@ always @(posedge CLOCK) begin
         else if(vsync_count_tick && vsync_mid_arm) vsync_mid_arm <= 0;
     end
 end
-wire [3:0] vsc_load = CRTC_TYPE ? e1_vsc_load : e0_vsc_load;
 wire r7_write_fire = CRTC_TYPE ? e1_r7_write_fire : e0_r7_write_fire;
 
 // MODEL LIMIT [C0-R6-FROZEN-BORDER]: writing R6=0 while C0=C4=C9=0 is frozen
@@ -1097,11 +1092,12 @@ always @(posedge CLOCK) begin
         end
     end
 end
-reg  [3:0] vsc;
+// C3h of the last counted line: R3h-1 on type 0 (15 for R3h=0), always 15 on
+// type 1.
+wire [3:0] vsw_last = CRTC_TYPE ? 4'd15 : R3_v_sync_width - 4'd1;
 always @(posedge CLOCK) begin
 
 	if(~nRESET) begin
-		vsc    <= 0;
 		vsw_elapsed <= 4'd0;
 		vde    <= 0;
 		vde_r  <= 0;
@@ -1159,24 +1155,16 @@ always @(posedge CLOCK) begin
 			// match.
 			// MODEL LIMIT [C0-VSYNC-WIDTH]: the measurement resolves whole
 			// lines. The edge that counts within the line is inferred.
-			else if(CRTC_TYPE ? (vsc != 0) :
-			                    (VSYNC_r && vsw_elapsed != e0_vsc_load)) begin
-				// Retain the loaded countdown for live switches to Type 1.
-				if(vsc != 0) vsc <= vsc - 1'd1;
+			else if(VSYNC_r && vsw_elapsed != vsw_last)
 				vsw_elapsed <= vsw_elapsed + 4'd1;
-			end
 			else if (vsync_fire) begin
 				VSYNC_r <= 1;
 				vsync_active_mid <= vsync_mid;
 				// No new VSYNC until C4=R7 has become false and true again.
 				vsync_allow <= 0;
-				vsc <= vsc_load;
 				vsw_elapsed <= 4'd0;
 			end
-			else begin
-				VSYNC_r <= 0;
-				vsc <= 0;
-			end
+			else VSYNC_r <= 0;
 		end
 	end
 
@@ -1198,7 +1186,6 @@ always @(posedge CLOCK) begin
 			if(r7_write_fire && !e1_r7_write_defer) begin
 				VSYNC_r <= 1;
 				vsync_active_mid <= vsync_mid;
-				vsc <= vsc_load;
 				vsw_elapsed <= 4'd0;
 			end
 		end
@@ -1214,7 +1201,6 @@ always @(posedge CLOCK) begin
 	end
 
 	if (nRESET && sna_seed) begin
-		vsc              <= sna_vsc;
 		vsw_elapsed      <= SNA_VSW;
 		vde              <= sna_vde;
 		vde_r            <= sna_vde;

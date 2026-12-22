@@ -350,6 +350,8 @@ is never evidence of what the chip does.
 - **Rule:** Type 0 compares the running four-bit C3h with the live R3h
   (ACCC §14.2 p.133). If the comparison has been passed on an earlier line, C3h
   must wrap before the pulse can end.
+- **Model:** One line counter serves both types. Type 0 compares it with R3h-1,
+  type 1 with 15.
 - **Replayed by:** `type0_live_vsync_width`, from SHAKER 2.7 D/R 02EA.
 - **Open:** SHAKER 02EA resolves whole lines. A capture of the physical write
   and clock would settle which edge counts within the line.

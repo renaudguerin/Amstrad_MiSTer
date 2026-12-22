@@ -96,7 +96,6 @@ module crtc_type1_engine
 	output           hsync_off,
 	output     [1:0] de_index,
 	output           vsync_line_fire,
-	output     [3:0] vsc_load,
 	output           r7_write_fire,
 	output           r7_write_defer,
 	output           r7_mid_fire,
@@ -631,7 +630,6 @@ assign field_count_tick = (hcc_next == {1'b0, R0_h_total[7:1]});
 assign vsync_line_fire = (((CRTC_TYPE && in_adj && !crtc1_adj_end &&
 									 !crtc1_stuck_r5_row_reset) ?
 								 (row + 1'd1) : row_next) == R7_v_sync_pos && line_row_structure_last);
-assign vsc_load = 4'd0 - 1'd1;
 
 // HARDWARE VERIFIED [C1-R7-IMMEDIATE]: an R7 write that matches C4 starts
 // VSYNC at once, also when the write falls on a line change within the row
