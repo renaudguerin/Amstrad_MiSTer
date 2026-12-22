@@ -1801,6 +1801,9 @@ void test_b8_restore_isolation(Vplus_p8_test_top& dut) {
 		fail("B8-5 isolation: plain SNA inherited CPC+ shadows");
 	if (dut.mmu_asic_page_on || dut.mmu_asic_unlocked)
 		fail("B8-5 isolation: plain SNA inherited RMR2/unlock");
+	// State that the file lacks starts at its reset value [ASIC-DCSR-B7].
+	if (dut.aregs_dcsr != 0x80)
+		fail("B8-5 isolation: plain SNA left DCSR at " + std::to_string(dut.aregs_dcsr) + ", expected the reset value 128");
 	dut.mmu_test_A = 0xC000;
 	dut.mmu_test_mem_rd = 1;
 	tick();
