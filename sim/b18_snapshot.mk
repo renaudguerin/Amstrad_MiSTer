@@ -308,3 +308,18 @@ classic-crtc-probe2-test: $(PROBE2_BIN)
 	python3 $(PROBE_BATCH_SRC)/crtc_probe2.py $(PROBE2)
 	cd $(PROBE2) && shasum -a 256 -c $(abspath $(PROBE_BATCH_SRC)/crtc_probe2.sha256)
 	$< $(PROBE2)/C.BIN $(PROBE2)/C.sym
+
+# Third probe disk (D10), replayed against the CPC 664 and the CPC 6128. PROBE3
+# selects jobs and options, e.g. PROBE3="--strict 1:V8 0:38-45". The usage is at
+# the top of the test.
+PROBE3 ?=
+PROBE3_DIR := $(OBJ_DIR)/classic_crtc_probe3
+PROBE3_BIN := $(PROBE3_DIR)/classic_crtc_probe3_tests
+$(eval $(call classic_boundary_bench,$(PROBE3_BIN),classic_crtc_probe3_test.cpp))
+$(PROBE3_BIN): classic_disk_machine.h
+.PHONY: classic-crtc-probe3-test classic-crtc-probe3-quick
+classic-crtc-probe3-quick: PROBE3 := quick
+classic-crtc-probe3-test classic-crtc-probe3-quick: $(PROBE3_BIN)
+	python3 $(PROBE_BATCH_SRC)/crtc_probe3.py $(PROBE3_DIR)
+	cd $(PROBE3_DIR) && shasum -a 256 -c $(abspath $(PROBE_BATCH_SRC)/crtc_probe3.sha256)
+	$< $(PROBE3_DIR)/C.BIN $(PROBE3_DIR)/C.sym $(PROBE3)

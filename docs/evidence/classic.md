@@ -205,6 +205,9 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   a held zero and an extension away from R2 on a CPC. Compare raw sync,
   monitor sync and the interrupt count to distinguish an extra fall
   from a monitor restart with the pin still high.
+  Trial 022 of C0-PROBE-3 moves R2 to the last character of a pulse and writes R3=15
+  by OUTI at C0=59, across that character. The CPC 664 counts one more HSYNC (`0001`),
+  the RTL does not. OUTI at 58 and 60 and OUT at 60 agree.
 - **Late stores** take effect at the next sample. Fast captures at +25
   and +41 therefore take effect at +26 and +42. A +57 capture is held.
   See `crtc-cpu-phase-test` and the held turnover in `t33c`.
@@ -277,6 +280,40 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **Source:** `IMG_5163` to `IMG_5177` in
   `local/captures/crtc-probe-disk-2/664/`.
 - **Open** for 040. See C0-IVM-ODD-R9-ENTRY for the two histories to separate.
+
+### C0-PROBE-3
+
+- **Program:** `scripts/diagnostics/crtc_probe3.asm` (disk 3 D10), trials 000 to 045
+  and picture pages V1 and V2. The
+  [row guide](../../scripts/diagnostics/README.md#third-counter-and-sync-disk-for-the-cpc-664-and-6128)
+  describes each trial. A row gives a mask, the line of the next VSYNC and D, which
+  is 1 if the second pass differed from the first.
+- **Measured:** CPC 664, CRTC 0, 2026-12-23, one run. D is 0 on every row. Trials
+  004, 005 and 014 to 019 print no mask.
+- **Replayed by:** `classic-crtc-probe3-test`, which holds all 46 rows and both
+  pages. The values the RTL gives instead are listed there apart from the measured
+  ones.
+- **Known mismatches** remain on two trials and both pictures.
+
+  | Trial | CPC 664 | RTL | Entry |
+  |---|---|---|---|
+  | 000 | `0000 0150` | `0000 0168` | C0-IVM-ODD-R9-ENTRY |
+  | 022 | `0001 0138` | `0000 0138` | CRTC-HS-WINDOW |
+  | V1, V2 | cut at byte 42, 44 | 41, 43 | below |
+
+- **Measured, R6 cut.** V1 writes R6=12 on raster 1 of row 12, at C0=20 by
+  `OUT (C),r8`. V2 does it by OUTI. The white band stops on that line and does not
+  come back below it. It stops at byte 42.0 on V1 and 44.0 on V2. On the CPC 6128 the
+  same program stops it at 40.0 and 42.0 (C1-PROBE-3). The RTL gives 41 and 43 on
+  both chips. So each machine cuts on a character boundary, the CRTC 0 one character
+  later than the CRTC 1, and an OUTI one character later than an OUT.
+- **How the cut was read.** The dashes above the band start and end at known bytes.
+  A smooth surface through their 138 to 140 ends gives the byte at any point of the
+  photograph, with a scatter of under 0.1 byte. The step in the lower edge of the
+  band is one line high. The four results are within 0.02 of a whole byte. The test
+  allows half a byte, because the bright band can pull the picture sideways.
+- **Source:** `IMG_5194` (rows), `IMG_5195` (V1) and `IMG_5196` (V2) in
+  `local/captures/crtc-probe-disk-3/664/`.
 
 ### C0-R0-LATE-WRITE
 
@@ -471,7 +508,7 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
     (`7FFF`) and after row 37 in the odd one (`FFFF`), and not in the two other cases
     (`0000`). ParityFrame alone cannot give this, ParityC9 does.
   - The stock SHAKER B1 test with R9E57 covers the later write at C0=21.
-- **Replayed by:** `classic-parity-ivm-test`, `classic-crtc-probe-batch-test`,
+- **Replayed by:** `classic-crtc-probe3-test`, `classic-parity-ivm-test`, `classic-crtc-probe-batch-test`,
   `classic-crtc-probe2-test`,
   `t29d_type0_odd_r9_switch_line`, the `b1_type0` entry vectors.
 - **Source:** `IMG_4558.HEIC` and `IMG_4574.MOV` in
@@ -493,6 +530,10 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
     Without the last write (038) or at C0=0 or 2 (039, 041) the result is `0000 0168`,
     as in 042 to 045 without the earlier stay. Those four also hold R9=8 until C0=18 of
     the line, so the two causes are not separated.
+  - Trial 000 of C0-PROBE-3 repeats 040 and gives `0000 0150` again. Trial 001 has the
+    same earlier stay and last write but holds R9=8 until C0=18, and gives `0000 0168`.
+    So the earlier stay alone is not enough. Both trials in an odd frame with R9=5 and
+    C9=4 (002, 003) give `0000 0168`, as in the RTL.
   - To separate the histories in 040, cross entry at C0=0, 1 and 2 with
     and without the earlier stay while keeping the R9 write identical.
 
@@ -522,7 +563,7 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   lines after row 8 show RA 0, 2, 4, 6, 0 / 2, 4, 6, 0, 2 in an odd frame (V4) and
   1, 3, 5, 7 / 1, 3, 5, 7 / 1, 3 in an even one (V5). Neither page has an additional
   line.
-- **Replayed by:** `classic-crtc-probe2-test`.
+- **Replayed by:** `classic-crtc-probe3-test`, `classic-crtc-probe2-test`.
   `t29f_type0_odd_r9_ivm_entry_on_odd_row`, from SHAKER 02DD.
   `t29a`, `t29b` and `t29g_type0_even_r9_fields_alternate` check the rasters of
   both fields against the ACCC. `type0_exit_write_order` checks W9 at C0=12 and 48.
@@ -569,7 +610,7 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
     | 040, 041 | even | 6 to 7 | 6 | `00FF 0138` |
     | 042, 043 | odd | 7 to 6 | 6 | `FFFF 0133` |
     | 044, 045 | even | 7 to 6 | 7 | `03FF 0136` |
-- **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`,
+- **Replayed by:** `classic-crtc-probe3-test`, `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`,
   `t30a`, `t30b`, `type0_exit_write_order` and `type0_b1_odd_r9_ivm_exit`.
   The last follows SHAKER 0138 and 013A with the 03ED calibration.
   `type0_exit_write_order` holds the eight cases of D10 038 to 045 at the pins.
@@ -619,7 +660,7 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
     the ten R5 lines lead straight to the frame origin. R4 is 8 and C4 is 9 by then,
     so the rule does not read the parity of C4 at completion. V5 says nothing here,
     since its ParityR6 is even.
-- **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`.
+- **Replayed by:** `classic-crtc-probe3-test`, `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`.
   `t29b` checks even, odd and frozen odd frames with R4=2 and 3, and `t29c` the
   VSYNC of the odd frame after both.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH), C0-PROBE-2, and `IMG_5194.DNG` in
@@ -908,6 +949,79 @@ common test and the limits of the timing evidence.
 - **Source:** `IMG_5135` to `IMG_5150` in
   `local/captures/crtc-probe-disk-2/6128/`.
 
+### C1-PROBE-3
+
+- **Program:** `scripts/diagnostics/crtc_probe3.asm` (disk 3 D10), trials 000 to 036
+  and picture pages V1 to V10. See C0-PROBE-3 for how to read them.
+- **Measured:** CPC 6128, CRTC 1, 2026-12-23. There are two photographs of the text
+  page, and both count.
+  - `IMG_5197` comes from the first session, together with the pictures.
+  - `IMG_5208` is the second page after a cold boot. The first page appeared, R was
+    pressed once, and the next page was photographed. The first one was not.
+
+  Trials 001 to 031 agree. The other six do not:
+
+  | Trial | `IMG_5197` | `IMG_5208` |
+  |---|---|---|
+  | 000 | `0000 0157 0` | `0000 0137 1` |
+  | 032 | `0000 0139 1` | `0000 0138 0` |
+  | 033 | `0000 0139 0` | `0000 0138 0` |
+  | 034 | `0000 0139 0` | `0001 0138 0` |
+  | 035 | `0000 0139 1` | `0001 0138 0` |
+  | 036 | `0000 0139 0` | `0001 0138 0` |
+
+  D=1 says that the second pass gave something else, not what. The two sessions
+  differ in their start as well as in the R key, so the pages do not show which of
+  the two matters. Their titles give one clue. The program reads the status port
+  once, while it identifies the chip, and prints it: `ST=20` on `IMG_5197`, inside
+  the vertical border, and `ST=00` on `IMG_5208`, outside it.
+- **Replayed by:** `classic-crtc-probe3-test`. It holds both pages with their D and
+  the ten pictures. `1:page` starts inside the border and compares the first page
+  with `IMG_5197`. `1:rerun` starts outside it, runs the first page, presses R and
+  compares the second one with `IMG_5208`.
+- **Known mismatches** on both pages, trials 005 to 009, 011 to 016 and 025:
+
+  | Trial | CPC 6128 | RTL | Entry |
+  |---|---|---|---|
+  | 005 to 009, 011 to 015 | `FFFF 0138` | `7FFF 0138` | C1-HELD-ROLLOVER |
+  | 016 | `FFFF 0138` | `7FFF 0138` | C1-MID-VSYNC-R8 |
+  | 025 | `3FFF 0138` | `1FFF 0138` | C1-MID-VSYNC-R8 |
+
+- **Known mismatch, first 6128 page.** Against `IMG_5197` the RTL also differs on
+  000 (`FFFF 0137 0`) and on 032 to 036, where it gives the values of `IMG_5208`.
+  Against `IMG_5208` those six rows agree, 000 with its D=1 included. In the
+  simulation 032 to 036 are the same on both starts, before and after R. Trial 000
+  is not: it runs in whichever field comes first, so its value and D depend on when
+  the program starts or R is pressed. Neither start reproduces `0157`. On 032 to
+  036 either a single step at C0=63 or a single step at C0=87 fits `0139`.
+  To separate them, move the R0 write one line later and read VSYNC 10 µs into
+  the extended line, between the two possible steps. Count each pair of results
+  over repeated trials and record ST before and after R.
+- **MODEL LIMIT, start of the replay.** The disk loader and the firmware do not run.
+  The test writes the firmware's CRTC registers, then waits for 0 or 10,000 µs. The
+  two waits give the ST of the two photographs, but the field and the exact position
+  at the start are not known, nor is the moment R was pressed.
+- **Pictures.** V3 to V7 match. Five do not. Rows below are memory rows, eight lines
+  each unless rasters follow. B is the row at R12=32h.
+
+  | Page | CPC 6128 | RTL | Entry |
+  |---|---|---|---|
+  | V1, V2 | cut at byte 40, 42 | 41, 43 | C0-PROBE-3 |
+  | V8, second row | blank | 0 for three lines, B for three, 0 for two | C1-MA-SOURCE |
+  | V8, third row | byte 3E0h for two lines, then 0 | 1 for two lines, then 0 | C1-MA-SOURCE |
+  | V9, last six rows | 0 1 2 3 4 5 | 0 0 0 0 0 0 | C1-RFD-PARITY |
+  | V10, fourth band | 0 1, one line of 2, then 0 | 0 1 2 2 | C1-MA-SOURCE |
+  | V10, last three rows | 0 B 0 | 1 1 1 | C1-MA-SOURCE |
+- **How the pictures were read.** Each photograph was fitted to the screen memory
+  that the program draws, with a smooth surface. Every line was then compared with
+  all the memory rows, without using the expected one. All lines agree, except where
+  a line borders a brighter one and takes its light. On V3, V5, V6 and V7 the old row
+  ends 106.0, 106.4, 114.4 and 114.2 lines after VSYNC, so it lasts two lines after a
+  held arm and not three. A blank line shows no address. On V8 the two bars at bytes
+  38 and 43 of the third row can only come from the start 3E0h.
+- **Source:** `IMG_5197` (rows), `IMG_5198` to `IMG_5207` (V1 to V10) and
+  `IMG_5208.jpeg` (rows after R) in `local/captures/crtc-probe-disk-3/6128/`.
+
 ### C1-HELD-ROLLOVER
 
 - **MODEL LIMIT [C1-HELD-ROLLOVER]** On C0=R0 the held R0 feeds
@@ -943,14 +1057,22 @@ common test and the limits of the timing evidence.
   publishes latched equality (French §21.3.3 p.247). Origin clears
   status even if a fresh equality closes display. The tail of a
   write spanning origin cannot publish early on row zero.
+- **Known mismatch, R6 status:** Trials 004 to 015 of C1-PROBE-3 write R6=35 on
+  row 35, at C0=0, 1, 2 and 12 of raster 0 and at C0=0 and 12 of raster 1, by OUT
+  and by OUTI. On the CPC 6128 bit 5 is high at the first read in all twelve, at
+  C0=36 of the same line. The RTL agrees for the two writes at C0=0 of raster 0. In
+  the other ten the bit is still low at that read and high at the second. The
+  readings rule out limiting publication on the same line to C0=0. They leave
+  the exact character at which the bit rises open.
 - **R6 display:** Sample after both byte fetches. A fresh equality
   closes display until origin. A carried equality does not close it
   again (039C–039F). Zero separately masks the sampled byte
   (§§18.2.3,18.3.3 pp.190,192). Repeating an unchanged equality
   does not retrigger in this model.
-- **Open for R6:** Compare status and paper for writes at C0=0,1,2 on
-  rasters 0 and 1. The early publication window and the byte at which
-  DE changes are inferred. In IVM a row starting on displayed raster
+- **Known mismatch, R6 display:** Pages V1 and V2 of C1-PROBE-3 stop the ink at bytes
+  40 and 42. The RTL stops it at 41 and 43 (C0-PROBE-3).
+- **Open for R6:** The status in the line of the write has no reading before C0=36.
+  In IVM a row starting on displayed raster
   1 misses the early window. `type1_r6_status_opening`, t06a–c,
   `crtc-cpu-phase-test` and `crtc-t80-test` distinguish the two outputs.
 - **Origin control:** `type1_r6_status_origin` compares OUT and OUTI
@@ -1052,15 +1174,18 @@ timing, independently of that display policy.
   of VSYNC ends the pulse before line 9 (060, `0000`; `FFFC` without the write).
   R0=0 at C0=10, so that C0 wraps from 255, shortens it too (061, `FE00`).
   The line counts are `0119` and `012F` respectively.
-- **Replayed by:** `classic-crtc-probe2-test`,
+- **Measured.** C1-PROBE-3 sweeps the duration. R0=0 for 14, 16 and 18 µs gives
+  `FC00 012B`, `F000 0129` and `C000 0127`, and R0=1 for 32 µs gives `0000 0129` (028
+  to 031). The RTL agrees with all four.
+- **Replayed by:** `classic-crtc-probe2-test`, `classic-crtc-probe3-test`,
   `t02n1_type1_ai_short_line_vsync_samples`. The control is
   `t02n2_type1_r0_one_vsync_expires`.
 - **Source:** `images/cpc/CPC/AI_CRTC1_A.webp` on the SHAKER site.
 - **Open.** The readings exclude a hold. They do not establish the
   internal clock or the exact expiry. The AI replay predicts the logical
   fall 364 and 386 characters after the first R0 write for 0 and 1
-  respectively. Sweep the duration of the short interval and the phase
-  of restoring R0 to check the tick model, including in interlace.
+  respectively. Sweep the phase of restoring R0 to check the tick model,
+  including in interlace.
 
 ### C1-VSYNC-DELAY
 
@@ -1089,6 +1214,12 @@ timing, independently of that display policy.
 - **Measured, R8=0 on the line where C4 reaches R7:** Trials 015 to 022 of C1-PROBE-2,
   even frame. At C0=1, 12, 29, 31 and 32 there is no VSYNC (`0000`). At C0=40 there is
   (`FFFF`).
+- **Known mismatch:** C1-PROBE-3, even field with R8=1. R7=33 written at C0=40 of
+  raster 2 of row 33 is seen by the first read, 44 characters later (016, `FFFF`). The
+  RTL waits for the next midpoint (`7FFF`). Without a write in the row, the third read
+  returns high on 025 to 027 (`3FFF`). The IN on 025 spans C0=31 and 32. The RTL
+  returns high only on 026 and 027. Clearing R8 from C0=8 to 20 (017), or at any
+  C0 from 33 to 39 (018 to 024), keeps the pulse on both.
 - **Model.** Compare the live row at MID on each even interlaced
   line. A write in this mode never consumes equality by itself, even
   during a pulse. A late write waits for the next matching MID.
@@ -1258,6 +1389,15 @@ timing, independently of that display policy.
   fields with R9=6. `type1_ivm_missed_r1_r9_7` and
   `type1_ivm_missed_r1_r9_6` raise R1 above R0 briefly on the last
   raster, then miss it in range. Row one keeps 1000h in both fields.
+- **Known mismatch:** C1-PROBE-3, pages V8 and V10.
+  - V8 misses the save of row zero in range. The next row is blank on the CPC, so it
+    shows neither the base nor the R12 change made during it. The row after it starts
+    at byte 3E0h, which the last save of the frame before would give if each row still
+    advanced by 80. The RTL keeps the live base.
+  - V10 without RFD agrees: with R1=70 the rows repeat VMA', in IVM too. After an even
+    arm at the end of a progressive row the CPC shows the base on all later rows. The
+    RTL returns to VMA'. If R1 rises above R0 after an even arm, the CPC still follows
+    R12, and the RTL does not. The same arm in IVM agrees.
 - **Open.** Repeat the R1 variants on a 6128 with distinct patterns at
   each base and at the previous frame's final save. Move the base
   between reloads to distinguish live selection from a copied pointer.
@@ -1314,24 +1454,12 @@ timing, independently of that display policy.
   frame the model predicts 3000h at the start of rows 1–5. After an
   odd frame it predicts 3028h, 3050h, 3078h, 30A0h and 30C8h.
   In both cases row 1 starts at 3028h after the next origin.
-- **Next CPC 6128 session.** Repeat the terminal OUTI at 5/7/63
-  with R9=7 to make each step eight lines high. Fit three CRTC
-  frames of 6, 6 and 27 rows into one 312-line monitor period.
-  Compare the first six rows of each frame. The reference and the
-  rows following the odd arm should advance by 40 characters per
-  row. After the even arm look for a repeated base (3000h), the
-  previous frame’s final save (30F0h) after row zero, or ordinary
-  advances. V9 writes R8=3 then 0 on an even raster every monitor
-  period to seed parity. Otherwise the three CRTC frames would swap
-  the odd and even bands on each pass.
-  Check the top left of the bottom band before scoring a staircase.
-  In the 88f280ad replay, accepting R5=1 at the first step delayed the
-  next frame by one line. The second write missed its terminal raster.
-  Line 96 was lit, 97 blank and the steps restarted at 98, counting
-  from zero at the top of the reference band. The period was 314 lines.
-  Even at the expected period, an ordinary staircase cannot separate
-  a missed arm from cancellation at origin. The picture alone cannot
-  prove field parity. These predictions have no original-machine result yet.
+- **Known mismatch at ordinary origin:** Page V9 of C1-PROBE-3 repeats this
+  terminal OUTI with R9=7, in three frames of 6, 6 and 27 rows per field. After the
+  even arm the CPC 6128 advances normally over rows 0 to 5. The RTL repeats the base.
+  The rows after the odd arm and the reference agree. Line 96 below the reference is
+  not lit apart, so the frame did not slip by a line. The page cannot tell an arm that
+  missed from one that the new frame cancelled.
 
 ### C1-START-COMPARE
 

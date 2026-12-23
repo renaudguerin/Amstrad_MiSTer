@@ -186,6 +186,91 @@ register first sees the value in the next character.
   display test, a stuck frame or a second pulse calibration.
   The disk does not exercise other CRTC types or stock demo software.
 
+## Third counter and sync disk for the CPC 664 and 6128
+
+Build with `python3 scripts/diagnostics/crtc_probe3.py OUTPUT_DIRECTORY` and
+sjasmplus. This is disk 3 D10. The binary must keep the hash in
+`crtc_probe3.sha256`. Start `CRTC3.DSK` with `RUN"C"`, photograph the page, then tap
+Space for each picture. R on the text page repeats the measurements. The captions
+of the pictures still say D7 and D9.
+
+The timing, the fields and the text routines are those of the first two disks. Each
+row gives the hexadecimal mask, the line of the next VSYNC and D, which is 1 if the
+second of the two passes differed from the first. Times are line and character from
+the VSYNC of row 30. O and E select odd and even fields. A star marks a control.
+
+Both machines ran it on 23 December 2026. The results are under C0-PROBE-3 and
+C1-PROBE-3 in the [evidence page](../../docs/evidence/classic.md).
+
+### Replay
+
+`make -C sim classic-crtc-probe3-test` runs the disk as the machines did, all trials
+in order and in two passes, then every picture. `PROBE3` selects less:
+
+```sh
+make -C sim classic-crtc-probe3-test PROBE3="1:V8 1:V10"      # two pictures
+make -C sim classic-crtc-probe3-test PROBE3="--once 0:6-15"   # some trials, one pass
+make -C sim classic-crtc-probe3-test PROBE3="--strict 0:38-45" # against the CPC only
+make -C sim classic-crtc-probe3-quick                         # every trial and picture
+```
+
+The whole pages take about 21, 16 and 30 minutes of processor time. Each is one
+thread, so more cores do not help. The quick run takes about 45 minutes of processor
+time in 33 jobs. On an idle core one picture takes 20 seconds, four trials 90 seconds
+and trials 038 to 045 of CRTC 0, which run together, three minutes.
+
+Without `--strict` a value passes if it is the measured one, or if it is the
+recorded value of a known mismatch. A recorded value that is no longer needed
+fails: delete it from `kKnown664`, `kKnown6128`, `kKnownFirst6128` or `Page::rtl`.
+With `--strict` only the measured values pass, so it fails until the RTL is right.
+`--delay US` moves the start of the program within the frame, and `--press US` the
+R key of `1:rerun`. `--once` makes one pass and cannot check D.
+
+### CPC 664, CRTC 0
+
+| Trials | What they do |
+|---|---|
+| 000, 001 | IVM on lines 68 to 70, then R8=3 at C0=1 of line 71 with C9=7. 000 repeats trial 040 of the second disk with R9=6. 001 holds R9=8 until C0=18 |
+| 002, 003 | No earlier IVM. R9=5, C9=4, odd field, R8=3 at C0=1 or 2 |
+| 004, 005 | R5=8 armed, R8=3 at C0=1 or 2 of line 70, then R4 no longer equal. `0148` if the adjustment had started |
+| 006 to 013 | R8=3 at C0=12 of the last line, for R4=37 or 38, R9=7 or 6, both fields. One more line shows as a count one higher |
+| 014, 015 | The same R4 with IVM held from row 33 to the end |
+| 016 to 019 | R8 bit 0 set or cleared at C0=63 of the last line, or at C0=0 of the next (64) |
+| 020 | R5=0 on the end of an adjustment line, R5=12, then R4=39 |
+| 021 to 024 | R2=60 during a pulse of width 14, then R3=15 at the C0 shown. The low bit is 1 if the Gate Array counted a second HSYNC |
+| 025 to 032, 037 | R7 made equal to the row just entered, then to the next. A mask with ones means that VSYNC came on the second match. 037 leaves IVM first |
+| 033 to 036 | R3 changed by OUTI around the end of the 52nd HSYNC. The low bit is 1 if the interrupt came |
+| 038 to 045 | IVM on odd row 35. R9 changes at C0=12 or 48 of the line where R8=0 comes at C0=30 |
+
+### CPC 6128, CRTC 1
+
+| Trials | What they do |
+|---|---|
+| 000, 001 | Trials 052 and 053 of the second disk, first in the run. 000 starts in either field, so its two passes can differ |
+| 002, 003 | Trial 053 with the field selected |
+| 004 to 015 | R6=35 on row 35 at the C0 shown. 16 reads of status bit 5, the first at C0=36 of the same line |
+| 016, 017 | R8=1, even field. R7=33 at C0=40 of raster 2 of row 33, or R8=0 from C0=8 to 20 of raster 0 |
+| 018 to 024 | R8=0 at the C0 shown of the line where C4 reaches R7 |
+| 025 to 027 | No write. The reads move by 1 µs per trial, 7 µs apart |
+| 028 to 031 | R0=0 or 1 for the time shown, during VSYNC |
+| 032 to 036 | R0=87 by OUTI at C0=63, then one read of VSYNC at the C0 shown of the next line |
+
+### Pictures
+
+On V1 to V8 the bar on the left moves right by five bytes per raster. The bar on the
+right is 4 bytes long, plus 2 for each memory row. The row at R12=32h has a bar apart.
+The caption is memory row 2. V9 and V10 have one step per memory row.
+
+| Page | What it does |
+|---|---|
+| V1, V2 | R6=12 on raster 1 of row 12, inside a white band, at C0=20 by OUT or OUTI |
+| V3, V5 | R5=1 by OUTI at C0=63 of raster 0 of row 4, odd or even field |
+| V4 | The same by OUT, on rows 3 and 6, odd field. On row 6 it is on raster 6 |
+| V6, V7 | As V3 on row 5, odd field, or even field with R12=32h from line 113 to 122 |
+| V8 | R1=20 during the last line of row 0, which misses the save. R12=32h on row 1, R5=1 on row 2, R12=32h again, R5=1 on raster 6 of row 5 |
+| V9 | R5=1 by OUTI on the last character of a frame. Reference, odd arm and even arm, six rows each |
+| V10 | Six bands. Reference. R1=70. R1=70 with IVM. Even arm at the end of row 1. The same in IVM. Even arm, then R1=70 across the end of row 1 and R12=32h for one row |
+
 ## CPC 664 interlace parity and IVM entry
 
 `make -C sim classic-parity-ivm-test` assembles Z8 from
