@@ -3,11 +3,11 @@
 //  Bus sequencer, CPU and memory strobes, sync shaping, interrupts and the
 //  legacy Gate Array register file.
 //
-// In Plus mode this module replaces the ga40010 netlist. It reproduces the
+// The 40489 and 40226 use this sequencer in place of ga40010. It reproduces the
 // Z80/SDRAM timing contract behaviourally: the 16 MHz sequencer,
 // CCLK/PHI/READY/RAS/CAS, the monitor sync shaper, the 52-line interrupt
-// counter and the legacy registers (INKR/BORDER/RMR) that feed asic_video.
-// Pixel generation lives in asic_video.v.
+// counter and the legacy registers (INKR/BORDER/RMR). The two pixel paths
+// live in pixels_40489.v and pixels_40226.v.
 //
 // The state machines follow the published Gate Array timing description in
 // "40010 simplified" V03 by Gerald (as does rtl/GA40010/ga40010.sv); this is

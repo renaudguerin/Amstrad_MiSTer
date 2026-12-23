@@ -962,7 +962,7 @@ assign RA   = ra_eff;
 // A read uses only the low three bits of the selected index:
 //   {R16, R17, STATUS1, STATUS2, R12, R13, R14, R15}
 // so reading R4 returns R12. Writes decode all five bits. &BE00 and &BF00
-// differ only in RS, which type 3 ignores on reads, so both return the
+// differ only in RS. Both chips ignore RS on reads and return the
 // selected register. DO is FF when this module does not answer.
 //
 // STATUS1 and STATUS2 are combinational views of the counters, and some bits
@@ -976,7 +976,7 @@ assign RA   = ra_eff;
 //   VSYNC.
 // - STATUS2 bit 3 resets to 0 and toggles at every 16th frame origin
 //   (§21.3.4.2). §28.1.10 p.293 suggests that it may tell CRTC 3 from CRTC 4,
-//   pending further tests. Only type 3 is implemented.
+//   pending further tests. Both instances use the same toggle for now.
 // - Data writes with an index of 16 or more are ignored. The ACCC documents
 //   truncation for reads only.
 //----------------------------------------------------------------------

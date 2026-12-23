@@ -922,8 +922,8 @@ pixels_40226 pixels4 (
 );
 
 // ASIC register page. asic_ga_timing sends each accepted classic palette
-// write to the 12-bit palette. The classic colour registers feed only the
-// asic_video fallback path and the import at reset.
+// write to the 12-bit palette. The classic colour registers also feed
+// the 40226 pixels, the 40489 fallback and the palette import at reset.
 wire [7:0] asic_regs_dout;
 wire [7:0] asic_pri;
 wire [7:0] asic_splt;
