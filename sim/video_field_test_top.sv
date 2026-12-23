@@ -5,10 +5,11 @@ module video_field_test_top (
     input enable, rs, border,
     input [7:0] data,
     output [7:0] c0, c4, c9,
-    output raw_field, raw_vs,
+    output raw_field, raw_vs, display,
+    output [4:0] ra,
     output ce, hs, vs, field_out, de
 );
-    wire hsync, display;
+    wire hsync;
     CRTC crtc (
         .CLOCK(clk), .CLKEN(clken), .nCLKEN(nclken), .nRESET(reset_n),
         .CRTC_TYPE(crtc_type), .ENABLE(enable), .WRITE_HELD(1'b0), .nCS(~enable),
@@ -17,7 +18,7 @@ module video_field_test_top (
         .SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_VS_PIN(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0),
         .VSYNC(raw_vs), .HSYNC(hsync), .HSYNC_RESTART(), .DE(display),
         .FIELD(raw_field), .FRAME_FIELD(field_out),
-        .CURSOR(), .MA(), .RA(), .SNAP_HCC(c0), .SNAP_ROW(c4), .SNAP_LINE(c9)
+        .CURSOR(), .MA(), .RA(ra), .SNAP_HCC(c0), .SNAP_ROW(c4), .SNAP_LINE(c9)
     );
     wire [21:0] gamma_bus = 22'd0;
     amstrad_video_output output_chain (
