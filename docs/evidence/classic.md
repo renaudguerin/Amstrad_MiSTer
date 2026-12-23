@@ -1240,12 +1240,14 @@ timing, independently of that display policy.
   frame the model predicts 3000h at the start of rows 1–5. After an
   odd frame it predicts 3028h, 3050h, 3078h, 30A0h and 30C8h.
   In both cases row 1 starts at 3028h after the next origin.
-- **Next CPC 6128 session.** Repeat the terminal OUTI on both frame
-  parities. Use normal video timing (R4=38, R9=7, OUTI at 38/7/63)
-  and distinct patterns at 3000h, each successive 40-character row
-  and the previous frame's final save (3618h, equivalent to 30F0h
-  in the short test). Check whether the following rows repeat the
-  base, repeat the final save or advance.
+- **Next CPC 6128 session.** Repeat the terminal OUTI at 5/7/63
+  with R9=7 to make each step eight lines high. Fit three CRTC
+  frames of 6, 6 and 27 rows into one 312-line monitor period.
+  Compare the first six rows of each frame. The reference and the
+  rows following the odd arm should advance by 40 characters per
+  row. After the even arm look for a repeated base (3000h), the
+  previous frame’s final save (30F0h) after row zero, or ordinary
+  advances. These predictions have no original-machine result yet.
 
 ### C1-START-COMPARE
 
