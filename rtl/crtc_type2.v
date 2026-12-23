@@ -214,12 +214,15 @@ wire [3:0] next_ivm_raster = ivm_raster_reset ? 4'd0 : ivm_raster + 4'd1;
 wire address_raster_end = ivm_mode ? ivm_raster == ivm_limit : raster_end;
 wire next_address_raster_end = ivm_mode ? next_ivm_raster == ivm_limit :
                               next_raster == max_raster;
-wire display_end = next_hcc == h_displayed;
+// Only the entry comparison captures VMA' (ACCC §17.4.3 p.186).
+// Either comparison can end display (§17.3 p.181, §17.5.1 p.187).
+wire r1_on_entry = next_hcc == h_displayed;
+wire r1_on_write = write_selected && selected == 5'd1 && DI == hcc;
 // HARDWARE VERIFIED [C2-START-DEADLINE]: on the last line an R12 OUT
 // at C0=R1 still replaces the start byte (ACCC §20.3.3 p.243).
 // MODEL LIMIT [C2-START-DEADLINE]: use the same deadline for R13 and
-// the first enabled character of a held write. R1 itself is compared
-// on entry. A later R1 write cannot trigger another transfer here.
+// the first enabled character of a held write. A later R1 write
+// cannot trigger another transfer here.
 wire frame_reload_open = frame_end && hcc == h_displayed && hcc != 0;
 // R1=0 compares before the last line is evaluated (ACCC §17.4.3 p.186). On
 // entry to a frame, only the AND half of the pointer reload runs.
@@ -437,11 +440,17 @@ always @(posedge CLOCK) begin
 			hsync_released <= 0;
 		end
 
+		// HARDWARE VERIFIED [C2-R1-LIVE]: OUT R1,0 at C0=0 gives a
+		// border line. MODEL LIMIT [C2-R1-LIVE]: any live match
+		// closes on write acceptance, before the first GA byte sample.
 		// HARDWARE VERIFIED [C2-TERMINAL-BYTE]: if R1 has not closed
 		// display, the last byte at R0 is border (ACCC §17.6.2 p.188).
 		// MODEL LIMIT [C2-TERMINAL-BYTE]: close on the opposite CCLK
 		// edge. Line entry reopens display without an R1 transfer.
-		if (nCLKEN && line_end) horizontal_display <= 0;
+		if (CLKEN && line_end)
+			horizontal_display <= h_displayed != 0 && !hsync_next;
+		else if ((CLKEN && r1_on_entry) || r1_on_write || (nCLKEN && line_end))
+			horizontal_display <= 0;
 
 		// HARDWARE VERIFIED [C2-R6-LIVE]: a brief R6 match outside
 		// C4=C9=0 closes display until frame entry (ACCC §18.2.2 p.189).
@@ -465,8 +474,7 @@ always @(posedge CLOCK) begin
 			video_addr <= line_end ? line_addr_on_wrap : next_video_addr;
 			// R12/R13 enter the pending pointer at R1 during the last line
 			// (ACCC §17.4.3 pp.185-186). R1=0 is handled at the line end.
-			if (display_end && !line_end) begin
-				horizontal_display <= 0;
+			if (r1_on_entry && !line_end) begin
 				if (frame_end)
 					next_line_addr <= start_addr;
 				else if (address_raster_end)
@@ -485,7 +493,6 @@ always @(posedge CLOCK) begin
 				if (!add_interlace_line && next_row == v_displayed &&
 				    (frame_end || next_row != row))
 					next_frame_odd <= frame_end ? !next_frame_odd : !frame_odd;
-				horizontal_display <= h_displayed != 0 && !hsync_next;
 				if (frame_end || next_row == v_displayed)
 					vertical_display <= frame_end && v_displayed != 0;
 				line_addr <= line_addr_on_wrap;
