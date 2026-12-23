@@ -138,7 +138,8 @@ is never evidence of what the chip does.
   §16.3 p.169. In an even interlaced frame Type 1 compares in the middle of
   the line and on a W7 after it ([C1-MID-VSYNC-R8](#c1-mid-vsync-r8)). Either
   uses up the match in the same way. A comparison on the tick that ends the
-  pulse extends it instead.
+  pulse extends it instead. [C1-PROBE-5](#c1-probe-5) trials 09–13
+  constrain this case on Type 1 when R0=0.
 - **Derived controls.** `type0_active_vsync_landing` and
   `type1_active_vsync_landing` start a 16-line pulse on row 1 with ten
   rasters per row. Set R7 to 2 or 3 while the pulse is high. Six lines
@@ -1070,6 +1071,72 @@ common test and the limits of the timing evidence.
 - **Source:** `IMG_5197` (rows), `IMG_5198` to `IMG_5207` (V1 to V10) and
   `IMG_5208.jpeg` (rows after R) in `local/captures/crtc-probe-disk-3/6128/`.
 
+### C1-PROBE-4
+
+- **Measured.** CPC 6128, CRTC 1, 23 December 2026. Probe 4 V1,
+  `RUN"P4`. Both photographs give `HLLL`, checksum `EAAA`, two passes,
+  no changes on any trial. R12 is 00. ST is 20 on IMG_5212 and 00 on
+  IMG_5213. The failed controls reject all four predictions printed by
+  the original program, including the FPGA result `LHLH`, checksum `88FB`.
+- **Short lines.** R0=R9=0, R4=63, R7 initially 2. In even interlace
+  the program writes R7=34 on row 12. Trials 00–02 sample VSYNC on
+  rows 30–37 with three forms of port B read. All give `FC` (six high,
+  two low), then `0000` on 16 reads spaced 32 µs apart. R7=35 and
+  no match give exactly the same readings (03–06). The second pulse
+  predicted by [C1-VSYNC-R0-ZERO](#c1-vsync-r0-zero) would still be
+  high in those later samples. A brief dip between reads is unresolved.
+- **Controls.** With interlace off or in an odd frame, R7=34 gives
+  `F8 0000` (07, 09). With interlace off, R7=35 gives `FF FFF0` (08).
+  With R7 initially 30 in an even frame, writing R8=0 on row 29, 30
+  or 31 gives masks `FF00 FF00 0000` (10–12). In the odd frame all
+  three give `FF00` (13–15). The remaining short-line trials 16–23
+  all give `0000`. The first few rows of the pulse were never read.
+  A later start and a longer pulse can both explain the end.
+- **Normal lines.** R0=63, an even interlaced start, then R8=0 during
+  the pulse. Write R7=32 on its last line at C0=30 through 34
+  (24–28). The masks are `0000 0000 FFFF FFFF FFFF`. The model first
+  gives `FFFF` at 33. Trial 26 shows a separate discrepancy at C0=32.
+- **Source.** IMG_5212.DNG and IMG_5213.DNG in
+  `local/captures/crtc-probe-disk-4/`. The photographs establish two
+  runs. We do not know which key started the second one.
+- **Replay.** P4.BIN on the production T80 at 1820deb7 agrees on 17,
+  20, 21, 24, 25, 27 and 28 only.
+
+### C1-PROBE-5
+
+- **Measured.** CPC 6128, CRTC 1, 23 December 2026. Probe 5 V1,
+  `RUN"P5`. IMG_5214 and IMG_5215 in `local/captures/crtc-probe-disk-5/`
+  both give `B680`, two passes and no changes. ST reads 20 then 00.
+  Each trial samples port B in two windows of eight character positions.
+  Eight runs move the reads one character at a time. Trial 19 moves
+  the write instead. Positions are in characters (1 µs).
+- **Start and length.** The numbers below are the first high sample
+  relative to the matching row and the number of high characters.
+  These distinguish a delayed start from a later end in [Probe 4](#c1-probe-4).
+
+  | R0 | Even interlace | Odd interlace |
+  |---|---|---|
+  | 0 | +1, 33 | +0, 33 |
+  | 1 | +1, 33 | +0, 33 |
+  | 2 | +2, 49 | +0, 48 |
+  | 3 | +2, 64 | +0, 64 |
+  | 63 | +32, 1024 | +0, 1024 |
+
+  Trial 02 with interlace off gives +0, 33 at R0=0. Even starts for
+  R0=42 and 43 both give +22. The odd start for R0=43 gives +0.
+- **Second match at R0=0.** R7 initially 13. Change it to 46, 47 or 48
+  during the pulse in even interlace (09–11). The second windows are
+  `F0 FF F3`. In particular the match 34 rows after the first gives
+  `FF`. A model that waits one character for every even start gives
+  `F7` here. The odd controls (12–13) give `FF EF` at 33 and 34 rows.
+  An immediate extension on the last count fits both parities. These
+  samples cannot exclude a shorter dip between reads.
+- **Ordinary lines.** Trial 19 sweeps the R7=32 write of Probe 4
+  from C0=28 to 35. The resulting `0F` places the first high sample
+  at write position 32, confirming the boundary in Probe 4 trial 26.
+- **Replay.** P5.BIN on the production T80 and both runs of the fitted
+  core at 3c142228 give `9FA2`, with differences on 13 trials.
+
 ### C1-HELD-ROLLOVER
 
 - **MODEL LIMIT [C1-HELD-ROLLOVER]** On C0=R0 the held R0 feeds
@@ -1252,8 +1319,10 @@ timing, independently of that display policy.
   17 clocks short of 32 full characters. The pin can fall for those 17
   clocks before a new midpoint match. For example, set R0=R9=0, R4=63
   and R7=2, then write R7=34 on row 12. The model gives that gap with
-  R8=1 in an even frame and stays high with R8=0. The measurements below
-  shorten lines during a pulse. They do not measure this onset.
+  R8=1 in an even frame and stays high with R8=0. Both predictions
+  disagree with [C1-PROBE-4](#c1-probe-4) trials 00–02 and 07. The
+  earlier measurements below shorten lines during an existing pulse.
+  [C1-PROBE-5](#c1-probe-5) measures a new pulse over 33 characters.
 - **Measured:** SHAKER AI 008D on an original CRTC 1. VSYNC is high in all four
   PPI port B bit 0 samples, in both the R0=0 and the R0=1 group. It stays high
   after R0 is widened.
@@ -1327,8 +1396,8 @@ timing, independently of that display policy.
   fall at C0=0 confirms the count above, a fall in the middle means that the
   half line before the write is not counted. A matching W7 at C0=40 during a
   pulse that ends on the next line shows whether the equality is used up
-  (CRTC-VSYNC-ACTIVE-MATCH). Nothing has measured VSYNC in an even interlaced
-  frame with R0 below 3.
+  (CRTC-VSYNC-ACTIVE-MATCH). [C1-PROBE-4](#c1-probe-4) measures the R0=0
+  case. The R0=63 timing window alone does not predict those readings.
 
 ### C1-R7-IMMEDIATE
 
