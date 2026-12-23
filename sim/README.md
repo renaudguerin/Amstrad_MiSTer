@@ -20,6 +20,10 @@ CI builds it with `USE_LUA=0`. For a local run, put `sjasmplus` on PATH.
 
 Behaviour changes require a deterministic test that fails before the fix and passes after it. Derive expected results from hardware or a cited primary source, not simulator output. The French Amstrad CPC CRTC Compendium is the written reference for classic CRTC rules; hardware observations outrank it.
 
+The Type 1 VSYNC tests that depend on the middle of a line use the board's
+64 clocks per character. A shorter character can miss the comparison between
+the R8 write and the PPI read on [disk 3](../docs/evidence/classic.md#c1-mid-vsync-r8).
+
 ## Comparing classic CRTC revisions
 
 `make -C sim soak` checks the [current golden](soak-golden-history.md).

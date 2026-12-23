@@ -1167,11 +1167,19 @@ timing, independently of that display policy.
 ### C1-VSYNC-R0-ZERO
 
 - **Model.** Count 32 halves of a line. C0=0 and the middle each count once.
-  At R0=0 only C0=0 counts, so a pulse lasts 32 characters. Bare overflow
-  still reaches zero. A direct R7 write includes the partial line (French
-  ACCC §§13.3,14.2,16.4.2 pp.115,133,171). The middle is the clock that starts
+  At R0=0 only the start of each character counts. A pulse starting
+  there lasts 32 characters. Bare overflow still reaches zero. A direct R7
+  write includes the partial line (French ACCC §§13.3,14.2,16.4.2
+  pp.115,133,171). The middle is the clock that starts
   VSYNC in an even interlaced frame ([C1-MID-VSYNC-R8](#c1-mid-vsync-r8)), so
-  with R0 above 0 a pulse that starts there lasts exactly 16 lines.
+  with a fixed R0 above 0 a pulse that starts there lasts exactly 16 lines.
+- **Model limit at R0=0.** An even interlaced pulse starts 17 clocks
+  into the only character. The 32nd count falls at a character boundary,
+  17 clocks short of 32 full characters. The pin can fall for those 17
+  clocks before a new midpoint match. For example, set R0=R9=0, R4=63
+  and R7=2, then write R7=34 on row 12. The model gives that gap with
+  R8=1 in an even frame and stays high with R8=0. The measurements below
+  shorten lines during a pulse. They do not measure this onset.
 - **Measured:** SHAKER AI 008D on an original CRTC 1. VSYNC is high in all four
   PPI port B bit 0 samples, in both the R0=0 and the R0=1 group. It stays high
   after R0 is widened.
