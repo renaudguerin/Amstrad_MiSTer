@@ -41,6 +41,43 @@ struct Bench {
         d.enable = 0; d.eval();
     }
     void reg(unsigned n, unsigned value) { write(false, n); write(true, value); }
+
+    // Full video, 312/313 lines. The extra line after the even field puts
+    // RA 0 at DE row 40 and RA 1 at row 41. ASCAL uses the previous field's
+    // last DE sample at SOF (sys/ascal.vhd, i_flm). To weave them at 81,82
+    // it needs F1 high during the even field and low during the odd one.
+    // Comparing F1 only with raw FIELD misses an inversion shared by both.
+    void check_weave(unsigned type, unsigned entry) {
+        d.reset_n = 0; d.crtc_type = type; d.enable = 0; d.border = 0;
+        const unsigned regs[] = {63,40,46,0x8e,77,0,50,60,0,type ? 7u : 6u};
+        for (unsigned r = 0; r < 10; ++r) { reg(r, regs[r]); tick(); }
+        write(false, 8);
+        d.reset_n = 1;
+        auto seek = [&](unsigned row, int raster = -1) {
+            do {
+                tick();
+                if (ticks > 10000000) throw std::runtime_error("IVM entry timed out");
+            } while (ticks % kClassicCharacterClocks != 9 || d.c0 != 10 ||
+                     d.c4 != row || (raster >= 0 && d.c9 != raster));
+        };
+        // Enter from consecutive progressive frames. Raster 1 allows both
+        // type 1 entry phases to survive the change of mode.
+        for (unsigned i = 0; i <= entry; ++i) seek(20, 1);
+        write(true, 3);
+        unsigned seen = 0;
+        for (unsigned i = 0; i < 2; ++i) {
+            seek(0);
+            if (!d.display || d.ra > 1 || d.field_out != (d.ra == 0))
+                throw std::runtime_error("CRTC " + std::to_string(type) +
+                    " IVM entry +" + std::to_string(entry) + " first paper RA=" +
+                    std::to_string(d.ra) + " DE=" + std::to_string(d.display) +
+                    " F1=" + std::to_string(d.field_out));
+            seen |= 1u << d.ra;
+            if (i == 0) seek(20);
+        }
+        if (seen != 3) throw std::runtime_error("missing IVM field");
+    }
+
     void run(const std::filesystem::path& path, bool pulses, bool interlace, bool recovery,
              bool border) {
         d.reset_n = 0; d.crtc_type = 1; d.enable = 0; d.border = border;
@@ -88,6 +125,11 @@ int main(int argc, char** argv) {
         if (argc != 2) throw std::runtime_error("usage: video_field_tests output-directory");
         std::filesystem::path dir(argv[1]);
         std::filesystem::create_directories(dir);
+        for (unsigned type : {0, 1})
+            for (unsigned entry : {0, 1}) {
+                Bench b;
+                b.check_weave(type, entry);
+            }
         for (bool border : {false, true})
           for (const auto& name : {"progressive", "pulse", "interlace", "recovery"}) {
             Bench b; b.run(dir / ((border ? "border-" : "") + std::string(name) + ".txt"),

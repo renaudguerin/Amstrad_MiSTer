@@ -508,6 +508,103 @@ void check_type0_half_line_vsync() {
     require(rises == 1 && !old, sp.name + ": the fixture must contain one whole pin pulse");
 }
 
+// MODEL LIMIT [CRTC-SNA-LATCHES]. On type 0 an ordinary row match has
+// already counted, whether the preceding short line blocked VSYNC
+// [C0-VSYNC-SHORT-LINE] or a two-line pulse has ended. Repeat the short
+// line with R7=5 so the same OUT creates the first match on row 1.
+// On type 1 an even interlaced row still awaits its midpoint.
+enum class VsyncSave { Blocked, Unmatched, Expired, BeforeMid };
+
+bool check_vsync_match(VsyncSave point) {
+    const unsigned type = point == VsyncSave::BeforeMid;
+    const bool short_line = point == VsyncSave::Blocked || point == VsyncSave::Unmatched;
+    const uint8_t r7 = point == VsyncSave::Unmatched ? 5 : 1;
+    const bool first_line_pulse = type || point == VsyncSave::Unmatched;
+    Program p(false, type);
+    const std::string name = type ? "before MID" : short_line ?
+                             "short line R7=" + std::to_string(r7) : "expired VSYNC";
+    const uint8_t regs[] = {uint8_t(short_line ? 1 : 63), 40, 46, 0x2e, 7, 0, 6, r7, uint8_t(type), 7};
+    std::copy(std::begin(regs), std::end(regs), p.header.begin() + 0x43);
+    p.header[0xac] = short_line ? 6 : 7; // two short lines or one full line before row 1
+    std::fill(p.ram.begin() + 0x8000, p.ram.end(), 0); // NOPs, interrupts disabled
+    if (short_line) {
+        p.header[0x13] = 63;
+        p.header[0x14] = 0xbd; // BC=BD3F, R0 selected
+        p.org(0x8003);
+        p.db({0xed, 0x49});    // widen R0 after entering row 1
+    }
+    if (!type) {
+        // Leave room for the save on raster 2, then rewrite R7 on that raster.
+        p.org(0x8000 + (short_line ? 4 : 64) + 2 * 64 + 28);
+        p.db({0x01, 7, 0xbc, 0xed, 0x49, 0x04, 0x0e, 1, 0xed, 0x49, 0x76});
+    }
+    const unsigned raster = type ? 0 : 2;
+    const unsigned position = (raster << 15) | (1 << 8) | 8; // C9, C4=1, C0=8
+    const SavePoint sp = {name, 0,
+        [=](const Bench& b, bool, const Program&) {
+            return (b.obs.crtc & 0xfffff) == position;
+        },
+        [=](const std::vector<uint8_t>& s) {
+            return s[0x43] == 63 && s[0x4a] == r7 && s[0xa9] == 8 && s[0xab] == 1 &&
+                   s[0xac] == raster && !((s[0x57] | s[0xb0]) & 1) ? std::string() :
+                   "expected row 1 with saved R7=" + std::to_string(r7) + " and VSYNC low";
+        }};
+    const Saved s = save(false, type, p, sp);
+    Bench ref(false, type), rep(false, type);
+    start(ref, p);
+    constexpr unsigned vs = 1u << 22, irq = 1u << 11;
+    bool pulse = false;
+    for (uint64_t i = 0; i < s.edge; ++i) {
+        if (i + 1 == s.edge) require((ref.obs.ga >> 16) & 1, name + ": missing reference CCLK");
+        pulse |= bool(ref.obs.crtc & vs);
+        ref.tick();
+    }
+    require(pulse == (point == VsyncSave::Expired), name + ": wrong VSYNC history before save");
+    require((ref.obs.crtc & 0x4fffff) == position && (ref.obs.ga & irq),
+            name + ": expected low VSYNC and no pending IRQ at the saved character");
+    rep.load(s.image, 64);
+    rep.until([&] { return rep.dut.sna_load; }, 4096, name + ": apply");
+    rep.tick();
+
+    // 124 lines cover the rest of this frame and the whole next frame,
+    // including interlace, stopping before the third row-1 pulse.
+    // With interrupts disabled, the first GA request stays pending.
+    bool selected = false, written = false, old = false;
+    unsigned rises = 0;
+    constexpr unsigned window = 124 * 64 * clocks_per_character;
+    unsigned first_vs = window, first_irq = window;
+    for (unsigned i = 0; i < window; ++i) {
+        if (((ref.obs.crtc ^ rep.obs.crtc) & vs) && first_vs == window) first_vs = i;
+        if (((ref.obs.ga ^ rep.obs.ga) & irq) && first_irq == window) first_irq = i;
+        // WR_n and IORQ_n low. Check the guest actually repeated the write
+        // at the same clock in both runs, while C4 is still 1.
+        if (!(ref.obs.cpu & 0x05000000) || !(rep.obs.cpu & 0x05000000)) {
+            require(!((ref.obs.cpu ^ rep.obs.cpu) & 0x05ffffff), name + ": different I/O write");
+            const unsigned bus = ref.obs.cpu & 0xffffff;
+            if (bus == 0x07bc07) selected = true;
+            if (selected && bus == 0x01bd01 && !((ref.obs.crtc ^ position) & 0xfff00))
+                written = true;
+        }
+        const bool pin = ref.obs.crtc & vs;
+        if (pin && !old) {
+            if (!rises) {
+                require((i < (64 - 8) * clocks_per_character) == first_line_pulse,
+                        name + ": wrong first-line VSYNC");
+                require(type || written, name + ": VSYNC before the guest wrote R7");
+            }
+            ++rises;
+        }
+        old = pin;
+        ref.tick();
+        rep.tick();
+    }
+    require(rises == (first_line_pulse ? 2 : 1) && !(ref.obs.ga & irq),
+            name + ": missing reference pulse or IRQ");
+    if (first_vs != window) std::cerr << name << ": VSYNC differs at +" << first_vs << '\n';
+    if (first_irq != window) std::cerr << name << ": GA INT_n differs at +" << first_irq << '\n';
+    return first_vs == window && first_irq == window;
+}
+
 // A v1/v2 register file still programs R0. V3 counters must not affect it.
 void check_legacy(bool plus, unsigned type, const Saved& saved) {
     for (unsigned version : {1u, 2u}) {
@@ -538,6 +635,15 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
         if (only.empty() || std::find(only.begin(), only.end(), sp.name) != only.end())
             points.push_back(sp);
 
+    int failures = 0;
+    if (type <= 1 && (only.empty() || std::find(only.begin(), only.end(), "vsync-match") != only.end())) {
+        if (type == 0) {
+            for (auto point : {VsyncSave::Blocked, VsyncSave::Unmatched, VsyncSave::Expired})
+                if (!check_vsync_match(point)) ++failures;
+        } else if (!check_vsync_match(VsyncSave::BeforeMid)) ++failures;
+        std::cout << (failures ? "FAIL " : "PASS ") << machine << " vsync-match" << std::endl;
+        if (points.empty()) return failures ? 1 : 0;
+    }
     require(!points.empty(), "no matching save points");
     std::vector<Saved> saved;
     uint64_t last = 0;
@@ -565,7 +671,6 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
         }
     }
 
-    int failures = 0;
     for (unsigned k = 0; k < points.size(); ++k) {
         const auto& s = saved[k];
         const auto& sp = points[k];
