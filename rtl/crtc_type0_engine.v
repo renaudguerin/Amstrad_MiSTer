@@ -19,70 +19,43 @@ module crtc_type0_engine
 (
 	input            CLOCK,
 	input            CLKEN,
-	input            nRESET,
 	input            nCLKEN,
-	input            sna_hde,
-	input            sna_vde,
-	input            r1_write,
-	input            r6_write,
-	input            SNA_LOAD,
-	input            SNA_V3,
-	input      [3:0] SNA_HSC,
-	input            SNA_HS,
-	input            sna_ivm,      // v3 seed of a line in IVM
-	input      [4:0] SNA_R9,
-	input      [7:0] SNA_HCC,
-	input      [4:0] SNA_LINE,
-	input            SNA_ADJ,
-	output reg [6:0] r4_data,
+	input            nRESET,
 
 	input      [4:0] addr,
 	input            RS,
-	output reg [7:0] DO,
 	input      [7:0] DI,
-	input            r0_write,
-	input            r4_strobe,
-	input            r4_enabled,
-	input            r5_write,
-	input            r7_write,
-	input            r8_write,
-	input            r9_write,
-	output           r4_store,
+	output reg [7:0] DO,
+	input    [127:0] regs,
+	input     [15:0] enabled,
+	input     [15:0] held,
+	output reg [15:0] store,
+	output reg [6:0] r4_data,
 
-	input      [7:0] R0_h_total,
-	input      [7:0] R1_h_displayed,
-	input      [7:0] R2_h_sync_pos,
-	input      [3:0] R3_h_sync_width,
-	input      [6:0] R4_v_total,
-	input      [4:0] R5_v_total_adj,
-	input      [6:0] R6_v_displayed,
-	input      [6:0] R7_v_sync_pos,
-	input      [1:0] R8_skew,
-	input      [1:0] R8_interlace,
-	input      [4:0] R9_v_max_line,
+	input            SNA_LOAD,
+	input            SNA_V3,
+	input    [127:0] SNA_REGS,
+	input      [7:0] SNA_HCC,
+	input      [6:0] SNA_ROW,
+	input      [4:0] SNA_LINE,
+	input            SNA_ADJ,
+	input      [3:0] SNA_HSC,
+	input            SNA_HS,
+	input            SNA_VS,
+	input            SNA_VS_PIN,
+	input      [3:0] SNA_VSW,
 
 	output reg [7:0] hcc,
 	output reg [4:0] line,
 	output reg [6:0] row,
 	output reg       in_adj,
 
-	input            SNA_VS,
-	input            SNA_VS_PIN,
-	input      [3:0] SNA_VSW,
 	output reg       VSYNC,
 	output reg       vs_active,
 	output           FIELD,
 	output reg       FRAME_FIELD,
 	output reg [3:0] vs_elapsed,
-	input      [6:0] SNA_ROW,
-	input      [6:0] SNA_R7,
-	input      [3:0] R3_v_sync_width,
 
-	input     [13:0] start_addr,
-	input     [13:0] sna_start,
-	input      [4:0] cursor_start,
-	input      [4:0] cursor_end,
-	input     [13:0] cursor_addr,
 	output reg [13:0] MA,
 	output           CURSOR,
 
@@ -93,6 +66,32 @@ module crtc_type0_engine
 	output     [4:0] address_ra
 );
 
+// Stored operands use the snapshot byte layout, R0 in the low byte.
+wire [7:0] R0_h_total      = regs[ 0 +: 8];
+wire [7:0] R1_h_displayed  = regs[ 8 +: 8];
+wire [7:0] R2_h_sync_pos   = regs[16 +: 8];
+wire [3:0] R3_h_sync_width = regs[24 +: 4];
+wire [3:0] R3_v_sync_width = regs[28 +: 4];
+wire [6:0] R4_v_total      = regs[32 +: 7];
+wire [4:0] R5_v_total_adj  = regs[40 +: 5];
+wire [6:0] R6_v_displayed  = regs[48 +: 7];
+wire [6:0] R7_v_sync_pos   = regs[56 +: 7];
+wire [1:0] R8_interlace    = regs[64 +: 2];
+wire [1:0] R8_skew         = regs[68 +: 2];
+wire [4:0] R9_v_max_line   = regs[72 +: 5];
+wire [4:0] cursor_start    = regs[80 +: 5];
+wire [4:0] cursor_end      = regs[88 +: 5];
+wire [13:0] start_addr     = {regs[96 +: 6], regs[104 +: 8]};
+wire [13:0] cursor_addr    = {regs[112 +: 6], regs[120 +: 8]};
+
+// MODEL LIMIT [CRTC-SNA-LATCHES]: seed display from the loaded position
+// and registers. V3 has no address history, so both pointers start at R12/13.
+wire [6:0] SNA_R7 = SNA_REGS[56 +: 7];
+wire [4:0] SNA_R9 = SNA_REGS[72 +: 5];
+wire [13:0] sna_start = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
+wire sna_ivm = &SNA_REGS[64 +: 2];
+wire sna_hde = SNA_HCC < SNA_REGS[8 +: 8];
+wire sna_vde = !SNA_ADJ && SNA_ROW < SNA_REGS[48 +: 7];
 
 // A type 0 line restored with R8=3 is already doubled (ACCC §19.8.1 p.220). V3
 // does not hold the field. With odd R9 a row whose ParityC9 is 1 ends at
@@ -109,20 +108,34 @@ wire sna_pr6 = sna_stretch && (SNA_ROW[0] == sna_vde);
 // strobe. The last-line comparison can also sample the data before that, once
 // the board no longer holds the write (ACCC §12.2 pp.94-95). The adjustment
 // comparison keeps its inclusive window (§11.2.2 pp.82-83).
+wire r4_strobe = enabled[4] || held[4];
 reg r4_strobe_d;
 always @(posedge CLOCK) begin
 	r4_strobe_d <= r4_strobe && !SNA_LOAD;
 	if (r4_strobe) r4_data <= DI[6:0];
 end
-assign r4_store = r4_strobe_d && !r4_strobe;
-wire r4_data_pending = r4_strobe_d && r4_enabled;
+
+wire r4_release = r4_strobe_d && !r4_strobe;
+wire r4_data_pending = r4_strobe_d && enabled[4] && !SNA_LOAD;
+
+// French ACCC §§14.5.4,14.7.1 pp.140–143. The incoming character
+// sees both horizontal comparisons before the repeated ENABLE store.
+// HARDWARE VERIFIED [CRTC-R2-HELD-WRITE]: moving R2 away can cancel the pulse.
+// Store R3 atomically. The vertical counter still sees the old byte on this edge.
+// MODEL LIMIT [CRTC-HS-WINDOW]: held R3l also changes an old terminal.
+always @* begin
+	store = enabled;
+	if (CLKEN) store[3:2] = enabled[3:2] | held[3:2];
+	store[4] = r4_release;
+	if (SNA_LOAD) store = 16'd0;
+end
 
 // HD6845S, French ACCC §§19.5.2,19.8.1 pp.206–208,220–225.
 // HARDWARE VERIFIED [C0-IVM-MODE-LATCH] W8 at zero already affects the first word.
 // HARDWARE VERIFIED [C0-IVM-PARITY-SEED] R9 parity selects the odd-row inversion.
 reg parity_frame, parity_r6, line_ivm, stretch;
-wire [1:0] mode = r8_write ? DI[1:0] : R8_interlace;
-wire [4:0] limit = r9_write ? DI[4:0] : R9_v_max_line;
+wire [1:0] mode = store[8] ? DI[1:0] : R8_interlace;
+wire [4:0] limit = store[9] ? DI[4:0] : R9_v_max_line;
 wire ivm = &mode;
 // MODEL LIMIT [C0-IVM-ODD-R9-EXIT] On exit retain the last doubled
 // address until the next line. A later W9 replaces the only copy of
@@ -130,7 +143,7 @@ wire ivm = &mode;
 reg exit_parity;
 wire live_parity = parity_frame ^ (row[0] && R9_v_max_line[0]);
 always @(posedge CLOCK) begin
-	if (&R8_interlace && r8_write) exit_parity <= live_parity;
+	if (&R8_interlace && store[8]) exit_parity <= live_parity;
 end
 wire pin_parity = &R8_interlace ? live_parity : exit_parity;
 wire raster_parity = ivm ? parity_frame ^ (row[0] && limit[0]) : pin_parity;
@@ -150,7 +163,7 @@ assign address_ra = (hcc == 0 ? &R8_interlace : line_ivm) ?
 // MODEL LIMIT [C0-R4-STORE] Only the opening pair can see unreleased W4.
 reg armed, pair_at_one, previous_match, stop;
 wire opening = hcc < 2;
-wire equal4 = row == (r4_store ? r4_data : (opening && r4_data_pending) ? DI[6:0] : R4_v_total);
+wire equal4 = row == (r4_release ? r4_data : (opening && r4_data_pending) ? DI[6:0] : R4_v_total);
 wire pair_match = equal4 && raster_match;
 wire arm = (hcc != 0 && armed) || (opening && pair_match);
 wire running = in_adj || arm;
@@ -161,7 +174,7 @@ wire [4:0] next_raster = selected && raster_match ? 5'd0 : increment;
 // HARDWARE VERIFIED [C0-LINE-END-COMPARE] Restoring R5 cannot undo a hit.
 // MODEL LIMIT [C0-ADJ-R5-CANCEL] At h=2 compare the candidate from h=1,
 // then the live next raster through the last character. C9 itself stays live.
-wire [4:0] adjust = r5_write ? DI[4:0] : R5_v_total_adj;
+wire [4:0] adjust = store[5] ? DI[4:0] : R5_v_total_adj;
 wire [4:0] candidate = hcc == 2 ? (pair_at_one ? 5'd0 : increment) : next_raster;
 wire hit = (hcc != 0 && stop) || (!opening && running && candidate == adjust);
 // HARDWARE VERIFIED [C0-R9-TERMINAL-R4] C4 alone remembers the previous match.
@@ -173,7 +186,7 @@ wire step_row = selected && (raster_match || (!opening && previous_match && !SNA
 // MODEL LIMIT [C0-R0-WIDENING] Widening 1 at h=1 can leave a C4 carry
 // without a line end. B0 still waits for ENABLE.
 reg frozen, widen, single_line;
-wire widen_now = r0_write && hcc == 1 && R0_h_total == 1 && DI > 1 &&
+wire widen_now = store[0] && hcc == 1 && R0_h_total == 1 && DI > 1 &&
                  !in_adj && adjust == 0 && mode == 0 && (armed || line == limit);
 wire r0_frozen = hcc == 0 && R0_h_total == 0;
 wire line_new = hcc == R0_h_total && hcc != 0;
@@ -307,15 +320,15 @@ wire seam = CLKEN && line_new;
 wire entry = CLKEN && row_new;
 wire changed = CLKEN && ((row_new && row_next != row) ||
                          carry);
-wire [6:0] vs_target = r7_write ? DI[6:0] : R7_v_sync_pos;
+wire [6:0] vs_target = store[7] ? DI[6:0] : R7_v_sync_pos;
 wire unequal = (row_new ? row_next : row) != vs_target;
 wire rearm = changed || (seam && line_next == 0 && unequal) ||
-             (r7_write && vs_active && row != vs_target);
+             (store[7] && vs_active && row != vs_target);
 
 // MODEL LIMIT [C0-R7-ROW-END]: suppress the departing comparison only
 // where C4 changes at this line end. A coincident write feeds the landing.
 wire landing = entry && row_next == vs_target;
-wire jit = r7_write && row == vs_target && !(row_new && row_next != row);
+wire jit = store[7] && row == vs_target && !(row_new && row_next != row);
 wire match = landing || jit;
 
 // HARDWARE VERIFIED [C0-VSYNC-SHORT-LINE]: a short predecessor consumes
@@ -422,7 +435,7 @@ always @(posedge CLOCK) begin
 	else if (SNA_LOAD && SNA_V3) hde <= sna_hde;
 	else if (CLKEN && hcc_next == R1_h_displayed) hde <= 0;
 	else if (CLKEN && line_new) hde <= 1;
-	else if (r1_write && hcc == DI) hde <= 0;
+	else if (store[1] && hcc == DI) hde <= 0;
 end
 
 // French §§18.1,18.2.2,18.3.2 pp.189,191. Compare after each fetch:
@@ -431,7 +444,7 @@ end
 wire [6:0] display_row = CLKEN && (row_new || carry) ? row_next : row;
 wire [4:0] display_line = CLKEN && line_new ? line_next : line;
 wire [7:0] display_h = CLKEN ? hcc_next : hcc;
-wire [6:0] displayed = r6_write ? DI[6:0] : R6_v_displayed;
+wire [6:0] displayed = store[6] ? DI[6:0] : R6_v_displayed;
 wire first_raster = display_row == 0 && display_line == 0;
 // MODEL LIMIT [C0-R6-WRITE-APERTURE] On the first raster only R1
 // makes the conflict definitive, including a match written there.
@@ -444,7 +457,7 @@ always @(posedge CLOCK) begin
 	else if (SNA_LOAD && SNA_V3) vde <= sna_vde;
 	// MODEL LIMIT [C0-R6-FROZEN-BORDER] A positive restore before
 	// thaw keeps the border until origin. Thaw first resumes alternation.
-	else if (r0_frozen && zero && r6_write && DI[6:0] != 0) vde <= 0;
+	else if (r0_frozen && zero && store[6] && DI[6:0] != 0) vde <= 0;
 	else if (CLKEN || nCLKEN)
 		vde <= (vde || (CLKEN && frame_new_w)) && !close_display;
 end
