@@ -57,9 +57,17 @@ struct TestCase {
     std::array<uint8_t, 16> inks;
     bool same_mode_jit = false;
     bool short_r3_jit = false;
+    bool sync_only = false;
 };
 
-// 29 mixed/same-mode controls and 8 fixed ordinary 2->0 controls
+// French ACCC §§14.5.1–2 pp.137–138. Move R2 to 18 so the same OUT
+// at C0=22 cuts a ten-character pulse at C3=4. The preset control
+// rewrites R2 unchanged with R3 already 4, leaving the end undisturbed.
+TestCase sync_four(const char* name, unsigned type, bool preset, unsigned data) {
+    return {name, preset, false, preset ? 4u : 10u, 18, data, 2, 2, type,
+            {{182, 109, 227, 156, 93, 166}}, {{0, 4}}, false, false, true};
+}
+
 const std::vector<TestCase> ALL_CASES = {
     // --- Retained mixed/same-mode cases ---
     {"ordinary_2to0-type0-2to0", true, false, 2, 22, 22, 2, 0, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}},
@@ -107,7 +115,13 @@ const std::vector<TestCase> ALL_CASES = {
     {"jit-short-r3-zero-type0", false, false, 14, 22, 0, 2, 2, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true},
     {"jit-short-r3-one-type0", false, false, 14, 21, 1, 2, 2, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true},
     {"jit-short-r3-zero-type1", false, false, 14, 22, 0, 2, 2, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true},
-    {"jit-short-r3-one-type1", false, false, 14, 21, 1, 2, 2, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true}
+    {"jit-short-r3-one-type1", false, false, 14, 21, 1, 2, 2, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true},
+
+    sync_four("preset-r3-four-type0", 0, true, 18),
+    sync_four("preset-r3-four-type1", 1, true, 18),
+    sync_four("jit-four-type0", 0, false, 4),
+    sync_four("jit-four-type1", 1, false, 4),
+    sync_four("jit-four-to-zero-type1", 1, false, 0)
 };
 
 struct CaseResult {
@@ -119,7 +133,8 @@ struct CaseResult {
     unsigned rgb_bad = 0;
     unsigned blank_constraints = 0;
     unsigned blank_bad = 0;
-    bool hs_fall_bad = false;
+    bool hs_fall_bad = false, monitor_bad = false;
+    unsigned raw_width = 0, monitor_width = 0;
     bool pass = false;
 };
 
@@ -144,7 +159,7 @@ CaseResult run_case(const TestCase& c) {
     const uint8_t regs[] = {63, 40, 0, 0, 38, 0, 25, 30, 0, 7, 0, 0, 0x30, 0, 0, 0};
     for (unsigned i = 0; i < 16; ++i) s[0x43 + i] = regs[i];
     s[0x45] = c.r2;
-    s[0x46] = c.ordinary ? 2 : 14;
+    s[0x46] = c.width;
     s[0x42] = c.ordinary ? 2 : 3;
     s[0x40] = 0x8c | c.oldmode;
     s[0x41] = 0;
@@ -208,10 +223,10 @@ CaseResult run_case(const TestCase& c) {
             if (relative != 840 || d.c0 != 22 || d.dbg_char_phase != 8 || d.cpu_addr != 0xbd03 ||
                 d.crtc_reg != (c.ordinary ? 2 : 3) || d.r2_value != c.r2 || d.r3_value != c.width)
                 fail_setup("CRTC accepted write phase/selection/old registers");
-            if (c.short_r3_jit && d.crtc_data != c.value)
-                fail_setup("short OUT (C),E data");
-            if (!c.ordinary && !c.fixed && (!d.raw_hs || d.hsc != c.value))
-                fail_setup("genuine R3.JIT requires active HS at the written C3");
+            if (d.crtc_data != c.value)
+                fail_setup("OUT (C),E data");
+            if (!c.ordinary && (!d.raw_hs || d.hsc != (c.sync_only ? 4 : c.value)))
+                fail_setup("R3 cut requires active HS at target C3");
             if (!store_tick) {
                 store_tick = relative;
                 store_c0 = d.c0;
@@ -252,7 +267,8 @@ CaseResult run_case(const TestCase& c) {
 
         if (active) {
             bool hs = d.raw_hs;
-            if (d.c0 >= 20 && d.c0 <= 27) {
+            if (c.sync_only) res.monitor_width += d.selected_hs;
+            if (d.c0 >= 18 && d.c0 <= 27) {
                 if (hs && !oldhs && !rise_tick) rise_tick = relative;
                 if (!hs && oldhs && rise_tick && !fall_tick) fall_tick = relative;
             }
@@ -267,7 +283,9 @@ CaseResult run_case(const TestCase& c) {
     };
 
     // 3. Reset and SNA upload sequence
-    d.filter_request = 0; d.save_req = 0; d.cart_dout = 0xff; d.cart_ack = 0;
+    // Raw CRT routes the 40010 monitor pin directly to selected_hs.
+    d.filter_request = c.sync_only ? 2 : 0;
+    d.save_req = 0; d.cart_dout = 0xff; d.cart_ack = 0;
     d.crtc_type = c.type;
     d.pause = 1;
     d.reset_btn = 1;
@@ -325,15 +343,30 @@ CaseResult run_case(const TestCase& c) {
     if (!restored || !store_tick) throw std::runtime_error("CPU OUT not reached " + std::string(c.name));
     if (rmr_edges != 8 || marker_loads != 6 || store_tick != 840 || store_c0 != 22 || store_phase != 8 || wait_samples != 104)
         throw std::runtime_error("ACTUAL_SETUP_GUARD complete CPU/READY/marker counts " + std::string(c.name));
-    if (c.short_r3_jit) {
+    if (c.sync_only) {
+        if (d.applied_mode != 2) fail_setup("Raw CRT not applied");
+    } else if (c.short_r3_jit) {
         if (rise_tick != 704u + 64u * (c.r2 - 20u) + 4 * c.type || !fall_tick)
             throw std::runtime_error("ACTUAL_SETUP_GUARD short rawHS setup " + std::string(c.name));
     } else if (!c.fixed && (rise_tick != (c.ordinary ? 832u : 704u) + 4 * c.type ||
-                           fall_tick != (c.ordinary ? 960u : 841u) + 4 * c.type)) {
+                           (c.ordinary && fall_tick != 960u + 4 * c.type))) {
         throw std::runtime_error("ACTUAL_SETUP_GUARD rawHS schedule " + std::string(c.name));
     }
 
     res.setup_passed = true;
+    res.raw_width = fall_tick ? fall_tick - rise_tick : 0;
+    // French ACCC §9.3.1 p.52, §14.4 pp.134–135. Below six characters
+    // the raw fall ends monitor sync. Add its 120–124 clock leading delay
+    // to the JIT monitor range (20–24 at C3=2, 148–152 at C3=4).
+    if (!c.ordinary && !c.short_r3_jit) {
+        const unsigned nominal = (22 - c.r2) * 64;
+        res.hs_fall_bad = res.raw_width < nominal + 12 || res.raw_width > nominal + 20;
+    }
+    if (c.sync_only) {
+        if (c.ordinary) res.hs_fall_bad = res.raw_width != 4 * 64;
+        res.pass = !res.hs_fall_bad;
+        return res;
+    }
 
     // 8. Public RGB and Blank Evaluation
     const unsigned source_origin = c.ordinary ? 827 : 699;
@@ -497,7 +530,7 @@ int main(int argc, char** argv) {
     unsigned mixed_passed = 0;
     unsigned mixed_failed = 0;
 
-    std::vector<CaseResult> results;
+    unsigned preset_monitor[2] = {};
     unsigned cases_run = 0;
 
     for (const auto& c : ALL_CASES) {
@@ -505,14 +538,30 @@ int main(int argc, char** argv) {
         cases_run++;
         try {
             CaseResult res = run_case(c);
-            results.push_back(res);
+            if (c.sync_only) {
+                // p.135 gives preset widths 132–136 / 136–140 and JIT
+                // 148–152 clocks. Compare differences to cancel a common
+                // GA start offset. The absolute widths remain diagnostic.
+                if (c.ordinary) {
+                    preset_monitor[c.type] = res.monitor_width;
+                    res.monitor_bad = !res.monitor_width;
+                } else {
+                    const unsigned base = preset_monitor[c.type];
+                    const int delta = int(res.monitor_width) - int(base);
+                    res.monitor_bad = !base || delta < (c.type ? 8 : 12) || delta > (c.type ? 16 : 20);
+                }
+                if (res.monitor_bad) res.pass = false;
+            }
 
             std::cout << std::left << std::setw(32) << res.name
                       << " " << (res.pass ? "[PASS]" : "[FAIL]")
                       << " RGB_bad: " << std::setw(3) << res.rgb_bad
                       << " Blank_bad: " << std::setw(3) << res.blank_bad;
+            if (c.sync_only || res.hs_fall_bad) std::cout << " raw=" << res.raw_width;
+            if (c.sync_only) std::cout << " monitor=" << res.monitor_width;
             if (!res.pass) {
                 std::cout << "  (mismatch:";
+                if (res.monitor_bad) std::cout << " C-HSYNC";
                 if (res.hs_fall_bad) std::cout << " HS fall";
                 if (res.rgb_bad) std::cout << " RGB";
                 if (res.blank_bad) std::cout << " blank";
