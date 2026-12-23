@@ -155,8 +155,8 @@ P1VID_TEST_BIN := $(P1VID_OBJ_DIR)/p1_video_tests
 
 # Static lint/elaboration pass over the whole Amstrad_motherboard hierarchy
 # (queued P1 review follow-up: the gap that let two BLOCKING wiring bugs
-# reach Quartus). Keeps .v in Verilog-2001 and explicitly reads the frozen
-# crt_response.sv as SystemVerilog. Other children replaced by
+# reach Quartus). Keeps .v in Verilog-2001 and explicitly reads the
+# crt_response*.sv receiver as SystemVerilog. Other children replaced by
 # full-port-list stubs — ga40010/YM2149/hid in motherboard_lint_stubs.v and
 # T80pa in t80pa_lint_stub.v (see each file's header for why it is stubbed
 # and where its port list comes from). -UVERILATOR matches the production
@@ -171,9 +171,7 @@ P1VID_TEST_BIN := $(P1VID_OBJ_DIR)/p1_video_tests
 #   CASEX / SYNCASYNCNET / WIDTHTRUNC :
 #                                  upstream style idioms in files owned by
 #                                  other streams
-#   PROCASSINIT / IMPLICITSTATIC remain absent from global switches. The
-#   frozen receiver's declaration-initializer waiver is file-scoped and
-#   version-gated below; upstream legacy modules retain the existing policy.
+#   PROCASSINIT / IMPLICITSTATIC remain absent from global switches.
 # Everything else under -Wall stays fatal — above all IMPLICIT (undeclared
 # nets at instance pins, the original review-finding bug class) and UNDRIVEN.
 MBOARD_CORE_RTL := $(abspath ../../rtl/Amstrad_motherboard.v) \
@@ -191,6 +189,7 @@ MBOARD_CORE_RTL := $(abspath ../../rtl/Amstrad_motherboard.v) \
 	$(abspath ../../rtl/full_video_transport.v) \
 	$(abspath ../../rtl/crt_filter.v) \
 	$(abspath ../../rtl/crt_response.sv) \
+	$(abspath ../../rtl/crt_response_vertical.sv) \
 	$(abspath ../../rtl/Amstrad_MMU.v) \
 	$(abspath ../../rtl/i8255.v)
 
@@ -413,6 +412,7 @@ P10DMAMOBO_RTL      := $(abspath ../../rtl/Amstrad_motherboard.v) \
 	$(abspath ../../rtl/full_video_transport.v) \
 	$(abspath ../../rtl/crt_filter.v) \
 	$(abspath ../../rtl/crt_response.sv) \
+	$(abspath ../../rtl/crt_response_vertical.sv) \
 	$(abspath ../../rtl/CRTC.v) \
 	$(abspath ../../rtl/crtc_type0_engine.v) \
 	$(abspath ../../rtl/crtc_type1_engine.v) \
@@ -920,15 +920,6 @@ ifeq ($(VERILATOR_HAS_SIMILARNAME),yes)
 SIMILAR_NAME_WAIVERS := $(abspath legacy-similar-names.vlt)
 endif
 
-# The frozen receiver uses blocking temporaries in its sequential model and
-# declaration initialization. Scope these style waivers to that file only.
-CRT_RESPONSE_WAIVERS := $(abspath crt-response-style.vlt)
-# PROCASSINIT first appears in upstream 5.038 (V3Error.h); older tools reject it.
-VERILATOR_HAS_PROCASSINIT := $(shell $(VERILATOR) --version | awk '{split($$2,v,"."); if (v[1] > 5 || (v[1] == 5 && v[2] >= 38)) print "yes"}')
-ifeq ($(VERILATOR_HAS_PROCASSINIT),yes)
-CRT_RESPONSE_WAIVERS += $(abspath crt-response-initializers.vlt)
-endif
-
 # Standalone form of the motherboard hierarchy lint that `lint` runs first.
 MBOARD_LINT_FLAGS ?=
 motherboard-lint:
@@ -937,7 +928,7 @@ motherboard-lint:
 		-Wno-PINCONNECTEMPTY -Wno-PINMISSING -Wno-UNUSEDSIGNAL \
 		-Wno-DECLFILENAME -Wno-CASEX \
 		-Wno-SYNCASYNCNET -Wno-WIDTHTRUNC \
-		$(SIMILAR_NAME_WAIVERS) $(CRT_RESPONSE_WAIVERS) $(MBOARD_LINT_RTL)
+		$(SIMILAR_NAME_WAIVERS) $(MBOARD_LINT_RTL)
 
 lint: motherboard-lint
 	$(VERILATOR) --lint-only --language 1364-2001 \
