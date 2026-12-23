@@ -607,7 +607,7 @@ sna_hw_header save_hw_header
     assign video_de = observe_crtc4 ? motherboard.de_sel :
                       !PLUS_MODE ? motherboard.GateArray.DISPEN : motherboard.asic_vid.eff_de;
 
-    assign classic_hcc = active_crtc == 2'd2 ? motherboard.crtc2.hcc : motherboard.crtc.hcc;
+    assign classic_hcc = active_crtc == 2'd2 ? motherboard.crtc2.hcc : motherboard.crtc.SNAP_HCC;
 
     // Round-trip observations. Integrated timing covers Plus and classic CRTC4.
     wire obs_integrated = PLUS_MODE || active_crtc == 2'd3;
@@ -627,8 +627,8 @@ sna_hw_header save_hw_header
                      motherboard.crtc4_vid.charline, motherboard.crtc4_vid.hcc} :
         active_crtc == 2'd2 ? {motherboard.crtc2.in_adjustment, motherboard.crtc2.raster,
                                motherboard.crtc2.row, motherboard.crtc2.hcc} :
-                    {motherboard.crtc.in_adj, motherboard.crtc.line,
-                     motherboard.crtc.row, motherboard.crtc.hcc};
+                    {motherboard.crtc.SNAP_IN_ADJ, motherboard.crtc.SNAP_LINE,
+                     motherboard.crtc.SNAP_ROW, motherboard.crtc.SNAP_HCC};
     assign obs_crtc = {21'd0, motherboard.ra_sel, motherboard.ma_sel,
                        motherboard.de_sel, motherboard.vs_sel, motherboard.hs_sel,
                        obs_adj, obs_line, obs_row, obs_hcc};
