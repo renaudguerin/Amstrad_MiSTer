@@ -48,12 +48,12 @@ module sna_mem_drain_test;
             check(dut.sna_cpc_plus_data == plus_bytes[7:0], "CPC+ payload lost or reordered");
             plus_bytes++;
         end
-        if (dut.sna_apply_cnt == 3'd5) prepares++;
+        if (dut.sna_prepare) prepares++;
         if (dut.sna_load) begin
             loads++;
             start_bank = dut.mem_bank;
         end
-        if (dut.sna_load || dut.sna_apply_cnt == 3'd5)
+        if (dut.sna_load || dut.sna_prepare)
             check(!dut.romdl_wait && !dut.boot_wr && (writes == expected),
                   "restore started before expected RAM writes retired");
     end
@@ -345,14 +345,26 @@ module sna_mem_drain_test;
         expect_idle("reset at EOF with MEM1 copies outstanding", 0);
         status[0] = 0;
 
+        // With no RAM payload, EOF and one drain clock arm a 6128+
+        // selection. Reset on the consuming edge must keep Plus Off.
+        upload_begin(3, 4);
+        ioctl_download = 0;
+        repeat (2) @(negedge clk_sys);
+        check(dut.sna_prepare && dut.plus_model == 0, "Plus selection pending");
+        status[0] = 1;
+        expect_idle("reset on snapshot model selection", 0);
+        check(dut.plus_model == 0, "cancelled snapshot selected Plus");
+        status[0] = 0;
+
         // Interrupt a complete image after preparation, before publication.
         upload_begin(3, 2);
         ioctl_download = 0;
         repeat (64) begin
             @(negedge clk_sys);
-            if (dut.sna_apply_cnt == 2) break;
+            if (dut.sna_hold && !dut.sna_owner_reset_hold) break;
         end
-        check(prepares == 1 && !loads, "reached the apply window");
+        check(prepares == 1 && !loads && dut.sna_hold && !dut.sna_owner_reset_hold,
+              "reached owner reset release before apply");
         status[0] = 1;
         repeat (16) @(negedge clk_sys);
         status[0] = 0;

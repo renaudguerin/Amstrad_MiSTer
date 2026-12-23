@@ -70,8 +70,7 @@ module plus_p8_test_top (
 	output        hdr_hsync,       // decoded B0 bit 1
 	input         mmu_test_io_wr,  // unlock-sequence write strobe stimulus
 	input  [7:0] mmu_test_D,       // unlock-sequence write data stimulus
-	output        ctl_finish_pending,
-	output  [2:0] ctl_apply_cnt,
+	output        ctl_sna_prepare,
 	output        ctl_sna_load,
 	output        ctl_sna_hold,
 	output        ctl_owner_hold,
@@ -246,8 +245,7 @@ module plus_p8_test_top (
 		.sna_abort(1'b0),
 		.plus_sna_busy(sna_busy),
 		.phase_ready(1'b1),
-		.finish_pending(ctl_finish_pending),
-		.apply_cnt(ctl_apply_cnt),
+		.sna_prepare(ctl_sna_prepare),
 		.sna_load(ctl_sna_load),
 		.sna_hold(ctl_sna_hold),
 		.owner_reset_hold(ctl_owner_hold)

@@ -134,7 +134,6 @@ glue = """
 	wire plus_asic_reset = d5_sna_en ? plus_asic_reset_sna : sys_reset;
 """ + parser_inst + """
 	assign d5_sna_hold = sna_hold;
-	assign d5_sna_apply_cnt = sna_apply_cnt;
 	assign d5_sna_cpc_plus_start = sna_cpc_plus_start;
 	assign d5_sna_active = plus_sna_active;
 	assign d5_sna_load = sna_load;
@@ -151,7 +150,7 @@ anchor = '\t// Reset sequencing matching Amstrad.sv'
 if s.count(anchor) != 1:
     raise SystemExit('P10 reset anchor changed; update adapter')
 s = s.replace(anchor, glue + anchor)
-s = s.replace('input d5_tape_in,', 'input d5_sna_dl,\n\toutput [7:0] d5_v_hcc,\n\toutput [6:0] d5_v_charline,\n\toutput [4:0] d5_v_raster,\n\toutput [4:0] d5_v_raeff,\n\toutput [13:0] d5_v_vma,\n\toutput [13:0] d5_v_vmal,\n\toutput d5_v_clken,\n\toutput d5_v_hcc_last,\n\toutput [7:0] d5_v_r1,\n\toutput d5_v_split_ev,\n\toutput d5_v_row_ev,\n\toutput [7:0] d5_v_splt,\n\toutput [13:0] d5_v_ssa,\n\toutput [7:0] d5_v_sscr,\n\toutput d5_a_intack,\n\toutput d5_a_intack_m1,\n\toutput [7:0] d5_a_vec,\n\toutput [2:0] d5_a_src,\n\toutput d5_a_seen,\n\toutput [2:0] d5_a_flags,\n\toutput d5_a_int,\n\toutput [7:0] d5_a_dcsr,\n\toutput d5_w_cs,\n\toutput [13:0] d5_w_addr,\n\toutput [7:0] d5_w_data,\n\toutput d5_s_tick,\n\toutput d5_s_stall,\n\toutput d5_s_rdy,\n\toutput d5_s_cart,\n\toutput d5_s_ppi,\n\toutput d5_s_dmaown,\n\toutput d5_s_sprq,\n\tinput d5_sna_en,\n\toutput d5_sna_hold,\n\toutput [2:0] d5_sna_apply_cnt,\n\toutput d5_sna_cpc_plus_start,\n\toutput d5_sna_active,\n\toutput d5_sna_load,\n\toutput [1:0] d5_sna_model,\n\tinput d5_tape_in,', 1)
+s = s.replace('input d5_tape_in,', 'input d5_sna_dl,\n\toutput [7:0] d5_v_hcc,\n\toutput [6:0] d5_v_charline,\n\toutput [4:0] d5_v_raster,\n\toutput [4:0] d5_v_raeff,\n\toutput [13:0] d5_v_vma,\n\toutput [13:0] d5_v_vmal,\n\toutput d5_v_clken,\n\toutput d5_v_hcc_last,\n\toutput [7:0] d5_v_r1,\n\toutput d5_v_split_ev,\n\toutput d5_v_row_ev,\n\toutput [7:0] d5_v_splt,\n\toutput [13:0] d5_v_ssa,\n\toutput [7:0] d5_v_sscr,\n\toutput d5_a_intack,\n\toutput d5_a_intack_m1,\n\toutput [7:0] d5_a_vec,\n\toutput [2:0] d5_a_src,\n\toutput d5_a_seen,\n\toutput [2:0] d5_a_flags,\n\toutput d5_a_int,\n\toutput [7:0] d5_a_dcsr,\n\toutput d5_w_cs,\n\toutput [13:0] d5_w_addr,\n\toutput [7:0] d5_w_data,\n\toutput d5_s_tick,\n\toutput d5_s_stall,\n\toutput d5_s_rdy,\n\toutput d5_s_cart,\n\toutput d5_s_ppi,\n\toutput d5_s_dmaown,\n\toutput d5_s_sprq,\n\tinput d5_sna_en,\n\toutput d5_sna_hold,\n\toutput d5_sna_cpc_plus_start,\n\toutput d5_sna_active,\n\toutput d5_sna_load,\n\toutput [1:0] d5_sna_model,\n\tinput d5_tape_in,', 1)
 old = 'sys_reset <= reset_base | cpr_download |'
 if s.count(old) != 1:
     raise SystemExit('P10 sys_reset changed; update adapter')

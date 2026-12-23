@@ -1209,7 +1209,7 @@ int b8_stream_chunk_apply(Vplus_p8_test_top& dut,
 		}
 		if (cur && !last_load) { ++loads; consume_next = true; }
 		last_load = cur;
-		if (!dut.sna_busy && !dut.ctl_finish_pending && dut.ctl_apply_cnt == 0 &&
+		if (!dut.sna_busy && !dut.ctl_sna_hold &&
 		    !consume_next && i > 10)
 			break;
 	}
@@ -1246,7 +1246,7 @@ void b8_stream_plain_apply(Vplus_p8_test_top& dut,
 		}
 		if (cur && !last) { ++loads; consume_next = true; }
 		last = cur;
-		if (!dut.sna_busy && !dut.ctl_finish_pending && dut.ctl_apply_cnt == 0 &&
+		if (!dut.sna_busy && !dut.ctl_sna_hold &&
 		    !consume_next && i > 10)
 			break;
 	}
@@ -1620,45 +1620,43 @@ void test_b8_apply_controller(Vplus_p8_test_top& dut) {
 		dut.cpc_plus_byte_wr = 0;
 	};
 	send_nowait(0x12); send_nowait(0x34); send_nowait(0x56);
-	dut.sna_download = 0;
-
-	struct Sample { int busy, fin, cnt, load, hold, rst; };
-	std::vector<Sample> trace;
-	for (int i = 0; i < 200; ++i) {
+	// With phase_ready high, the first idle sample after EOF starts a
+	// fixed sequence. Check each pin through drain and beyond the pulse.
+	auto finish_download = [&](bool expect_drain) {
+		dut.sna_download = 0;
 		tick();
-		trace.push_back({(int)dut.sna_busy, (int)dut.ctl_finish_pending,
-		                 (int)dut.ctl_apply_cnt, (int)dut.ctl_sna_load,
-		                 (int)dut.ctl_sna_hold, (int)dut.ctl_owner_reset});
-		if (!dut.sna_busy && !dut.ctl_finish_pending && dut.ctl_apply_cnt == 0 && i > 10)
-			break;
-	}
-	int loads = 0;
-	int load_at = -1;
-	for (size_t i = 1; i < trace.size(); ++i) {
-		if (trace[i].load && !trace[i-1].load) { ++loads; load_at = (int)i; }
-		if (trace[i].load && trace[i].busy)
-			fail("B8-5 controller: sna_load fired while the parser FIFO still drained");
-	}
-	if (loads != 1)
-		fail("B8-5 controller: saw " + std::to_string(loads) + " loads after delayed drain, expected 1");
-	bool saw_fin_while_busy = false;
-	for (auto& s : trace) if (s.fin && s.busy) saw_fin_while_busy = true;
-	if (!saw_fin_while_busy)
-		fail("B8-5 controller: finish_pending never covered the drain window");
-	// CPU hold spans download/drain/apply through the load pulse itself.
-	for (int i = 0; i <= load_at; ++i)
-		if (!trace[i].hold)
-			fail("B8-5 controller: sna_hold dropped before the load pulse");
-	if (trace.back().hold)
-		fail("B8-5 controller: sna_hold stuck after apply settled");
-	// Registered reset latency: reset still asserted the cycle before the
-	// load, released on the load cycle (DIRSet never held through reset).
-	if (load_at < 1)
-		fail("B8-5 controller: no load cycle captured");
-	if (trace[load_at].rst)
-		fail("B8-5 controller: owner reset held through the DIRSet load cycle");
-	if (!trace[load_at-1].rst)
-		fail("B8-5 controller: owner reset released early (no registered latency)");
+		if (bool(dut.sna_busy) != expect_drain)
+			fail("B8-5 controller: unexpected FIFO state at EOF");
+		for (int i = 0; dut.sna_busy; ++i) {
+			if (i >= 200) fail("B8-5 controller: FIFO drain timed out");
+			if (dut.ctl_sna_prepare || dut.ctl_sna_load || !dut.ctl_sna_hold || !dut.ctl_owner_reset)
+				fail("B8-5 controller: restore started before FIFO drain");
+			tick();
+		}
+		for (int i = 0; i < 12; ++i) {
+			if (dut.ctl_sna_prepare != (i == 1))
+				fail("B8-5 controller: expected one prepare after FIFO drain");
+			if (dut.ctl_sna_load != (i == 5) || (dut.ctl_sna_load && dut.sna_busy))
+				fail("B8-5 controller: expected one load four clocks after prepare");
+			if (dut.ctl_sna_hold != (i <= 5))
+				fail("B8-5 controller: CPU hold must cover drain through load");
+			if (dut.ctl_owner_reset != (i < 5))
+				fail("B8-5 controller: registered owner reset must release on load");
+			tick();
+		}
+	};
+	finish_download(true);
+
+	// Observe cancellation at the pins through the replacement EOF. With
+	// an idle parser the replacement must start a fresh full sequence.
+	auto check_replacement = [&]() {
+		for (int i = 0; i < 30; ++i) {
+			if (dut.ctl_sna_prepare || dut.ctl_sna_load || !dut.ctl_sna_hold || !dut.ctl_owner_hold)
+				fail("B8-5 controller: stale apply or lost hold during new download");
+			tick();
+		}
+		finish_download(false);
+	};
 
 	// A new restore aborts a pending older apply: fall, then rise again
 	// mid-drain. No load may fire while the new download is up, and the
@@ -1679,32 +1677,9 @@ void test_b8_apply_controller(Vplus_p8_test_top& dut) {
 	dut.seam_plus_asic_reset = 1;
 	tick();
 	dut.seam_plus_asic_reset = 0;
-	if (dut.ctl_finish_pending || dut.ctl_apply_cnt != 0)
-		fail("B8-5 controller: new restore did not abort the pending apply");
-	int stale_loads = 0;
-	for (int i = 0; i < 30; ++i) {
-		tick();
-		if (dut.ctl_sna_load) ++stale_loads;
-		if (dut.ctl_finish_pending || dut.ctl_apply_cnt != 0)
-			fail("B8-5 controller: stale sequencing survived the abort");
-	}
-	if (stale_loads)
-		fail("B8-5 controller: stale apply fired during the new download");
-	dut.sna_download = 0;
-	loads = 0;
-	int last = 0;
-	for (int i = 0; i < 200; ++i) {
-		tick();
-		int cur = dut.ctl_sna_load ? 1 : 0;
-		if (cur && !last) ++loads;
-		last = cur;
-		if (!dut.sna_busy && !dut.ctl_finish_pending && dut.ctl_apply_cnt == 0 && i > 10)
-			break;
-	}
-	if (loads != 1)
-		fail("B8-5 controller: post-abort restore produced " + std::to_string(loads) + " loads");
+	check_replacement();
 
-	// Boundary: a new download rising exactly when apply_cnt==1. The NBA
+	// Boundary: a new download rising on the load edge. The NBA
 	// clear is late, so without suppression ctl_sna_load is still 1 on
 	// the consuming edge and the stale apply would fire into the new
 	// image. The old sna_load/DIRSet/owner apply must be suppressed on
@@ -1714,15 +1689,12 @@ void test_b8_apply_controller(Vplus_p8_test_top& dut) {
 	tick(); tick();
 	dut.sna_download = 0;
 	tick();
-	int waited = 0;
-	while (dut.ctl_apply_cnt != 1 && waited < 200) {
+	for (int i = 0; i < 5; ++i) {
+		if (dut.ctl_sna_load) fail("B8-5 controller: early boundary load");
 		tick();
-		++waited;
 	}
-	if (dut.ctl_apply_cnt != 1)
-		fail("B8-5 controller: setup never reached apply_cnt==1 for boundary abort");
 	if (!dut.ctl_sna_load)
-		fail("B8-5 controller: setup has cnt==1 without sna_load asserted");
+		fail("B8-5 controller: missing load at the boundary abort edge");
 	if (!dut.ctl_sna_hold)
 		fail("B8-5 controller: sna_hold dropped before the boundary load");
 	dut.sna_download = 1;
@@ -1734,32 +1706,7 @@ void test_b8_apply_controller(Vplus_p8_test_top& dut) {
 		fail("B8-5 controller: sna_hold dropped on the aborting download");
 	tick();
 	dut.seam_plus_asic_reset = 0;
-	if (dut.ctl_finish_pending || dut.ctl_apply_cnt != 0)
-		fail("B8-5 controller: new restore did not abort the pending apply at cnt==1");
-	stale_loads = 0;
-	for (int i = 0; i < 30; ++i) {
-		tick();
-		if (dut.ctl_sna_load) ++stale_loads;
-		if (!dut.ctl_sna_hold)
-			fail("B8-5 controller: sna_hold dropped during the aborting download");
-		if (dut.ctl_finish_pending || dut.ctl_apply_cnt != 0)
-			fail("B8-5 controller: stale sequencing survived the boundary abort");
-	}
-	if (stale_loads)
-		fail("B8-5 controller: stale apply fired during the boundary download");
-	dut.sna_download = 0;
-	loads = 0;
-	last = 0;
-	for (int i = 0; i < 200; ++i) {
-		tick();
-		int cur = dut.ctl_sna_load ? 1 : 0;
-		if (cur && !last) ++loads;
-		last = cur;
-		if (!dut.sna_busy && !dut.ctl_finish_pending && dut.ctl_apply_cnt == 0 && i > 10)
-			break;
-	}
-	if (loads != 1)
-		fail("B8-5 controller: post-boundary restore produced " + std::to_string(loads) + " loads");
+	check_replacement();
 
 	std::printf("PASS b8_5_a7: shared controller (drain/hold/latency/abort)\n");
 }

@@ -168,7 +168,7 @@ plus_load_model model_select (
 	.clk(clk), .status({29'd0, menu_plus_model, 33'd0}),
 	.reset_apply(reset), .fn_toggle(1'b0),
 	.cpr_apply(load_published), .cpr_image_valid(image_valid),
-	.sna_download(1'b0), .sna_version(8'd0), .sna_plus_model(2'd0),
+	.sna_version(8'd0), .sna_plus_model(2'd0),
 	.sna_prepare(1'b0),
 	.plus_model(plus_model), .plus_model_requested(),
 	.status_in(requested_status), .status_set(model_request)

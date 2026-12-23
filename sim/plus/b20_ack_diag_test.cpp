@@ -208,8 +208,7 @@ void b8_stream_chunk_apply(Vplus_p8_test_top& dut,
 		int cur = dut.ctl_sna_load ? 1 : 0;
 		if (cur && !last_load) ++loads;
 		last_load = cur;
-		if (!dut.sna_busy && !dut.ctl_finish_pending && dut.ctl_apply_cnt == 0 &&
-		    i > 10)
+		if (!dut.sna_busy && !dut.ctl_sna_hold && i > 10)
 			break;
 	}
 	if (loads != 1)
