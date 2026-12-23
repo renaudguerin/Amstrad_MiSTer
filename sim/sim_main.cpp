@@ -6713,7 +6713,7 @@ void test_type1_transient_r1(TestBench& test) {
     test.expect_ma("transient R1>R0 preserves the live base", 0x3000);
 }
 
-// Reach interlace video mode with plain OUT writes. An ordinary frame of
+// Enter interlace video mode with pin-level writes. An ordinary frame of
 // 30 rows saves 3000h + 30 * 40 = 34B0h at C4/C9/C0=29/R9/40. After that
 // save move the base to 1000h, then enter IVM on an even raster.
 void enter_ivm_after_ordinary_frame(TestBench& test, unsigned r9, unsigned r1) {
@@ -6756,19 +6756,25 @@ void test_type1_ivm_wide_r1(TestBench& test, unsigned r9) {
         run_to_next_frame(test);
         const bool even = test.field();
         fields[even] = true;
-        for (; test.c4() <= 5; test.run_characters(64)) {
-            const unsigned row = test.c4();
-            test.expect_ma(std::string(even ? "even" : "odd") + " field, row " +
-                               std::to_string(row) + ", raster " + std::to_string(test.ra()),
-                           row == 0 ? 0x1000 : 0x34b0);
+        // R9=6 or 7 gives at most four rasters per row in IVM.
+        for (unsigned row = 0; row <= 5; ++row) {
+            test.expect_c4("start of interlaced row", row);
+            for (unsigned n = 0; n < 4 && test.c4() == row; ++n) {
+                test.expect_ma(std::string(even ? "even" : "odd") + " field, row " +
+                                   std::to_string(row) + ", raster " + std::to_string(test.ra()),
+                               row == 0 ? 0x1000 : 0x34b0);
+                test.run_characters(64);
+            }
         }
+        test.expect_c4("after the repeated rows", 6);
     }
     if (!fields[0] || !fields[1]) throw TestFailure("both fields must be sampled");
 
     // The release leaves VMA' alone. The next save needs C0=R1 again and
     // continues from the repeated pointer: 34B0h + 40.
     test.write_register(1, 40);
-    while (test.c4() == 6) test.run_characters(64);
+    for (unsigned n = 0; n < 4 && test.c4() == 6; ++n) test.run_characters(64);
+    test.expect_c4("row after the first in-range save", 7);
     test.expect_ma("an in-range R1 saves the next row", 0x34d8);
 }
 
@@ -6781,7 +6787,8 @@ void test_type1_ivm_missed_r1(TestBench& test, unsigned r9) {
         run_to_next_frame(test);
         const bool even = test.field();
         fields[even] = true;
-        while (test.ra() + 2u <= r9) test.run_characters(64);
+        for (unsigned n = 0; n < 4 && test.ra() + 2u <= r9; ++n) test.run_characters(64);
+        test.expect_c4("miss R1 on row zero", 0);
         test.run_to_c0(10);
         test.write_register(1, 70);
         test.run_to_c0(20);
