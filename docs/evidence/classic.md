@@ -903,6 +903,27 @@ is never evidence of what the chip does.
 
 ## CRTC type 2
 
+### C2-R6-LIVE
+
+- Longshot, French ACCC v1.11 §§18.1–18.2.2 p.189. Outside C4=C9=0,
+  R6=C4 closes vertical display until frame restart, including in
+  horizontal border or vertical adjustment. A restore cannot undo it.
+- HARDWARE VERIFIED [C2-R6-LIVE] for the visible cut. Logon System's
+  original Type 2 CPC SHAKER photos `AP_00A5_F.webp` and
+  `AP_00A6_G.webp` show the field ending with a short step on the left.
+  `AP_00AE_K.webp` shows a cut in the adjustment band. The photographs
+  do not distinguish the exact dot or pin delay.
+- The private 2026-12-23 Type 2 replay runs the SHAKE27A OUT pairs at
+  &4B3E and &4C59. MA and RA place the first writes at C0=4 on row 9
+  rasters 0/1 and row 37 raster 0 in adjustment. `crtc2-board-test`
+  checks OUT and OUTI, a miss, a hit in horizontal border, adjustment,
+  the restore and frame restart. The test leaves field selection alone.
+- MODEL LIMIT [C2-R6-LIVE] uses the next CCLK edge at +44, allowing the
+  40010 to take one more byte. At C0=4 this predicts nine visible bytes
+  (72 dots). This fits the step, but the photographs alone cannot rule
+  out eight bytes. Measure CCLK, /WR, DE and RGB together, especially
+  for OUTI. The R6=0 conflict at C4=C9=0 is separate (§18.3.2 p.191).
+
 ### C2-TERMINAL-BYTE
 
 - Longshot, French ACCC v1.11 §17.6.2 p.188. If C0 reaches R0

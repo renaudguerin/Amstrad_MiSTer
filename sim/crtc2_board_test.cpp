@@ -152,13 +152,20 @@ std::vector<uint8_t> raster_loop(Registers regs, int reg, uint8_t value, int x, 
     if (outi) emit({0x21, 0, 0x40}); // HL points at a run of identical bytes.
     // NOP padding relative to the end of the reset program. Check the
     // actual /WR phase in every case, including OUTI in the preceding C0.
-    code.insert(code.end(), (64 + x - (outi ? 1 : 60)) % 64, 0);
+    const bool pulse = reg == 6;
+    if (pulse) emit({0x16, regs[reg]}); // LD D,n for a back-to-back restore
+    code.insert(code.end(), (64 + x - (outi ? 1 : 60) - 2 * pulse) % 64, 0);
     const int loop = code.size();
     if (outi) emit({0x06, 0xbe, 0xed, 0xa3}); // LD B,BE / OUTI
     else emit({0x3e, value, 0xed, 0x79}); // LD A,n / OUT (C),A
-    code.insert(code.end(), 25, 0);
-    emit({0x3e, regs[reg], 0xed, 0x79}); // Restore before the next test write.
-    code.insert(code.end(), outi ? 23 : 24, 0);
+    if (pulse) {
+        emit({0xed, 0x51}); // OUT (C),D
+        code.insert(code.end(), outi ? 50 : 51, 0);
+    } else {
+        code.insert(code.end(), 25, 0);
+        emit({0x3e, regs[reg], 0xed, 0x79});
+        code.insert(code.end(), outi ? 23 : 24, 0);
+    }
     emit({0x18});
     code.push_back(uint8_t(loop - int(code.size()) - 1)); // JR, 64 us per pass.
     return code;
@@ -182,7 +189,7 @@ void observe(Registers regs, int reg, uint8_t value, int x, bool outi, int until
         if (data && !wr) {
             if (age != writes * line + expected) {
                 std::cerr << "R" << reg << " OUT" << (outi ? "I" : "") << " at "
-                          << age % line << ", expected " << expected << '\n';
+                          << age << ", expected " << writes * line + expected << '\n';
                 throw std::runtime_error("unexpected T80 strobe");
             }
             ++writes;
@@ -328,6 +335,53 @@ bool check_missed_r1() {
     return !bad;
 }
 
+// C2-R6-LIVE. Longshot FR §§18.1–18.2.2 p.189. Match C4 for just
+// one I/O interval, then restore R6 before R1 or the end of the line.
+// The AP step is nine bytes at C0=4. The +44 pin phase is inferred.
+bool check_r6(bool outi, bool hit, int x, bool adjustment = false) {
+    auto regs = timing;
+    if (adjustment) {
+        regs[5] = 3;
+        regs[6] = 127;
+    }
+    // Put both sample windows beyond GA vertical blank. Let the
+    // first full frame open display before probing its adjustment.
+    regs[4] = 95;
+    const int rows = regs[4] + 1;
+    const int frame = (rows + regs[5]) * line;
+    const int first = frame - regs[7] * line;
+    const int row = adjustment ? rows : 4;
+    const int start = first + row * line;
+    const int until = first + frame;
+    int restore = -1, de_errors = 0, rgb_errors = 0;
+    bool reopened = false;
+    observe(regs, 6, hit ? row : row + 1, x, outi, until, [&](auto& d, int age) {
+        const int pos = age - start;
+        if (pos < 0) return;
+        if (restore < 0 && pos > x * 64 && d.cpu_iorq && d.cpu_wr &&
+            d.cpu_addr == 0xbd00 && d.mem_dout == regs[6]) restore = pos;
+        if (pos < line) {
+            const bool display = pos < 40 * 64 && (!hit || pos < x * 64 + 44);
+            if (d.video_de != display) ++de_errors;
+        }
+        if (pos >= 60 && pos < 40 * 64 + 60) {
+            const bool ink = !hit || pos < x * 64 + 32 + 60;
+            if (d.video_rgb != (ink ? 0x3f : 0x15)) ++rgb_errors;
+        }
+        // A hidden match must persist too. In the miss control the
+        // next line opens, then its own pulse will hit the new row.
+        if (hit && pos >= line && age < until && d.video_de) reopened = true;
+        if (!hit && pos == line && !d.video_de) ++de_errors;
+        if (age == until && !d.video_de) ++de_errors;
+    });
+    const int gap = restore - (x * 64 + (outi ? -8 : 8));
+    if (gap != (outi ? 208 : 256)) throw std::runtime_error("missing R6 restore");
+    std::cout << "R6 OUT" << (outi ? "I" : "") << " C4=" << row << " C0=" << x
+              << " hit=" << hit << " wrong clocks DE=" << de_errors << " RGB=" << rgb_errors
+              << " reopened early=" << reopened << '\n';
+    return !de_errors && !rgb_errors && !reopened;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -434,6 +488,12 @@ int main(int argc, char** argv) {
     for (int last : {63, 3, 1, 0}) {
         pass &= check_terminal(last, last);
         pass &= check_terminal(last, last + 1);
+    }
+    for (bool outi : {false, true}) {
+        pass &= check_r6(outi, false, 4);
+        pass &= check_r6(outi, true, 4);
+        pass &= check_r6(outi, true, 44);
+        pass &= check_r6(outi, true, 4, true);
     }
     pass &= check_missed_r1();
     pass &= check_start_address();
