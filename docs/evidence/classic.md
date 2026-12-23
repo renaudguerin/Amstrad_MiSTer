@@ -205,15 +205,12 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   so does a second run. The entries of this chapter quote the rows they rest on.
 - **Replayed by:** `classic-crtc-probe-batch-test`, which holds all 75 measured
   values.
-- **Known mismatches:** The RTL gives another value in two rows. The test lists
-  them and does not fail on them.
-
-  | Row | Measured | RTL | Entry |
-  |---|---|---|---|
-  | 39, Q6: C9=6, odd frame, R8=3 at C0=12 | `0000 0137` | `0000 0136` | C0-IVM-ODD-R9-ENTRY |
-  | 50, Q6: C9=7, even frame, R8=3 at C0=1 | `0000 0150` | `0000 0168` | C0-IVM-ODD-R9-ENTRY |
-
-  Trials 002 and 040 of C0-PROBE-2 repeat them with the same result.
+- **Q6** tests entering IVM late in the row (C0-IVM-ODD-R9-ENTRY).
+  Row 39, C9=6 in an odd frame with R8=3 at C0=12, gives `0000 0137`
+  on both the machine and the RTL. Trial 002 of C0-PROBE-2 repeats it.
+- **Known mismatch** in row 50 only. At C9=7 in an even frame with
+  R8=3 at C0=1 the machine gives `0000 0150` and the RTL gives
+  `0000 0168`. Trial 040 of C0-PROBE-2 repeats it.
 - **Source:** `IMG_5089.jpeg` (Q1 to Q5) and `IMG_5090.jpeg` (the rest) in
   `local/captures/crtc-probe-batch-20261222/`.
 

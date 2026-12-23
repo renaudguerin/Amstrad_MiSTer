@@ -46,7 +46,6 @@ constexpr unsigned kMeasured0[][2] = {
 // Rows where the RTL differs from the CPC 664, with the value it gives. The
 // evidence entry says what is missing.
 constexpr struct { int row; unsigned rtl[2]; const char* evidence; } kKnownMismatch[] = {
-    {39, {0x0000, 0x0136}, "C0-IVM-ODD-R9-ENTRY"},  // Q6, C9=6, odd frame, R8=3 at C0=12
     {50, {0x0000, 0x0168}, "C0-IVM-ODD-R9-ENTRY"},  // Q6, C9=7, even frame, R8=3 at C0=1
 };
 
