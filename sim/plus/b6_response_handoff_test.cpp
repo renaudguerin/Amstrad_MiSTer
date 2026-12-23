@@ -25,9 +25,10 @@ void boot(Harness& h, bool plus, unsigned mode, bool loss) {
         h.download(build_cpr_image({{"cb00",p.code},{"cb03",std::vector<uint8_t>(16384,0)}}));
         h.wait_for_reset_release();
     }
-    // Allow two standard frames (R4=38, R9=7) for acquisition. On Type 1
-    // the first VBL can precede VS by just two lines, before the scheduled
-    // return on line five. The loss case tracks the guest from startup.
+    // Wait two standard frames (R4=38, R9=7). On Type 1 the first
+    // filtered VS can use fallback timing and the second resets phase.
+    // The first VBL can also lead VS by only two lines, too short for
+    // the return on line five. The loss case tracks startup itself.
     if (!loss) h.run(2 * 312 * line);
 }
 

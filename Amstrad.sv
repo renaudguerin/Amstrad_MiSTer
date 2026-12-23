@@ -1589,10 +1589,10 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	// Raw pixels keeps the whole Full acquisition tuple and changes only the
 	// pixels; Raw CRT is the user-approved exception that sends raw geometry
 	// to the single core video stream, so HDMI acquisition can become
-	// unusable there.  The motherboard commits a changed selection at a safe
-	// byte phase and reports it back as raw_crt.  See
-	// hardware observations and
-	// the integration test contract B1.
+	// unusable there. amstrad_display applies the request on reset or in
+	// acquired vertical blank with CPU grant and no synthetic sync in
+	// progress. CRT response adds a check on the delayed raster. raw_crt
+	// reports the applied selection (integration test B1).
 	.sync_filter(status[36:35]),
 	.raw_crt(raw_crt),
 	.native_cadence(native_cadence),

@@ -543,7 +543,12 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   of exit at C9=3, starting from R9=6 in an odd frame. On an odd row
   the model predicts RA=6 then C9=4 for the earlier write, RA=7 then
   C9=0 for the later one. Both orders should reset C9 on an even row.
-  The late R9 rewrite in the SHAKER pin test is a separate prediction.
+  Disk 3 trials 038–045 use odd row 35. The two R9 writes in each
+  pair, at C0=12 and 48, bracket both the R8 exit at 30 and R1=40.
+  A difference cannot tell which event samples R9. Check the field
+  lock against trials 006–013 before interpreting reversed controls.
+  The even row and the late R9 rewrite in the SHAKER pin test are
+  separate predictions.
   Raising R9 to 7 at RA=4 and restoring 5 at RA=6 misses the earlier match.
   Repeat that rewrite on a 664 alongside the original 0138/013A programs.
 
@@ -1247,7 +1252,15 @@ timing, independently of that display policy.
   rows following the odd arm should advance by 40 characters per
   row. After the even arm look for a repeated base (3000h), the
   previous frame’s final save (30F0h) after row zero, or ordinary
-  advances. These predictions have no original-machine result yet.
+  advances. V9 writes R8=3 then 0 on an even raster every monitor
+  period to seed parity. Otherwise the three CRTC frames would swap
+  the odd and even bands on each pass.
+  Check the top left of the bottom band before scoring a staircase.
+  In the 88f280ad replay, accepting R5=1 at the first step delayed the
+  next frame by one line. The second write missed its terminal raster.
+  Line 96 was lit, 97 blank and the steps restarted at 98, counting
+  from zero at the top of the reference band. The period was 314 lines.
+  These predictions have no original-machine result yet.
 
 ### C1-START-COMPARE
 
