@@ -52,6 +52,8 @@ PUBLIC_SCRIPTS = {
     "scripts/diagnostics/crtc_probe3.asm",
     "scripts/diagnostics/crtc_probe3.py",
     "scripts/diagnostics/crtc_probe3.sha256",
+    "scripts/diagnostics/crtc_probe4.asm",
+    "scripts/diagnostics/crtc_probe4.sha256",
     "scripts/diagnostics/crtc_probe_batch.asm",
     "scripts/diagnostics/crtc_probe_batch.py",
     "scripts/diagnostics/crtc_probe_batch.sha256",

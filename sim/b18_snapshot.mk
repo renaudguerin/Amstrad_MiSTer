@@ -323,3 +323,18 @@ classic-crtc-probe3-test classic-crtc-probe3-quick: $(PROBE3_BIN)
 	python3 $(PROBE_BATCH_SRC)/crtc_probe3.py $(PROBE3_DIR)
 	cd $(PROBE3_DIR) && shasum -a 256 -c $(abspath $(PROBE_BATCH_SRC)/crtc_probe3.sha256)
 	$< $(PROBE3_DIR)/C.BIN $(PROBE3_DIR)/C.sym $(PROBE3)
+
+# Fourth probe disk, Type 1 VSYNC at R0=0, replayed against the CPC 6128. PROBE4
+# selects rows and options, e.g. PROBE4="--strict 0 26". The usage is at the top of
+# the test.
+PROBE4 ?=
+PROBE4_SRC := $(PROBE_BATCH_SRC)/crtc_probe4
+PROBE4_DIR := $(OBJ_DIR)/classic_crtc_probe4
+PROBE4_BIN := $(PROBE4_DIR)/classic_crtc_probe4_tests
+$(eval $(call classic_boundary_bench,$(PROBE4_BIN),classic_crtc_probe4_test.cpp))
+$(PROBE4_BIN): classic_disk_machine.h
+.PHONY: classic-crtc-probe4-test
+classic-crtc-probe4-test: $(PROBE4_BIN)
+	sjasmplus --nologo --msg=err --raw=$(PROBE4_DIR)/P4.BIN --sym=$(PROBE4_DIR)/P4.sym $(PROBE4_SRC).asm
+	cd $(PROBE4_DIR) && shasum -a 256 -c $(abspath $(PROBE4_SRC).sha256)
+	$< $(PROBE4_DIR)/P4.BIN $(PROBE4_DIR)/P4.sym $(PROBE4)

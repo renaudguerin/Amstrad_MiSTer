@@ -1099,7 +1099,8 @@ common test and the limits of the timing evidence.
 - **Source.** IMG_5212.DNG and IMG_5213.DNG in
   `local/captures/crtc-probe-disk-4/`. The photographs establish two
   runs. We do not know which key started the second one.
-- **Replay.** P4.BIN on the production T80 at 1820deb7 agrees on 17,
+- **Replayed by** `classic-crtc-probe4-test`. P4.BIN on the production
+  T80 at 1820deb7 agrees on 17,
   20, 21, 24, 25, 27 and 28 only.
 
 ### C1-PROBE-5

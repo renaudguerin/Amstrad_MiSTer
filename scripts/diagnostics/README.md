@@ -285,6 +285,38 @@ The caption is memory row 2. V9 and V10 have one step per memory row.
 | V9 | R5=1 by OUTI on the last character of a frame. Reference, odd arm and even arm, six rows each |
 | V10 | Six bands. Reference. R1=70. R1=70 with IVM. Even arm at the end of row 1. The same in IVM. Even arm, then R1=70 across the end of row 1 and R12=32h for one row |
 
+## Type 1 VSYNC disk for the CPC 6128
+
+[crtc_probe4.asm](crtc_probe4.asm) is the machine code of disk 4. The binary must keep
+the hash in `crtc_probe4.sha256`. On the disk a BASIC program loads it at &4000, calls it
+and prints the results from &7000. That loader is not here: it only formats the page. A
+CPC 6128 with CRTC 1 ran the disk twice on 23 December 2026. The result is under
+C1-PROBE-4 in the [evidence page](../../docs/evidence/classic.md).
+
+| Rows | What they do |
+|---|---|
+| 00 to 09 | R0=R9=0, so each character is a row. A pulse starts on row 2 and R7 changes on row 12. READS is VSYNC on rows 30 to 37, one bit each |
+| 10 to 15 | R7=30. R8=0 is written on the row shown, near the start of the pulse |
+| 16 to 19 | R7=34 on row 12, then R8=0 near the end of the pulse |
+| 20 to 23 | R8=0 on row 12, then R7 made equal to the row just reached |
+| 24 to 28 | R0=63. R7=32 at the C0 shown of the last line of an even pulse |
+
+E and O are even and odd interlaced frames. MASK is 16 samples of VSYNC, 32 µs apart,
+from C0=20 of line 75 (line 329 on rows 24 to 28).
+
+`make -C sim classic-crtc-probe4-test` replays all 29 rows in two passes. `PROBE4`
+selects less:
+
+```sh
+make -C sim classic-crtc-probe4-test PROBE4="26"            # one row. 00 to 09 take longer
+make -C sim classic-crtc-probe4-test PROBE4="--strict"      # against the CPC only
+make -C sim classic-crtc-probe4-test PROBE4="whole"         # all rows in one run, one thread
+```
+
+A row passes if it gives the measured values, or the recorded value of a known mismatch.
+A record that is no longer needed fails: delete it from `kKnown`. With `--strict` only
+the measured values pass, so it fails until the RTL is right.
+
 ## CPC 664 interlace parity and IVM entry
 
 `make -C sim classic-parity-ivm-test` assembles Z8 from
