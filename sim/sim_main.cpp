@@ -2080,7 +2080,10 @@ void test_type1_status_r6_zero_forced_border(TestBench& test) {
                      test.read_status());
 }
 
-void test_type1_status_waits_for_r0_sample(TestBench& test) {
+// HARDWARE VERIFIED [C1-HELD-ROLLOVER] On a 6128, D10 trials 004-015 read
+// bit 5 set before the end of the line of the write. French §21.3.3 p.247
+// describes C0=R0 only. Assert the bit on this line, not the exact clock.
+void test_type1_status_shows_r6_write_on_its_line(TestBench& test) {
     test.set_crtc_type(1);
 
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
@@ -2097,20 +2100,13 @@ void test_type1_status_waits_for_r0_sample(TestBench& test) {
     test.run_characters(10);  // Row 1, several characters before C0=R0.
     test.expect_byte("type 1 status before an R6-border write", 0x00,
                      test.read_status());
-
-    // Matching R6 to current C4 activates border immediately. Status bit 5 is
-    // a separate latch and must remain unchanged until C0=R0 is sampled.
     test.write_selected_register_at_nclken(1);
-    test.expect_byte("type 1 status before the C0=R0 sample", 0x00,
-                     test.read_status());
-
     test.run_characters(4);
-    test.expect_byte("type 1 status one character before the C0=R0 sample",
-                     0x00, test.read_status());
-
-    test.run_characters(1);
-    test.expect_byte("type 1 status after the C0=R0 sample", 0x20,
+    test.expect_c4("same row, before C0=R0", 1);
+    test.expect_byte("type 1 status one character before C0=R0", 0x20,
                      test.read_status());
+    test.run_characters(1);
+    test.expect_byte("type 1 status after C0=R0", 0x20, test.read_status());
 }
 
 void test_type1_status_samples_natural_r6_edge(TestBench& test) {
@@ -6070,16 +6066,16 @@ void test_type1_r5_zero_row_origin_reopens_display(TestBench& test) {
                      test.read_status());
 
     // R6=0 at C4=0 closes display immediately (section 18.2.3 French
-    // p.190), and the matching border becomes visible to status at the
-    // next C0=R0 sample (section 21.3.3 French p.247).
+    // p.190). The same match sets status on this line (C1-HELD-ROLLOVER,
+    // measured on another row).
     test.select_register(6);
     test.write_selected_register_at_nclken(0);
     test.expect_de_low("t08r R6=0 forces border at row zero");
-    test.expect_byte("t08r R6 write waits for the line-end status sample", 0x00,
+    test.expect_byte("t08r R6 match sets status on its own line", 0x20,
                      test.read_status());
     test.run_characters(32u * 64u);
     test.expect_c4("t08r before the next Q20 origin C4=10", 10);
-    test.expect_byte("t08r matched R6=0 border was sampled", 0x20,
+    test.expect_byte("t08r matched R6=0 status stays set", 0x20,
                      test.read_status());
     test.run_characters(64u);
     test.expect_c4("t08r R6=0 control reaches another Q20 origin", 0);
@@ -8415,22 +8411,36 @@ void type1_held_r1(TestBench& test) {
     }
 }
 
-// MODEL LIMIT [C1-HELD-ROLLOVER] M048–050 bound the early publication.
-// Move the held launch one character or raster later to bracket it.
-void type1_r6_status_opening(TestBench& test) {
-    for (unsigned offset : {0, 1, 64}) {
+// HARDWARE VERIFIED [C1-HELD-ROLLOVER] D10 trials 004-015 on a 6128. Every
+// write gives FFFF, with the first read at C0=36 of the line of the write.
+// The read bounds the publication. It does not date it.
+void type1_r6_status_write(TestBench& test, bool held) {
+    constexpr std::array<std::pair<unsigned, unsigned>, 6> writes = {{
+        {0, 0}, {0, 1}, {0, 2}, {0, 12}, {1, 0}, {1, 12}, // raster, C0
+    }};
+    for (const auto& [raster, h] : writes) {
         display_frame(test, 1);
-        test.run_characters(8 * 64 - 1 + offset);
+        test.run_characters((8 + raster) * 64 - 1 + h);
         test.expect_c4("status write row", 1);
+        test.expect_ra("status write raster", raster);
+        test.expect_byte("status write C0", h, test.c0());
         test.expect_byte("before R6 match", 0, test.read_status());
-        test.run_clock_ticks(56);
-        test.held_write_selected_register(1, 32);
-        test.run_to_c0(20);
-        test.expect_byte("opening status at offset " + std::to_string(offset),
-                         offset == 0 ? 0x20 : 0, test.read_status());
+        if (held) {
+            test.run_clock_ticks(56);
+            test.held_write_selected_register(1, 32);
+        } else {
+            test.run_clock_ticks(8);
+            test.hold_register_write_now(true, 1, 88);
+        }
+        test.run_to_c0(36);
+        const auto label = std::to_string(raster) + "/" + std::to_string(h);
+        test.expect_ra("read on the raster of the write", raster);
+        test.expect_byte("status on the line of the write at " + label, 0x20,
+                         test.read_status());
         test.expect_de_low("R6 match closes display");
-        test.run_to_c0(0);
-        test.expect_byte("published by line end", 0x20, test.read_status());
+        test.run_to_c0(4);
+        test.expect_ra("following raster", raster + 1);
+        test.expect_byte("status stays set after " + label, 0x20, test.read_status());
     }
 }
 
@@ -8463,21 +8473,21 @@ void type1_r6_status_origin(TestBench& test, std::uint8_t last_row, bool held) {
         test.run_to_c0(3);
         test.expect_c4("new frame", 0);
         test.expect_ra("first raster", 0);
-        test.expect_byte(label + " status after origin", 0, test.read_status());
+        // MODEL LIMIT [C1-HELD-ROLLOVER] Only the held launch at 63
+        // first reaches the bank in the new frame. Its fresh match
+        // closes paper and sets the bit there, as on other rows (M049).
+        const bool new_frame_write = held && h == 63;
+        const unsigned status = new_frame_write ? 0x20 : 0;
+        test.expect_byte(label + " status after origin", status, test.read_status());
         test.expect_de_low("zero masks paper");
         display_write(test, 8, 25);
         test.run_to_c0(20);
-        // MODEL LIMIT [C1-HELD-ROLLOVER] Only the held launch at 63
-        // first reaches the bank in the new frame. Its fresh match
-        // closes paper and publishes at the end of raster zero.
-        const bool new_frame_write = held && h == 63;
         test.expect_byte(label + " paper after restore",
                          last_row == 0 && !new_frame_write, test.de());
-        test.expect_byte(label + " status after restore", 0, test.read_status());
+        test.expect_byte(label + " status after restore", status, test.read_status());
         test.run_to_c0(0);
         test.expect_ra("second raster", 1);
-        test.expect_byte(label + " status at line end",
-                         new_frame_write ? 0x20 : 0, test.read_status());
+        test.expect_byte(label + " status at line end", status, test.read_status());
     }
 }
 
@@ -12316,8 +12326,8 @@ int main(int argc, char** argv) {
          test_vsync_compare_lock_and_rearm},
         {"t03b_vsync_reentrancy_bypass", "ACCC v1.10 section 16.3; F11b",
          test_vsync_reentrancy_bypass},
-        {"t06a_status_waits_for_r0_sample", "ACCC v1.10 section 21.3.3; F2",
-         test_type1_status_waits_for_r0_sample},
+        {"t06a_status_shows_r6_write_on_its_line", "C1-HELD-ROLLOVER, D10 004-015",
+         test_type1_status_shows_r6_write_on_its_line},
         {"t06b_status_r6_zero_forced_border", "ACCC v1.10 section 21.3.3; F2",
          test_type1_status_r6_zero_forced_border},
         {"t06c_status_samples_natural_r6_edge", "ACCC v1.10 section 21.3.3; F2",
@@ -13083,7 +13093,10 @@ int main(int argc, char** argv) {
         {"type0_display_cursor", "C0-R6-ROW-DISPLAY", [](TestBench& t) { display_cursor(t, 0); }},
         {"type1_display_cursor", "French ACCC §22 p.250", [](TestBench& t) { display_cursor(t, 1); }},
         {"type1_held_r1", "C1-PROBE-2 V5", type1_held_r1},
-        {"type1_r6_status_opening", "C1-HELD-ROLLOVER", type1_r6_status_opening},
+        {"type1_r6_status_out", "C1-HELD-ROLLOVER, D10 004-009",
+         [](TestBench& t) { type1_r6_status_write(t, false); }},
+        {"type1_r6_status_outi", "C1-HELD-ROLLOVER, D10 010-015",
+         [](TestBench& t) { type1_r6_status_write(t, true); }},
         {"type1_r6_status_out_from_row0", "French §§18.2.3,21.3.3 pp.190,247",
          [](TestBench& t) { type1_r6_status_origin(t, 0, false); }},
         {"type1_r6_status_out_from_row3", "French §21.3.3 p.247",

@@ -108,7 +108,6 @@ end
 wire b0 = CLKEN && held[0];
 wire b1 = CLKEN && held[1];
 wire b5 = CLKEN && held[5];
-wire b6 = CLKEN && held[6];
 
 // UM6845R, French ACCC §§13.3,13.6.2,13.7.1 pp.115,124,126.
 // HARDWARE VERIFIED [C1-HELD-ROLLOVER] In crtc_probe2, trial M031 reads
@@ -478,24 +477,15 @@ always @(posedge CLOCK) begin
 end
 assign DE = hde && show;
 
-// French §21.3.3 p.247. Bit 5 publishes latched equality on the
-// vertical step. A temporary zero mask is not a status event.
-// HARDWARE VERIFIED [C1-HELD-ROLLOVER] M048–050 read early, even
-// when only the held strobe reaches the opening character.
-// MODEL LIMIT [C1-HELD-ROLLOVER] Only nonzero rows publish early:
-// the tail of a write across origin must not undo the status clear.
-reg border, status_bit5;
-wire opening_write = (store[6] || b6) && hcc == 0 && line == 0 &&
-                     row != 0 && row == DI[6:0];
+// French §§18.2.3,21.3.3 pp.190,247. Bit 5 records the fresh match that
+// closes display. A temporary zero mask is not a match.
+// HARDWARE VERIFIED [C1-HELD-ROLLOVER] A write shows before the end of its
+// own line, on rasters 0 and 1. MODEL LIMIT [C1-HELD-ROLLOVER] Origin wins
+// over a match on the same edge, so only a later store can set the bit.
+reg status_bit5;
 always @(posedge CLOCK) begin
-	if (!nRESET || SNA_LOAD || origin) begin
-		border <= 0;
-		status_bit5 <= 0;
-	end else begin
-		if (hit || opening_write) border <= 1;
-		if (opening_write) status_bit5 <= 1;
-		else if (CLKEN && step) status_bit5 <= border || hit;
-	end
+	if (!nRESET || SNA_LOAD || origin) status_bit5 <= 0;
+	else if (hit) status_bit5 <= 1;
 end
 
 // French §22 p.250. MODEL LIMIT [CRTC-CURSOR] Compare the outgoing

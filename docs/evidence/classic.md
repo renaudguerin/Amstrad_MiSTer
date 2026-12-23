@@ -979,11 +979,10 @@ common test and the limits of the timing evidence.
   the ten pictures. `1:page` starts inside the border and compares the first page
   with `IMG_5197`. `1:rerun` starts outside it, runs the first page, presses R and
   compares the second one with `IMG_5208`.
-- **Known mismatches** on both pages, trials 005 to 009, 011 to 016 and 025:
+- **Known mismatches** on both pages, trials 016 and 025:
 
   | Trial | CPC 6128 | RTL | Entry |
   |---|---|---|---|
-  | 005 to 009, 011 to 015 | `FFFF 0138` | `7FFF 0138` | C1-HELD-ROLLOVER |
   | 016 | `FFFF 0138` | `7FFF 0138` | C1-MID-VSYNC-R8 |
   | 025 | `3FFF 0138` | `1FFF 0138` | C1-MID-VSYNC-R8 |
 
@@ -1050,20 +1049,17 @@ common test and the limits of the timing evidence.
   For 031 the model advances vertical at 63 and 87, 24 µs apart.
   The R6 aperture remains separate from these deadlines.
 - **R6 status:** M048–050 give `FFFF 0138`. Bit 5 is already high at
-  the first read near C0=20. Only the held M050 write reaches C0=0
-  before ENABLE arrives at C0=1. On a nonzero row at C0=0 and
-  displayed raster 0, the model publishes a matching enabled write
-  immediately or a held write at CLKEN. Otherwise the vertical step
-  publishes latched equality (French §21.3.3 p.247). Origin clears
-  status even if a fresh equality closes display. The tail of a
-  write spanning origin cannot publish early on row zero.
-- **Known mismatch, R6 status:** Trials 004 to 015 of C1-PROBE-3 write R6=35 on
-  row 35, at C0=0, 1, 2 and 12 of raster 0 and at C0=0 and 12 of raster 1, by OUT
-  and by OUTI. On the CPC 6128 bit 5 is high at the first read in all twelve, at
-  C0=36 of the same line. The RTL agrees for the two writes at C0=0 of raster 0. In
-  the other ten the bit is still low at that read and high at the second. The
-  readings rule out limiting publication on the same line to C0=0. They leave
-  the exact character at which the bit rises open.
+  the first read near C0=20. On 2026-12-23 a CPC 6128 with CRTC 1 ran trials
+  004 to 015 of C1-PROBE-3 (D10). They write R6=C4=35 by OUT and
+  by OUTI at C0=0, 1, 2 and 12 of raster 0 and at C0=0 and 12 of raster
+  1. All twelve give `FFFF 0138` on both photographed pages, with the
+  first read at C0=36 of the line of the write. Page 247 dates the
+  update to C0=R0 and the match to C9=C0=0, which fits the row entry it
+  draws but not these writes. `classic-crtc-probe3-test` checks both pages.
+- **R6 status rule:** The fresh equality that closes display sets bit 5,
+  and origin clears it. There is no second latch or line-end sample.
+  The reads bound the update between the write and C0=36. The clock
+  within that interval and rasters above 1 are inferred.
 - **R6 display:** Sample after both byte fetches. A fresh equality
   closes display until origin. A carried equality does not close it
   again (039C–039F). Zero separately masks the sampled byte
@@ -1071,18 +1067,22 @@ common test and the limits of the timing evidence.
   does not retrigger in this model.
 - **Known mismatch, R6 display:** Pages V1 and V2 of C1-PROBE-3 stop the ink at bytes
   40 and 42. The RTL stops it at 41 and 43 (C0-PROBE-3).
-- **Open for R6:** The status in the line of the write has no reading before C0=36.
-  In IVM a row starting on displayed raster
-  1 misses the early window. `type1_r6_status_opening`, t06a–c,
-  `crtc-cpu-phase-test` and `crtc-t80-test` distinguish the two outputs.
-- **Origin control:** `type1_r6_status_origin` compares OUT and OUTI
-  at C0=62 and 63 on the last raster of rows 0 and 3. Status stays
-  clear through raster zero. Only OUTI at 63 first reaches the bank
-  in the new frame and sets bit 5 at the following line end. On a
-  frame ending on row zero, that launch also prevents paper returning
-  when R6 is restored. French §18.2.3 p.190 says “jusqu’à C0=R0”,
-  which could include this held write in the previous frame and allow
-  paper to return. Measure both outputs on a 6128.
+- **Open for R6:** The byte at which DE changes after a write is
+  inferred. `type1_r6_status_out`, `type1_r6_status_outi`, t06a–c,
+  `crtc-cpu-phase-test` and `crtc-t80-test` distinguish status from
+  display.
+- **MODEL LIMIT at origin:** `type1_r6_status_origin` compares OUT and
+  OUTI of R6=0 at C0=62 and 63 on the last raster of rows 0 and 3. A
+  match on the same edge as origin closes display but leaves status
+  clear, because p.247 gives C4=C9=C0=0 as the clearing condition. The
+  equality is then no longer fresh, so the tail of an OUT does not set
+  the bit. Only OUTI at 63 first reaches the bank in the new frame. It
+  sets the bit on raster zero, as M049 does on another row. On a frame
+  ending on row zero, that launch also prevents paper returning when R6
+  is restored. French §18.2.3 p.190 says “jusqu’à C0=R0”, which could
+  include this held write in the previous frame and allow paper to
+  return. Measure both outputs on a 6128, reading status on raster zero
+  after each of the four writes.
 - **Held R1:** `type1_held_r1` checks the three V5 positions and the
   following MA. At C0=39 the incoming horizontal comparison takes the
   held 70. At 40 the outgoing address save still uses 40. The chip
@@ -1090,7 +1090,8 @@ common test and the limits of the timing evidence.
 - **Replayed by:** `classic-rfd-aperture-test`, `classic-crtc-probe2-test`,
   `crtc-t80-test`. For R0, the short-line and zero-total cases of SHAKER B6.
 - **Source:** `IMG_4592.MOV` (5506) and `IMG_4591.MOV` (5505) in
-  `local/captures/crtc1-ctm644-20261221/`.
+  `local/captures/crtc1-ctm644-20261221/`. For D10, `IMG_5197` and `IMG_5208`
+  in `local/captures/crtc-probe-disk-3/6128/`.
 - **Open:** The split and publication on the first clock after CLKEN
   are inferred. Compare both vertical steps with a raster marker at the
   second wrap. In the M053 simulation, entry at 32/7/0 followed by exit

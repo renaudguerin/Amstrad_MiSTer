@@ -94,10 +94,6 @@ constexpr std::initializer_list<Known> kKnown664 = {
     {0, {0x0000, 0x168, 0}}, {22, {0x0000, 0x138, 0}},
 };
 constexpr std::initializer_list<Known> kKnown6128 = {
-    {5, {0x7fff, 0x138, 0}}, {6, {0x7fff, 0x138, 0}}, {7, {0x7fff, 0x138, 0}},
-    {8, {0x7fff, 0x138, 0}}, {9, {0x7fff, 0x138, 0}},
-    {11, {0x7fff, 0x138, 0}}, {12, {0x7fff, 0x138, 0}}, {13, {0x7fff, 0x138, 0}},
-    {14, {0x7fff, 0x138, 0}}, {15, {0x7fff, 0x138, 0}},
     {16, {0x7fff, 0x138, 0}}, {25, {0x1fff, 0x138, 0}},
 };
 // Only against IMG_5197. The RTL gives the values of IMG_5208 on 032 to 036 from
