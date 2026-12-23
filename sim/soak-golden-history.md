@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0xd8f55a05e2bc8149` | 2026-12-23 | [Type 0 byte masks and close](../docs/evidence/classic.md#c0-r6-write-aperture), [Type 1 held R1, R6 and status](../docs/evidence/classic.md#c1-held-rollover). Native and common-image hashes agree. |
 | `0xaf94b107e8fc8149` | 2026-12-23 | [Type 0 address parity after IVM exit](../docs/evidence/classic.md#c0-ivm-odd-r9-exit), French §19.8.1 p.221. Against `cecfc26e` only RA bit 0 differs, on 40,704 clocks counted on either side of the edge. All 17 intervals begin with W9 on an odd row after exit, ten at +1 and seven at +9. The first starts at clock 1,220,353 with C4/C9/C0=1/1/199. R9=24 now leaves RA at 3 instead of moving it to 2. All 29,890 reads and snapshot ports agree. Reference and native saves give the same hash. Simplifying the line history matched `41a12f5c` before and after all 309,180,418 clocks. |
 | `0xbf25e5ec9d150149` | 2026-12-23 | [Type 0 opening and stop](../docs/evidence/classic.md#c0-line-end-compare), [odd-R9 match](../docs/evidence/classic.md#c0-ivm-odd-r9-entry), [Type 1 rollover](../docs/evidence/classic.md#c1-held-rollover) and [live parity](../docs/evidence/classic.md#c1-ivm-stage-a-line-end). Counts below use common inputs. |
 | `0x08f2d9c0a7729865` | 2026-12-23 | [Type 0 whole-line taps](../docs/evidence/classic.md#c0-vsync-pin-delay), [Type 1 live MID](../docs/evidence/classic.md#c1-mid-vsync-r8) and [field parity](../docs/evidence/classic.md#crtc-field). Compared with `2ef253c9` on both sides of every clock. Both sides give the same counts below. Native saves use the new chip's own history. |
@@ -61,6 +62,47 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 | `0x974e5c048eb7f877` | 2026-11-06 | Current type 0 and type 1 behaviour |
 
 Run `make -C sim soak SOAK_EXPECT=<hash in the top row>` to compare a change. If a behaviour preserving refactor changes the hash, investigate the difference. For an intentional behaviour change, add a new top row with the source or hardware basis and affected behaviour.
+
+## Display, cursor and status, 23 December 2026
+
+Compared both chips against `860397e8` (same RTL as `81937806`).
+Both used the same reference v3 images on both sides of 309,180,418
+rising system clocks. The earlier comparison before the IVM exit
+correction gave the same differences on the same clocks. The
+counts include overlaps. DE and CURSOR counts agree before and after
+each edge. The two fetch rows use the levels before nCLKEN and CLKEN.
+
+The seed misses the write spanning origin that set status too early.
+The four `type1_r6_status_origin` cases cover OUT and OUTI from rows 0
+and 3, each at C0=62 and 63. Sharing the held-data sample for R6
+matched the separate qualifier on both sides of all 154,601,121
+Type 1 clocks.
+
+| Differing clocks | Type 0 | Type 1 |
+|---|---:|---:|
+| DE | 1,388,902 | 1,106,433 |
+| DE at even fetch | 23,361 | 17,267 |
+| DE at odd fetch | 18,047 | 17,332 |
+| CURSOR | 3,584 | 4,096 |
+| CPU status bit 5 before / after edge | 0 | 10,328 / 10,329 |
+
+All other observed bits agree, including MA, RA, syncs, field outputs,
+all snapshot fields, register reads and bus release. Type 0 first differs
+at character 105164 phase 1. With R6=0, R1 was zero at origin. Opening
+horizontal display later no longer bypasses the vertical close. Subsequent
+differences include zero persisting past raster zero without an R1 hit
+and matches stored between byte fetches. The first Type 1 difference at
+10421 phase 1 lasts one clock. A held R1=0 at wrap closes horizontal
+display before the enabled store. Both chips suppress cursor pulses
+when their respective display gates close.
+
+On Type 1, 118 of 14,988 reads change from 00 to 20h, first at character
+23188 phase 9 after a held R6 match. 117 differ for all 88 clocks.
+One spans publication at tick 117469312, leaving 32 pre-edge and 33
+post-edge samples with bit 5 set. Type 0's 14,902 reads all agree.
+The soak checks propagation. The pin and CPU suites distinguish held
+from enabled strobes, definitive from reversible blanking, and early
+publication from regular line-end sampling.
 
 ## Vertical counters and write timing, 23 December 2026
 

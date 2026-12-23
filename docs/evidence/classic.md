@@ -18,6 +18,11 @@ is never evidence of what the chip does.
   The engines infer missing latches from the saved registers and counters
   where possible. SNA v3 has no address history, so both
   address pointers restart at R12/R13.
+- **Display:** Use C0<R1 and C4<R6 outside adjustment for the initial
+  display gates. Both Type 0 skew taps start at their combined level.
+  Type 1 takes previous equality from C4=R6 and clears status. The file
+  cannot distinguish a missed R1, an earlier R6 hit followed by a rewrite,
+  or an equality carried through origin. Compare after a complete frame.
 - **Type 0 line end:** Last Line, armed adjustment, the comparisons with R5,
   C9=R9 of the character before and the R0=0 freeze are not in the file. On the
   clock after the load each takes its ordinary comparison from the restored
@@ -558,31 +563,59 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 
 ### C0-R6-ROW-DISPLAY
 
-- **Open:** Z8 measures parity only. The vertical display gates are left
-  unchanged when a row-only carry reaches C4=C9=0. A measurement of display
-  enable in that case would settle it.
+- **Rule:** A true frame origin opens vertical display. A match of C4
+  and R6 closes it even on a row-only carry. At C4=C9=0 only C0=R1
+  makes the match definitive (French ACCC §§18.1,18.2.2,18.3.2
+  pp.189,191). A row-only return to 0/0 cannot reopen display.
 - **Replayed by:** `t35c_type0_r0_one_midline_row_keeps_r6_border`,
   `t35e_type0_frozen_row_keeps_r6_border`,
-  `t35g_type0_last_row_keeps_r6_border`.
+  `t35g_type0_last_row_keeps_r6_border`, `type0_display_cursor`,
+  `type1_display_cursor` and `crtc-t80-test`. On row 1 a matching
+  OUTI still closes both chips after a second OUTI restores R6.
+- **Open:** Z8 measures parity only. Check DE on a carry to 0/0 and
+  CURSOR after a matching R6 write on both chips. The model suppresses
+  CURSOR after the match. Type 0 qualifies it before byte masks and
+  skew (§22 p.250). Type 1 also suppresses it during the temporary
+  R6=0 mask. Both pin behaviours need measurement.
+  PlayCity connects this pin to CTC channel 1. In a simulation on
+  2026-12-23, setting R6=1 at 1/1/20 suppressed the entire 64-clock
+  pulse at MA=3041h, C0=25. Setting R6=2 preserved it. With control
+  57h and time constant 1 the CTC gave zero and one NMI respectively
+  at all 16 phases of the clock enable. This is a consumer check only.
 
 ### C0-R6-FROZEN-BORDER
 
-- **Rule:** Writing R6=0 while C0=C4=C9=0 is frozen forces a vertical border.
-  If R6 is still 0 when C0 resumes, the first-line alternation of ACCC §18.3.2
-  p.191 applies. If R6 has recovered, the border lasts until the next frame
-  origin.
+- **Rule:** At frozen C0=C4=C9=0, thawing with R6 still zero resumes
+  first-line alternation (French §18.3.2 p.191). Restoring R6 to a
+  positive value before thaw holds border until true origin.
 - **Replayed by:** `type0_frozen_origin_r6_restore_order`, from SHAKER BU 021B.
-- **Open:** The stock SHAKER BU 021B result needs this border. The write window
-  at a frozen origin is not measured.
+- **Open:** BU constrains the restore order. The same rule applies if
+  R6 was already zero before freeze. In the 2026-12-23 pin replay,
+  start with R6=0 and freeze on the first raster at C0=0. Use 88-clock
+  writes from +9, four characters apart. At `28b52af9` and `5e2e8d98`,
+  thawing before R6=25 gives two paper bytes. With R6 restored first
+  the former gives paper and the latter border. Compare both histories
+  on a 664.
 
 ### C0-R6-WRITE-APERTURE
 
-- **Rule:** A frozen R6=0 write leaves a half character that is already open,
-  without skew, visible until the next Gate Array byte fetch. A write on that
-  fetch acts at once.
-- **Replayed by:** `crtc-cpu-phase-test`, from SHAKER BU 021B.
-- **Open:** The write window between the CRTC and the Gate Array is not
-  measured on an original machine.
+- **Rule:** Compare after each GA byte fetch, on current counters at
+  nCLKEN and incoming counters at CLKEN. An enabled write supplies
+  R6 immediately. A held write waits for ENABLE. The first-line even
+  byte mask is live except when frozen, where an open byte finishes.
+- **Replayed by:** `crtc-cpu-phase-test` checks BU at the GA DAC.
+  `type0_r6_deadline` checks R6=0 at C0=39,40,41 for R1=40, moving
+  R1 onto C0 and a zero R1 at origin. `type0_static_r6_r1_40`,
+  `type0_static_r6_r1_64`, `type0_static_r6_r1_70` and
+  `type0_r6_cancel_r1_64` distinguish the first raster from later ones.
+  In `type0_r6_no_r1_hit` restoring at 62 cancels, restoring at 1
+  on the next raster is too late.
+- **Open:** Photograph the three writes around R1 on a 664, restoring
+  R6 four characters later. The next raster should be blank for 39
+  and 40, visible for 41. The close at exactly 40 is inferred. With
+  R1=R6=0 at origin the model closes the entire frame, even if both
+  registers subsequently become positive. Test this separately and
+  probe the frozen byte at the fetch edge.
 
 ### C0-R6-ZERO-BYTES
 
@@ -778,10 +811,8 @@ common test and the limits of the timing evidence.
   passes of every row agree, and so do both photographs of each page.
 - **Replayed by:** `classic-crtc-probe2-test`, which holds all 66 values and the
   lines of the seven pages.
-- **Known mismatches** in trials 049 and 050. The machine gives `FFFF 0138`
-  and the RTL gives `0000 0138`. V2 and V3 change address a line early
-  at 113, as does V4 at 117. V5 lacks ink beyond character 40 on line 119.
-  The remaining rows and picture lines match.
+- **Known mismatches** on three picture lines. V2 and V3 change address
+  a line early at 113, as does V4 at 117. All 66 text rows match.
 - **Measurement guide** for the held writes and pictures.
 
   | Where | What the machine does | Entry |
@@ -790,7 +821,7 @@ common test and the limits of the timing evidence.
   | V1, V3, V4: line 115 | RA 3 is shown twice after IVM is left on an odd raster | C1-RFD-PARITY |
   | V2, V3: line 113. V4: line 117 | RFD shows the new address one line later | C1-RFD-PARITY |
   | V4: from line 120 | The new address is kept for the following rows | C1-RFD-PARITY |
-  | V5: line 119 | R1=70 by OUTI at C0=39 leaves the display open after C0=40. The same write at C0=40 or 41 does not | measured here only |
+  | V5: line 119 | R1=70 by OUTI at C0=39 leaves the display open after C0=40. The same write at C0=40 or 41 does not | C1-HELD-ROLLOVER |
   | V6: line 141. V7: line 147 | The additional line already shows the first memory row | C1-ADDED-LINE-COUNT |
 - **Source:** `IMG_5135` to `IMG_5150` in
   `local/captures/crtc-probe-disk-2/6128/`.
@@ -822,6 +853,36 @@ common test and the limits of the timing evidence.
   Neither R5 write therefore changes the outgoing vertical decision.
   For 031 the model advances vertical at 63 and 87, 24 µs apart.
   The R6 aperture remains separate from these deadlines.
+- **R6 status:** M048–050 give `FFFF 0138`. Bit 5 is already high at
+  the first read near C0=20. Only the held M050 write reaches C0=0
+  before ENABLE arrives at C0=1. On a nonzero row at C0=0 and
+  displayed raster 0, the model publishes a matching enabled write
+  immediately or a held write at CLKEN. Otherwise the vertical step
+  publishes latched equality (French §21.3.3 p.247). Origin clears
+  status even if a fresh equality closes display. The tail of a
+  write spanning origin cannot publish early on row zero.
+- **R6 display:** Sample after both byte fetches. A fresh equality
+  closes display until origin. A carried equality does not close it
+  again (039C–039F). Zero separately masks the sampled byte
+  (§§18.2.3,18.3.3 pp.190,192). Repeating an unchanged equality
+  does not retrigger in this model.
+- **Open for R6:** Compare status and paper for writes at C0=0,1,2 on
+  rasters 0 and 1. The early publication window and the byte at which
+  DE changes are inferred. In IVM a row starting on displayed raster
+  1 misses the early window. `type1_r6_status_opening`, t06a–c,
+  `crtc-cpu-phase-test` and `crtc-t80-test` distinguish the two outputs.
+- **Origin control:** `type1_r6_status_origin` compares OUT and OUTI
+  at C0=62 and 63 on the last raster of rows 0 and 3. Status stays
+  clear through raster zero. Only OUTI at 63 first reaches the bank
+  in the new frame and sets bit 5 at the following line end. On a
+  frame ending on row zero, that launch also prevents paper returning
+  when R6 is restored. French §18.2.3 p.190 says “jusqu’à C0=R0”,
+  which could include this held write in the previous frame and allow
+  paper to return. Measure both outputs on a 6128.
+- **Held R1:** `type1_held_r1` checks the three V5 positions and the
+  following MA. At C0=39 the incoming horizontal comparison takes the
+  held 70. At 40 the outgoing address save still uses 40. The chip
+  never needs to publish the new register early (§17.1 pp.177–178).
 - **Replayed by:** `classic-rfd-aperture-test`, `classic-crtc-probe2-test`,
   `crtc-t80-test`. For R0, the short-line and zero-total cases of SHAKER B6.
 - **Source:** `IMG_4592.MOV` (5506) and `IMG_4591.MOV` (5505) in

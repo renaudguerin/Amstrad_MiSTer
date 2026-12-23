@@ -32,7 +32,7 @@
 //============================================================================
 //
 //  The board selects a chip under reset and holds that selection across
-//  snapshot restore. Only the selected counters feed display and addressing.
+//  snapshot restore. Each chip qualifies display from its own counters.
 //  HSYNC_RESTART carries a Type 1 restart to the Gate Array even when the
 //  HSYNC pin stays asserted.
 
@@ -215,10 +215,6 @@ wire       r13_write = reg_data_write && (addr == 5'd13);
 
 wire       held_data = CLKEN && WRITE_HELD && write_selected && RS;
 
-// The R6 display latch samples at nCLKEN, while the frozen-origin
-// comparator sees the whole write.
-wire       r6_latch_write = nCLKEN && r6_write;
-
 // Store enabled writes on CLOCK so sub-character changes reach the pins.
 // Type 0 R4 waits for release. Held Type 1 R0 and R5 feed their own
 // comparisons at CLKEN without advancing the bank write.
@@ -278,25 +274,23 @@ always @(posedge CLOCK) begin
 	if (r4_store && !SNA_LOAD) R4_v_total <= r4_data[6:0];
 end
 
-wire [7:0] e0_hcc, e0_hcc_next;
+wire [7:0] e0_hcc;
 wire [4:0] e0_line;
 wire [6:0] e0_row;
-wire e0_in_adj, e0_frame_new, e0_row_new, e0_line_new, e0_row_r6_landing;
+wire e0_in_adj, e0_line_new;
 wire e0_r0_frozen;
 wire       e0_reload, e0_row_addr_save;
 wire e0_vsync, e0_vs_active, e0_field, e0_frame_field;
 wire [3:0] e0_vs_elapsed;
-wire       e0_vde_toggle, e0_r6_vder_write, e0_r6_vder_value;
+wire       e0_de, e0_cursor_enable;
 wire [4:0] e0_address_ra;
-wire [1:0] e0_de_index;
-wire       e0_spurious_border_off;
-
 wire [3:0] e0_hsc, e1_hsc;
 wire e0_hsync, e1_hsync, e1_hsync_restart;
 
 crtc_type0_engine crtc_type0_engine
 (
-	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE),
+	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .nCLKEN(nCLKEN),
+	.sna_hde(sna_hde), .sna_vde(sna_vde), .r1_write(r1_write), .r6_write(r6_write),
 	.SNA_LOAD(SNA_LOAD),
 	.sna_ivm(sna_ivm), .sna_stretch(sna_field), .sna_pr6(sna_pr6),
 	.SNA_HCC(SNA_HCC), .SNA_LINE(SNA_LINE), .SNA_ADJ(SNA_ADJ), .r4_data(r4_operand),
@@ -309,76 +303,65 @@ crtc_type0_engine crtc_type0_engine
 	.R4_v_total(R4_v_total), .R5_v_total_adj(R5_v_total_adj),
 	.R6_v_displayed(R6_v_displayed), .R7_v_sync_pos(R7_v_sync_pos),
 	.R8_skew(R8_skew), .R8_interlace(R8_interlace), .R9_v_max_line(R9_v_max_line),
-	.hcc(e0_hcc), .hcc_next(e0_hcc_next), .line(e0_line), .row(e0_row),
-	.in_adj(e0_in_adj), .row_r6_landing(e0_row_r6_landing),
+	.hcc(e0_hcc), .line(e0_line), .row(e0_row),
+	.in_adj(e0_in_adj),
 	.SNA_VS(SNA_VS), .SNA_VS_PIN(SNA_VS_PIN), .SNA_VSW(SNA_VSW),
 	.VSYNC(e0_vsync), .vs_active(e0_vs_active), .vs_elapsed(e0_vs_elapsed),
 	.FIELD(e0_field), .FRAME_FIELD(e0_frame_field),
 	.SNA_ROW(SNA_ROW), .SNA_R7(SNA_REGS[56 +: 7]), .sna_pf(sna_pf),
 	.R3_v_sync_width(R3_v_sync_width),
 	.r0_frozen(e0_r0_frozen), .line_new(e0_line_new),
-	.frame_new_w(e0_frame_new), .row_new(e0_row_new),
 	.reload(e0_reload), .row_addr_save(e0_row_addr_save),
-	.de_index(e0_de_index),
+	.DE(e0_de), .cursor_enable(e0_cursor_enable),
 	.HSYNC(e0_hsync), .hsc(e0_hsc),
-	.spurious_border_off(e0_spurious_border_off),
-	.vde_toggle(e0_vde_toggle),
-	.r6_vder_write(e0_r6_vder_write), .r6_vder_value(e0_r6_vder_value),
 	.address_ra(e0_address_ra)
 );
 
-wire [7:0] e1_hcc, e1_hcc_next;
+wire [7:0] e1_hcc;
 wire [4:0] e1_line, c5;
 wire [6:0] e1_row;
-wire e1_in_adj, e1_wrap, e1_row_new, e1_frame_new, e1_row_r6_landing;
+wire e1_in_adj, e1_wrap;
 wire       e1_reload, e1_row0_reload, e1_row_addr_save;
 wire e1_vsync, e1_vs_active, e1_field, e1_frame_field;
 wire [3:0] e1_vs_elapsed;
-wire       e1_r6_vde_value, e1_r6_write_match, e1_status_bit5;
-wire [1:0] e1_de_index;
+wire e1_de;
 
 crtc_type1_engine crtc_type1_engine
 (
 	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE), .SNA_LOAD(SNA_LOAD),
 	.DI(DI), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
-	.r6_latch_write(r6_latch_write),
+	.nCLKEN(nCLKEN), .r1_write(r1_write), .r6_write(r6_write),
 	.R0_h_total(R0_h_total), .R1_h_displayed(R1_h_displayed),
 	.SNA_V3(SNA_V3), .SNA_HSC(SNA_HSC), .SNA_HS(SNA_HS),
 	.R2_h_sync_pos(R2_h_sync_pos), .R3_h_sync_width(R3_h_sync_width), .R4_v_total(R4_v_total),
 	.R5_v_total_adj(R5_v_total_adj), .R6_v_displayed(R6_v_displayed),
 	.R7_v_sync_pos(R7_v_sync_pos), .R8_interlace(R8_interlace),
 	.R9_v_max_line(R9_v_max_line),
-	.b0(held_data && addr == 0), .b5(held_data && addr == 5),
+	.b0(held_data && addr == 0), .b1(held_data && addr == 1),
+	.b5(held_data && addr == 5), .b6(held_data && addr == 6),
 	.sna_ivm(sna_ivm), .sna_r9_odd(SNA_REGS[72]), .SNA_ROW(SNA_ROW),
 	.SNA_LINE(SNA_LINE), .SNA_ADJ(SNA_ADJ), .SNA_VTA(SNA_VTA),
-	.hcc(e1_hcc), .hcc_next(e1_hcc_next), .line(e1_line),
-	.row(e1_row), .c5(c5), .in_adj(e1_in_adj), .row_r6_landing(e1_row_r6_landing),
+	.hcc(e1_hcc), .line(e1_line),
+	.row(e1_row), .c5(c5), .in_adj(e1_in_adj),
 	.SNA_VS(SNA_VS), .SNA_VS_PIN(SNA_VS_PIN), .SNA_VSW(SNA_VSW),
 	.VSYNC(e1_vsync), .vs_active(e1_vs_active), .vs_elapsed(e1_vs_elapsed),
 	.FIELD(e1_field), .FRAME_FIELD(e1_frame_field),
 	.SNA_R0(SNA_REGS[7:0]), .SNA_HCC(SNA_HCC),
-	.vde_r(vde_r), .line_new(e1_wrap), .row_new(e1_row_new), .frame_new_w(e1_frame_new),
+	.sna_hde(sna_hde), .sna_vde(sna_vde), .SNA_R6(SNA_REGS[48 +: 7]),
+	.line_new(e1_wrap),
 	.reload(e1_reload), .row0_reload(e1_row0_reload), .row_addr_save(e1_row_addr_save),
-	.de_index(e1_de_index),
+	.DE(e1_de),
 	.HSYNC(e1_hsync), .hsc(e1_hsc), .HSYNC_RESTART(e1_hsync_restart),
-	.r6_vde_value(e1_r6_vde_value), .r6_write_match(e1_r6_write_match),
-	.status_bit5(e1_status_bit5)
+	.status_bit5(status_bit5)
 );
 
-assign status_bit5 = e1_status_bit5;
-
 wire [7:0] hcc = CRTC_TYPE ? e1_hcc : e0_hcc;
-wire [7:0] hcc_next = CRTC_TYPE ? e1_hcc_next : e0_hcc_next;
 wire [6:0] row = CRTC_TYPE ? e1_row : e0_row;
 wire [4:0] line = CRTC_TYPE ? e1_line : e0_line;
 wire in_adj = CRTC_TYPE ? e1_in_adj : e0_in_adj;
 wire line_new = CRTC_TYPE ? e1_wrap : e0_line_new;
 wire hcc_end = line_new || (!CRTC_TYPE && e0_r0_frozen);
-wire row_new = CRTC_TYPE ? e1_row_new : e0_row_new;
-wire frame_new = CRTC_TYPE ? e1_frame_new : e0_frame_new;
-wire r6_border_landing = CRTC_TYPE ? e1_row_r6_landing :
-                         e0_row_r6_landing && (e0_row_new || R6_v_displayed != 0 || line != 0);
 wire row_addr_save = CRTC_TYPE ? e1_row_addr_save : e0_row_addr_save;
 
 // address
@@ -416,22 +399,6 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// horizontal output
-reg        hde;
-wire r1_write_border = r1_write && hcc == DI;
-always @(posedge CLOCK) begin
-	if (!nRESET) hde <= 0;
-	else begin
-		if (r1_write_border) hde <= 0;
-		if (CLKEN) begin
-			if (line_new) hde <= 1;
-			// The incoming C0 includes an R0 widening (§13.7.1.2 p.126).
-			if (hcc_next == R1_h_displayed) hde <= 0;
-		end
-		if (sna_seed) hde <= sna_hde;
-	end
-end
-
 // Each chip owns its pin, width counter and Gate Array restart rule.
 assign HSYNC = CRTC_TYPE ? e1_hsync : e0_hsync;
 assign HSYNC_RESTART = CRTC_TYPE && e1_hsync_restart;
@@ -441,130 +408,14 @@ assign VSYNC = CRTC_TYPE ? e1_vsync : e0_vsync;
 assign FIELD = CRTC_TYPE ? e1_field : e0_field;
 assign FRAME_FIELD = CRTC_TYPE ? e1_frame_field : e0_frame_field;
 
-// Vertical display
-reg vde, vde_r;
-
-// MODEL LIMIT [C0-R6-FROZEN-BORDER]: writing R6=0 while C0=C4=C9=0 is frozen
-// forces a vertical border. If R6 is still 0 when C0 resumes, the ordinary
-// first-line alternation applies (ACCC §18.3.2 p.191). If R6 has recovered,
-// the border lasts until the next frame origin.
-localparam [1:0] R6_BORDER_IDLE = 2'd0, R6_BORDER_FROZEN = 2'd1,
-                 R6_BORDER_TO_ORIGIN = 2'd2;
-reg [1:0] type0_r6_border;
-reg de_second_half;
-reg type0_r6_border_pending;
-wire type0_frozen_origin = !CRTC_TYPE && e0_r0_frozen && (row == 0) && (line == 0);
-wire type0_frozen_r6_zero_write = type0_frozen_origin && r6_write &&
-    (DI[6:0] == 0) && (R6_v_displayed != 0);
-wire type0_r6_display_half = hde && vde && vde_r && !de_second_half && (R8_skew == 0);
-
-// MODEL LIMIT [C0-R6-WRITE-APERTURE]: a frozen R6=0 write leaves an already
-// open, unskewed half character visible until the next GA byte fetch. A write
-// on that fetch acts at once.
-always @(posedge CLOCK) begin
-    if (!nRESET || SNA_LOAD || CRTC_TYPE || nCLKEN || !type0_frozen_origin)
-        type0_r6_border_pending <= 0;
-    else if ((type0_r6_border == R6_BORDER_IDLE) && type0_frozen_r6_zero_write &&
-             type0_r6_display_half)
-        type0_r6_border_pending <= 1;
-end
-wire type0_r6_force_border = !CRTC_TYPE && !SNA_LOAD && !type0_r6_border_pending &&
-    ((type0_r6_border == R6_BORDER_TO_ORIGIN) ||
-     ((type0_r6_border == R6_BORDER_FROZEN) && (type0_frozen_origin || (R6_v_displayed != 0))));
-always @(posedge CLOCK) begin
-    if (!nRESET || SNA_LOAD || CRTC_TYPE || (CLKEN && row_new && frame_new))
-        type0_r6_border <= R6_BORDER_IDLE;
-    else if ((type0_r6_border == R6_BORDER_IDLE) && type0_frozen_r6_zero_write)
-        type0_r6_border <= R6_BORDER_FROZEN;
-    else if ((type0_r6_border == R6_BORDER_FROZEN) && !type0_frozen_origin)
-        type0_r6_border <= (R6_v_displayed == 0) ? R6_BORDER_IDLE : R6_BORDER_TO_ORIGIN;
-end
-
-wire type0_r6_zero_origin_r1_hit = !CRTC_TYPE && !row_new &&
-									(row == 0) && (line == 0) &&
-									(R6_v_displayed == 0) &&
-									(hcc_next == R1_h_displayed);
-
-// C4=R6=C9=0 is the first-line conflict (ACCC §18.3.2 p.191). Reaching C0=R1
-// with R6 still 0 clears vde and vde_r below, and only the next frame origin
-// sets them again.
-wire type0_r6_zero_toggle = e0_vde_toggle;
-
-always @(posedge CLOCK) begin
-
-	if(~nRESET) begin
-		vde    <= 0;
-		vde_r  <= 0;
-	end
-	else if (CLKEN) begin
-		if(frame_new) begin
-			vde <= 1; vde_r <= 1;
-		end
-		// Reaching the stored R6 closes display, also for the row-only C4
-		// writers (ACCC §18.1, §18.2.2 p.189). A Type 0 frame origin opens it
-		// instead, and the first-half mask below handles R6=0 there (§18.3.2
-		// p.191).
-		if(r6_border_landing && !(frame_new && !CRTC_TYPE)) begin
-			vde <= 0;
-			// C4=R6=0 was already evaluated on the last character of the
-			// outgoing frame. Keep vde_r set for the new frame while R6=0
-			// still forces border (ACCC §18.2.3 p.190).
-			if (!(CRTC_TYPE && frame_new && !SNA_LOAD && row == 0))
-				vde_r <= 0;
-		end
-		if(type0_r6_zero_origin_r1_hit) begin
-			vde <= 0; vde_r <= 0;
-		end
-	end
-
-	if (r6_latch_write) begin
-		if (CRTC_TYPE) begin
-			if (e1_r6_write_match) vde_r <= 0;
-			vde <= e1_r6_vde_value;
-		end else begin
-			if (e0_r6_vder_write) vde_r <= e0_r6_vder_value;
-		end
-	end
-
-	if (nRESET && sna_seed) begin
-		vde              <= sna_vde;
-		vde_r            <= sna_vde;
-	end
-end
-
-// DISPTMG delay line. When type 0 cannot reach C0=R1 because R1>R0, its
-// substituted border covers only the second half of C0=R0 (ACCC §17.6.2
-// p.188, §19.2.4 p.196). nCLKEN starts that half and CLKEN ends it.
-// The pulse enters ahead of the skew stages. A skew of 1 or 2 rounds it to
-// the whole C0=0 or C0=1 character, and skew 3 turns DISPTMG off (p.196).
-always @(posedge CLOCK) begin
-	if(~nRESET)       de_second_half <= 0;
-	else if(CLKEN)    de_second_half <= 0;
-	else if(nCLKEN)   de_second_half <= 1;
-end
-
-// HARDWARE VERIFIED [C0-R6-ZERO-BYTES]: with R6=0 on the first line, each
-// character shows border on its even byte and display on its odd byte, as the
-// BORDER bullets of ACCC §18.3.2 p.191 state.
-// MODEL LIMIT [C0-R6-ZERO-BYTES]: the first-half DE mask is inferred from the
-// visible bytes. vde and vde_r stay set until C0=R1 so that R6>0 can cancel
-// the conflict in either half. The skew taps sample DE in the second half, so
-// with skew 1 or 2 the whole line displays up to C0=R1.
-wire de_eligible = hde & vde & vde_r & !type0_r6_force_border &
-                   ~(e0_spurious_border_off & de_second_half);
-wire de_unskewed = de_eligible &
-                   ~(type0_r6_zero_toggle & !de_second_half & !type0_r6_border_pending);
-reg  [1:0] dde;
-wire [1:0] de_index = CRTC_TYPE ? e1_de_index : e0_de_index;
-wire [3:0] de = {1'b0, dde[1:0], de_unskewed};
-assign DE = de[de_index];
-always @(posedge CLOCK)
-	if (sna_seed) dde <= {2{sna_hde && sna_vde}};
-	else if (CLKEN) dde <= {dde[0],de[0]};
+assign DE = CRTC_TYPE ? e1_de : e0_de;
+// MODEL LIMIT [C0-R6-ROW-DISPLAY] On Type 1 the temporary R6=0
+// mask suppresses CURSOR along with DE.
+wire cursor_enable = CRTC_TYPE ? e1_de : e0_cursor_enable;
 
 // Cursor control
 reg cursor_line;
-assign CURSOR = hde & vde & MA == {R14_cursor_h, R15_cursor_l} & cursor_line;
+assign CURSOR = cursor_enable && cursor_line && MA == {R14_cursor_h, R15_cursor_l};
 
 always @(posedge CLOCK) begin
 

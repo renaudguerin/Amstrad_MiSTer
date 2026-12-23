@@ -231,7 +231,7 @@ void r0_type0(Strobe phase, unsigned launch_char) {
             "safe C0=0 widening must restart frame");
   }
 }
-void r6_sticky(unsigned phase) {
+void r6_sticky(Strobe phase) {
   Bench b(true, 6, 15, 1);
   b.pos(1, 1, 4);
   b.check(!b.d.de_out, "R6 equality must close the row before test");
@@ -291,15 +291,16 @@ void lifecycle(unsigned route, bool reset) {
     b.check(!b.d.row && !b.d.line && !b.d.c0, "restored R0 ends the frame");
   }
 }
-void r6_temporary(unsigned phase) {
+void r6_temporary(Strobe phase) {
   Bench b(true, 6);
   b.pos(1, 1, 4);
   b.check(b.d.de_out, "temporary R6 fixture starts displayed");
   b.write(phase, 0);
   b.run(64);
-  b.release();
+  b.wait_release();
   b.check(!b.d.de_out,
           "R6=0 outside row0 must blank without closing sticky gate");
+  b.pos(1, 1, 9); // five characters between data strobes
   b.write(phase, 3);
   b.run(64);
   // French §18.2.3 p190: R6=0 outside row0 is temporary, unlike equality.
@@ -307,63 +308,71 @@ void r6_temporary(unsigned phase) {
   b.check(b.d.de_out, "R6 nonzero must remove temporary border");
 }
 
-void r6_zero_across_frame(unsigned phase, unsigned write_char, bool prior_equal) {
+void r6_zero_across_frame(Strobe phase, unsigned write_char, bool outgoing_row_zero) {
   Bench b(true, 6, 63, 50);
   b.pos(0, 0, 3);
-  if (prior_equal) {
+  if (outgoing_row_zero) {
     b.write(phase, 4, false);
     b.run(64);
-    b.release();
+    b.wait_release();
     b.write(phase, 0);
     b.run(64);
-    b.release();
+    b.wait_release();
     b.write(phase, 6, false);
     b.run(64);
-    b.release();
+    b.wait_release();
   }
-  b.pos(prior_equal ? 0 : 3, 3, write_char);
+  b.pos(outgoing_row_zero ? 0 : 3, 3, write_char);
   b.write(phase, 0);
   b.seam();
-  b.release();
+  b.wait_release();
   b.pos(0, 0, 2);
-  b.check(!b.d.de_out, "R6=0 must still blank display at frame origin");
+  std::string de = std::to_string(b.d.de_out);
 
-  // French v1.11 §18.2.3 p190 and original 039C–039F. A zero
-  // equality already seen on the preceding last character does
-  // not become sticky again at the incoming origin.
+  // French §18.2.3 p.190, §18.3.3 p.192 and SHAKER 039C–039F.
+  // Only an equality already seen on the outgoing character carries.
+  // MODEL LIMIT [C1-HELD-ROLLOVER]: at 63 we infer DE=00 because
+  // ENABLE first rises in the new frame. Sampling the held zero at 63
+  // on row zero would give 01 instead. The probe measures status, not DE.
+  // This fixture ends at 0/3. The same question is open at 0/7 (039E).
+  const bool carried = outgoing_row_zero && !(phase.held() && write_char == 63);
+  b.pos(0, 0, 4); // leave at least five characters between data strobes
   b.write(phase, 3);
   b.run(64);
-  b.release();
+  b.wait_release();
   b.pos(0, 0, 7);
-  b.check(bool(b.d.de_out) == prior_equal,
-          "unequal R6 must reopen DE only after a carried zero equality");
+  de += std::to_string(b.d.de_out);
+  const char *expected = carried ? "01" : "00";
+  if (de != expected)
+    throw std::runtime_error("DE before/after restoring R6 was " + de +
+                             ", expected " + expected);
 }
 
 void r6_zero_across_adjustment() {
   Bench b(true, 4, 15, 50);
-  const unsigned phase = 0x0f;
+  const Strobe phase = stock;
   b.pos(0, 0, 3);
   b.write(phase, 127);
-  b.release();
+  b.wait_release();
   b.write(phase, 5, false);
-  b.release();
+  b.wait_release();
   b.write(phase, 1);
-  b.release();
+  b.wait_release();
   b.write(phase, 6, false);
-  b.release();
+  b.wait_release();
   b.pos(40, 0, 0);
   b.pos(80, 0, 0);
   b.pos(120, 0, 0);
   b.until([&] { return b.d.in_adj && b.d.row == 0 && b.d.c0 == 15; });
   b.write(phase, 0);
   b.seam();
-  b.release();
+  b.wait_release();
   b.pos(0, 0, 2);
   b.check(!b.d.in_adj && !b.d.de_out,
           "the zero R6 write must blank the first character after adjustment");
   b.write(phase, 3);
   b.run(64);
-  b.release();
+  b.wait_release();
   b.pos(0, 0, 7);
   b.check(b.d.de_out, "a carried zero equality at the end of adjustment must reopen DE");
 }
@@ -527,19 +536,16 @@ int main() {
     test("R0 type1 no-cancel" + s, [&] { r0_type1(phase, false); });
     test("R0 type0 launch C0=1" + s, [&] { r0_type0(phase, 1); });
     test("R0 type0 launch C0=0" + s, [&] { r0_type0(phase, 0); });
-    test("R5 terminal C9" + s, [&] { r5_last_line(phase); });
-  }
-  for (unsigned phase : {0x0f, 0xff, 0xf0, 0x00}) {
-    std::string s = " direct phase=" + std::to_string(phase);
     test("R6 sticky border" + s, [&] { r6_sticky(phase); });
     test("R6 temporary border" + s, [&] { r6_temporary(phase); });
     for (unsigned write_char : {62u, 63u}) {
       std::string aperture = s + " C0=" + std::to_string(write_char);
-      test("R6 zero equality at frame boundary" + aperture,
+      test("R6 zero from row 0 at frame boundary" + aperture,
            [&] { r6_zero_across_frame(phase, write_char, true); });
       test("R6 zero with no preceding equality" + aperture,
            [&] { r6_zero_across_frame(phase, write_char, false); });
     }
+    test("R5 terminal C9" + s, [&] { r5_last_line(phase); });
   }
   test("R6 zero equality at adjustment frame boundary", r6_zero_across_adjustment);
   test("frozen R6 write completes the open Mode 2 byte", [] { r6_frozen_video(true); });

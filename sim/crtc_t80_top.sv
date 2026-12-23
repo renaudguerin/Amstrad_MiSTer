@@ -25,6 +25,7 @@ module crtc_t80_top(
   output [4:0] r5,
   output [7:0] r0,
   output [13:0] ma,
+  output de,
   output in_adj,
   output [4:0] crtc_addr,
 
@@ -122,7 +123,7 @@ module crtc_t80_top(
     else if (cclk_en_n) crtc_wr_hold <= 1'b0;
   end
   wire crtc_wr_deferred = crtc_wr & ((!crtc_wr_d && crtc_wr_late_phase) | crtc_wr_hold);
-  wire hs, vs, de;
+  wire hs, vs;
   wire hs_restart;
   assign raw_hs = hs;
 

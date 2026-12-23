@@ -373,6 +373,8 @@ public:
     bool sync_level() const { return dut_->CRTC_TYPE ? snapshot_vsync() : published_vsync(); }
     bool snapshot_vsync() const { return dut_->SNAP_VSYNC_R; }
     bool published_vsync() const { return dut_->VSYNC; }
+    bool cursor() const { return dut_->CURSOR; }
+    bool de() const { return dut_->DE; }
     bool raw_hsync() const { return dut_->HSYNC; }
     bool hsync_restart() const { return dut_->HSYNC_RESTART; }
     unsigned hcc() const { return dut_->SNAP_HCC; }
@@ -8050,6 +8052,231 @@ void t34_type0_r6_zero_first_line_cancellation(TestBench& test) {
         "(French ACCC v1.11 section 18.3.2 p.191)");
 }
 
+// French ACCC v1.11 §§18.1, 18.2.2 p.189 and §18.3.2 p.191.
+// Only the first raster alternates. With R6 still zero, C4=R6 closes
+// display on raster 1 for the rest of the frame even if C0 never hits R1.
+void test_type0_r6_first_raster(TestBench& test, std::uint8_t r1, bool restore = false) {
+    test.use_board_clock();
+    test.set_crtc_type(0);
+    auto check = [&](std::uint8_t r6, const std::string& expected) {
+        program_registers(test, {{
+            {0, 63}, {1, r1}, {2, 46}, {3, 0x8e}, {4, 3},
+            {5, 0}, {6, r6}, {7, 3}, {8, 0}, {9, 7},
+        }});
+        test.select_register(6);
+        test.reset();
+        test.run_characters(4 * 8 * 64); // First complete frame after reset.
+
+        // Count both GA fetches at C0=4 without fixing their order.
+        std::string counts;
+        auto sample = [&](unsigned row, unsigned raster) {
+            test.run_to_c0(4); // Just after CLKEN.
+            test.expect_c4("R6 sample row", row);
+            test.expect_ra("R6 sample raster", raster);
+            test.run_clock_ticks(kClassicNClkEnPhase - 1);
+            const unsigned first = test.de();
+            test.run_clock_ticks(kClassicCharacterClocks - kClassicNClkEnPhase);
+            counts += std::to_string(first + test.de());
+            test.run_clock_ticks(1); // Leave C0=4.
+        };
+        sample(0, 0);
+        if (restore) {
+            // §18.3.2 p.191: R1=R0+1 never closes the line. A positive
+            // R6 on raster zero cancels the conflict before raster one.
+            test.run_to_c0(20);
+            test.expect_ra("R6 restore on the first raster", 0);
+            test.run_clock_ticks(8);
+            test.hold_selected_register_now(2, 88); // Stock OUT at CLKEN+9.
+        }
+        sample(0, 1);
+        test.run_characters(6 * 64);
+        sample(1, 0);
+        if (counts != expected)
+            throw TestFailure("R6=" + std::to_string(r6) + " displayed bytes at "
+                              "0/0, 0/1, 1/0 expected " + expected + ", got " + counts);
+    };
+    if (!restore) check(2, "222");
+    check(0, restore ? "122" : "100");
+}
+
+// Board-rate pins, with stock 88-clock writes from +9. Each run starts
+// at a true origin with the selected register retained across reset.
+void display_frame(TestBench& test, unsigned type, std::uint8_t r1 = 40,
+                   std::uint8_t r6 = 25, std::uint8_t index = 6) {
+    test.use_board_clock();
+    test.set_crtc_type(type);
+    program_registers(test, {{
+        {0, 63}, {1, r1}, {2, 46}, {3, 0x8e}, {4, 3}, {5, 0}, {6, r6},
+        {7, 3}, {8, 0}, {9, 7},
+    }});
+    test.write_register(10, 1);
+    test.write_register(11, 2);
+    test.write_register(12, 0x30);
+    test.write_register(13, 0);
+    test.write_register(14, 0x30);
+    test.write_register(15, 40 + 25);
+    test.select_register(index);
+    test.reset();
+    test.run_characters(4 * 8 * 64);
+    test.run_to_c0(1);
+    test.expect_c4("display origin", 0);
+    test.expect_ra("display origin", 0);
+}
+
+void display_write(TestBench& test, unsigned h, unsigned value, bool data = true) {
+    test.run_to_c0(h);
+    test.run_clock_ticks(8);
+    test.hold_register_write_now(data, value, 88);
+}
+
+// MODEL LIMIT [C0-R6-WRITE-APERTURE] R1 is the last chance to close
+// during raster zero. Without an R1 hit the next raster decides.
+void type0_r6_deadline(TestBench& test) {
+    auto next_raster = [&](const std::string& label, bool visible) {
+        test.run_to_c0(4);
+        test.expect_ra(label, 1);
+        test.run_clock_ticks(kClassicNClkEnPhase - 1);
+        test.expect_byte(label + " even", visible, test.de());
+        test.run_clock_ticks(kClassicCharacterClocks - kClassicNClkEnPhase);
+        test.expect_byte(label + " odd", visible, test.de());
+    };
+    for (unsigned h : {39, 40, 41}) {
+        display_frame(test, 0);
+        display_write(test, h, 0);
+        display_write(test, h + 4, 25);
+        next_raster("R6=0 at " + std::to_string(h), h == 41);
+    }
+    display_frame(test, 0, 48, 0, 1);
+    display_write(test, 40, 40);
+    display_write(test, 44, 6, false);
+    display_write(test, 48, 25);
+    next_raster("R1 moved onto the beam", false);
+
+    display_frame(test, 0, 0, 0, 1);
+    display_write(test, 8, 40);
+    display_write(test, 12, 6, false);
+    display_write(test, 16, 25);
+    next_raster("R1=R6=0 at origin", false);
+}
+
+void type0_r6_no_r1_hit(TestBench& test) {
+    for (unsigned restore : {62, 1, 0}) {
+        display_frame(test, 0, 70);
+        display_write(test, 24, 0);
+        if (restore) display_write(test, restore, 25);
+        test.run_to_c0(4);
+        test.expect_ra("R1 missed, next raster", 1);
+        test.expect_byte("R6 restore at " + std::to_string(restore), restore == 62, test.de());
+        test.run_characters(7 * 64);
+        test.expect_c4("R1 missed, next row", 1);
+        test.expect_byte("R6 remains decisive until origin", restore == 62, test.de());
+    }
+}
+
+// MODEL LIMIT [C0-R6-ROW-DISPLAY] CURSOR feeds PlayCity CTC trigger 1.
+// The address and raster window match even when display closes.
+void display_cursor(TestBench& test, unsigned type) {
+    for (unsigned value : {2, 1, 0}) {
+        display_frame(test, type);
+        test.run_characters(9 * 64);
+        display_write(test, 20, value);
+        test.run_to_c0(24);
+        test.expect_low("before cursor", test.cursor());
+        test.run_to_c0(25);
+        test.expect_ma("cursor address", 0x3041);
+        const bool visible = value == 2 || (!type && !value);
+        test.expect_byte("cursor on row one", visible, test.cursor());
+        test.run_to_c0(26);
+        test.expect_low("after cursor", test.cursor());
+    }
+}
+
+// HARDWARE VERIFIED [C1-PROBE-2] V5 line 119. The held write at
+// 39 bypasses the incoming H comparison. At 40 it misses that deadline
+// and the old R1 still saves the row address (French §17.1 pp.177–178).
+void type1_held_r1(TestBench& test) {
+    for (unsigned h : {39, 40, 41}) {
+        display_frame(test, 1, 40, 25, 1);
+        test.run_characters(15 * 64);
+        test.run_to_c0(h);
+        test.expect_c4("R1 write row", 1);
+        test.expect_ra("R1 write raster", 7);
+        test.run_clock_ticks(56);
+        test.held_write_selected_register(70, 32);
+        test.run_to_c0(48);
+        test.expect_byte("R1=70 from " + std::to_string(h), h == 39, test.de());
+        test.run_to_c0(0);
+        test.expect_c4("R1 following row", 2);
+        test.expect_ma("outgoing R1 save", h == 39 ? 0x3028 : 0x3050);
+    }
+}
+
+// MODEL LIMIT [C1-HELD-ROLLOVER] M048–050 bound the early publication.
+// Move the held launch one character or raster later to bracket it.
+void type1_r6_status_opening(TestBench& test) {
+    for (unsigned offset : {0, 1, 64}) {
+        display_frame(test, 1);
+        test.run_characters(8 * 64 - 1 + offset);
+        test.expect_c4("status write row", 1);
+        test.expect_byte("before R6 match", 0, test.read_status());
+        test.run_clock_ticks(56);
+        test.held_write_selected_register(1, 32);
+        test.run_to_c0(20);
+        test.expect_byte("opening status at offset " + std::to_string(offset),
+                         offset == 0 ? 0x20 : 0, test.read_status());
+        test.expect_de_low("R6 match closes display");
+        test.run_to_c0(0);
+        test.expect_byte("published by line end", 0x20, test.read_status());
+    }
+}
+
+// French §§18.2.3,21.3.3 pp.190,247. The tail of an OUT across
+// origin cannot set bit 5 again. With R4=0 an equality already seen
+// on the last character allows paper to return when R6 is restored.
+void type1_r6_status_origin(TestBench& test, std::uint8_t last_row, bool held) {
+    test.use_board_clock();
+    test.set_crtc_type(1);
+    for (unsigned h : {62, 63}) {
+        program_registers(test, {{
+            {0, 63}, {1, 40}, {2, 46}, {3, 0x8e}, {4, last_row},
+            {5, 0}, {6, 25}, {7, 3}, {8, 0}, {9, 7},
+        }});
+        test.select_register(6);
+        test.reset();
+        const unsigned frame = (last_row + 1) * 8 * 64;
+        test.run_characters(2 * frame - 64);
+        test.run_to_c0(h);
+        test.expect_c4("departing row", last_row);
+        test.expect_ra("departing raster", 7);
+        if (held) {
+            test.run_clock_ticks(56); // +57 through CLKEN, enabled at +1
+            test.held_write_selected_register(0, 32);
+        } else {
+            display_write(test, h, 0);
+        }
+
+        const auto label = "R6=0 at " + std::to_string(h);
+        test.run_to_c0(3);
+        test.expect_c4("new frame", 0);
+        test.expect_ra("first raster", 0);
+        test.expect_byte(label + " status after origin", 0, test.read_status());
+        test.expect_de_low("zero masks paper");
+        display_write(test, 8, 25);
+        test.run_to_c0(20);
+        // MODEL LIMIT [C1-HELD-ROLLOVER] Only the held launch at 63
+        // first reaches the bank in the new frame. Its fresh match
+        // closes paper and publishes at the end of raster zero.
+        const bool new_frame_write = held && h == 63;
+        test.expect_byte(label + " paper after restore",
+                         last_row == 0 && !new_frame_write, test.de());
+        test.expect_byte(label + " status after restore", 0, test.read_status());
+        test.run_to_c0(0);
+        test.expect_ra("second raster", 1);
+        test.expect_byte(label + " status at line end",
+                         new_frame_write ? 0x20 : 0, test.read_status());
+    }
+}
+
 // BU 021B keeps the border when display returns before C0 advances. With
 // the opposite restore order, the normal R6=0 half-character alternation
 // resumes before C0=R1 (French ACCC v1.11 §18.3.2 p.191). The resumed
@@ -12604,6 +12831,28 @@ int main(int argc, char** argv) {
         {"t34a_type0_r6_zero_first_line_cancellation",
          "ACCC v1.11 French section 18.3.2 p.191; BL-036/IA-3",
          t34_type0_r6_zero_first_line_cancellation},
+        {"type0_r6_deadline", "C0-R6-WRITE-APERTURE", type0_r6_deadline},
+        {"type0_r6_no_r1_hit", "C0-R6-WRITE-APERTURE", type0_r6_no_r1_hit},
+        {"type0_display_cursor", "C0-R6-ROW-DISPLAY", [](TestBench& t) { display_cursor(t, 0); }},
+        {"type1_display_cursor", "French ACCC §22 p.250", [](TestBench& t) { display_cursor(t, 1); }},
+        {"type1_held_r1", "C1-PROBE-2 V5", type1_held_r1},
+        {"type1_r6_status_opening", "C1-HELD-ROLLOVER", type1_r6_status_opening},
+        {"type1_r6_status_out_from_row0", "French §§18.2.3,21.3.3 pp.190,247",
+         [](TestBench& t) { type1_r6_status_origin(t, 0, false); }},
+        {"type1_r6_status_out_from_row3", "French §21.3.3 p.247",
+         [](TestBench& t) { type1_r6_status_origin(t, 3, false); }},
+        {"type1_r6_status_outi_from_row0", "C1-HELD-ROLLOVER",
+         [](TestBench& t) { type1_r6_status_origin(t, 0, true); }},
+        {"type1_r6_status_outi_from_row3", "C1-HELD-ROLLOVER",
+         [](TestBench& t) { type1_r6_status_origin(t, 3, true); }},
+        {"type0_static_r6_r1_40", "French ACCC §§18.1, 18.2.2 p.189, §18.3.2 p.191",
+         [](TestBench& t) { test_type0_r6_first_raster(t, 40); }},
+        {"type0_static_r6_r1_64", "French ACCC §§18.1, 18.2.2 p.189, §18.3.2 p.191",
+         [](TestBench& t) { test_type0_r6_first_raster(t, 64); }},
+        {"type0_static_r6_r1_70", "French ACCC §§18.1, 18.2.2 p.189, §18.3.2 p.191",
+         [](TestBench& t) { test_type0_r6_first_raster(t, 70); }},
+        {"type0_r6_cancel_r1_64", "French ACCC §18.3.2 p.191, R1=R0+1",
+         [](TestBench& t) { test_type0_r6_first_raster(t, 64, true); }},
         {"type0_frozen_origin_r6_restore_order",
          "SHAKER BU 021B; French ACCC v1.11 §18.3.2 p.191",
          test_type0_frozen_origin_r6_restore_order},

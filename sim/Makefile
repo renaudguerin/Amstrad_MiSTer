@@ -109,7 +109,7 @@ hardware-loop-host-test:
 	python3 -m unittest discover -s ../scripts/hardware-loop -p 'test_*.py'
 
 # See soak-golden-history.md. An empty override prints a candidate hash.
-SOAK_EXPECT ?= af94b107e8fc8149
+SOAK_EXPECT ?= d8f55a05e2bc8149
 
 soak: $(TEST_BIN)
 	$(TEST_BIN) --soak $(SOAK_EXPECT)

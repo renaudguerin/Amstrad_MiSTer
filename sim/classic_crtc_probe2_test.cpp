@@ -94,9 +94,6 @@ struct Mismatch { int row; Reading rtl; };
 constexpr std::initializer_list<Mismatch> kKnownMismatch0 = {
     {40, {0x0000, 0x0168}},
 };
-constexpr std::initializer_list<Mismatch> kKnownMismatch1 = {
-    {49, {0x0000, 0x0138}}, {50, {0x0000, 0x0138}},
-};
 
 struct Chip {
     const Reading* measured;
@@ -104,7 +101,7 @@ struct Chip {
     std::initializer_list<Mismatch> known;
 } constexpr chips[] = {
     {kMeasured0, std::size(kMeasured0), kKnownMismatch0},
-    {kMeasured1, std::size(kMeasured1), kKnownMismatch1},
+    {kMeasured1, std::size(kMeasured1), {}},
 };
 
 // What the screen shows on lines `first` to `last` after the start of VSYNC. "5:"
@@ -149,8 +146,7 @@ constexpr Page kPages[] = {
     {1, 5, 112, 175,
      "5:01*234567+01*234567 6:01*234567 7:01*234567 8:01*234567 9:01*234567 "
      "10:01*234567 11:01*234567",
-     "5:01*23456701*234567 6:01*234567 7:01*234567 8:01*234567 9:01*234567 "
-     "10:01*234567 11:01*234567"},
+     nullptr},
     {1, 6, 136, 156,
      "8:0*24 9:0*2 0:41*234567 1:01*234567",
      nullptr},

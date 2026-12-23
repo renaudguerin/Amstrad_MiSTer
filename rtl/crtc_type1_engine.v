@@ -32,7 +32,9 @@ module crtc_type1_engine
 	input            r7_write,
 	input            r8_write,
 	input            r9_write,
-	input            r6_latch_write,
+	input            r1_write,
+	input            r6_write,
+	input            nCLKEN,
 
 	input      [7:0] R0_h_total,
 	input      [7:0] R1_h_displayed,
@@ -46,7 +48,9 @@ module crtc_type1_engine
 	input      [4:0] R9_v_max_line,
 
 	input            b0,
+	input            b1,
 	input            b5,
+	input            b6,
 	input            sna_ivm,
 	input            sna_r9_odd,
 	input      [6:0] SNA_ROW,
@@ -54,14 +58,10 @@ module crtc_type1_engine
 	input      [4:0] SNA_VTA,
 	input            SNA_ADJ,
 	output reg [7:0] hcc,
-	output     [7:0] hcc_next,
 	output     [4:0] line,
 	output reg [6:0] row,
 	output reg [4:0] c5,
 	output reg       in_adj,
-	output           row_r6_landing,
-	output           frame_new_w,
-	output           row_new,
 	output           line_new,
 
 	input            SNA_VS,
@@ -74,7 +74,9 @@ module crtc_type1_engine
 	output     [3:0] vs_elapsed,
 	input      [7:0] SNA_R0,
 	input      [7:0] SNA_HCC,
-	input            vde_r,
+	input      [6:0] SNA_R6,
+	input            sna_hde,
+	input            sna_vde,
 
 	// Video pointer reload / save decisions.
 	output           reload,
@@ -88,12 +90,8 @@ module crtc_type1_engine
 	output reg [3:0] hsc,
 	output reg       HSYNC,
 	output reg       HSYNC_RESTART,
-	output     [1:0] de_index,
-	output           r6_vde_value,
-	output           r6_write_match,
-
-	// Type-1 status register view (readback multiplexed by the wrapper).
-	output           status_bit5
+	output           DE,
+	output reg       status_bit5
 );
 
 
@@ -105,7 +103,7 @@ module crtc_type1_engine
 wire [7:0] total = r0_write ? DI : R0_h_total;
 wire step = hcc == total;
 wire wrap = hcc == (b0 ? DI : total);
-assign hcc_next = wrap ? 8'd0 : hcc + 8'd1;
+wire [7:0] hcc_next = wrap ? 8'd0 : hcc + 8'd1;
 assign line_new = wrap;
 wire [6:0] r4_now = r4_write ? DI[6:0] : R4_v_total;
 wire [4:0] adjust = r5_write ? DI[4:0] : R5_v_total_adj;
@@ -157,12 +155,11 @@ end
 wire [4:0] next_c5 = c5 + 5'd1;
 wire done = type1_add_line_active || (adjust == 0 ? pair_match : in_adj && next_c5 == adjust);
 wire add_line = step && done && !type1_add_line_active && mode[0] && !odd;
-assign frame_new_w = step && done && !add_line;
+wire frame_new_w = step && done && !add_line;
 wire frame_adj_CRTC1 = step && !done && !in_adj && adjust != 0 &&
                        (pair_match || (frame_was_matched && !stage_a));
-assign row_new = step && (ordinary_row_last || frame_new_w);
+wire row_new = step && (ordinary_row_last || frame_new_w);
 wire [6:0] row_next = frame_new_w ? 7'd0 : row + 7'd1;
-assign row_r6_landing = row_new && row_next == R6_v_displayed;
 wire [4:0] next_base = ordinary_row_last ? {4'd0, count_ivm && base[0]} :
                        base + (count_ivm ? 5'd2 : 5'd1);
 wire incoming_odd = frame_new_w ? !odd : odd;
@@ -452,52 +449,64 @@ always @(posedge CLOCK) begin
 	end
 end
 
-assign de_index = 2'b00;
-
-// An R6 write that equals C4, or is 0, closes display. Only equality also
-// clears vde_r (ACCC §18.2.3 p.190). Any other value sets display to (C4 ==
-// R6) || vde_r, so a later nonzero write reopens display after a mid-frame
-// R6=0 unless vde_r blocks it. CRTC.v handles R6=0 on the last character of
-// the outgoing frame.
-assign r6_write_match = row == DI[6:0];
-assign r6_vde_value = (r6_write_match || DI[6:0] == 0) ? 1'b0 :
-                      (row == R6_v_displayed) || vde_r;
-
-// Status bit 5 is a line-sampled view of the latched C4=R6 border condition.
-// It is separate from vde: writing R6=0 while C4>0 also closes display but is
-// not a C4=R6 match and must not set the status.
-reg        r6_border_condition;
-reg        status_bit5_r;
+// HARDWARE VERIFIED [C1-PROBE-2] V5: a held R1 at 39 can move the
+// end of paper past 40. MA still saves at the outgoing stored R1.
+// French ACCC §§17.1–6 pp.177–188.
+reg hde;
 always @(posedge CLOCK) begin
-	if(~nRESET | SNA_LOAD) begin
-		r6_border_condition <= 0;
-		status_bit5_r <= 0;
-	end
-	else if(CRTC_TYPE) begin
-		if(CLKEN && row_new) begin
-			// C4=C9=C0=0 clears the condition, even when R6=0 matches there
-			// (ACCC §21.3.3 p.247). A seven-bit wrap of C4 does not.
-			if(frame_new_w) r6_border_condition <= 0;
-			else if(row_next == R6_v_displayed) r6_border_condition <= 1;
-		end
+	if (!nRESET) hde <= 0;
+	else if (SNA_LOAD && SNA_V3) hde <= sna_hde;
+	else if (CLKEN && hcc_next == (b1 ? DI : R1_h_displayed)) hde <= 0;
+	else if (CLKEN && wrap) hde <= 1;
+	else if (r1_write && hcc == DI) hde <= 0;
+end
 
-		if(r6_latch_write && r6_write_match) r6_border_condition <= 1;
-
-		if(CLKEN && step) begin
-			// A row change on this edge can set or clear the condition, so
-			// sample its new state.
-			if(frame_new_w) status_bit5_r <= 0;
-			else if(row_new && row_next == R6_v_displayed) status_bit5_r <= 1;
-			else status_bit5_r <= r6_border_condition;
-		end
-	end
-	else begin
-		// Type 0 is selected: do not keep type-1 status for a later switch
-		// back.
-		r6_border_condition <= 0;
-		status_bit5_r <= 0;
+// French §§18.2.3,18.3.3 pp.190,192 (039C–039F). A new equality
+// closes the frame. Equality carried through origin must not close
+// it again. Zero alone masks the sampled byte until a positive write.
+// Keep the previous sample, permission and published level separate:
+// a write between fetches must not alter the byte already in flight.
+reg was_equal, allowed, show;
+wire [6:0] displayed = r6_write ? DI[6:0] : R6_v_displayed;
+wire equal = (CLKEN ? incoming_row : row) == displayed;
+wire hit = (CLKEN || nCLKEN) && equal && !was_equal;
+wire origin = CLKEN && frame_new_w;
+wire allow_next = (allowed || origin) && !hit;
+always @(posedge CLOCK) begin
+	if (!nRESET) begin
+		was_equal <= 0;
+		allowed <= 0;
+		show <= 0;
+	end else if (SNA_LOAD && SNA_V3) begin
+		was_equal <= SNA_ROW == SNA_R6;
+		allowed <= sna_vde;
+		show <= sna_vde;
+	end else if (CLKEN || nCLKEN) begin
+		was_equal <= equal;
+		allowed <= allow_next;
+		show <= allow_next && displayed != 0;
 	end
 end
-assign status_bit5 = status_bit5_r;
+assign DE = hde && show;
+
+// French §21.3.3 p.247. Bit 5 publishes latched equality on the
+// vertical step. A temporary zero mask is not a status event.
+// HARDWARE VERIFIED [C1-HELD-ROLLOVER] M048–050 read early, even
+// when only the held strobe reaches the opening character.
+// MODEL LIMIT [C1-HELD-ROLLOVER] Only nonzero rows publish early:
+// the tail of a write across origin must not undo the status clear.
+reg border;
+wire opening_write = (r6_write || b6) && hcc == 0 && line == 0 &&
+                     row != 0 && row == DI[6:0];
+always @(posedge CLOCK) begin
+	if (!nRESET || SNA_LOAD || origin) begin
+		border <= 0;
+		status_bit5 <= 0;
+	end else begin
+		if (hit || opening_write) border <= 1;
+		if (opening_write) status_bit5 <= 1;
+		else if (CLKEN && step) status_bit5 <= border || hit;
+	end
+end
 
 endmodule

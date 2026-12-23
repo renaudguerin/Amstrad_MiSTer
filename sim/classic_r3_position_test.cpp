@@ -375,8 +375,8 @@ void shift_byte_de_differential() {
  }
 
  // 3. Type 1: R6 write that opens (and closes) display at nCLKEN (French ACCC v1.11 §18.2.3 p.190).
- // VSYNC-synced loop leaves R6=25 across C4=0 so vde_r stays 1, then on C4=2..4 alternates
- // R6=0 (closes vde at nCLKEN) and R6=25 (re-opens vde=vde_r=1 at nCLKEN).
+ // The loop leaves R6=25 across row zero to keep display allowed for this frame.
+ // On rows 2..4 it alternates R6=0 and R6=25 to blank and restore paper at nCLKEN.
  const vector<uint8_t> r6_type1_open = {
   // LD BC,F700 / LD A,82 / OUT (C),A
   0x01,0x00,0xf7, 0x3e,0x82, 0xed,0x79,
@@ -405,7 +405,7 @@ void shift_byte_de_differential() {
        to_string(r.mid_close) + ", open=" + to_string(r.mid_open) + ")");
  }
 
- // 4. Type 0: R1 > R0 at C0 = R0 (e0_spurious_border_off, French ACCC v1.11 §17.6.2 p.188).
+ // 4. Type 0: with R1 > R0, only the late byte at C0=R0 is border (French ACCC v1.11 §17.6.2 p.188).
  {
   auto r = check_shift_diff_case("type0_r1_gt_r0_spurious_border",
                                  0, 25, 70, {}, 6, 0, 0, 4224);

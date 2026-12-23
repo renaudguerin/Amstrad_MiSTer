@@ -13,14 +13,18 @@
 //============================================================================
 //
 //  Type-0 CRTC engine (HD6845S / UM6845 as fitted to the CPC classic models),
-// active while CRTC_TYPE is low.
+//  selected by the board under reset.
 //
 module crtc_type0_engine
 (
 	input            CLOCK,
 	input            CLKEN,
 	input            nRESET,
-	input            CRTC_TYPE,
+	input            nCLKEN,
+	input            sna_hde,
+	input            sna_vde,
+	input            r1_write,
+	input            r6_write,
 	input            SNA_LOAD,
 	input            SNA_V3,
 	input      [3:0] SNA_HSC,
@@ -55,13 +59,9 @@ module crtc_type0_engine
 	input      [4:0] R9_v_max_line,
 
 	output reg [7:0] hcc,
-	output     [7:0] hcc_next,
 	output reg [4:0] line,
 	output reg [6:0] row,
 	output reg       in_adj,
-	output           row_r6_landing,
-	output           frame_new_w,
-	output           row_new,
 	output           line_new,
 	output           r0_frozen,
 
@@ -85,14 +85,8 @@ module crtc_type0_engine
 	// Output-stage terms.
 	output reg [3:0] hsc,
 	output reg       HSYNC,
-	output     [1:0] de_index,
-	// Type 0 substitutes a border start when R1>R0 (ACCC v1.10 §17.6.2). The
-	// wrapper injects it ahead of the skew delay line.
-	output           spurious_border_off,
-	output           vde_toggle,
-	output           r6_vder_write,
-	output           r6_vder_value,
-
+	output           DE,
+	output           cursor_enable,
 	output     [4:0] address_ra
 );
 
@@ -157,7 +151,7 @@ wire widen_now = r0_write && hcc == 1 && R0_h_total == 1 && DI > 1 &&
                  !in_adj && adjust == 0 && mode == 0 && (armed || line == limit);
 assign r0_frozen = hcc == 0 && R0_h_total == 0;
 assign line_new = hcc == R0_h_total && hcc != 0;
-assign hcc_next = hcc == R0_h_total ? 8'd0 : hcc + 8'd1;
+wire [7:0] hcc_next = hcc == R0_h_total ? 8'd0 : hcc + 8'd1;
 wire freeze_step = r0_frozen && !frozen && !in_adj && line == limit;
 wire carry = freeze_step || widen;
 
@@ -170,11 +164,11 @@ wire complete = added || hit || (single_line && adjust == 0) ||
                 (in_adj && opening && next_raster == adjust);
 wire add_line = complete && !added && mode[0] && parity_r6 &&
                 !(ivm && limit[0] && parity_frame);
-assign frame_new_w = line_new && complete && !add_line;
-assign row_new = line_new && (step_row || frame_new_w);
+wire frame_new_w = line_new && complete && !add_line;
+wire row_new = line_new && (step_row || frame_new_w);
 wire [6:0] row_next = frame_new_w ? 7'd0 : row + 7'd1;
 wire [4:0] line_next = frame_new_w ? 5'd0 : next_raster;
-assign row_r6_landing = (row_new || carry) && row_next == R6_v_displayed;
+wire row_r6_landing = (row_new || carry) && row_next == R6_v_displayed;
 assign reload = line_new && complete;
 assign row_addr_save = hcc == R1_h_displayed && raster_match;
 
@@ -248,10 +242,6 @@ always @(posedge CLOCK) begin
 		end
 	end
 end
-
-// With R6=0, display alternates between border and display within each
-// character of the frame's first line (ACCC v1.10 §21.3).
-assign vde_toggle = !CRTC_TYPE && row == 0 && line == 0 && R6_v_displayed == 0;
 
 // MODEL LIMIT [CRTC-FIELD] FIELD follows IVM immediately. ASCAL needs
 // the even-high tag of the incoming frame to survive mode writes and the
@@ -379,25 +369,68 @@ always @(posedge CLOCK) begin
 	end
 end
 
-assign de_index = R8_skew;
+// French ACCC §§17.1–6 pp.177–188. Only an actual wrap opens H.
+// Closing on the incoming R1 comparison wins over that opening.
+reg hde;
+always @(posedge CLOCK) begin
+	if (!nRESET) hde <= 0;
+	else if (SNA_LOAD && SNA_V3) hde <= sna_hde;
+	else if (CLKEN && hcc_next == R1_h_displayed) hde <= 0;
+	else if (CLKEN && line_new) hde <= 1;
+	else if (r1_write && hcc == DI) hde <= 0;
+end
 
-// Technical information sourced from the "Amstrad CPC CRTC Compendium" by
-// Longshot (CC BY-NC-ND).
-// When R1>R0, C0=R1 never occurs, so type 0 starts the border at C0=R0
-// instead (ACCC §17.6.2 p.188). The wrapper narrows it to the second 0.5 us
-// with nCLKEN. A programmed skew counts from this substituted event, and skew
-// 3 suppresses it (§19.2.4 p.196).
-// The term is combinational because the C0=R1 comparison is live (§17.3) and
-// must follow R0/R1 writes. Type 1 shows no border byte here (pp.188-189,
-// §28.1.6). With R0=0 the half-character gate gives the alternating display
-// and border bytes of p.188.
-assign spurious_border_off = !CRTC_TYPE &&
-							 (R1_h_displayed > R0_h_total) &&
-							 (hcc == R0_h_total);
+// French §§18.1,18.2.2,18.3.2 pp.189,191. Compare after each fetch:
+// the incoming counters at CLKEN, the current ones at nCLKEN. A held
+// write has not reached the bank. Parity still samples stored R6 only.
+wire [6:0] display_row = CLKEN && (row_new || carry) ? row_next : row;
+wire [4:0] display_line = CLKEN && line_new ? line_next : line;
+wire [7:0] display_h = CLKEN ? hcc_next : hcc;
+wire [6:0] displayed = r6_write ? DI[6:0] : R6_v_displayed;
+wire first_raster = display_row == 0 && display_line == 0;
+// MODEL LIMIT [C0-R6-WRITE-APERTURE] On the first raster only R1
+// makes the conflict definitive, including a match written there.
+wire close_display = display_row == displayed &&
+                     (!first_raster || display_h == R1_h_displayed);
+wire zero = row == 0 && line == 0 && R6_v_displayed == 0;
+reg vde;
+always @(posedge CLOCK) begin
+	if (!nRESET) vde <= 0;
+	else if (SNA_LOAD && SNA_V3) vde <= sna_vde;
+	// MODEL LIMIT [C0-R6-FROZEN-BORDER] A positive restore before
+	// thaw keeps the border until origin. Thaw first resumes alternation.
+	else if (r0_frozen && zero && r6_write && DI[6:0] != 0) vde <= 0;
+	else if (CLKEN || nCLKEN)
+		vde <= (vde || (CLKEN && frame_new_w)) && !close_display;
+end
 
-// An R6 write that equals C4 clears vde_r, except on the first line of the
-// frame.
-assign r6_vder_write = (row == DI[6:0]) && !(row == 0 && line == 0);
-assign r6_vder_value = 1'b0;
+// HARDWARE VERIFIED [C0-R6-ZERO-BYTES] AP 009C/D/F and B7 01BC show
+// border on the even byte and paper on the odd. Use live R6 for AP.
+// MODEL LIMIT [C0-R6-WRITE-APERTURE] At frozen origin only, let an
+// already open even byte finish before applying the mask (BU 021B).
+reg late_byte, zero_at_start;
+always @(posedge CLOCK) begin
+	if (!nRESET || (SNA_LOAD && SNA_V3)) late_byte <= 0;
+	else if (CLKEN || nCLKEN) late_byte <= nCLKEN;
+
+	if (!nRESET || SNA_LOAD) zero_at_start <= 0;
+	else if (CLKEN) zero_at_start <= first_raster && displayed == 0;
+end
+
+// MODEL LIMIT [C0-R6-ROW-DISPLAY] CURSOR uses the same vertical
+// permission, before either byte mask and skew (connector, §22 p.250).
+assign cursor_enable = hde && vde;
+// French §§17.6.2,19.2.4 pp.188,196. The substituted border masks
+// the terminal odd byte. Each skew tap samples the outgoing odd byte.
+wire even_border = zero && (!r0_frozen || zero_at_start);
+wire odd_border = hcc == R0_h_total && R1_h_displayed > R0_h_total;
+wire raw_de = cursor_enable && !(late_byte ? odd_border : even_border);
+reg [1:0] skew;
+always @(posedge CLOCK) begin
+	if (SNA_LOAD && SNA_V3) skew <= {2{sna_hde && sna_vde}};
+	else if (CLKEN) skew <= {skew[0], raw_de};
+end
+wire [3:0] taps = {1'b0, skew, raw_de};
+assign DE = taps[R8_skew];
 
 endmodule

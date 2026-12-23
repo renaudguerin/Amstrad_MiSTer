@@ -60,7 +60,7 @@ struct Bench {
 
   Bench(bool type = 1, unsigned reg = 5, unsigned r0 = 15, unsigned r6 = 3,
         unsigned r4 = 3, unsigned r7 = 2, unsigned r9 = 3,
-        unsigned r2 = 10, unsigned r3 = 0x22) {
+        unsigned r2 = 10, unsigned r3 = 0x22, uint8_t r1 = 8) {
     d.reset = 1;
     d.cpu_reset = 1;
     d.sna_load = 1;
@@ -71,7 +71,7 @@ struct Bench {
     for (int i = 0; i < 5; i++) d.sna_regs[i] = 0;
     const unsigned char r[18] = {
       static_cast<unsigned char>(r0),
-      8, static_cast<unsigned char>(r2), static_cast<unsigned char>(r3), static_cast<unsigned char>(r4), 0,
+      r1, static_cast<unsigned char>(r2), static_cast<unsigned char>(r3), static_cast<unsigned char>(r4), 0,
       static_cast<unsigned char>(r6), static_cast<unsigned char>(r7),
       0, static_cast<unsigned char>(r9), 0, 0, 0x12, 0x34, 0, 0, 0, 0
     };
@@ -351,6 +351,67 @@ void test_out_r0_type1_widen() {
   b.check(b.d.ma == 0x1234, "R0 cancellation must reload MA");
 }
 
+// French ACCC v1.11 §§18.1–18.2.3 pp.189–190, §18.3.3 p.192.
+// At C4=C9=1, R6=1 closes DE until the next frame on both chips,
+// even after restoring R6=5. Only Type 1 also blanks while R6=0.
+void test_r6_display(bool type1, bool outi, uint8_t value, bool restore = false) {
+  Bench b(type1, 5, 63, 5, 5, 4, 7, 46, 0x8e, 40);
+  auto &d = b.d;
+  b.load_prog(0, {0x01,6,0xbc,0xed,0x49}); // Select R6.
+  if (outi) {
+    // LD BC,BE00h / LD HL,0040h / OUTI
+    b.load_prog(5, {0x01,0,0xbe,0x21,0x40,0,0xed,0xa3});
+    b.prog_byte(0x40, value);
+    if (restore) {
+      // INC B restores the port high byte. The second OUTI reads 0041h.
+      b.load_prog(13, {0x04,0xed,0xa3,0x76});
+      b.prog_byte(0x41, 5);
+    } else b.prog_byte(13, 0x76); // HALT
+  } else {
+    // LD BC,BDxxh / OUT (C),C / HALT
+    b.load_prog(5, {0x01,value,0xbd,0xed,0x49,0x76});
+  }
+  b.pos(1, 1, 20 - (outi ? 17 : 13));
+  d.cpu_reset = 0;
+  b.until([&] { return !d.t80_m1_n && !d.t80_mreq_n && !d.t80_rd_n &&
+                       d.t80_a == (outi ? 11 : 8); });
+  const unsigned fetch = b.ticks;
+  b.until([&] { return d.c0 == 19 && d.cclk_n; });
+  b.check(d.de, "display already closed before R6 write");
+  b.until([&] { return d.write_active; });
+  b.check(d.crtc_addr == 6 && d.t80_a == (outi ? 0xbd00 : 0xbd00 + value) &&
+          d.t80_dout == value && d.row == 1 && d.line == 1 && d.c0 == 20,
+          "wrong R6 write or position");
+  // French ACCC §13.7.1 p.126 gives the I/O microsecond.
+  b.check((b.ticks - fetch) / kClassicCharacterClocks == (outi ? 4 : 2),
+          "wrong I/O microsecond");
+  // OUT spans the first fetch at 20. OUTI starts later and releases
+  // before the corresponding fetch at 21.
+  b.until([&] { return d.cclk_p; });
+  b.check(d.c0 == (outi ? 21 : 20) && d.write_active == !outi, "wrong R6 strobe phase");
+  if (restore) {
+    b.until([&] { return d.write_active; });
+    b.check(d.crtc_addr == 6 && d.t80_a == 0xbd00 && d.t80_dout == 5 &&
+            d.row == 1 && d.line == 1 && d.c0 == 26,
+            "wrong second OUTI data or position");
+    b.until([&] { return d.cclk_p; });
+    b.check(d.c0 == 27 && !d.write_active, "wrong second OUTI strobe phase");
+  }
+
+  // Sample both GA fetches well after the last write and before R1=40.
+  // Check the restored window independently of the single-write cases.
+  const unsigned start = restore ? 29 : 23;
+  std::string de;
+  b.until([&] {
+    if (d.c0 >= start && (d.cclk_p || d.cclk_n)) de += d.de ? '1' : '0';
+    return d.c0 == start + 3;
+  });
+  const bool border = value == 1 || (type1 && value == 0);
+  const char *expected = border ? "000000" : "111111";
+  std::cout << "[DE " << start << "–" << start + 2 << "=" << de << " expected " << expected << "] ";
+  b.check(de == expected, "wrong display after R6 write");
+}
+
 enum class R7WritePhase { Fourth, Fifth, AfterCarry };
 
 // SHAKER 019D hardware reports 1E for the fifth-us call and 1F one
@@ -615,6 +676,18 @@ int main(int argc, char **argv) {
   run_case("Type 1 OUTI for R5 RFD early miss (RFD1)", test_outi_r5_rfd_early_miss);
   run_case("Type 0 OUT (C), C for R0 widening", test_out_r0_type0_widen);
   run_case("Type 1 OUT (C), C for R0 widening", test_out_r0_type1_widen);
+
+  for (bool outi : {false, true}) {
+    const std::string op = outi ? " OUTI " : " OUT (C),C ";
+    run_case("Type 0" + op + "R6=0", [&] { test_r6_display(false, outi, 0); });
+    run_case("Type 0" + op + "R6=1", [&] { test_r6_display(false, outi, 1); });
+    run_case("Type 0" + op + "R6=2", [&] { test_r6_display(false, outi, 2); });
+    run_case("Type 1" + op + "R6=0", [&] { test_r6_display(true, outi, 0); });
+    run_case("Type 1" + op + "R6=1", [&] { test_r6_display(true, outi, 1); });
+    run_case("Type 1" + op + "R6=2", [&] { test_r6_display(true, outi, 2); });
+  }
+  run_case("Type 0 OUTI R6=1 then 5", [] { test_r6_display(false, true, 1, true); });
+  run_case("Type 1 OUTI R6=1 then 5", [] { test_r6_display(true, true, 1, true); });
 
   run_case("p124 OUT(C)3D publication", []{p124_r0_publication(false,false);});
   run_case("p124 OUTI3B publication", []{p124_r0_publication(true,true);});
