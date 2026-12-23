@@ -317,11 +317,11 @@ end
 // Horizontal character counter C0
 //
 // C0 counts 0..R0 inclusive (ACCC FR v1.11 §13.1 p.104).
-// HARDWARE VERIFIED [ASIC-R0-TERMINAL]: a late write of R0 back to the current
-// C0 can miss the wrap (ACCC FR v1.11 §13.6.3 p.125).
-// MODEL LIMIT [ASIC-R0-TERMINAL]: comparing C0 with the stored R0 gives the
-// measured deadlines. The phase of the physical comparator is unmeasured. If R0 is lowered below C0, C0 is assumed to count on through its
-// eight-bit overflow.
+// HARDWARE VERIFIED [ASIC-R0-TERMINAL]: on the Plus a late restore to 63
+// delays VSYNC beyond the first PPI sample after the nominal wrap.
+// MODEL LIMIT [ASIC-R0-TERMINAL]: stored equality fits the deadlines
+// (ACCC FR v1.11 §13.6.3 p.125), but the full eight-bit overflow after
+// a missed match is inferred.
 //----------------------------------------------------------------------
 
 reg [7:0] hcc;
@@ -853,9 +853,8 @@ always @(posedge CLOCK) begin
 end
 
 wire [3:0]  vsc_next = vsc + 4'd1;
-// HARDWARE VERIFIED [ASIC-IVM-VSYNC-WIDTH]: a half-line VSYNC in IVM does not
-// count its first partial line in the programmed width (ACCC FR v1.11 §16.1,
-// §19.7.3, §21.3.4.1).
+// MODEL LIMIT [ASIC-IVM-VSYNC-WIDTH]: for a Plus IVM midpoint start in
+// a body row, AmSpirit suggests excluding the partial line for R3h>0.
 // R3h stays live.
 wire [3:0]  vsync_last_count = (vsync_ivm_mid_width && R3_v_sync_width != 0) ?
                                R3_v_sync_width : R3_v_sync_width - 4'd1;
