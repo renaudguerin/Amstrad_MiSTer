@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0xbf25e5ec9d150149` | 2026-12-23 | [Type 0 opening and stop](../docs/evidence/classic.md#c0-line-end-compare), [odd-R9 match](../docs/evidence/classic.md#c0-ivm-odd-r9-entry), [Type 1 rollover](../docs/evidence/classic.md#c1-held-rollover) and [live parity](../docs/evidence/classic.md#c1-ivm-stage-a-line-end). Counts below use common inputs. |
 | `0x08f2d9c0a7729865` | 2026-12-23 | [Type 0 whole-line taps](../docs/evidence/classic.md#c0-vsync-pin-delay), [Type 1 live MID](../docs/evidence/classic.md#c1-mid-vsync-r8) and [field parity](../docs/evidence/classic.md#crtc-field). Compared with `2ef253c9` on both sides of every clock. Both sides give the same counts below. Native saves use the new chip's own history. |
 | `0xda0f5c2159129865` | 2026-12-23 | [HSYNC sampling and held R3](../docs/evidence/classic.md#crtc-hs-window). Against `0e3eb691`, Type 0/1 differed on 145,792/95,623 clocks of HSYNC and its snapshot, 221,184/288,192 of C3, 0/643 of restart and 2,769/2,782 one-clock R3 stores. Every C3 divergence followed a difference in HSYNC at CLKEN. All other observations, including 29,890 CPU reads, matched. Moving the sequencers into the engines matched `72fb2718` on all 309,180,418 clocks with the same seed and projection. |
 | `0xfdafabc744129865` | 2026-12-23 | [Classic Gate Array timing](README.md#comparing-classic-crtc-revisions). Move nCLKEN from phase 32 to phase 44 of 64. The production GA40010 with T80 releases OUTI at phase 33 before nCLKEN. With only the enable phase changed, the first difference was Type 0 DE at character 478 phase 33, low to high. At phase 44 the same stimulus matched `9ed85740` over all 309,180,418 clocks and 29,890 reads. RTL and observed ports are unchanged. |
@@ -59,6 +60,63 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 | `0x974e5c048eb7f877` | 2026-11-06 | Current type 0 and type 1 behaviour |
 
 Run `make -C sim soak SOAK_EXPECT=<hash in the top row>` to compare a change. If a behaviour preserving refactor changes the hash, investigate the difference. For an intentional behaviour change, add a new top row with the source or hardware basis and affected behaviour.
+
+## Vertical counters and write timing, 23 December 2026
+
+Compared with `c6d8f14b` on both sides of 309,180,418 rising system
+clocks. Both revisions receive the reference's v3 images. The new chip
+then hashes to `0xaae9be454e11aaf5`. The top row uses each chip's own
+saves. The pin and production suites provide the hardware checks.
+
+| Differing clocks, overlaps included | Type 0 | Type 1 |
+|---|---:|---:|
+| MA | 8,707,200 | 15,746,944 |
+| RA | 9,220,683 | 27,935,778 |
+| VSYNC pin | 666,321 | 2,130,144 |
+| DE | 449,435 | 1,165,417 |
+| FIELD | 268,834 | 2,405,892 |
+| FRAME_FIELD | 736,993 | 1,709,570 |
+| CURSOR | 896 | 3,466 |
+| CPU bus before / after edge | 0 | 3,600 / 3,597 |
+| C4 | 7,207,335 | 17,909,547 |
+| C9 | 7,395,720 | 27,935,778 |
+| SNAP_C5 | 7,936 | 3,668,385 |
+| Adjustment | 840,578 | 2,369,763 |
+| Logical VS | 739,728 | 2,130,354 |
+| Elapsed lines (AF) | 1,501,853 | 4,106,180 |
+| R0 | 0 | 22,200 |
+| R5 | 0 | 21,128 |
+| Any difference counted once | 14,644,875 | 38,217,201 |
+
+Counts are identical before and after the edge except for CPU data.
+HSYNC, restart, saved HSYNC and elapsed width, C0, index and all other
+registers match. Of 29,890 reads, 43 Type 1 status reads differ in bit 5
+alone. In 42 the difference is present at selection (+9), in one it starts
+at CLKEN. In 39 the difference lasts to deselection (+33). These 81
+changes at the bus boundaries account for every difference between a
+post-edge comparison and the following pre-edge comparison.
+
+Count each run of unequal outputs once, by its first changed observation
+after a rising edge. Further differences can overlap that run.
+
+* Type 0 has 974 runs. The first starts at clock 64,192. With R9=3
+  the old row advances to 3/0 and the new counters reach 2/4. In all,
+  182 begin at CLKEN with a counter or adjustment change and 205 with
+  MA alone. W8 changes RA at zero in 265 more and exposes different
+  field parity once. W9 changes RA on odd rows in 200. On 118 v3 loads the old
+  SNAP_C5 copied AD while the new chip drives zero. Three register-only
+  loads change RA.
+* Type 1 has 6,766 runs. The first starts at clock 1,721 on held R5=6
+  with R0=0. The next CLKEN uses the old zero R5 and takes origin.
+  Held R0 and R5 account for 2,089 and 2,024 starts. Including overlaps,
+  all 2,775 R0 and 2,641 R5 bank differences last eight clocks, from +57
+  through CLKEN. W9 changes RA and AC on odd rows in 161 runs. W8 exposes
+  different parity in ten. Register-only loads begin 38 runs. Six begin
+  with MA at reset, where the saved pointer can still feed MA. At the
+  other CLKEN starts, 1,556 include a counter or adjustment change,
+  638 show only MA, 243 include logical VS or AF and one exposes FIELD.
+  The VS sequencer still uses the stored R0 for MID. A held R0 now
+  leaves that value unchanged through the outgoing comparison.
 
 ## VSYNC and field comparison, 23 December 2026
 
