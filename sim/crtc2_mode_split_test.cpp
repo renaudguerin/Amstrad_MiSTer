@@ -33,7 +33,8 @@ constexpr unsigned clocks_per_line = 64 * 64;
 constexpr unsigned lines_per_frame = 39 * 8;
 constexpr unsigned clocks_per_frame = lines_per_frame * clocks_per_line;
 // Puts the loop's first R2 write near C0=18 on every CRTC type.
-constexpr unsigned loop_padding = 60;
+constexpr unsigned loop_padding = 60 - 4 * 9; // four palette writes at 9 us each
+constexpr unsigned white = 0x2a, red = 0x20; // classic GA RGB pairs for inks 0Bh and 0Ch
 
 struct Program {
     std::vector<uint8_t> bytes;
@@ -58,6 +59,12 @@ Program program(bool outi) {
     for (unsigned reg = 0; reg < regs.size(); ++reg) {
         out(0xbc00, reg);
         out(0xbd00, regs[reg]);
+    }
+    // Zero screen bytes select pen 0 in both modes. Keep the border lit
+    // too, so a white-to-black edge on the GA pins measures blanking.
+    for (uint8_t pen : {0, 16}) {
+        out(0x7f00, pen);
+        out(0x7f00, 0x4b);
     }
     // C=3 selects R3 with OUT(C),C. E/H (OUTI: E/D) are the Mode 1/0
     // requests, L=46.
@@ -105,7 +112,8 @@ struct Result {
     int rise_phase = -1;      // HSYNC pin, clocks after the C0=R2 edge
     int fall_phase = -1;
     unsigned width = 0;       // early HSYNC width in clocks
-    int blank_phase = -1;     // first cen_16 FORCE_BLANK sample, clocks after the C0=R2 edge
+    int blank_phase = -1;     // first black output, clocks after the C0=R2 edge
+    unsigned blank_edges = 0;
 };
 
 // type: the fixture's CRTC type number (0, 1 or 2; b18_snapshot_top maps it
@@ -119,8 +127,10 @@ bool run(unsigned type, Write write, Result& r) {
     const std::array<uint8_t, 3> reset_rom = {0xc3, 0x00, 0x80}; // JP &8000.
     std::fill_n(memory.begin(), 16, 0);
     std::copy(reset_rom.begin(), reset_rom.end(), memory.begin() + 16);
-    std::copy(prog.bytes.begin(), prog.bytes.end(), memory.begin() + ram_base + 0x8000);
+    // Type 1 fetches from page zero until its first frame reload of R12/R13.
+    std::fill_n(memory.begin() + ram_base, 0x4000, 0);
     std::fill_n(memory.begin() + ram_base + 0xc000, 0x4000, 0);
+    std::copy(prog.bytes.begin(), prog.bytes.end(), memory.begin() + ram_base + 0x8000);
     const unsigned operand = ram_base + 0x8000 + prog.r2_operand;
 
     d.pause = 0; d.filter_request = 0; d.model = 0; d.crtc_type = type;
@@ -191,7 +201,8 @@ bool run(unsigned type, Write write, Result& r) {
     // phase and per-line count is the same as after a one-frame settle.
     for (unsigned i = 0; i < clocks_per_line; ++i) tick();
 
-    bool hs = d.video_hs, blank = d.ga_blank_sample;
+    bool hs = d.video_hs;
+    unsigned rgb = d.video_rgb;
     for (unsigned clock = 0; clock < clocks_per_frame; ++clock) {
         tick();
         r.mode_syncs += d.ga_mode_sync;
@@ -202,19 +213,33 @@ bool run(unsigned type, Write write, Result& r) {
             if (d.video_hs && !hs) { r.rise_phase = since_edge; r.width = 0; }
             if (d.video_hs) ++r.width;
             if (!d.video_hs && hs) r.fall_phase = since_edge;
-            if (d.ga_blank_sample && !blank) r.blank_phase = phase;
+            if (rgb == white && d.video_rgb == 0) {
+                if (r.blank_edges && r.blank_phase != phase) {
+                    std::cerr << "CRTC" << type << ' ' << write_name(write)
+                              << ": black onset moved from " << r.blank_phase << " to " << phase << '\n';
+                    return false;
+                }
+                r.blank_phase = phase;
+                ++r.blank_edges;
+            }
         }
         hs = d.video_hs;
-        blank = d.ga_blank_sample;
+        rgb = d.video_rgb;
+    }
+    // Vertical blank hides some pulses. Require at least a screenful
+    // of real transitions (R6=25 rows, R9=7).
+    if (r.blank_edges < 25 * 8) {
+        std::cerr << "CRTC" << type << ' ' << write_name(write)
+                  << ": only " << r.blank_edges << " white-to-black edges\n";
+        return false;
     }
     return true;
 }
 
 // Regression for board and save consistency, not a silicon timing claim.
-// Fast OUT overlaps the CRTC1 R3=2 fall. The GA request changes on the
-// closing clock, too late for the open latch. Check the live modes after
-// the next PHI, independent of the pending flag on the closing clock.
-bool fast_close_save() {
+// A Fast OUT changing the request on the CRTC1 R3=2 fall misses this
+// pulse. One NOP earlier the same request must reach the display.
+bool fast_close_save(bool early) {
     Vb18_snapshot_top d;
     d.crtc_type = 1;
     d.fast = 1;
@@ -231,14 +256,20 @@ bool fast_close_save() {
     out(0x7f,0x8c);                       // Mode 0, ROMs off
     const int regs[] = {63,40,22,2,38,0,25,30,0,7,0,0,0x30,0};
     for (int r=0; r<14; ++r) { out(0xbc,r); out(0xbd,regs[r]); }
+    // FFh screen data selects pen 15 in Mode 0 and pen 1 in Mode 2.
+    out(0x7f,0);  out(0x7f,0x4b);
+    out(0x7f,1);  out(0x7f,0x4c);
+    out(0x7f,15); out(0x7f,0x4b);
     emit({1,0,0x7f,0x3e,0x8e,0x16,0x8c,0x21,0,0x40});
-    for (int i=0; i<14; ++i) emit({0});
-    emit({0x23,0xed,0x79,0x76});          // INC HL / OUT (C),A / HALT
+    // Wait past vertical blank. Each Fast NOP shifts the OUT one CCLK.
+    const int nops = early ? 2080 : 2081;
+    for (int i=0; i<nops; ++i) emit({0});
+    emit({0x23,0x23,0xed,0x79,0x76});     // INC HL twice / OUT (C),A / HALT
     auto mode = [&] { return (d.hw_header[(0x40-0x2e)/4] >> 16) & 3; };
     auto shaped = [&] { return (d.obs_ga >> 12) & 1; };
     int out_at=-1, close=-1, opened=-1, saved=-1, changed=-1;
     int request=-1;
-    for (int t=-1024; t<22000; ++t) {
+    for (int t=-1024; t<40 * int(clocks_per_line); ++t) {
         d.reset_btn = t<0;
         d.save_req = close>=0 && t==close+1;
         d.clk=0; d.eval();
@@ -261,17 +292,17 @@ bool fast_close_save() {
             break;
         }
     }
-    std::printf("CRTC1 Fast OUT=%d E=%d close=%d saved=%d requested=%d colour=%d blank=%d pending=%d changed=%d\n",
-           out_at,opened,close,saved,request,d.ga_colour_mode,d.ga_blank_mode,d.ga_mode_pending,changed);
-    if (out_at<0 || opened-out_at!=7 || close-opened!=5 || saved<=close+8 ||
-        saved>=opened+4096 || request!=2 || changed!=close) {
-        std::cerr << "CRTC1 Fast: missed closing OUT or save window\n";
+    const int lead = early ? 64 : 0;
+    std::printf("CRTC1 Fast %s OUT=%d E=%d close=%d saved=%d requested=%d changed=%d RGB=%02x\n",
+                early ? "early" : "closing", out_at, opened, close, saved, request, changed, d.video_rgb);
+    if (out_at<0 || opened-out_at!=7+lead || close-opened!=5 || changed!=close-lead ||
+        saved<=close+8 || saved>=opened+int(clocks_per_line) || request!=2 || !d.video_de) {
+        std::cerr << "CRTC1 Fast: missed OUT, request change or active save window\n";
         return false;
     }
-    // This pulse missed Mode 2. Both consumers must still report Mode 0
-    // at a real save between pulses. Ignore the inactive queue payload.
-    if (d.ga_colour_mode || d.ga_blank_mode || d.ga_mode_pending) {
-        std::cerr << "CRTC1 Fast: live colour and blank should both remain Mode 0\n";
+    if (d.video_rgb != (early ? red : white)) {
+        std::cerr << "CRTC1 Fast: expected " << (early ? "Mode 2 red" : "Mode 0 white")
+                  << " at capture\n";
         return false;
     }
     return true;
@@ -281,11 +312,11 @@ bool fast_close_save() {
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
-    if (!fast_close_save()) return 1;
+    if (!fast_close_save(false) || !fast_close_save(true)) return 1;
     bool pass = true;
     // FR §14.9 p.146: OUT(C),r8 R2.JIT blanks 4/3/4 Pixel-M2 after an early
     // write on CRTC 0/1/2; OUTI R2.JIT sits on the early (R2-NJIT) timeline.
-    // The GA samples FORCE_BLANK every 4 clocks, so compare those samples.
+    // Compare the relative delay at the six GA colour outputs.
     constexpr int out_jit_blank_delay[3] = {16, 12, 16};
     for (const unsigned type : {0u, 1u, 2u}) {
         const std::string name = "CRTC" + std::to_string(type);
@@ -297,7 +328,8 @@ int main(int argc, char** argv) {
                       << " (strobe phase " << r.strobe_phase << "): Mode 0 lines " << r.mode0_lines
                       << ", Mode 1 lines " << r.mode1_lines << ", mode syncs " << r.mode_syncs
                       << ", HSYNC rise/fall phase " << r.rise_phase << '/' << r.fall_phase
-                      << ", width " << r.width << ", first blank sample " << r.blank_phase << '\n';
+                      << ", width " << r.width << ", first black " << r.blank_phase
+                      << " on " << r.blank_edges << " lines\n";
             if (r.mode0_lines != lines_per_frame || r.mode1_lines != lines_per_frame) {
                 std::cerr << name << ' ' << write_name(write)
                           << ": R3=2 HSYNC did not latch the requested mode on every line\n";
@@ -310,7 +342,7 @@ int main(int argc, char** argv) {
             const int blank_delay = r.blank_phase - early.blank_phase;
             const int expected = write == Write::out_jit ? out_jit_blank_delay[type] : 0;
             if (blank_delay != expected) {
-                std::cerr << name << ' ' << write_name(write) << ": first blank sample "
+                std::cerr << name << ' ' << write_name(write) << ": first black output "
                           << blank_delay << " clocks after the early write's, expected "
                           << expected << '\n';
                 pass = false;

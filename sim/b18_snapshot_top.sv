@@ -55,10 +55,7 @@ module b18_snapshot_top #(
     // Passive classic CRTC/GA observations for the CRTC2 mode-split test.
     output [7:0] classic_hcc,
     output ga_mode_sync,
-    output [1:0] ga_colour_mode, ga_blank_mode,
-    output ga_mode_pending,
-    // GA40010 FORCE_BLANK as sampled on cen_16, the first RGB blank stage.
-    output ga_blank_sample,
+    output [1:0] ga_colour_mode,
     // The external held-request SDRAM backend serves both save and cartridge.
     input cart_load, cart_grant,
     output cart_wr, cart_load_ready, cart_service_busy, cart_owned,
@@ -645,9 +642,6 @@ sna_hw_header save_hw_header
     assign obs_video = {49'd0, video_de, video_vs, video_hs, video_rgb};
     assign ga_mode_sync = motherboard.GateArray.mode_sync_en;
     assign ga_colour_mode = motherboard.GateArray.video_sync.colour_mode;
-    assign ga_blank_mode = motherboard.GateArray.video_sync.blank_mode;
-    assign ga_mode_pending = motherboard.GateArray.video_sync.mode_pending;
-    assign ga_blank_sample = motherboard.GateArray.video_sync.blank_stage1;
 
     wire [2047:0] save_header;
     assign saved_header = save_header;
