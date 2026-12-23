@@ -194,7 +194,7 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   of the bars were fitted to a grid of lines: no bar is more than 0.2 line away.
 - **Replayed by:** `classic-crtc-probe2-test`, which holds all 155 values and the
   lines of the five pages.
-- **Known mismatches:** The RTL gives another value in 68 rows and shows other lines
+- **Known mismatches:** The RTL gives another value in 48 rows and shows other lines
   on four pages. The test records what it gives and fails on anything else.
 
   | Group | Rows | What the machine does | Entry |
@@ -205,7 +205,6 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   | D | 051 to 055, 057 to 060, 062 to 067, 069 to 072 | A new R9 parity on an odd row works the other way round | C0-IVM-ODD-R9-EXIT |
   | E | 076 to 078, 081 to 084 | R8 still adds or removes the additional line late in the last line | C0-ADD-LINE-DECISION |
   | G | 089 to 093 | R5=0 on an adjustment line that ends a row ends the frame | C0-LINE-END-COMPARE |
-  | F | 098 to 101, 107 to 109, 112 to 123, 125, 127 | After an R7 write in IVM the pin rises one line later | C0-VSYNC-PIN-DELAY |
   | F | 126, 127 | R8=0 on the last adjustment line removes the additional line | C0-ADD-LINE-DECISION |
   | S | 142, 143, 145 | The next VSYNC comes one line earlier | C0-IVM-ODD-R9-ENTRY |
   | V1 | line 143 | The extra line of A has RA 7 and already shows the first memory row | C0-IVM-ODD-R9-ENTRY |
@@ -729,14 +728,12 @@ common test and the limits of the timing evidence.
   passes of every row agree, and so do both photographs of each page.
 - **Replayed by:** `classic-crtc-probe2-test`, which holds all 66 values and the
   lines of the seven pages.
-- **Known mismatches:** The RTL gives another value in nine rows and shows other
+- **Known mismatches:** The RTL gives another value in five rows and shows other
   lines on every page. The test records what it gives and fails on anything else.
 
   | Where | What the machine does | Entry |
   |---|---|---|
-  | 019, 020 | R8=0 at C0=31 or 32 still loses the VSYNC of an even frame | C1-MID-VSYNC-R8 |
   | 031, 043, 046, 049, 050 | OUTI at the line end | C1-HELD-ROLLOVER |
-  | 060, 061 | R0=0 does not hold VSYNC | C1-VSYNC-R0-ZERO |
   | V1, V3, V4: line 115 | RA 3 is shown twice after IVM is left on an odd raster | C1-RFD-PARITY |
   | V2, V3: line 113. V4: line 117 | RFD shows the new address one line later | C1-RFD-PARITY |
   | V4: from line 120 | The new address is kept for the following rows | C1-RFD-PARITY |
