@@ -9960,7 +9960,9 @@ void test_type0_line_end_snapshot_round_trip(TestBench& test) {
     // CPC 664 Z1: R9=21 and R4=C4=39 on the first additional line. On C9=21 both
     // C9=R9 and C9+1=R5 hold. R4 was back before the line, so it is a last line and
     // C9=R9 wins (C0-LINE-END-COMPARE). A later R5 write changes nothing.
-    for (const bool late_r5 : {false, true}) {
+    // At 2 the saved counters must reproduce the match at 1. At 10
+    // the line is past that comparison, with and without the later W5.
+    for (const auto& [slot, late_r5] : {std::pair{2, false}, {10, false}, {10, true}}) {
         TestBench saved("");
         start(saved, 22, 40);
         saved.run_characters(39 * 8 * 64 + 12);
@@ -9968,11 +9970,12 @@ void test_type0_line_end_snapshot_round_trip(TestBench& test) {
         saved.run_characters(15);
         saved.write_register(4, 39);
         saved.run_characters(20 * 64);
-        saved.run_to_c0(10);
+        saved.run_to_c0(slot);
         saved.expect_c4("Z1 save point", 39);
         saved.expect_line("Z1 save point", 21);
-        expect_restored_run(saved, late_r5 ? "Z1, then R5=23" : "Z1", 2 * 320 * 64,
-                            [&](TestBench& bench) { if (late_r5) bench.write_register(5, 23); });
+        const std::string at = "Z1 h=" + std::to_string(slot) + (late_r5 ? ", then R5=23" : "");
+        expect_restored_run(saved, at, 2 * 320 * 64,
+                            [change = late_r5](TestBench& bench) { if (change) bench.write_register(5, 23); });
     }
     // ACCC §10.3.1.2 p.77: C9=R9 one character before an R9 write at C0=R0
     // still advances C4.
