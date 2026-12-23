@@ -452,12 +452,11 @@ always @(posedge CLOCK) begin
 		else if ((CLKEN && r1_on_entry) || r1_on_write || (nCLKEN && line_end))
 			horizontal_display <= 0;
 
-		// HARDWARE VERIFIED [C2-R6-LIVE]: a brief R6 match outside
-		// C4=C9=0 closes display until frame entry (ACCC §18.2.2 p.189).
-		// MODEL LIMIT [C2-R6-LIVE]: sample at +44 even in border.
-		// Later writes wait for the next character. Line entry below
-		// compares the incoming row separately.
-		if (nCLKEN && (row != 0 || raster != 0) && row == v_displayed)
+		// HARDWARE VERIFIED [C2-R6-LIVE]: outside C4=C9=0 a matching
+		// OUT closes display before either byte (ACCC §§18.1–2 p.189).
+		// MODEL LIMIT [C2-R6-LIVE]: compare stored R6 on every clock,
+		// even in border. Frame entry below reopens display.
+		if ((row != 0 || raster != 0) && row == v_displayed)
 			vertical_display <= 0;
 
 		if (!CLKEN && frame_reload_open && write_selected) begin

@@ -929,26 +929,24 @@ is never evidence of what the chip does.
 - Longshot, French ACCC v1.11 §§18.1–18.2.2 p.189. Outside C4=C9=0,
   R6=C4 closes vertical display until frame restart, including in
   horizontal border or vertical adjustment. A restore cannot undo it.
-- HARDWARE VERIFIED [C2-R6-LIVE] for the visible cut. Logon System's
-  original Type 2 CPC SHAKER photos `AP_00A5_F.webp` and
-  `AP_00A6_G.webp` show the field ending with a short step on the left.
-  `AP_00AE_K.webp` shows a cut in the adjustment band. The photographs
-  do not distinguish the exact dot or pin delay.
+- HARDWARE VERIFIED [C2-R6-LIVE] for the visible OUT cut. In Logon
+  System's original Type 2 CPC SHAKER photos, scaling the step by
+  caption spacing and local field width gives about 66, 63 and 65
+  dots for `AP_00A5_F.webp`, `AP_00A6_G.webp` and `AP_00AE_K.webp`.
+  This selects eight bytes (64 dots) over nine (72). The second raster
+  of the middle field in `AP_009E_C.webp` gives about 144 dots, or
+  18 bytes. See the private 2026-12-23 replay for scale and sensitivity.
 - The private 2026-12-23 Type 2 replay runs the SHAKE27A OUT pairs at
   &4B3E and &4C59. MA and RA place the first writes at C0=4 on row 9
-  rasters 0/1 and row 37 raster 0 in adjustment. `crtc2-board-test`
+  rasters 0/1 and row 37 raster 0 in adjustment. The &4A6F write on
+  009E is at C0=9, C4=0, C9=1. `crtc2-board-test`
   checks OUT and OUTI, a miss, a hit in horizontal border, adjustment,
   the restore and frame restart. The test leaves field selection alone.
-- MODEL LIMIT [C2-R6-LIVE] uses the next CCLK edge at +44, allowing the
-  40010 to take one more byte. At C0=4 this predicts nine visible bytes
-  (72 dots). This fits the step, but the photographs alone cannot rule
-  out eight bytes. Measure CCLK, /WR, DE and RGB together, especially
-  for OUTI. The R6=0 conflict at C4=C9=0 is separate (§18.3.2 p.191).
-- A second sample of the outgoing row at character entry is redundant.
-  The board defers writes starting after +44 until after entry. The row
-  and raster also stay fixed through that interval. Line entry compares
-  the incoming row independently. Snapshot apply coincides with entry,
-  where v3 seeds display and older formats load registers for later use.
+- MODEL LIMIT [C2-R6-LIVE] compares stored R6 one clock after loading
+  it, closing DE at +10 for OUT and +2 for deferred OUTI. Both precede
+  the 40010's first byte sample at +44. The photos cannot locate the
+  pin edge or establish OUTI timing. Measure CCLK, /WR, DE and RGB
+  together. The R6=0 conflict at C4=C9=0 is separate (§18.3.2 p.191).
 
 ### C2-TERMINAL-BYTE
 
