@@ -316,63 +316,70 @@ always @(posedge CLOCK) begin
 	else if (CLKEN && frame_new_w) FRAME_FIELD <= (&R8_interlace) && !incoming_odd;
 end
 
-// UM6845R, French ACCC §§13.3,14.2,16.4.2,19.7 pp.115,133,171,219.
-// HARDWARE VERIFIED [C1-VSYNC-R0-ZERO]: R0=0 shortens an active pulse.
-// MODEL LIMIT [C1-VSYNC-R0-ZERO]: count 32 half lines, coalescing zero
-// and MID when they coincide. Even bare C0 overflow reaches zero.
-function [7:0] mid_slot;
-	input [7:0] line_total;
-	reg [8:0] length;
-	begin
-		length = {1'b0, line_total} + 9'd1;
-		mid_slot = line_total < 3 ? line_total : length[8:1] + 8'd1;
-	end
-endfunction
+// Clocks since CLKEN, held at 17. The VSYNC midpoint and HSYNC below
+// sample inside the character.
+reg [4:0] phase;
+always @(posedge CLOCK) begin
+	if (!nRESET || CLKEN) phase <= 0;
+	else if (phase != 17) phase <= phase + 1'd1;
+end
 
-wire [7:0] slot = mid_slot(R0_h_total);
-wire at_mid = hcc_next == slot;
-wire tick = CLKEN && (hcc_next == 0 || at_mid);
+// UM6845R, French ACCC §§14.2,16.5.2,19.7.2 pp.133,173,219.
+// The middle of a line is one clock inside C0=(R0+1)/2. An even
+// interlaced frame starts VSYNC there, and every pulse counts it.
+// HARDWARE VERIFIED [C1-MID-VSYNC-R8] With R0=63 an OUT clearing R8 at
+// C0=32 cancels the start, at 33 it does not, and a PPI read ending in
+// C0=32 already sees the pin high.
+// MODEL LIMIT [C1-MID-VSYNC-R8] That leaves +10 to +26. Use +17, where
+// HSYNC reopens its comparison.
+wire [7:0] half = R0_h_total[7:1] + R0_h_total[0];
+wire at_half = hcc == half && phase == 16;
+wire past_half = CLKEN ? hcc_next > half : hcc > half || (hcc == half && phase == 17);
+
+// VSYNC lasts 16 lines, counted as 32 halves from a line start or middle.
+// HARDWARE VERIFIED [C1-VSYNC-R0-ZERO] Each one-character line of R0=0
+// counts one half, so C0=0 never counts a middle as well.
 reg [4:0] vs_age;
 assign vs_elapsed = vs_age[4:1];
+wire tick = (CLKEN && hcc_next == 0) || (at_half && hcc != 0);
 wire expires = tick && (&vs_age);
 
-// HARDWARE VERIFIED [C1-R7-IMMEDIATE, C1-HELD-ROLLOVER]: an enabled
-// direct write can still match the departing row. A held write waits.
-// MODEL LIMIT [C1-MID-VSYNC-R8]: unequal writes rearm immediately.
-// Only the incoming comparison can replace a pulse on its expiry tick.
-reg vs_allow;
+// French §§16.3–4 pp.169,171. C4 meets R7 at a row start and on every
+// enabled R7 write. An even interlaced frame replaces the row start with
+// the middle of each line and ignores writes until it has passed.
+// HARDWARE VERIFIED [C1-R7-IMMEDIATE, C1-MID-VSYNC-R8] A matching write
+// after the middle of an even line starts VSYNC before the next middle.
+// MODEL LIMIT [C1-MID-VSYNC-R8] Use the direct write edge for this start.
+// HARDWARE VERIFIED [C1-MID-VSYNC-R8] Leaving interlace is not a
+// comparison: a row whose middle never came has no VSYNC.
+// MODEL LIMIT [CRTC-VSYNC-ACTIVE-MATCH] One equality is compared once,
+// even during a pulse. Only a comparison on the last tick extends it.
+reg vs_spent;
 wire [6:0] vs_target = store[7] ? DI[6:0] : R7_v_sync_pos;
-wire write_match = store[7] && row == vs_target && !(R8_interlace[0] && !parity_frame);
-wire jit = write_match && vs_allow && !vs_active;
-wire [7:0] jit_h = CLKEN ? hcc_next : hcc;
-wire spent = slot != 0 && jit_h >= slot;
+wire vs_equal = (CLKEN ? incoming_row : row) == vs_target;
+wire even_sync = R8_interlace[0] && !(CLKEN ? incoming_odd : parity_frame);
+wire vs_compare = even_sync ? at_half || (store[7] && past_half) :
+                              (CLKEN && row_new) || store[7];
+wire vs_start = vs_equal && vs_compare && !vs_spent && (!vs_active || expires);
 
-// HARDWARE VERIFIED [C1-MID-VSYNC-R8]: clearing interlace through MID
-// cancels an even-field onset. MODEL LIMIT [C1-MID-VSYNC-R8]: compare
-// live at MID (33 for R0=63), with no pending match from entry or W7.
-wire mid_mode = R8_interlace[0] && !incoming_odd;
-wire compare = CLKEN && (mid_mode ? at_mid : row_new) && incoming_row == vs_target;
-wire rearm = (CLKEN && incoming_row != row) || (store[7] && row != vs_target);
-wire permitted = rearm || (vs_allow && !write_match);
-wire launch = compare && permitted && (!vs_active || expires);
-
-// MODEL LIMIT [CRTC-SNA-LATCHES]: AF omits the half tick. Recover it
-// for active, direct pulses. A saved equality can still await MID.
-wire [7:0] saved_slot = mid_slot(SNA_R0);
+// French §16.4.2 p.171. A write counts its line from C0=0.
+// MODEL LIMIT [CRTC-SNA-LATCHES] AF omits the odd half. Recover it from
+// C0 as for a pulse that began at a line start.
+wire [7:0] sna_half = SNA_R0[7:1] + SNA_R0[0];
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
-		vs_allow <= 1;
+		vs_spent <= 0;
 		vs_active <= 0;
 		vs_age <= 0;
 	end else if (SNA_LOAD && SNA_V3) begin
-		vs_allow <= !SNA_VS;
+		vs_spent <= SNA_VS;
 		vs_active <= SNA_VS;
-		vs_age <= {SNA_VSW, SNA_VS && saved_slot != 0 && SNA_HCC >= saved_slot};
+		vs_age <= {SNA_VSW, SNA_VS && SNA_HCC > sna_half};
 	end else begin
-		vs_allow <= permitted && !compare;
-		if (jit || launch) begin
+		vs_spent <= vs_equal && (vs_compare || vs_spent);
+		if (vs_start) begin
 			vs_active <= 1;
-			vs_age <= {4'd0, jit && spent};
+			vs_age <= {4'd0, store[7] && past_half};
 		end else if (vs_active && tick) begin
 			if (expires) vs_active <= 0;
 			else vs_age <= vs_age + 5'd1;
@@ -401,30 +408,24 @@ end
 // MODEL LIMIT [C1-R3-JIT]: sample at +5 and reopen comparison at +17.
 // HARDWARE VERIFIED [C1-HSYNC-INFINITE]: repeated width-one collisions
 // keep the pulse running with no interrupt counter advance.
-reg [4:0] hs_age;
 reg hs_collision_seen;
 wire hs_start = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
 wire hs_end = hsc == R3_h_sync_width;
 wire hs_collision = hs_start && hs_end;
-wire hs_sample = hs_age == 4 || hs_age[4];
+wire hs_sample = phase == 4 || phase[4];
 
 always @(posedge CLOCK) begin
 	HSYNC_RESTART <= 0;
 	if (!nRESET) begin
-		hs_age <= 0;
 		hsc <= 0;
 		HSYNC <= 0;
 		hs_collision_seen <= 0;
 	end else if (SNA_LOAD && SNA_V3) begin
-		hs_age <= 0;
 		hsc <= SNA_HSC;
 		HSYNC <= SNA_HS;
 		hs_collision_seen <= 0;
 	end else begin
-		if (CLKEN) begin
-			hs_age <= 0;
-			hsc <= HSYNC ? hsc + 1'd1 : 4'd0;
-		end else if (!hs_age[4]) hs_age <= hs_age + 1'd1;
+		if (CLKEN) hsc <= HSYNC ? hsc + 1'd1 : 4'd0;
 
 		if (!SNA_LOAD && hs_sample) begin
 			HSYNC <= hs_start || (HSYNC && R3_h_sync_width != 0 && !hs_end);

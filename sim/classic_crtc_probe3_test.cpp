@@ -93,9 +93,6 @@ struct Known { int trial; Reading rtl; };
 constexpr std::initializer_list<Known> kKnown664 = {
     {0, {0x0000, 0x168, 0}}, {22, {0x0000, 0x138, 0}},
 };
-constexpr std::initializer_list<Known> kKnown6128 = {
-    {16, {0x7fff, 0x138, 0}}, {25, {0x1fff, 0x138, 0}},
-};
 // Only against IMG_5197. The RTL gives the values of IMG_5208 on 032 to 036 from
 // either start. 000 is the first trial and depends on the field it starts in.
 constexpr std::initializer_list<Known> kKnownFirst6128 = {
@@ -119,8 +116,7 @@ const Known* find(std::initializer_list<Known> list, int trial) {
 }
 const Known* known(Photo photo, int trial) {
     if (photo == IMG_5194) return find(kKnown664, trial);
-    const Known* k = photo == IMG_5197 ? find(kKnownFirst6128, trial) : nullptr;
-    return k ? k : find(kKnown6128, trial);
+    return photo == IMG_5197 ? find(kKnownFirst6128, trial) : nullptr;
 }
 constexpr int kTrials[] = {46, 37};
 static_assert(std::size(kMeasured664) == 46 && std::size(kMeasured6128) == 31);
@@ -334,9 +330,9 @@ Report range(const Options& o, int chip, int first, int last) {
             } else if (!chip)
                 compare(m, o, r, 0, i, {IMG_5194}, find(kKnown664, i), !o.once);
             else if (i < 32)
-                compare(m, o, r, 1, i, {IMG_5208}, find(kKnown6128, i), !o.once);
+                compare(m, o, r, 1, i, {IMG_5208}, nullptr, !o.once);
             else
-                compare(m, o, r, 1, i, {IMG_5208, IMG_5197}, find(kKnown6128, i), !o.once);
+                compare(m, o, r, 1, i, {IMG_5208, IMG_5197}, nullptr, !o.once);
         }
     return r;
 }

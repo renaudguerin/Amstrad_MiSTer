@@ -1163,30 +1163,77 @@ void test_active_vsync_landing(TestBench& test, unsigned type) {
     }
 }
 
-// MODEL LIMIT [CRTC-SNA-LATCHES] Direct pulse, stable R0, saved past
-// MID in the last line. AF alone cannot distinguish the two halves.
-void test_type1_v3_active_half_line(TestBench& test) {
-    test.use_board_clock();
-    test.prepare_for_reset(1);
-    test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, 1, 0, 7});
-    test.reset();
-    test.run_characters((8 + 15) * 64 + 40);
-    test.expect_byte("save after MID", 40, test.c0());
-    test.expect_byte("15 complete lines", 15, test.vsync_width_elapsed());
-    test.expect_vsync_high("active at capture");
+// Enter a character, save there as sna_save_capture.v does, restore into a
+// second machine and compare VSYNC on every clock.
+void expect_type1_vsync_after_restore(TestBench& test, unsigned c0, unsigned characters) {
+    test.run_to_c0(c0);
     TestBench restored("");
     restored.use_board_clock();
     restored.prepare_for_reset(1);
     restored.restore_v3_from(test);
-    for (unsigned clock = 0; clock < 25 * test.character_clocks(); ++clock) {
-        test.expect_byte("restored logical VS through expiry",
-                         test.snapshot_vsync(), restored.snapshot_vsync());
-        test.expect_byte("restored pin through expiry",
-                         test.published_vsync(), restored.published_vsync());
+    const std::string from = " saved at C0=" + std::to_string(c0);
+    for (unsigned clock = 0; clock < characters * test.character_clocks(); ++clock) {
+        test.expect_byte("logical VS" + from, test.snapshot_vsync(), restored.snapshot_vsync());
+        test.expect_byte("VSYNC pin" + from, test.published_vsync(), restored.published_vsync());
         test.run_clock_ticks(1);
         restored.run_clock_ticks(1);
     }
-    test.expect_vsync_low("uninterrupted pulse expired");
+}
+
+// MODEL LIMIT [CRTC-SNA-LATCHES] A pulse that began at C0=0, saved in its
+// last line. AF alone cannot tell the two halves of that line apart.
+void test_type1_v3_active_half_line(TestBench& test) {
+    test.use_board_clock();
+    for (unsigned c0 : {31, 32, 33, 40}) {
+        test.prepare_for_reset(1);
+        test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, 1, 0, 7});
+        test.reset();
+        test.run_characters((8 + 15) * 64 + 8);
+        test.expect_byte("15 complete lines", 15, test.vsync_width_elapsed());
+        test.expect_vsync_high("active in its last line");
+        expect_type1_vsync_after_restore(test, c0, 64);
+        test.expect_vsync_low("uninterrupted pulse expired");
+    }
+}
+
+// The same for an even interlaced line saved before its middle has started
+// VSYNC. Everything the middle needs is in the standard fields.
+void test_type1_v3_before_middle(TestBench& test) {
+    test.use_board_clock();
+    for (unsigned c0 : {8, 31, 32}) {
+        test.prepare_for_reset(1);
+        test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, 1, 1, 7});
+        test.reset();
+        test.run_characters(8 * 64 + 8);
+        test.expect_vsync_low("no pulse before the middle");
+        expect_type1_vsync_after_restore(test, c0, 17 * 64);
+        test.expect_vsync_low("uninterrupted pulse expired");
+    }
+}
+
+// A save during a pulse on a row that does not match R7 has used up nothing.
+// Five-line rows: the pulse of row 30 is still high in the first line of row 33.
+void test_type1_v3_unequal_row(TestBench& test) {
+    test.use_board_clock();
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, 30, 0, 4});
+    test.reset();
+    test.run_characters(33 * 5 * 64 + 8);
+    test.run_to_c0(21);
+    test.expect_vsync_high("active on row 33");
+    TestBench restored("");
+    restored.use_board_clock();
+    restored.prepare_for_reset(1);
+    restored.restore_v3_from(test);
+    for (TestBench* bench : {&test, &restored}) {
+        bench->select_register(7);
+        bench->run_characters(2 * 64);
+        bench->expect_c4("still on row 33", 33);
+        bench->expect_low("pulse of row 30 expired", bench->snapshot_vsync());
+        bench->write_selected_register_now(33);
+        bench->run_clock_ticks(1);
+        bench->expect_high("W7 starts a pulse", bench->snapshot_vsync());
+    }
 }
 
 void test_type0_dynamic_vsync_width_extremes(TestBench& test) {
@@ -1319,46 +1366,67 @@ void test_type0_odd_r7_on_seam(TestBench& test) {
     }
 }
 
-// MODEL LIMIT [C1-MID-VSYNC-R8] Midpoint mode compares only at MID,
-// including while a previous pulse is high. In the direct case a write
-// entering h=33 spends half a line, leaving 31 ticks to the seam.
-void test_type1_mid_active_write(TestBench& test, bool direct) {
+// HARDWARE VERIFIED [C1-MID-VSYNC-R8] With R0=63 the middle that starts
+// VSYNC in an even interlaced frame falls inside C0=32. R8=0 written at 32
+// still cancels it (K020), and a PPI read that ends in C0=32 sees it (D10
+// 025). The two programs leave clocks 10 to 26 of the character.
+constexpr unsigned kMidCharacter = 32, kMidFirst = 10, kMidLast = 26;
+
+bool in_type1_middle(unsigned c0, unsigned clock) {
+    return c0 == kMidCharacter && clock >= kMidFirst && clock <= kMidLast;
+}
+
+// French ACCC v1.11 §16.3 p.169, MODEL LIMIT [CRTC-VSYNC-ACTIVE-MATCH].
+// An even interlaced line. W7 makes C4=R7 equal while a pulse is active.
+// Before the middle, that middle is the first comparison. It coincides with
+// the end of the old pulse and extends it. After the middle, W7 is itself
+// the comparison. The active pulse uses it up, so the later middles of the
+// row start nothing until R7 has differed.
+void test_type1_mid_active_write(TestBench& test, bool after_middle) {
     test.use_board_clock();
     test.prepare_for_reset(1);
-    const std::uint8_t mode = direct ? 0 : 1;
-    const std::uint8_t target = direct ? 99 : 1;
+    // The first pulse starts in the middle of 1/0. For the late write, start
+    // it with a direct W7 at 1/1 instead, so that it ends at C0=0 of 3/1.
+    const std::uint8_t mode = after_middle ? 0 : 1;
+    const std::uint8_t target = after_middle ? 99 : 1;
     test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, target, mode, 7});
     test.reset();
     const auto origin = test.total_characters();
-    if (direct) {
+    if (after_middle) {
         test.run_characters(9 * 64 + 32);
         test.write_selected_register_at_clken(1);
-        test.expect_high("direct JIT at 1/1/33", test.snapshot_vsync());
+        test.expect_high("direct start at 1/1/33", test.snapshot_vsync());
         test.write_register(8, 1);
     }
     test.select_register(7);
-    const unsigned write_at = 24 * 64 + (direct ? 40 : 10);
-    test.run_characters(write_at - (test.total_characters() - origin));
-    test.expect_byte("repeat at requested C0", direct ? 40 : 10, test.c0());
-    test.expect_c4("repeat in row 3", 3);
-    test.expect_line("repeat on first raster", 0);
+    const unsigned c0 = after_middle ? 40 : 10;
+    test.run_characters(24 * 64 + c0 - (test.total_characters() - origin));
+    test.expect_byte("W7 at the requested C0", c0, test.c0());
+    test.expect_c4("W7 in row 3", 3);
+    test.expect_line("W7 on the first raster", 0);
     test.expect_high("pulse active before W7", test.snapshot_vsync());
     test.write_selected_register_now(3);
-    if (direct) {
+    if (after_middle) {
         test.run_to_c0(63);
-        test.expect_high("direct pulse before seam", test.snapshot_vsync());
+        test.expect_high("direct pulse before the line end", test.snapshot_vsync());
         test.run_to_c0(0);
-        test.expect_low("direct pulse expires at 3/1/0", test.snapshot_vsync());
+        for (unsigned c = 0; c < 64 + 10; ++c) {
+            test.expect_low("no pulse from an equality already used", test.snapshot_vsync());
+            test.run_characters(1);
+        }
+        test.expect_line("second raster after the pulse", 2);
+        test.write_selected_register_now(99);
+        test.write_selected_register_now(3);
     }
-    test.run_to_c0(32);
-    test.expect_byte("old pulse before expiry MID", !direct, test.snapshot_vsync());
-    test.run_to_c0(33);
-    test.expect_high("new MID pulse", test.snapshot_vsync());
+    test.run_to_c0(kMidCharacter);
+    test.expect_byte("old pulse before the middle", !after_middle, test.snapshot_vsync());
+    test.run_to_c0(kMidCharacter + 1);
+    test.expect_high("pulse from the middle", test.snapshot_vsync());
     test.expect_byte("new pulse starts with AF zero", 0, test.vsync_width_elapsed());
     test.run_characters(16 * 64 - 1);
-    test.expect_high("MID replacement lasts 16 lines", test.snapshot_vsync());
+    test.expect_high("pulse from the middle lasts 16 lines", test.snapshot_vsync());
     test.run_characters(1);
-    test.expect_low("replacement expired", test.snapshot_vsync());
+    test.expect_low("pulse from the middle expired", test.snapshot_vsync());
     TestBench restored("");
     restored.use_board_clock();
     restored.prepare_for_reset(1);
@@ -1812,13 +1880,14 @@ void test_type1_live_r7_before_mid(TestBench& test, bool odd) {
         test.expect_high("oddPF live equal R7 starts immediately",test.sync_level());
         return;
     }
-    while(test.c0()<33) {
-        test.expect_low("French19.7.1 even live R7 waits for midpoint (logical)",test.sync_level());
+    test.run_to_c0(kMidCharacter);
+    unsigned clock=0;
+    for(;clock<test.character_clocks() && !test.sync_level();++clock) {
         test.expect_vsync_low("French19.7.1 even live R7 waits for midpoint (public)");
         test.run_clock_ticks(1);
     }
-    test.expect_byte("live MID starts at the inferred slot",33,test.c0());
-    test.expect_high("live MID logical onset",test.sync_level());
+    test.expect_high("live MID starts in the measured window",
+                     in_type1_middle(test.c0(),clock));
     // Public transport may delay a pin edge but cannot change the 16-line width.
     bool previous_pub=test.published_vsync();
     unsigned rise=0,fall=0;
@@ -1866,8 +1935,8 @@ void test_type1_live_r7_actual_midpoint(TestBench& test) {
     test.run_to_c0(32);
     test.expect_low("withdrawn before MID", test.sync_level());
     test.write_selected_register_at_clken(0);
-    test.expect_byte("coincident write enters MID", 33, test.c0());
-    test.expect_high("MID compares the incoming R7", test.sync_level());
+    test.expect_byte("second write enters C0=33", 33, test.c0());
+    test.expect_high("a write after MID starts at once", test.sync_level());
 }
 void test_type1_mid_context_change(TestBench& test,unsigned context) {
     prepare_type1_live_r7(test,8);
@@ -1885,20 +1954,27 @@ void test_type1_mid_context_change(TestBench& test,unsigned context) {
 }
 
 
-// French ACCC v1.11 §16.4.2 p.171 gives immediate R7.JIT. In even
-// interlace §§16.5.2,19.7.1–2 pp.173,219 restrict launch to MID.
-// MODEL LIMIT [C1-MID-VSYNC-R8] Sample live equality and R8 at entry
-// to h=33. K020/K021 bracket sustained cancellation at 32/40, without
-// resolving transient writes or the exact slot. §14.2 p.133 gives 16 lines.
-// MODEL LIMIT [C1-VSYNC-DELAY] E+5 models the relative GA timing on p.162.
 struct MidWrite {
     unsigned raster, h;
     std::uint8_t value;
 };
 
+// Where the only pulse starts: in the middle of a raster of row 3, or during
+// the last write.
+struct MidStart {
+    enum { middle, write } at;
+    unsigned raster;
+};
+
+// French ACCC v1.11 §§16.5.2,19.7.1–2 pp.173,219: an even interlaced frame
+// starts VSYNC in the middle of the line. §14.2 p.133 gives 16 lines.
+// HARDWARE VERIFIED [C1-MID-VSYNC-R8] A matching W7 after the middle starts
+// it at once (D10 016). MODEL LIMIT [C1-MID-VSYNC-R8] That pulse counts its
+// line from C0=0, as §16.4.2 p.171 says of an ordinary direct write.
+// MODEL LIMIT [C1-VSYNC-DELAY] E+5 models the relative GA timing on p.162.
 void test_type1_mid_sample(TestBench& test, std::uint8_t r7, std::uint8_t index,
                            std::initializer_list<MidWrite> writes,
-                           std::optional<unsigned> launch_raster) {
+                           std::optional<MidStart> start) {
     constexpr unsigned clocks = kClassicCharacterClocks;
     constexpr unsigned line = 64 * clocks;
     constexpr unsigned strobe = 88;
@@ -1948,13 +2024,23 @@ void test_type1_mid_sample(TestBench& test, std::uint8_t r7, std::uint8_t index,
     }
     observe_until(24 * line); // Rows 3–5 also capture a spurious late pulse in full.
 
-    std::vector<unsigned> expected, published;
-    if (launch_raster) {
-        const unsigned rise = *launch_raster * line + 33 * clocks;
-        expected = {rise, rise + 16 * line};
-        published = {rise + 5, rise + 16 * line + 5};
+    // Rise in a window, then a width that has to be exact.
+    bool right = logical.size() == (start ? 2 : 0) && pin.size() == logical.size();
+    std::string wanted = "no pulse";
+    if (start && start->at == MidStart::middle) {
+        wanted = "16 lines from the middle of raster " + std::to_string(start->raster);
+        right = right && logical[0] / line == start->raster &&
+            in_type1_middle(logical[0] / clocks % 64, logical[0] % clocks) &&
+            logical[1] == logical[0] + 16 * line;
+    } else if (start) {
+        const MidWrite& w = *(writes.end() - 1);
+        const unsigned strobe_on = w.raster * line + w.h * clocks + 9;
+        wanted = "from the write to C0=0, 16 lines after raster " + std::to_string(w.raster);
+        right = right && logical[0] >= strobe_on && logical[0] < strobe_on + clocks &&
+            logical[1] == (w.raster + 16) * line;
     }
-    if (logical != expected || pin != published) {
+    for (unsigned i = 0; right && i < pin.size(); ++i) right = pin[i] == logical[i] + 5;
+    if (!right) {
         auto edges = [](const std::vector<unsigned>& times) {
             std::ostringstream out;
             for (unsigned t : times)
@@ -1962,9 +2048,8 @@ void test_type1_mid_sample(TestBench& test, std::uint8_t r7, std::uint8_t index,
                     << '/' << t / clocks % 64 << '+' << t % clocks;
             return times.empty() ? std::string(" none") : out.str();
         };
-        throw TestFailure("VS edges C4/RA/h+clock: expected logical" + edges(expected) +
-                          ", pin" + edges(published) + ", got logical" + edges(logical) +
-                          ", pin" + edges(pin));
+        throw TestFailure("expected " + wanted + ", got VS edges C4/RA/h+clock: logical" +
+                          edges(logical) + ", pin" + edges(pin));
     }
 }
 
@@ -11457,10 +11542,10 @@ void t28_type1_addline_frame_duration(TestBench& test, unsigned r8, unsigned r5)
         const bool vsync = test.sync_level();
         if (origins && vsync && !previous_vsync) {
             const bool parity = origins & 1;
-            const unsigned phase = parity ? 0 : 33;
+            const unsigned phase = parity ? 0 : kMidCharacter;
             test.expect_byte("t28 origin VSYNC phase", phase, test.c0());
             if (have_rise) {
-                const unsigned old_phase = last_rise_parity ? 0 : 33;
+                const unsigned old_phase = last_rise_parity ? 0 : kMidCharacter;
                 const unsigned expected = (base_lines + !last_rise_parity) * 64
                                         + phase - old_phase;
                 if (c - last_rise != expected)
@@ -11527,7 +11612,7 @@ void t28_type1_addline_vsync_at_extra_row(TestBench& test) {
             rise_at = c;
             test.expect_byte("t28i only even frames add a line", 0, origins & 1);
             test.expect_c4("t28i VSYNC starts on added C4=R4+1 row", 4);
-            test.expect_byte("t28i added-line VSYNC starts at midpoint", 33, test.c0());
+            test.expect_byte("t28i added-line VSYNC starts at midpoint", kMidCharacter, test.c0());
         }
         if (!vsync && previous_vsync) {
             ++falls;
@@ -12295,11 +12380,15 @@ int main(int argc, char** argv) {
          [](TestBench& t) { test_active_vsync_landing(t, 0); }},
         {"type1_active_vsync_landing", "MODEL LIMIT [CRTC-VSYNC-ACTIVE-MATCH] French §16.3 p.169",
          [](TestBench& t) { test_active_vsync_landing(t, 1); }},
-        {"type1_v3_active_half_line", "CRTC-SNA-LATCHES, restore after MID and compare through expiry",
+        {"type1_v3_active_half_line", "CRTC-SNA-LATCHES, restore around MID and compare through expiry",
          test_type1_v3_active_half_line},
+        {"type1_v3_before_middle", "CRTC-SNA-LATCHES, restore before an even MID and compare the pulse",
+         test_type1_v3_before_middle},
+        {"type1_v3_unequal_row", "CRTC-SNA-LATCHES, restore during a pulse on an unmatched row",
+         test_type1_v3_unequal_row},
         {"type1_mid_active_write", "C1-MID-VSYNC-R8, continuous replacement at expiry",
          [](TestBench& t) { test_type1_mid_active_write(t, false); }},
-        {"type1_mid_after_direct", "C1-MID-VSYNC-R8, direct pulse ends before MID",
+        {"type1_mid_used_equality", "CRTC-VSYNC-ACTIVE-MATCH, W7 after the middle during a pulse",
          [](TestBench& t) { test_type1_mid_active_write(t, true); }},
         {"t02i_type0_interlace_count_boundaries", "ACCC v1.10 sections 16.4-16.5; F3",
          test_type0_interlace_count_boundaries},
@@ -12344,18 +12433,30 @@ int main(int argc, char** argv) {
         {"t02w_type1_live_r7_pending_snapshot",
          "CRTC SNA context replacement; accepted live MID comparison lifecycle",
          [](TestBench& t) { test_type1_mid_context_change(t, 1); }},
-        {"type1_mid_late_r7_continuing_row", "C1-MID-VSYNC-R8, next MID still in row 3",
-         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 40, 3}}, 3); }},
-        {"type1_mid_late_r7_departing_row", "C1-MID-VSYNC-R8, next MID in row 4",
-         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{7, 40, 3}}, std::nullopt); }},
-        {"type1_mid_r7_withdrawn", "C1-MID-VSYNC-R8, equality lost before MID",
+        {"type1_mid_late_r7", "C1-MID-VSYNC-R8, W7 at 40 of an even line, D10 016",
+         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 40, 3}}, MidStart{MidStart::write, 2}); }},
+        {"type1_mid_late_r7_last_raster", "C1-MID-VSYNC-R8, W7 at 40 of the last raster of the row",
+         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{7, 40, 3}}, MidStart{MidStart::write, 7}); }},
+        {"type1_mid_r7_before", "C1-MID-VSYNC-R8, W7 released just after the middle",
+         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 31, 3}}, MidStart{MidStart::middle, 2}); }},
+        {"type1_mid_r7_across", "C1-MID-VSYNC-R8, W7 held across the middle",
+         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 32, 3}}, MidStart{MidStart::middle, 2}); }},
+        {"type1_mid_r7_after", "C1-MID-VSYNC-R8, W7 one character after the middle",
+         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 33, 3}}, MidStart{MidStart::write, 2}); }},
+        {"type1_mid_r7_withdrawn", "C1-MID-VSYNC-R8, equality lost before the middle",
          [](TestBench& t) { test_type1_mid_sample(t, 3, 7, {{0, 12, 99}}, std::nullopt); }},
-        {"type1_mid_r8_restored", "C1-MID-VSYNC-R8, interlace restored before MID",
-         [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {{0, 12, 0}, {0, 20, 1}}, 0); }},
-        {"type1_mid_r8_held_off", "C1-MID-VSYNC-R8, sustained cancellation at h=12",
+        {"type1_mid_r7_withdrawn_across", "C1-MID-VSYNC-R8, equality lost by a W7 held across the middle",
+         [](TestBench& t) { test_type1_mid_sample(t, 3, 7, {{0, 32, 99}}, std::nullopt); }},
+        {"type1_mid_r8_restored", "C1-MID-VSYNC-R8, interlace off and on before the middle",
+         [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {{0, 12, 0}, {0, 20, 1}}, MidStart{MidStart::middle, 0}); }},
+        {"type1_mid_r8_held_off", "C1-MID-VSYNC-R8, interlace off at 12",
          [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {{0, 12, 0}}, std::nullopt); }},
-        {"type1_mid_ordinary", "C1-MID-VSYNC-R8, uninterrupted row match",
-         [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {}, 0); }},
+        {"type1_mid_r8_across", "C1-MID-VSYNC-R8, interlace off at 32, K020",
+         [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {{0, 32, 0}}, std::nullopt); }},
+        {"type1_mid_r8_after", "C1-MID-VSYNC-R8, interlace off at 33, D10 018",
+         [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {{0, 33, 0}}, MidStart{MidStart::middle, 0}); }},
+        {"type1_mid_ordinary", "C1-MID-VSYNC-R8, uninterrupted row match, D10 025",
+         [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {}, MidStart{MidStart::middle, 0}); }},
         {"t03a_vsync_compare_lock_and_rearm", "French ACCC v1.11 sections 16.3/16.4.1.1 pp169-170; AI/0091; Type1 legacy unverified",
          test_vsync_compare_lock_and_rearm},
         {"t03b_vsync_reentrancy_bypass", "ACCC v1.10 section 16.3; F11b",

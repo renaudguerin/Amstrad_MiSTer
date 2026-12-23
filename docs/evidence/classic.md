@@ -93,25 +93,28 @@ is never evidence of what the chip does.
   - Type 0 assumes that a saved C4=R7 has consumed the match. A row-only
     carry can leave it available. A transient unequal R7 after a blocked
     match can also hide that block from a save made while unequal.
-  - Type 1 assumes a match is available when logical VSYNC is low.
-    This preserves the pre-MID case below. With R9=4 and R7=30, a save
-    at 33/0/21 with VSYNC high and AF=15 loses a later pulse on writing
-    R7=33 at 33/2/12. Conversely, in the ten-line example below, save
-    at 2/6/6 after expiry with R7=2. Writing R7=2 at 2/6/12 starts a
-    second pulse only in the restored run. V3 omits the match history.
+  - Type 1 assumes that an equality is unused when logical VSYNC is low, and
+    used when it is high. The first preserves the pre-MID case below. In the
+    ten-line example of CRTC-VSYNC-ACTIVE-MATCH, save at 2/6/6 after expiry
+    with R7=2. Writing R7=2 at 2/6/12 starts a second pulse only in the
+    restored run. V3 omits the match history.
   - AF keeps elapsed whole lines even when VSYNC is low. Type 1 infers
     the missing half tick of an active pulse from C0 relative to the
-    nonzero midpoint, assuming a direct start. A midpoint start or a
-    changed R0 can leave a different phase. Type 0 cannot recover a
-    partial first line.
+    middle of the line, assuming a start at C0=0. A pulse that started in the
+    middle of an even interlaced line ends half a line early or late. So can
+    one whose R0 changed. Type 0 cannot recover a partial first line.
   - R4, R5 or R9 written after C0=1 of the saved line: the comparisons use the
     registers as saved, not the ones that decided at C0<2.
 - **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`,
   `type0_line_end_snapshot`, `type1_legacy_odd_wrap`.
-- **Derived control.** `type1_v3_active_half_line` saves at C0=40 on
-  the last line of a direct pulse with R0=63 and AF=15. It compares
+- **Derived controls.** `type1_v3_active_half_line` saves at C0=31, 32, 33
+  and 40 on the last line of a pulse with R0=63 and AF=15. It compares
   logical VSYNC and the pin with an uninterrupted run on every clock
   through expiry. Discarding the half tick delays the fall until MID.
+  `type1_v3_before_middle` does the same for saves at 8, 31 and 32 of an even
+  interlaced line, through the whole pulse. `type1_v3_unequal_row` saves
+  during a pulse on a row that does not match R7. A later W7 must still
+  start a pulse.
 - **Restore comparison, 2026-12-23.** In the production T80 `vsync-match`
   profiles, the previous type 0 seed allowed a second match on a blocked
   or expired row and shifted the first interrupt by four or two lines.
@@ -132,13 +135,17 @@ is never evidence of what the chip does.
   C4=R7 during a pulse consumes the match. The pulse ends at its original
   deadline and a later write of the same R7 on that row cannot restart
   it. This extends the rule on repeated equality in the French ACCC
-  §16.3 p.169. Type 1 even interlace compares at the midpoint instead
-  (see [C1-MID-VSYNC-R8](#c1-mid-vsync-r8)).
+  §16.3 p.169. In an even interlaced frame Type 1 compares in the middle of
+  the line and on a W7 after it ([C1-MID-VSYNC-R8](#c1-mid-vsync-r8)). Either
+  uses up the match in the same way. A comparison on the tick that ends the
+  pulse extends it instead.
 - **Derived controls.** `type0_active_vsync_landing` and
   `type1_active_vsync_landing` start a 16-line pulse on row 1 with ten
   rasters per row. Set R7 to 2 or 3 while the pulse is high. Six lines
   into row 2, after expiry, write R7=2. Only the run with R7=3 at entry
-  starts another pulse.
+  starts another pulse. `type1_mid_used_equality` writes a matching R7 after
+  the middle of an even line during a pulse. The later middles of that row
+  start nothing until R7 has differed.
 - **Open.** Repeat this pair on each chip and sample PPI B.0 after
   the second write to distinguish the two histories.
 
@@ -979,13 +986,8 @@ common test and the limits of the timing evidence.
   the ten pictures. `1:page` starts inside the border and compares the first page
   with `IMG_5197`. `1:rerun` starts outside it, runs the first page, presses R and
   compares the second one with `IMG_5208`.
-- **Known mismatches** on both pages, trials 016 and 025:
-
-  | Trial | CPC 6128 | RTL | Entry |
-  |---|---|---|---|
-  | 016 | `FFFF 0138` | `7FFF 0138` | C1-MID-VSYNC-R8 |
-  | 025 | `3FFF 0138` | `1FFF 0138` | C1-MID-VSYNC-R8 |
-
+- **Common readings.** Both runs match trials 001 to 031. The R6 status reads
+  are covered by C1-HELD-ROLLOVER and the interlaced VSYNC reads by C1-MID-VSYNC-R8.
 - **Known mismatch, first 6128 page.** Against `IMG_5197` the RTL also differs on
   000 (`FFFF 0137 0`) and on 032 to 036, where it gives the values of `IMG_5208`.
   Against `IMG_5208` those six rows agree, 000 with its D=1 included. In the
@@ -1164,10 +1166,12 @@ timing, independently of that display policy.
 
 ### C1-VSYNC-R0-ZERO
 
-- **Model.** Count 32 half-line ticks. Entering C0=0 and entering MID
-  each count once. At R0=0 they coincide and count once per character.
-  Bare overflow still reaches zero. A direct R7 write includes the
-  partial line (French ACCC §§13.3,14.2,16.4.2 pp.115,133,171).
+- **Model.** Count 32 halves of a line. C0=0 and the middle each count once.
+  At R0=0 only C0=0 counts, so a pulse lasts 32 characters. Bare overflow
+  still reaches zero. A direct R7 write includes the partial line (French
+  ACCC §§13.3,14.2,16.4.2 pp.115,133,171). The middle is the clock that starts
+  VSYNC in an even interlaced frame ([C1-MID-VSYNC-R8](#c1-mid-vsync-r8)), so
+  with R0 above 0 a pulse that starts there lasts exactly 16 lines.
 - **Measured:** SHAKER AI 008D on an original CRTC 1. VSYNC is high in all four
   PPI port B bit 0 samples, in both the R0=0 and the R0=1 group. It stays high
   after R0 is widened.
@@ -1215,24 +1219,34 @@ timing, independently of that display policy.
 - **Measured, R8=0 on the line where C4 reaches R7:** Trials 015 to 022 of C1-PROBE-2,
   even frame. At C0=1, 12, 29, 31 and 32 there is no VSYNC (`0000`). At C0=40 there is
   (`FFFF`).
-- **Known mismatch:** C1-PROBE-3, even field with R8=1. R7=33 written at C0=40 of
-  raster 2 of row 33 is seen by the first read, 44 characters later (016, `FFFF`). The
-  RTL waits for the next midpoint (`7FFF`). Without a write in the row, the third read
-  returns high on 025 to 027 (`3FFF`). The IN on 025 spans C0=31 and 32. The RTL
-  returns high only on 026 and 027. Clearing R8 from C0=8 to 20 (017), or at any
-  C0 from 33 to 39 (018 to 024), keeps the pulse on both.
-- **Model.** Compare the live row at MID on each even interlaced
-  line. A write in this mode never consumes equality by itself, even
-  during a pulse. A late write waits for the next matching MID.
-  Temporary withdrawal of R8 or R7 can leave a match at MID. At R0=63
-  the inferred slot is 33, inside the measured bracket after 32 and
-  before the write at 40. Use the lesser of R0 and floor((R0+1)/2)+1.
-  The `type1_mid_*` vectors include replacement on expiry and an
-  active direct pulse ending before MID.
-- **Open.** Repeat a late W7 on the last and penultimate rasters,
-  then clear and restore R8 before MID. These distinguish live sampling
-  from a stored match. Neither the exact slot nor immediate rearming
-  on an unequal W7 is measured.
+- **Measured, disk 3 D10:** The same CPC 6128, 2026-12-23. Both result pages
+  agree on these rows. R0=63, even frame, VSYNC bits in port B:
+
+  | Trial | Write or read | Result | Meaning |
+  |---|---|---|---|
+  | 016 | R7=33 at C4/C9/C0=33/2/40 | `FFFF` | High at the first read 44 characters later, before the middle of 33/3 |
+  | 017 | R8=0 at 8, back on at 20 | `FFFF` | Leaving interlace neither starts VSYNC nor uses up the match |
+  | 018 to 024 | R8=0 at 33 to 39 | `FFFF` | The middle has already passed |
+  | 025 to 027 | PPI reads that bracket the start | `3FFF` | The third read in 025 spans C0=31 and 32 and sees the pin high |
+
+- **Model.** In an even interlaced frame the middle of each line replaces the
+  comparison at C0=0. Before it a matching W7 waits. After it a matching W7
+  starts VSYNC at once in the model and counts its line from C0=0, as §16.4.2 p.171 says of
+  an ordinary direct write. The middle is C0=(R0+1)/2 (§16.5.2 p.173, §19.7.2
+  p.219). R8=0 written at C0=32 still cancels it, and the read of 025 sees it.
+  On the production T80 that leaves clocks 10 to 26 of the 64 in C0=32. The
+  model uses 17, where HSYNC reopens its comparison (C1-R3-JIT).
+- **Replayed by, D10:** `classic-crtc-probe3-test` runs the guest on the T80.
+  The `type1_mid_*` vectors repeat these writes at the CRTC
+  pins and accept any start between clocks 10 and 26.
+- **Source, D10:** `IMG_5197` and `IMG_5208` in `local/captures/crtc-probe-disk-3/6128/`.
+- **Open.** The clock inside that window, and the end of a pulse that a late W7
+  started. Sweep the last PPI read of such a pulse across lines 15 and 16: a
+  fall at C0=0 confirms the count above, a fall in the middle means that the
+  half line before the write is not counted. A matching W7 at C0=40 during a
+  pulse that ends on the next line shows whether the equality is used up
+  (CRTC-VSYNC-ACTIVE-MATCH). Nothing has measured VSYNC in an even interlaced
+  frame with R0 below 3.
 
 ### C1-R7-IMMEDIATE
 
