@@ -226,7 +226,7 @@ wire e1_de;
 
 crtc_type1_engine crtc_type1_engine
 (
-	.CLOCK(CLOCK), .CLKEN(CLKEN), .nCLKEN(nCLKEN), .nRESET(nRESET),
+	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET),
 	.addr(addr), .RS(RS), .DI(DI), .DO(e1_do),
 	.regs(SNAP_REGS), .enabled(enabled), .held(held), .store(e1_store),
 	.SNA_LOAD(SNA_LOAD), .SNA_V3(SNA_V3), .SNA_REGS(SNA_REGS[127:0]),

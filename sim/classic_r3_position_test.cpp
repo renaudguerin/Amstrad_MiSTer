@@ -329,7 +329,7 @@ Left8 left8_relation(const string& name, const Lockstep& native, const Lockstep&
 struct DiffSummary {
  vector<GaLoad> s0, s1;
  vector<R6Write> r6_writes;
- unsigned mid_close = 0, mid_open = 0;
+ unsigned mid_open = 0;
 };
 
 DiffSummary check_shift_diff_case(
@@ -346,7 +346,7 @@ DiffSummary check_shift_diff_case(
       name + ": SHIFT=1 Gate Array stream or public RGB mismatch (" + to_string(rel.load_mismatch) +
       " loads, " + to_string(rel.mismatch) + " dots) first " + rel.first);
  need(rel.checked >= window_clocks / 4 * 3 / 4, name + ": too few public dots checked");
- DiffSummary res{std::move(n6.loads), std::move(n5.loads), std::move(n6.r6_writes), 0, 0};
+ DiffSummary res{std::move(n6.loads), std::move(n5.loads), std::move(n6.r6_writes), 0};
  for (size_t i = 0; i < res.s0.size(); i++) {
   const auto& a = res.s0[i];
   const auto& b = res.s1[i];
@@ -354,7 +354,6 @@ DiffSummary check_shift_diff_case(
   if (b.c0 < 52 || b.c0 >= 56)
    need(b.shift == 1, name + ": R3=5 run must stay SHIFT=1 outside HSYNC at load " + to_string(i) + " c0=" + to_string(b.c0));
   if (i > 0 && res.s0[i - 1].seq == 0xe0 && a.seq == 0x03 && res.s0[i - 1].c0 == a.c0) {
-   if (res.s0[i - 1].de && !a.de) res.mid_close++;
    if (!res.s0[i - 1].de && a.de) res.mid_open++;
   }
  }
@@ -405,6 +404,15 @@ const vector<ShakerPage> shaker_pages = {
  // R6=0 off the first row changes nothing.
  {"00AC", 0, 38, 0, 39, 38, 0, four_pairs_ec, 255, 0, 0, 4, {0, 255, 0, 255, 0, 255, 0, 255}, {80}, true},
  {"00AE", 0, 36, 16, 39, 37, 0, four_pairs_ec, 255, 0, 37, 4, {37, 255, 37, 255, 37, 255, 37, 255}, {10.03}, false},
+ // Type 1 closes for good on the first match, even on raster zero.
+ {"009D", 1, 38, 0, 8, 0, 0, three_pairs, 8, 0, 0, 9, {0, 8, 0, 8, 0, 8}, {17.96}, false},
+ // 00A4 reads 18.15.
+ {"009E", 1, 38, 0, 8, 0, 1, three_pairs, 8, 0, 0, 9, {0, 8, 0, 8, 0, 8}, {18.23}, false},
+ {"009F", 1, 38, 0, 8, 0, 0, pair_then_r1, 8, 0, 0, 7, {0, 8}, {13.98}, false},
+ {"00A5", 1, 38, 0, 25, 9, 0, four_pairs_ce, 9, 0, 25, 4, {9, 25, 9, 25, 9, 25, 9, 25}, {8.31}, false},
+ {"00AC", 1, 38, 0, 39, 38, 0, four_pairs_ec, 255, 0, 0, 4, {0, 255, 0, 255, 0, 255, 0, 255},
+  {8.01, 16.21, 24.09, 32.29, 40, 48, 56, 64, 80}, true},
+ {"00AE", 1, 36, 16, 39, 37, 0, four_pairs_ec, 255, 0, 37, 4, {37, 255, 37, 255, 37, 255, 37, 255}, {8.01}, false},
 };
 
 void shaker_r6_page(const ShakerPage& page) {
@@ -472,51 +480,7 @@ void shaker_r6_page(const ShakerPage& page) {
 }
 
 void shift_byte_de_differential() {
- // 1. Type 1: alternating R6=6 and R6=25 across row 6
- // (French ACCC v1.11 §18.2.3 p.190; e68fd48 regression case).
- // LD BC,BC00 / LD A,6 / OUT (C),A / INC B /
- // loop: LD A,6 / OUT (C),A / LD A,25 / OUT (C),A / JR loop
- const vector<uint8_t> r6_alt_6_25 = {
-  0x01,0x00,0xbc, 0x3e,6, 0xed,0x79, 0x04,
-  0x3e,6, 0xed,0x79, 0x3e,25, 0xed,0x79, 0x18,0xf6
- };
- {
-  auto r = check_shift_diff_case("r6_alt_6_25_type1", 1, 25, 40, r6_alt_6_25, 6, 0, 0, 4096);
-  need(r.mid_close > 0, "r6_alt_6_25_type1: no mid-character R6 close observed");
- }
-
- // 3. Type 1: R6 write that opens (and closes) display at nCLKEN (French ACCC v1.11 §18.2.3 p.190).
- // The loop leaves R6=25 across row zero to keep display allowed for this frame.
- // On rows 2..4 it alternates R6=0 and R6=25 to blank and restore paper at nCLKEN.
- const vector<uint8_t> r6_type1_open = {
-  // LD BC,F700 / LD A,82 / OUT (C),A
-  0x01,0x00,0xf7, 0x3e,0x82, 0xed,0x79,
-  // frame_loop: LD BC,F500
-  0x01,0x00,0xf5,
-  // w_hi: IN A,(C) / RRA / JR NC,w_hi (-5 = 0xfb)
-  0xed,0x78, 0x1f, 0x30,0xfb,
-  // w_lo: IN A,(C) / RRA / JR C,w_lo (-5 = 0xfb)
-  0xed,0x78, 0x1f, 0x38,0xfb,
-  // LD DE, 720 (0x02d0) -> ~5040 us (~79 lines from C4=32 C9=0 -> C4=2 C9=6)
-  0x11,0xd0,0x02,
-  // dly: DEC DE / LD A,D / OR E / JR NZ,dly (-5 = 0xfb)
-  0x1b, 0x7a, 0xb3, 0x20,0xfb,
-  // LD BC,BC00 / LD A,6 / OUT (C),A / INC B / LD D,32
-  0x01,0x00,0xbc, 0x3e,6, 0xed,0x79, 0x04, 0x16,32,
-  // tog: LD A,0 / OUT (C),A / LD A,25 / OUT (C),A / DEC D / JR NZ,tog (-11 = 0xf5)
-  0x3e,0, 0xed,0x79, 0x3e,25, 0xed,0x79, 0x15, 0x20,0xf5,
-  // JR frame_loop (target=7, next=51 -> -44 = 0xd4)
-  0x18,0xd4
- };
- {
-  auto r = check_shift_diff_case("r6_type1_nclken_open",
-                                 1, 25, 40, r6_type1_open, 3, 0, 0, 4096);
-  need(r.mid_close > 0 && r.mid_open > 0,
-       "r6_type1_nclken_open: expected both mid-character close and open at nCLKEN (close=" +
-       to_string(r.mid_close) + ", open=" + to_string(r.mid_open) + ")");
- }
-
- // 4. Type 0: with R1 > R0, only the late byte at C0=R0 is border (French ACCC v1.11 §17.6.2 p.188).
+ // Type 0: with R1 > R0, only the late byte at C0=R0 is border (French ACCC v1.11 §17.6.2 p.188).
  {
   auto r = check_shift_diff_case("type0_r1_gt_r0_spurious_border",
                                  0, 25, 70, {}, 6, 0, 0, 4224);
@@ -529,7 +493,7 @@ void shift_byte_de_differential() {
   need(c0_63_close >= 1, "type0_r1_gt_r0: missing C0=R0 second-half border event");
  }
 
- // 5. Type 0: R6=0 frame origin (AP 009C / B7 01BC).
+ // Type 0: R6=0 frame origin (AP 009C / B7 01BC).
  {
   auto r = check_shift_diff_case("type0_r6_zero_origin",
                                  0, 0, 40, {}, 0, 0, 0, 4096);

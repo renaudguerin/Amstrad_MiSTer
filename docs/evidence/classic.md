@@ -738,6 +738,9 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   CURSOR after the match. Type 0 qualifies it before byte masks and
   skew (§22 p.250). Type 1 also suppresses it during the temporary
   R6=0 mask. Both pin behaviours need measurement.
+  A write during the cursor character leaves that pulse whole on Type 0.
+  On Type 1 it cuts the pulse to 9 clocks for an OUT and 1 for an OUTI,
+  which the CTC can miss between two of its clock enables.
   PlayCity connects this pin to CTC channel 1. In a simulation on
   2026-12-23, setting R6=1 at 1/1/20 suppressed the entire 64-clock
   pulse at MA=3041h, C0=25. Setting R6=2 preserved it. With control
@@ -1034,12 +1037,9 @@ common test and the limits of the timing evidence.
   The test writes the firmware's CRTC registers, then waits for 0 or 10,000 µs. The
   two waits give the ST of the two photographs, but the field and the exact position
   at the start are not known, nor is the moment R was pressed.
-- **Pictures.** V3 to V10 match. Two cuts differ. Rows below are memory rows, eight lines
-  each unless rasters follow. B is the row at R12=32h.
-
-  | Page | CPC 6128 | RTL | Entry |
-  |---|---|---|---|
-  | V1, V2 | cut at byte 40, 42 | 41, 43 | C0-PROBE-3 |
+- **Pictures.** All ten match. V1 and V2 stop the ink at bytes 40 and 42 (C1-R6-LIVE).
+  Rows below are memory rows, eight lines each unless rasters follow. B is the row at
+  R12=32h.
 
   V8 shows a blank second row. The third starts at byte 3E0h for two lines,
   then returns to row zero (C1-MA-SOURCE). On V9 all three staircases advance
@@ -1094,15 +1094,11 @@ common test and the limits of the timing evidence.
   and origin clears it. There is no second latch or line-end sample.
   The reads bound the update between the write and C0=36. The clock
   within that interval and rasters above 1 are inferred.
-- **R6 display:** Sample after both byte fetches. A fresh equality
-  closes display until origin. A carried equality does not close it
-  again (039C–039F). Zero separately masks the sampled byte
-  (§§18.2.3,18.3.3 pp.190,192). Repeating an unchanged equality
-  does not retrigger in this model.
-- **Known mismatch, R6 display:** Pages V1 and V2 of C1-PROBE-3 stop the ink at bytes
-  40 and 42. The RTL stops it at 41 and 43 (C0-PROBE-3).
-- **Open for R6:** The byte at which DE changes after a write is
-  inferred. `type1_r6_status_out`, `type1_r6_status_outi`, t06a–c,
+- **R6 display:** A fresh equality closes display until origin. A
+  carried equality does not close it again (039C–039F). Zero separately
+  masks paper (§§18.2.3,18.3.3 pp.190,192). Repeating an unchanged
+  equality does not retrigger in this model. C1-R6-LIVE gives the byte.
+  `type1_r6_status_out`, `type1_r6_status_outi`, t06a–c,
   `crtc-cpu-phase-test` and `crtc-t80-test` distinguish status from
   display.
 - **MODEL LIMIT at origin:** `type1_r6_status_origin` compares OUT and
@@ -1134,6 +1130,37 @@ common test and the limits of the timing evidence.
   Repeat both locks on a 6128 to test entry settling independently of setup.
   R2 has its own rule (CRTC-R2-HELD-WRITE). B6C1 (`IMG_4587.jpeg`) and SHAKER
   019D also show that a held R7 write waits.
+
+### C1-R6-LIVE
+
+- **Rule:** A write to R6 changes paper from the next even byte: the first byte of
+  the same character for an OUT, of the next one for an OUTI. This holds for the
+  close at C4=R6 and for the start and end of the R6=0 mask.
+- **Measured:** CPC 6128, CRTC 1, pages V1 and V2 of C1-PROBE-3 (D10), 2026-12-23.
+  OUT at C0=20 stops the ink at byte 40.0, OUTI at C0=20 at byte 42.0.
+- **Measured:** Logon System's SHAKER 2.7 photographs of an original CPC with
+  CRTC 1, read as in C0-R6-CHAR.
+
+  | Page | First write | Photograph |
+  |---|---|---|
+  | 009D | R6=0, C4=C9=0, C0=9 | stops at 18.0 |
+  | 009F | R6=0, C4=C9=0, C0=7 | stops at 14.0 |
+  | 009E, 00A4 | R6=0, C4=0 C9=1, C0=9 | stops at 18.2 and 18.2 |
+  | 00A5 | R6=C4=9, C0=4 | stops at 8.3 |
+  | 00AE | R6=C4=37 in adjustment, C0=4 | stops at 8.0 |
+  | 00AC | R6=0 then FFh every 4 characters, C4=38, C0=4 | off 8.0, on 16.2, off 24.1, on 32.3 |
+
+- **Bounds.** An OUT is on the bus from +9 and the even byte is fetched at +44. An
+  OUTI is held until after the next CLKEN, and the odd byte fetched on that edge
+  still shows ink. The change reaches the Gate Array inside those intervals.
+- **MODEL LIMIT [C1-R6-LIVE]** R6 and C4 are compared on every clock, so paper
+  changes one clock after the write is enabled. The internal clock is not measured,
+  nor the effect on CURSOR. Status bit 5 records the same match (C1-HELD-ROLLOVER)
+  and rises with it.
+- **Replayed by:** `classic-crtc-probe3-test` (V1, V2) and `classic-r3-position-test`,
+  which makes the writes of each SHAKER page at the same C4, C9 and C0.
+- **Source:** `IMG_5198`, `IMG_5199` and the `AP_CRTC1_B`, `C`, `D`, `E`, `F`, `I` and
+  `K` photographs under `images/cpc/CPC/` on the SHAKER site.
 
 ### C1-HSYNC-INFINITE
 

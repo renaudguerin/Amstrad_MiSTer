@@ -18,7 +18,6 @@ module crtc_type1_engine
 (
 	input            CLOCK,
 	input            CLKEN,
-	input            nCLKEN,
 	input            nRESET,
 
 	input      [4:0] addr,
@@ -452,31 +451,27 @@ end
 
 // French §§18.2.3,18.3.3 pp.190,192 (039C–039F). A new equality
 // closes the frame. Equality carried through origin must not close
-// it again. Zero alone masks the sampled byte until a positive write.
-// Keep the previous sample, permission and published level separate:
-// a write between fetches must not alter the byte already in flight.
-reg was_equal, allowed, show;
+// it again. Zero alone masks paper until a positive write.
+// HARDWARE VERIFIED [C1-R6-LIVE] An R6 write changes paper before the
+// next even byte. MODEL LIMIT [C1-R6-LIVE] Compare on every clock.
+reg was_equal, allowed;
 wire [6:0] displayed = store[6] ? DI[6:0] : R6_v_displayed;
 wire equal = (CLKEN ? incoming_row : row) == displayed;
-wire hit = (CLKEN || nCLKEN) && equal && !was_equal;
+wire hit = equal && !was_equal;
 wire origin = CLKEN && frame_new_w;
-wire allow_next = (allowed || origin) && !hit;
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
 		was_equal <= 0;
 		allowed <= 0;
-		show <= 0;
 	end else if (SNA_LOAD && SNA_V3) begin
 		was_equal <= SNA_ROW == SNA_R6;
 		allowed <= sna_vde;
-		show <= sna_vde;
-	end else if (CLKEN || nCLKEN) begin
+	end else begin
 		was_equal <= equal;
-		allowed <= allow_next;
-		show <= allow_next && displayed != 0;
+		allowed <= (allowed || origin) && !hit;
 	end
 end
-assign DE = hde && show;
+assign DE = hde && allowed && R6_v_displayed != 0;
 
 // French §§18.2.3,21.3.3 pp.190,247. Bit 5 records the fresh match that
 // closes display. A temporary zero mask is not a match.
