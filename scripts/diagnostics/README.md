@@ -214,7 +214,7 @@ make -C sim classic-crtc-probe3-test PROBE3="--strict 0:38-45" # against the CPC
 make -C sim classic-crtc-probe3-quick                         # every trial and picture
 ```
 
-The whole pages take about 21, 16 and 30 minutes of processor time. Each is one
+The whole pages take about 21, 16, 30 and 30 minutes of processor time. Each is one
 thread, so more cores do not help. The quick run takes about 45 minutes of processor
 time in 33 jobs. On an idle core one picture takes 20 seconds, four trials 90 seconds
 and trials 038 to 045 of CRTC 0, which run together, three minutes.
@@ -223,9 +223,10 @@ A range starts elsewhere in the frame than the whole run, which sets three limit
 
 - Trial 000 of CRTC 1 depends on the field it starts in. A longer range and the quick
   run execute it, print `NOT COMPARED` and count it at the end. `1:0` alone is
-  refused. Only `1:page` and `1:rerun` compare it.
+  refused. Only the whole pages compare it.
 - On 032 to 036 of CRTC 1 the two photographs differ, and a range accepts either.
-  Only `1:page` holds the RTL to `IMG_5197`, and `1:rerun` to `IMG_5208`.
+  Only `1:page` holds the RTL to `IMG_5197`. `1:rerun` and `1:rerun+1` hold it to
+  `IMG_5208`, from the two fields that R can start 000 in.
 - With `--once` a range has no second pass. D is neither printed nor compared.
   Whole pages always make both passes.
 
@@ -234,10 +235,10 @@ or if VSYNC then stays at one level for 60 ms.
 
 Without `--strict` a value passes if it is the measured one, or if it is the
 recorded value of a known mismatch. A recorded value that is no longer needed
-fails: delete it from `kKnown664`, `kKnown6128`, `kKnownFirst6128` or `Page::rtl`.
+fails: delete it from `kKnown664`, `kKnownFirst6128`, `kKnownRerun6128` or `Page::rtl`.
 With `--strict` only the measured values pass, so it fails until the RTL is right.
 `--delay US` moves the start of the program within the frame, and `--press US` the
-R key of `1:rerun`.
+R key of `1:rerun` and `1:rerun+1`.
 
 ### CPC 664, CRTC 0
 

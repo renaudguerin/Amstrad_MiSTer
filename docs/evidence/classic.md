@@ -1020,19 +1020,34 @@ common test and the limits of the timing evidence.
 - **Replayed by:** `classic-crtc-probe3-test`. It holds both pages with their D and
   the ten pictures. `1:page` starts inside the border and compares the first page
   with `IMG_5197`. `1:rerun` starts outside it, runs the first page, presses R and
-  compares the second one with `IMG_5208`.
+  compares the second one with `IMG_5208`. `1:rerun+1` does the same with R exactly
+  one frame later, and must match all 37 rows of that page.
 - **Common readings.** Both runs match trials 001 to 031. The R6 status reads
   are covered by C1-HELD-ROLLOVER and the interlaced VSYNC reads by C1-MID-VSYNC-R8.
 - **Known mismatch, first 6128 page.** Against `IMG_5197` the RTL also differs on
   000 (`FFFF 0137 0`) and on 032 to 036, where it gives the values of `IMG_5208`.
-  Against `IMG_5208` those six rows agree, 000 with its D=1 included. In the
-  simulation 032 to 036 are the same on both starts, before and after R. Trial 000
-  is not: it runs in whichever field comes first, so its value and D depend on when
-  the program starts or R is pressed. Neither start reproduces `0157`. On 032 to
+  Against `IMG_5208` rows 032 to 036 agree. In the simulation they are the same on
+  both starts, before and after R. Neither field of 000 reproduces `0157`. On 032 to
   036 either a single step at C0=63 or a single step at C0=87 fits `0139`.
   To separate them, move the R0 write one line later and read VSYNC 10 µs into
   the extended line, between the two possible steps. Count each pair of results
   over repeated trials and record ST before and after R.
+- **Trial 000 takes the field it starts in.** In the RTL, R8=3 at 32/6/62 gives
+  `FFFF 0137` in an odd field and `0000 0137` in an even one, for 16 starts over two
+  frames. Later trials select their field, so the second pass always starts 000 in
+  an odd one. An even start therefore shows `0000 0137 1`, as on `IMG_5208`, and an
+  odd one `FFFF 0137 0`. `1:rerun` lands in the odd field, which is a recorded
+  mismatch, and `1:rerun+1` in the even one. The field on the CPC was not recorded.
+  A MiSTer has shown both values from cold starts of one build, and the even one
+  also after R.
+- **Why the replay changed field.** The guest finds the VSYNC edge in steps of 11 µs,
+  then of 1 µs a frame, so 1 µs at the start can change the number of frames it
+  takes. A hexadecimal letter takes 1 µs longer to print than a digit. When the R6
+  status and VSYNC corrections turned eleven masks from `7FFF` to `FFFF`, the first
+  page finished 11 µs later and trial 000 ran in the other field. On either RTL,
+  exchanging only the printed masks exchanges the field. Any change to a printed
+  value can do this again, and then `1:rerun` and `1:rerun+1` exchange their results
+  for 000.
 - **MODEL LIMIT, start of the replay.** The disk loader and the firmware do not run.
   The test writes the firmware's CRTC registers, then waits for 0 or 10,000 µs. The
   two waits give the ST of the two photographs, but the field and the exact position

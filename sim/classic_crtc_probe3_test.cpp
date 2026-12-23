@@ -12,11 +12,12 @@
 //   0:page     whole original run, 46 trials in two passes
 //   1:page     whole original run, 37 trials in two passes (IMG_5197)
 //   1:rerun    the same from another start, then R and a second run (IMG_5208)
+//   1:rerun+1  1:rerun with R exactly one frame later, in the other field
 //   0:12-15    these trials only, two passes. 0:12 for one of them. On 1:32-36
 //              either 6128 page is right. 1:0 is refused: see range()
 //   1:V8       one picture
 //   quick      every trial in short ranges and every picture
-//   (none)     0:page 1:page 1:rerun and every picture
+//   (none)     0:page 1:page 1:rerun 1:rerun+1 and every picture
 // --delay moves the start of the program in the frame, --press the R key.
 // --once makes one pass of a range and ignores D. Whole pages always make two.
 #include "classic_disk_machine.h"
@@ -101,6 +102,13 @@ constexpr std::initializer_list<Known> kKnownFirst6128 = {
     {35, {0x0001, 0x138, 0}}, {36, {0x0001, 0x138, 0}},
 };
 
+// Only for 1:rerun. Trial 000 takes the field it starts in, and there it starts in
+// the odd one, which gives the other value. 1:rerun+1 starts it in the even one and
+// has no record: all 37 rows must be those of IMG_5208.
+constexpr std::initializer_list<Known> kKnownRerun6128 = {
+    {0, {0xffff, 0x137, 0}},
+};
+
 enum Photo { IMG_5194, IMG_5197, IMG_5208 };
 const char* name(Photo p) {
     return p == IMG_5194 ? "IMG_5194" : p == IMG_5197 ? "IMG_5197" : "IMG_5208";
@@ -114,9 +122,13 @@ const Known* find(std::initializer_list<Known> list, int trial) {
     for (const Known& k : list) if (k.trial == trial) return &k;
     return nullptr;
 }
-const Known* known(Photo photo, int trial) {
+// How a whole page is reached: from the start, or from R on the first page, taken
+// at once or after one more frame.
+enum Run { kFirstPage, kRerun, kRerunNextFrame };
+const Known* known(Photo photo, Run run, int trial) {
     if (photo == IMG_5194) return find(kKnown664, trial);
-    return photo == IMG_5197 ? find(kKnownFirst6128, trial) : nullptr;
+    if (photo == IMG_5197) return find(kKnownFirst6128, trial);
+    return run == kRerun ? find(kKnownRerun6128, trial) : nullptr;
 }
 constexpr int kTrials[] = {46, 37};
 static_assert(std::size(kMeasured664) == 46 && std::size(kMeasured6128) == 31);
@@ -261,9 +273,10 @@ void compare(const Guest& m, const Options& o, Report& r, int chip, int trial,
 }
 
 // The program as the disk runs it: identification, two passes of every trial, the
-// page, and for `rerun` the R key and the same again.
-Report whole_page(const Options& o, int chip, bool rerun) {
+// page, and for a rerun the R key and the same again.
+Report whole_page(const Options& o, int chip, Run run) {
     Report r;
+    const bool rerun = run != kFirstPage;
     const Photo photo = !chip ? IMG_5194 : rerun ? IMG_5208 : IMG_5197;
     // The page prints the CRTC 1 status port as read during identification. Bit 5
     // is the vertical border. It gives the part of the frame the program started
@@ -285,24 +298,38 @@ Report whole_page(const Options& o, int chip, bool rerun) {
         r.fail("The program started in the wrong part of the frame WRONG\n");
     if (rerun) {
         // The keyboard is not connected. Let the real key loop run, then make
-        // its next call report R, and put the routine back.
+        // its next call report R, and put the routine back. One frame later means
+        // 19,968 us inside that call. Waiting before it is not the same: the key
+        // loop does not divide a frame, and `sync` in the guest walks to the VSYNC
+        // edge by 1 us a frame, so another phase also changes the field.
+        // Start at the top of the loop, where the next call is the one for R. The
+        // loop then calls the same routine for Space.
         const long until = m.tick + (100'000 + o.press) * kMicrosecond;
         while (m.tick < until) m.step();
+        if (!m.run_to(m.at("show_results.keys"), 1'000)) r.fail("The key loop stopped WRONG\n");
         for (int i = 0; i < kTrials[1]; ++i) {
             const Reading v = m.reading(i);
             r.print("CRTC 1 %03d %04X %04X %d first page, no photograph\n", i, v.mask, v.line, v.changed);
         }
         uint8_t* key_row = &m.ram[m.base + m.at("key_row")];
-        const uint8_t pressed[] = {0x3e, 0xfb, 0xc9};  // LD A,FB / RET
+        const unsigned wait = m.at("wait_us"), us = 19968 - 11;  // JP, LD and CALL
+        const uint8_t next_frame[] = {
+            0x11, uint8_t(us), uint8_t(us >> 8),      // 0200: LD DE,us
+            0xcd, uint8_t(wait), uint8_t(wait >> 8),  // CALL wait_us
+            0x3e, 0xfb, 0xc9                          // LD A,FB / RET
+        };
+        std::copy_n(next_frame, sizeof next_frame, &m.ram[m.base + 0x200]);
+        const uint8_t now[] = {0x3e, 0xfb, 0xc9}, later[] = {0xc3, 0x00, 0x02};  // JP 0200
+        const auto& pressed = run == kRerun ? now : later;
         uint8_t saved[sizeof pressed];
         std::copy_n(key_row, sizeof saved, saved);
         std::copy_n(pressed, sizeof pressed, key_row);
         const bool taken = m.run_to(m.at("show_results.again"), 100'000);
         std::copy_n(saved, sizeof saved, key_row);
         if (!taken) r.fail("R was not taken WRONG\n");
-        if (!r.ok || !page("second page")) return r;
+        if (!r.ok || !page(run == kRerun ? "second page" : "second page, R one frame later")) return r;
     }
-    for (int i = 0; i < kTrials[chip]; ++i) compare(m, o, r, chip, i, {photo}, known(photo, i), true);
+    for (int i = 0; i < kTrials[chip]; ++i) compare(m, o, r, chip, i, {photo}, known(photo, run, i), true);
     return r;
 }
 
@@ -326,7 +353,7 @@ Report range(const Options& o, int chip, int first, int last) {
         for (int i = first; i <= last; ++i) {
             if (chip && !i) {
                 ++r.skipped;
-                r.print("CRTC 1 000 NOT COMPARED in a range. Use 1:page or 1:rerun\n");
+                r.print("CRTC 1 000 NOT COMPARED in a range. Use 1:page, 1:rerun or 1:rerun+1\n");
             } else if (!chip)
                 compare(m, o, r, 0, i, {IMG_5194}, find(kKnown664, i), !o.once);
             else if (i < 32)
@@ -596,9 +623,10 @@ int main(int argc, char** argv) {
     };
     const auto pictures = [&] { for (const Page& page : kPages) start(picture, page); };
     if (jobs.empty()) {
-        start(whole_page, 0, false);
-        start(whole_page, 1, false);
-        start(whole_page, 1, true);
+        start(whole_page, 0, kFirstPage);
+        start(whole_page, 1, kFirstPage);
+        start(whole_page, 1, kRerun);
+        start(whole_page, 1, kRerunNextFrame);
         pictures();
     }
     for (const std::string& job : jobs) {
@@ -608,9 +636,10 @@ int main(int argc, char** argv) {
             ranges(0, 0, kTrials[0] - 1);
             ranges(1, 0, kTrials[1] - 1);
             pictures();
-        } else if (job == "0:page") start(whole_page, 0, false);
-        else if (job == "1:page") start(whole_page, 1, false);
-        else if (job == "1:rerun") start(whole_page, 1, true);
+        } else if (job == "0:page") start(whole_page, 0, kFirstPage);
+        else if (job == "1:page") start(whole_page, 1, kFirstPage);
+        else if (job == "1:rerun") start(whole_page, 1, kRerun);
+        else if (job == "1:rerun+1") start(whole_page, 1, kRerunNextFrame);
         else if (std::sscanf(job.c_str(), "%d:V%d", &chip, &first) == 2) {
             for (const Page& page : kPages)
                 if (page.chip == chip && page.number == first) start(picture, page);
@@ -618,8 +647,8 @@ int main(int argc, char** argv) {
             const int n = std::sscanf(job.c_str(), "%d:%d-%d", &chip, &first, &last);
             if (n == 2) last = first;
             if (n >= 2 && chip == 1 && !first && !last) {
-                std::printf("%s: trial 000 depends on the field it starts in. Only 1:page and "
-                            "1:rerun can compare it\n", job.c_str());
+                std::printf("%s: trial 000 depends on the field it starts in. Only 1:page, "
+                            "1:rerun and 1:rerun+1 can compare it\n", job.c_str());
                 return 2;
             }
             if (n >= 2 && (chip == 0 || chip == 1) && first >= 0 && first <= last && last < kTrials[chip])
