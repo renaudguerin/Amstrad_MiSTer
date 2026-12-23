@@ -1,4 +1,6 @@
 `timescale 1ns/1ps
+// Technical information sourced from the "Amstrad CPC CRTC Compendium"
+// by Longshot (CC BY-NC-ND 4.0), French v1.11.
 module crtc_type2_test;
 	reg clock = 0, clken = 0, nreset = 0;
 	reg enable = 0, cs_n = 1, read_port = 0, rs = 0;
@@ -433,6 +435,24 @@ module crtc_type2_test;
 			       position, release_char, position + 2);
 	endtask
 
+	// C2-START-DEADLINE. The old R1 still transfers VMA on entry to
+	// C0=R1 (FR §17.4.3 p.186). A later equality in border can transfer
+	// again. Moving R1 back onto the current C0 cannot create an entry.
+	task automatic verify_r1_transfer(input int x, input logic [7:0] new_r1,
+	                                  input logic [13:0] expected);
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(3);
+		find_origin();
+		repeat (32 + x) step(1);
+		write_reg(1, new_r1);
+		repeat (32 - x) step(1);
+		if (ma !== expected || ra !== 0)
+			$fatal(1, "R1=8 to %0d at C0=%0d gave MA=%04x RA=%0d, expected %04x/0",
+			       new_r1, x, ma, ra, expected);
+	endtask
+
 	task automatic verify_zero_r1_pointer;
 		nreset = 0;
 		step(0);
@@ -615,6 +635,10 @@ module crtc_type2_test;
 		verify_line_start_sync(18, 15, 1, 0, 0);
 		verify_r2_jit(20);
 		verify_r2_jit(14);
+		verify_r1_transfer(7, 255, 14'h1280);
+		verify_r1_transfer(8, 255, 14'h1288);
+		verify_r1_transfer(9, 16, 14'h1290);
+		verify_r1_transfer(16, 16, 14'h1288);
 		verify_zero_r1_pointer();
 		verify_zero_r1_row_advance();
 		verify_hcc_overflow_address();

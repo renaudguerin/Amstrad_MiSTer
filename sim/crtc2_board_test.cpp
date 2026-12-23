@@ -10,6 +10,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <vector>
+#include <stdexcept>
 
 namespace {
 
@@ -74,42 +75,37 @@ std::vector<uint8_t> program() {
     return bytes;
 }
 
-} // namespace
-
-int main(int argc, char** argv) {
-    Verilated::commandArgs(argc, argv);
+struct Board {
     Vb18_snapshot_top d;
-    std::vector<uint8_t> memory(0x800000, 0xff);
-    const auto code = program();
-    const std::array<uint8_t, 3> reset_rom = {0xc3, 0x00, 0x80}; // JP &8000.
-    // Let the cold-reset CPU/GA phases settle before the first operand read.
-    std::fill_n(memory.begin(), 16, 0);
-    std::copy(reset_rom.begin(), reset_rom.end(), memory.begin() + 16);
-    std::copy(code.begin(), code.end(), memory.begin() + ram_base + 0x8000);
-    std::fill_n(memory.begin() + ram_base + result_addr, 5, 0x5a);
+    std::vector<uint8_t> memory = std::vector<uint8_t>(0x800000, 0xff);
 
-    // A uniquely white range on the first two rasters. Everything else
-    // supplies pen 0, so white needs real VRAM data as well as GA DISPEN.
-    std::fill_n(memory.begin() + ram_base + 0xc000, 0x4000, 0);
-    std::fill_n(memory.begin() + ram_base + 2 * scanline_zero, 2 * displayed_characters, 0xff);
-    std::fill_n(memory.begin() + ram_base + 2 * scanline_one, 2 * displayed_characters, 0xff);
+    explicit Board(const std::vector<uint8_t>& code) {
+        const std::array<uint8_t, 3> reset_rom = {0xc3, 0x00, 0x80}; // JP &8000.
+        // Let the cold-reset CPU/GA phases settle before the first operand read.
+        std::fill_n(memory.begin(), 16, 0);
+        std::copy(reset_rom.begin(), reset_rom.end(), memory.begin() + 16);
+        std::copy(code.begin(), code.end(), memory.begin() + ram_base + 0x8000);
+        d.fast = 0; d.pause = 0;
+        d.filter_request = 0;
+        d.model = 0;
+        d.crtc_type = 2;
+        d.save_req = 0;
+        d.sna_download = 0;
+        d.load_wr = 0;
+        d.load_addr = 0;
+        d.load_data = 0;
+        d.cart_dout = 0xff;
+        d.cart_ack = 0;
+        d.ddram_busy = 0;
+        d.video_word = 0;
+        d.mem_din = 0xff;
 
-    d.fast = 0; d.pause = 0;
-    d.filter_request = 0;
-    d.model = 0;
-    d.crtc_type = 2;
-    d.save_req = 0;
-    d.sna_download = 0;
-    d.load_wr = 0;
-    d.load_addr = 0;
-    d.load_data = 0;
-    d.cart_dout = 0xff;
-    d.cart_ack = 0;
-    d.ddram_busy = 0;
-    d.video_word = 0;
-    d.mem_din = 0xff;
+        d.reset_btn = 1;
+        for (unsigned i = 0; i < 1024; ++i) tick();
+        d.reset_btn = 0;
+    }
 
-    auto tick = [&] {
+    void tick() {
         d.clk = 0;
         d.eval();
         d.mem_din = memory.at(d.mem_addr);
@@ -119,11 +115,120 @@ int main(int argc, char** argv) {
         if (d.mem_wr) memory.at(d.mem_addr) = d.mem_dout;
         d.clk = 1;
         d.eval();
-    };
+    }
+};
 
-    d.reset_btn = 1;
-    for (unsigned i = 0; i < 1024; ++i) tick();
-    d.reset_btn = 0;
+// A short progressive frame. VS rises at the start of line 56, leaving
+// twenty 64-character lines until origin. Time writes from that pin alone.
+using Registers = std::array<uint8_t, 14>;
+constexpr Registers timing = {63, 40, 46, 10, 75, 0, 25, 56, 0, 0, 0, 0, 0x10, 0x80};
+constexpr int line = clocks_per_line;
+constexpr int origin = 20 * line;
+
+std::vector<uint8_t> raster_loop(Registers regs, int reg, uint8_t value, int x, bool outi) {
+    std::vector<uint8_t> code;
+    auto emit = [&](std::initializer_list<uint8_t> op) { code.insert(code.end(), op); };
+    auto out = [&](uint8_t port, uint8_t data) {
+        emit({0x01, 0, port, 0x3e, data, 0xed, 0x79});
+    };
+    emit({0xf3});
+    out(0x7f, 0x9e);
+    for (unsigned r = 0; r < regs.size(); ++r) {
+        out(0xbc, r);
+        out(0xbd, regs[r]);
+    }
+    out(0xbc, reg);
+    emit({0x01, 0, 0xbd});
+    if (outi) emit({0x21, 0, 0x40}); // HL points at a run of identical bytes.
+    // NOP padding relative to the end of the reset program. Check the
+    // actual /WR phase in every case, including OUTI in the preceding C0.
+    code.insert(code.end(), (64 + x - (outi ? 1 : 60)) % 64, 0);
+    const int loop = code.size();
+    if (outi) emit({0x06, 0xbe, 0xed, 0xa3}); // LD B,BE / OUTI
+    else emit({0x3e, value, 0xed, 0x79}); // LD A,n / OUT (C),A
+    code.insert(code.end(), 25, 0);
+    emit({0x3e, regs[reg], 0xed, 0x79}); // Restore before the next test write.
+    code.insert(code.end(), outi ? 23 : 24, 0);
+    emit({0x18});
+    code.push_back(uint8_t(loop - int(code.size()) - 1)); // JR, 64 us per pass.
+    return code;
+}
+
+template<class Sample>
+void observe(Registers regs, int reg, uint8_t value, int x, bool outi, int until, Sample sample) {
+    Board b(raster_loop(regs, reg, value, x, outi));
+    std::fill_n(b.memory.begin() + ram_base + 0x4000, 0x4000, value);
+    auto& d = b.d;
+    bool vs = false, wr = false;
+    int start = -1, writes = 0;
+    const int expected = (line + 64 * x + (outi ? -8 : 8)) % line;
+    for (int t = 0; t < 256 * line; ++t) {
+        b.tick();
+        if (d.video_vs && !vs && start < 0) start = t;
+        vs = d.video_vs;
+        if (start < 0) continue;
+        int age = t - start;
+        bool data = d.cpu_iorq && d.cpu_wr && d.cpu_addr == 0xbd00 && d.mem_dout == value;
+        if (data && !wr) {
+            if (age != writes * line + expected) {
+                std::cerr << "R" << reg << " OUT" << (outi ? "I" : "") << " at "
+                          << age % line << ", expected " << expected << '\n';
+                throw std::runtime_error("unexpected T80 strobe");
+            }
+            ++writes;
+        }
+        wr = data;
+        sample(d, age);
+        if (age == until) {
+            if (writes != (until + line - expected) / line) throw std::runtime_error("missing T80 writes");
+            return;
+        }
+    }
+    throw std::runtime_error("no settled CRTC2 VSYNC");
+}
+
+// C2-START-DEADLINE. FR §20.3.3 p.243 and SHAKER ACOPY 008A/B.
+// The diagram sets bit 5 and the guest clears it. Exercise both directions
+// and a low-byte replacement with mixed rising and falling bits.
+bool check_start_address() {
+    bool pass = true;
+    for (int reg : {12, 13}) for (bool reverse : {false, true}) {
+        auto regs = timing;
+        uint8_t value = reg == 12 ? 0x30 : 0x45;
+        if (reverse) std::swap(regs[reg], value);
+        for (bool outi : {false, true}) for (int x : {39, 40, 41}) {
+            int ma = -1;
+            observe(regs, reg, value, x, outi, origin, [&](auto& d, int age) {
+                if (age == origin) ma = (d.obs_crtc >> 24) & 0x3fff; // MA pins
+            });
+            auto next = regs;
+            if (x <= 40) next[reg] = value;
+            int expected = next[12] * 256 + next[13];
+            if (ma == expected) continue;
+            std::cerr << "R" << reg << " OUT" << (outi ? "I" : "") << " C0=" << x
+                      << std::hex << " origin MA=" << ma << " expected " << expected << std::dec << '\n';
+            pass = false;
+        }
+    }
+    return pass;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    Board board(program());
+    auto& memory = board.memory;
+    auto& d = board.d;
+    auto tick = [&] { board.tick(); };
+    std::fill_n(memory.begin() + ram_base + result_addr, 5, 0x5a);
+
+    // A uniquely white range on the first two rasters. Everything else
+    // supplies pen 0, so white needs real VRAM data as well as GA DISPEN.
+    std::fill_n(memory.begin() + ram_base + 0xc000, 0x4000, 0);
+    std::fill_n(memory.begin() + ram_base + 2 * scanline_zero, 2 * displayed_characters, 0xff);
+    std::fill_n(memory.begin() + ram_base + 2 * scanline_one, 2 * displayed_characters, 0xff);
+
     for (unsigned i = 0; i < 16 * clocks_per_line && d.cpu_halt_n; ++i) tick();
     if (d.cpu_halt_n) {
         std::cerr << "CRTC2 board: synthetic reset-ROM program did not HALT, CPU address 0x"
@@ -211,6 +316,7 @@ int main(int argc, char** argv) {
         pass = false;
     }
 
+    pass &= check_start_address();
     if (pass) std::cout << "CRTC2 board PASS: CPU I/O reads, GA HSYNC/VSYNC, blackout and VRAM display\n";
     return pass ? 0 : 1;
 }

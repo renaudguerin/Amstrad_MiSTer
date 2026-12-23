@@ -903,6 +903,28 @@ is never evidence of what the chip does.
 
 ## CRTC type 2
 
+### C2-START-DEADLINE
+
+- Longshot, French ACCC v1.11 §20.3.3 p.243 shows an OUT changing R12
+  from #10 to #30 on the last raster. With R1=40 the next frame uses #30
+  for C0=39 and 40, #10 for 41. The old R1 decides whether a transfer
+  starts (§17.4.3 p.186). R1=0 has a separate AND-only frame reload.
+- HARDWARE VERIFIED [C2-START-DEADLINE] for the reverse change only.
+  Logon System's original CPC Type 2 SHAKER ACOPY photos
+  `ACOPY_008A_A1.webp` and `ACOPY_008B_A2.webp` show the other bank
+  below the caption at #28 and repeated text at #29. The caption specifies
+  C4=R4=1, C9=7 and R1=#28. Chip markings and pin phases are unknown.
+- SHAKE27A at &46B3 calls &4ABD with DE=#1000, then #3000.
+  The production T80 caller replay checks the R12 OUT at &4AC3 and MA on
+  the next raster for #27–#2A. See the 2026-12-23 private Type 2 replay
+  record for inputs and setup. These are caption positions, independent
+  of the SHAKER marker or the frame captured on MiSTer.
+- `crtc2-board-test` checks both directions and both bytes at 39–41.
+  `crtc-type2-test` covers moving R1, repeated transfers and zero.
+  MODEL LIMIT [C2-START-DEADLINE] extends the rule to OUTI using the
+  character containing its fifth microsecond. Repeat the sweep with OUTI
+  and R13 on a CPC to check which side of the edge accepts a held write.
+
 ### C2-PIN-TIMING
 
 - **Open:** The stock write window on an odd frame origin, and the timing of R0,
