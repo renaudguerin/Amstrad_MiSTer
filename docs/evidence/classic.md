@@ -1071,9 +1071,24 @@ is never evidence of what the chip does.
 
 - **Rule:** With alternating complete HSYNC pulses of four and five characters,
   a stable pair shares a centre based on the pulse widths. An earlier rise adds
-  eight dots on alternating intervals of 63 and 65 characters.
+  eight dots on alternating intervals of 63 and 65 characters. Each pulse
+  can extend by up to a quarter character (R3.JIT, ACCC §14.4 p.135).
 - **Measured:** The original SHAKER D6 picture alternates in this way, and its
   text is coherent on a stock machine.
+- **Tested by:** `full-phase-test` drives the filter and transport with raw
+  HSYNC and checks the delay on a native-dot ramp.
+- **Replay (23 December 2026):** With Type 0 rising at E+1 and cutting at E+17
+  (E is CLKEN), production T80 running D6 0381 gives 272/336-clock pulses at steady
+  spacing and with 65 characters into the shorter pulse and 63 into the
+  longer one. Full delays RGB after SHIFT by four dots on the pair and
+  twelve on the early line. D6 also holds each width steady. With a recent
+  mix, the delays are eight dots for 272 clocks and zero for 336.
+- **Scope:** Any repeating four/five pair can use the endpoint on either
+  width and refresh the three-VSYNC history for later steady lines.
+  A steady train alone cannot start it. Plus shares Full but its ASIC
+  only changes HSYNC on character enables outside reset and restore,
+  which clear qualification. All 4,588 complete Plus pulses in the archived
+  D6 0381/0382 pin traces (27 November 2026) span whole characters.
 - **Open:** The signed phase of each line is reconstructed from replays of the
   program, in a peer emulator and with the original program code.
 
