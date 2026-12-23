@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0x8376443cdde55219` | 2026-12-23 | Type 0 [line parity](../docs/evidence/classic.md#c0-ivm-parity-seed) and [additional line](../docs/evidence/classic.md#c0-add-line-decision), CPC 664 disk 3. Against `2d929dc5` the common-image hash is `0x42976ca4186cb419`. All 192 intervals begin at differences seen in the individual changes. 159 start at an R9 parity change on a doubled odd row and 31 at frame completion. Two first appear on MA after a register-only load that retains the saved address, at characters 504705 and 908525. Type 1 and all CPU reads match. |
 | `0x75092ab39aefa181` | 2026-12-23 | [Type 1 release with R1 above R0 in IVM](../docs/evidence/classic.md#c1-ma-source). Native and common-image hashes agree. |
 | `0xe00d8e67d9567aa9` | 2026-12-23 | [Type 1 MA source](../docs/evidence/classic.md#c1-ma-source) and [held RFD reload](../docs/evidence/classic.md#c1-rfd-parity). Native and common-image hashes agree. |
 | `0xd8f55a05e2bc8149` | 2026-12-23 | [Type 0 byte masks and close](../docs/evidence/classic.md#c0-r6-write-aperture), [Type 1 held R1, R6 and status](../docs/evidence/classic.md#c1-held-rollover). Native and common-image hashes agree. |

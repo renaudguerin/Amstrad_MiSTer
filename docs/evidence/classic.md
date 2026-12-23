@@ -58,7 +58,9 @@ is never evidence of what the chip does.
   once C4 has reached R6. Every other raster fits both fields, and both parities
   restart even. Infer a deferred match only outside adjustment on that
   later raster. With R8 cleared, v3 cannot distinguish a doubled exit
-  line from a progressive one. Restore a progressive line.
+  line from a progressive one. Restore a progressive line. A mid-line R9
+  change can also erase the parity used at C0=0. Reconstruct that bit from
+  the saved row and R9 with the inferred field (C0-IVM-PARITY-SEED).
 - **Type 1 in IVM:** AC contains the displayed raster. Undo the odd-row
   inversion using the saved R9 to recover the base raster. The unknown
   frame parity starts even. Neither a legacy nor a v3 load is an R8
