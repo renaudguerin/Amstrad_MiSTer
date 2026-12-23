@@ -383,6 +383,40 @@ bool check_missed_r1() {
     return !bad;
 }
 
+// C2-R6-ZERO-BYTES. FR §18.3.2 p.191, SHAKER AP 009D/009F.
+// An origin pulse leaves the second byte visible. Only a pulse
+// spanning R1 closes the next raster. R1=64 misses the match.
+bool check_origin_r6(bool outi, int x, int width) {
+    auto regs = timing;
+    regs[1] = width;
+    regs[4] = 47;
+    regs[7] = 28;
+    regs[9] = 1;
+    constexpr int start = 40 * line; // (48 - 28) rows of two rasters
+    const int end = x + (outi ? 3 : 4);
+    const bool locked = x < width && end > width;
+    auto ink = [&](int byte) {
+        if (byte >= 128) return !locked;
+        if (byte >= 2*width || byte == 127) return false;
+        return byte < 2*x || byte >= 2*end || byte % 2;
+    };
+    int de = 0, rgb = 0;
+    observe(regs, 6, 0, x, outi, start + line + 123, [&](auto& d, int age) {
+        const int pos = age - start;
+        if (pos < 0) return;
+        if (pos%64 == 43 || pos%64 == 63)
+            de += d.video_de != ink(2*(pos/64) + (pos%64 == 63));
+        if (pos >= 60) {
+            const int byte = (pos-60)/32;
+            if (byte < 90 || byte >= 120) // either side of horizontal blank
+                rgb += d.video_rgb != (ink(byte) ? 0x3f : 0x15);
+        }
+    });
+    std::cout << "Origin R6 OUT" << (outi ? "I" : "") << " C0=" << x << " R1=" << width
+              << " wrong DE bytes=" << de << " RGB clocks=" << rgb << '\n';
+    return !de && !rgb;
+}
+
 // C2-R6-LIVE. Longshot FR §§18.1–18.2.2 p.189. Match C4 for just
 // one I/O interval, then restore R6 before R1 or the end of the line.
 // The AP photos give eight visible bytes at C0=4. The exact pin phase
@@ -543,6 +577,9 @@ int main(int argc, char** argv) {
         pass &= check_r6(outi, true, 4);
         pass &= check_r6(outi, true, 44);
         pass &= check_r6(outi, true, 4, true);
+        pass &= check_origin_r6(outi, 4, 40);
+        pass &= check_origin_r6(outi, 38, 40);
+        pass &= check_origin_r6(outi, 38, 64);
     }
     pass &= check_live_r1();
     pass &= check_missed_r1();

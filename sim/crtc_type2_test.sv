@@ -531,6 +531,36 @@ module crtc_type2_test;
 		end
 	endtask
 
+	// C2-R6-ZERO-BYTES. R6=0 from frame entry (SHAKER AP 009C).
+	// R1 still captures MA and closes the frame. Without R1 the
+	// terminal second byte is masked too (FR pp.188,191).
+	task automatic verify_zero_r6(input bit wide);
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(3);
+		write_reg(9, 0);
+		write_reg(1, wide ? 32 : 8);
+		write_reg(6, 0);
+		repeat (2 * 23 * 32) begin
+			step(1);
+			if (ma == 14'h1280) break;
+		end
+		if (ma !== 14'h1280) $fatal(1, "no R6=0 origin");
+		for (int x = 0; x < 32; x++) begin
+			if (de || ma !== 14'h1280 + 14'(x))
+				$fatal(1, "R6=0 first byte C0=%0d DE=%b MA=%04x", x, de, ma);
+			nclken = 1;
+			step(0);
+			nclken = 0;
+			if (de !== (x < (wide ? 31 : 8)))
+				$fatal(1, "R6=0 second byte C0=%0d DE=%b", x, de);
+			step(1);
+		end
+		if (de !== wide || ma !== (wide ? 14'h1280 : 14'h1288))
+			$fatal(1, "R6=0 next row wide=%b DE=%b MA=%04x", wide, de, ma);
+	endtask
+
 	// C2-R6-LIVE. C4=0 is ordinary once C9 has left zero. R6 closes
 	// display without preventing the row transfer (FR §18.2.2 p.189).
 	task automatic verify_second_raster_r6;
@@ -748,6 +778,8 @@ module crtc_type2_test;
 		verify_r1_transfer(16, 16, 14'h1288);
 		verify_terminal_pointer();
 		verify_second_raster_r6();
+		verify_zero_r6(0);
+		verify_zero_r6(1);
 		verify_zero_r1_pointer(2);
 		verify_zero_r1_pointer(0);
 		verify_zero_r1_row_advance();
