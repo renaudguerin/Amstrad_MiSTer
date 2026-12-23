@@ -36,13 +36,12 @@ module Amstrad_motherboard #(
 	// classic mode.
 	input         plus_mem_wait,
 
-	// Plus ASIC register page enable (from RMR2, captured by plus_mmu). While
-	// high, the on-chip register page answers accesses at &4000-&7FFF. The
-	// caller must keep them away from main memory, writes included, and owns
-	// the CPU data mux for the reads.
-	input         plus_aspage_on,
-	output [7:0]  plus_asic_dout, // page read data, neutral on the wired-AND bus
-	output        plus_asic_rd,   // page answering a read this cycle
+	// The decoded window excludes main memory in both directions. Only
+	// a memory read selects the ASIC byte on the caller's CPU data mux.
+	input         plus_aspage_on,  // RMR2 page enable from plus_mmu
+	output        plus_aspage_sel, // &4000-&7FFF, independent of bus strobes
+	output [7:0]  plus_asic_dout,
+	output        plus_asic_rd,
 	output [7:0]  plus_vec_byte, // interrupt acknowledge vector
 	output        plus_vec_valid, // high during the acknowledge cycle
 
@@ -926,10 +925,10 @@ wire [6:0] snap_dcsr;
 wire [15:0] snap_dma_sar0, snap_dma_sar1, snap_dma_sar2;
 wire [143:0] snap_dma_phase;
 wire       asic_int_last_raster;
-// plus_mmu captures RMR2 without checking the mode, so gate the page here. A
-// classic program that emits the unlock sequence must not take over
-// &4000-&7FFF.
-wire asic_page_active = plus_mode & plus_aspage_on;
+// plus_mmu checks plus_mode on live RMR2 writes but restores RMR2 in any
+// mode. Ignore the restored ASIC page enable on a classic CPC.
+assign plus_aspage_sel = plus_mode & plus_aspage_on & (A[15:14] == 2'b01);
+assign plus_asic_rd = plus_aspage_sel & mem_rd;
 
 // Three-channel DMA sound engine signals.
 wire [7:0] dma_sar0_lo, dma_sar0_hi, dma_ppr0;
@@ -973,7 +972,7 @@ asic_regs asic_page
 	.clk(clk),
 	.reset(plus_asic_reset),
 
-	.asic_cs(asic_page_active & (A[15:14] == 2'b01)),
+	.asic_cs(plus_aspage_sel),
 	.mem_wr(mem_wr),
 	.mem_rd(mem_rd),
 	.A(A[13:0]),
@@ -1042,7 +1041,6 @@ asic_regs asic_page
 	.sna_pal_hdr(sna_ga_palette)
 );
 assign plus_asic_dout = (plus_asic_rd && !asic_read_driven) ? memory_bus_byte : asic_regs_dout;
-assign plus_asic_rd   = asic_page_active & (A[15:14] == 2'b01) & mem_rd;
 
 wire plus_spr_wr_en;
 wire [11:0] plus_spr_wr_addr;
@@ -1204,9 +1202,6 @@ asic_sprites #(
 	.SPR_IDX(),
 	.SPR_WIN()
 );
-
-// The caller uses plus_asic_rd to select the CPU data and to suppress
-// main-memory reads and writes over &4000-&7FFF while the page is enabled.
 
 // Assemble the word from two fetches per character: sequencer state E0
 // latches the even byte, and state 03 the odd byte.

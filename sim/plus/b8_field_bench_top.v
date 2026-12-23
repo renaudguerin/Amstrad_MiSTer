@@ -64,6 +64,7 @@ module b8_field_bench_top (
 		.plus_has_tape(1'b0),
 		.plus_mem_wait(1'b0),
 		.plus_aspage_on(asic_page_on),
+		.plus_aspage_sel(),
 		.plus_asic_dout(),
 		.plus_vec_byte(vec_byte_o),
 		.plus_vec_valid(vec_valid_o),

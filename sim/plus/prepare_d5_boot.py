@@ -59,8 +59,8 @@ if not config:
 if s.count("wire plus_exp_n  = 1'b1;") != 1:
     raise SystemExit('P10 /EXP fixture assignment changed; update adapter')
 s = s.replace("wire plus_exp_n  = 1'b1;", 'wire plus_exp_n = ' + config[1].replace('plus_model', 'plus_model_i') + ';')
-# PA6b compiles the real top-level SDRAM gates, as /EXP above. Unsupported
-# classic expansion and reset-loader inputs are tied inactive in this fixture.
+# PA6b compiles the real top-level SDRAM gates, as /EXP above. The fixture
+# has no Multiface. The production loader supplies boot_wr during reset.
 production = (root / 'Amstrad.sv').read_text().split('sdram sdram', 1)[1]
 for port in ('oe', 'we'):
     expr = re.search(r'\.' + port + r'\s*\(([^\n]+)\),', production)
@@ -71,8 +71,6 @@ for port in ('oe', 'we'):
                        '.' + port + '(' + gate + '),', s)
     if count != 1:
         raise SystemExit('P10 SDRAM gate changed: ' + port)
-s = s.replace('wire plus_aspage_sel =',
-              "wire mf2_ram_en = 1'b0, mf2_rom_en = 1'b0, boot_wr = 1'b0;\n\twire plus_aspage_sel =")
 # Production SNA loader. The chunk walker, header decoders, apply sequencer,
 # and CPC+ parser come from Amstrad.sv verbatim so the capture tool
 # executes the shipped loader. The surrounding names (clock, SDRAM mux,
@@ -111,6 +109,7 @@ def fixture_expr(expr):
     return expr
 glue = """
 	// ---- Production SNA loader (sliced from Amstrad.sv by prepare_d5_boot.py) ----
+	wire mf2_ram_en = 1'b0, mf2_rom_en = 1'b0;
 	wire clk_sys = clk;
 	wire ce_ref = clkref_int;
 	wire sna_download = d5_sna_dl;
@@ -164,7 +163,6 @@ for old, new in ((".addr(ram_a),", ".addr(sys_reset ? boot_a : ram_a),"),
     if s.count(old) != 1:
         raise SystemExit('P10 SDRAM wiring changed: ' + old)
     s = s.replace(old, new)
-s = s.replace("wire mf2_ram_en = 1'b0, mf2_rom_en = 1'b0, boot_wr = 1'b0;", "wire mf2_ram_en = 1'b0, mf2_rom_en = 1'b0;")
 s = s.replace('.ready(),', '.ready(sdram_ready),')
 # MMU and motherboard SNA inputs come from the production loader.
 mmu = re.search(r"\t\t\.sna_load\(1'b0\),\n\t\t\.sna_rmr2\(8'd0\),(?:.|\n)*?\.sna_seq_state\(5'd0\)", s)

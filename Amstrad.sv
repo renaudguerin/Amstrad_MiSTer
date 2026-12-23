@@ -1408,8 +1408,6 @@ plus_mmu plus_mmu
 	.cart_stall(plus_cart_stall),
 	.cart_dout(plus_cart_dout),
 
-	// Captured since P0; consumed when the ASIC register page gains its
-	// backing at P2.
 	.asic_page_on(plus_aspage_on),
 	.asic_unlocked(plus_asic_unlocked),
 
@@ -1457,15 +1455,10 @@ plus_sna_parser plus_sna_parser
 
 wire [7:0] plus_vec_byte;
 wire       plus_vec_valid;
-wire plus_aspage_on;
+wire       plus_aspage_on;
+wire       plus_aspage_sel;
 wire [7:0] plus_asic_dout;
 wire       plus_asic_rd;
-// The whole &4000-&7FFF window while the page is enabled: reads are
-// answered by the motherboard's asic_regs instance and BOTH directions
-// must be suppressed against main memory (no read/write-through,
-// reference §2). Suppression follows the cartridge-owned-cycle pattern.
-wire plus_aspage_sel = plus_mode & plus_aspage_on &
-                       (mem_rd | mem_wr) & (cpu_addr[15:14] == 2'b01);
 
 // The cartridge loader routes CPR and CRO into the same SDRAM service.
 // ioctl_wait paces the stream while a cartridge write is outstanding.
@@ -1577,6 +1570,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	// memory service fetches from SDRAM. Constant 0 in classic mode.
 	.plus_mem_wait(plus_cart_stall),
 	.plus_aspage_on(plus_aspage_on),
+	.plus_aspage_sel(plus_aspage_sel),
 	.plus_asic_dout(plus_asic_dout),
 	.plus_asic_rd(plus_asic_rd),
 	.plus_vec_byte(plus_vec_byte),
