@@ -8,7 +8,10 @@ ASIC_TEST_SRC := $(abspath asic_unlock_test.cpp)
 ASIC_TEST_BIN := $(ASIC_OBJ_DIR)/asic_unlock_tests
 
 ASICVID_TOP      := asic_video
-ASICVID_RTL      := $(abspath ../../rtl/plus/asic_video.v)
+CRTC34_RTL       := $(abspath ../../rtl/crtc_type34.v)
+PIXELS3_RTL      := $(abspath ../../rtl/plus/pixels_40489.v)
+PIXELS4_RTL      := $(abspath ../../rtl/pixels_40226.v)
+ASICVID_RTL      := $(abspath ../../rtl/plus/asic_video.v) $(CRTC34_RTL) $(PIXELS3_RTL) $(PIXELS4_RTL)
 ASICVID_OBJ_DIR  := obj_dir/asic_video
 ASICVID_TEST_SRC := $(abspath asic_video_test.cpp)
 ASICVID_TEST_BIN := $(ASICVID_OBJ_DIR)/asic_video_tests
@@ -135,7 +138,7 @@ GADIFF_TEST_BIN := $(GADIFF_OBJ_DIR)/asic_ga_timing_diff_tests
 # Actual GA RMR -> qualified ASIC mode event -> decoded pixel pens.
 MODE_TOP_SRC := $(abspath asic_mode_latch_test_top.sv)
 MODE_TEST_SRC := $(abspath asic_mode_latch_test.cpp)
-MODE_RTL := $(abspath ../../rtl/plus/asic_ga_timing.v) $(abspath ../../rtl/plus/asic_video.v)
+MODE_RTL := $(abspath ../../rtl/plus/asic_ga_timing.v) $(ASICVID_RTL)
 MODE_OBJ_DIR := obj_dir/asic_mode_latch
 MODE_TEST_BIN := $(MODE_OBJ_DIR)/asic_mode_latch_tests
 
@@ -143,7 +146,7 @@ MODE_TEST_BIN := $(MODE_OBJ_DIR)/asic_mode_latch_tests
 # the production fetch cadence (t05h closure).
 P1VID_TOP      := p1_video_test_top
 P1VID_TOP_SRC  := $(abspath p1_video_test_top.v)
-P1VID_RTL      := $(abspath ../../rtl/plus/asic_ga_timing.v) $(abspath ../../rtl/plus/asic_video.v) \
+P1VID_RTL      := $(abspath ../../rtl/plus/asic_ga_timing.v) $(ASICVID_RTL) \
                    $(abspath ../../rtl/CRTC.v) $(abspath ../../rtl/crtc_type0_engine.v) \
                    $(abspath ../../rtl/crtc_type1_engine.v) \
                    $(abspath ../../rtl/GA40010/ga40010.sv) $(abspath ../../rtl/GA40010/casgen_sync.v) \
@@ -183,7 +186,7 @@ MBOARD_CORE_RTL := $(abspath ../../rtl/Amstrad_motherboard.v) \
 	$(abspath ../../rtl/crtc_type1_engine.v) \
 	$(abspath ../../rtl/crtc_type2.v) \
 	$(abspath ../../rtl/plus/asic_ga_timing.v) \
-	$(abspath ../../rtl/plus/asic_video.v) \
+	$(ASICVID_RTL) \
 	$(abspath ../../rtl/plus/asic_sprites.v) \
 	$(abspath ../../rtl/plus/asic_dma.v) \
 	$(abspath ../../rtl/full_video_transport.v) \
@@ -329,7 +332,7 @@ P8_OBJ_DIR  := obj_dir/plus_p8
 P8_TEST_SRC := $(abspath plus_p8_test.cpp)
 P8_TEST_BIN := $(P8_OBJ_DIR)/plus_p8_tests
 P8_RTL      := $(abspath plus_p8_test_top.v) $(abspath ../../rtl/sna_apply.v) $(abspath ../../rtl/plus/plus_sna_header.v) $(abspath ../../rtl/i8255.v) $(abspath ../../rtl/plus/plus_sna_parser.v) $(abspath ../../rtl/plus/plus_model_select.v) $(abspath ../../rtl/plus/plus_fdc_decode.v) $(abspath ../../rtl/plus/asic_regs.v) $(abspath ../../rtl/plus/plus_sprite_ram.v) $(abspath ../../rtl/plus/plus_mmu.v) $(abspath ../../rtl/plus/asic_unlock.v) \
-	$(abspath ../../rtl/plus/asic_dma.v) $(abspath ../../rtl/plus/asic_video.v) $(abspath ../../rtl/plus/asic_ga_timing.v)
+	$(abspath ../../rtl/plus/asic_dma.v) $(ASICVID_RTL) $(abspath ../../rtl/plus/asic_ga_timing.v)
 
 # P10a real-T80 production CPR boot harness
 P10BOOT_TOP      := p10_boot_test_top
@@ -406,7 +409,7 @@ P10DMAMOBO_RTL      := $(abspath ../../rtl/Amstrad_motherboard.v) \
 	$(abspath ../../rtl/plus/asic_regs.v) \
 	$(abspath ../../rtl/plus/plus_sprite_ram.v) \
 	$(abspath ../../rtl/plus/asic_ga_timing.v) \
-	$(abspath ../../rtl/plus/asic_video.v) \
+	$(ASICVID_RTL) \
 	$(abspath ../../rtl/plus/asic_sprites.v) \
 	$(abspath ../../rtl/plus/asic_dma.v) \
 	$(abspath ../../rtl/full_video_transport.v) \
@@ -939,8 +942,11 @@ lint: motherboard-lint
 		-DPLUS_SPRITE_RAM_ALTSYNCRAM --top-module $(SPRRAM_TOP) \
 		-Wall -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY \
 		-Wno-DECLFILENAME -Wno-DEFPARAM $(SPRRAM_RTL) $(SPRRAM_VENDOR_STUB)
-	$(VERILATOR) --lint-only --language 1364-2001 \
-		--top-module $(ASICVID_TOP) -Wall $(SIMILAR_NAME_WAIVERS) $(ASICVID_RTL)
+	$(VERILATOR) --lint-only --language 1364-2001 -Wall --top-module crtc_type34 "-GASIC_40226=1'b0" $(CRTC34_RTL)
+	$(VERILATOR) --lint-only --language 1364-2001 -Wall --top-module crtc_type34 "-GASIC_40226=1'b1" $(CRTC34_RTL)
+	$(VERILATOR) --lint-only --language 1364-2001 -Wall --top-module pixels_40489 $(PIXELS3_RTL)
+	$(VERILATOR) --lint-only --language 1364-2001 -Wall --top-module pixels_40226 $(PIXELS4_RTL)
+	$(VERILATOR) --lint-only --language 1364-2001 -Wall --top-module $(ASICVID_TOP) $(ASICVID_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module $(SPRITES_TOP) -Wall $(SPRITES_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 -UVERILATOR \

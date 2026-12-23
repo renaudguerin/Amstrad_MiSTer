@@ -584,12 +584,12 @@ sna_hw_header save_hw_header
 	.hdr(hw_header)
 );
 
-    assign plus_hcc = PLUS_MODE ? motherboard.asic_vid.hcc : 8'd0;
+    assign plus_hcc = PLUS_MODE ? motherboard.asic_vid.HCC : 8'd0;
     // R0 write observer at the start of the strobe. The terminal normally
     // compares against R0_h_total, which stores at the end of the strobe.
-    assign plus_r0 = PLUS_MODE ? motherboard.asic_vid.r0_live : 8'd0;
-    assign plus_row = PLUS_MODE ? motherboard.asic_vid.charline : 7'd0;
-    assign plus_raster = PLUS_MODE ? motherboard.asic_vid.raster : 5'd0;
+    assign plus_r0 = PLUS_MODE ? motherboard.asic_vid.crtc.r0_live : 8'd0;
+    assign plus_row = PLUS_MODE ? motherboard.asic_vid.LINE : 7'd0;
+    assign plus_raster = PLUS_MODE ? motherboard.asic_vid.ROW : 5'd0;
 
     // CRTC2 observes the discrete GA pins. CRTC4 checks the active
     // board-level RGB and its selected CRTC sync and display pins.
@@ -621,8 +621,8 @@ sna_hw_header save_hw_header
     assign {obs_adj, obs_line, obs_row, obs_hcc} =
         PLUS_MODE ? {motherboard.asic_vid.ADJ, motherboard.asic_vid.ROW,
                      motherboard.asic_vid.LINE, motherboard.asic_vid.HCC} :
-        obs_asic4 ? {motherboard.crtc4_vid.ADJ, motherboard.crtc4_vid.ROW,
-                     motherboard.crtc4_vid.LINE, motherboard.crtc4_vid.HCC} :
+        obs_asic4 ? {motherboard.type4_adj, motherboard.type4_rc,
+                     motherboard.type4_vc, motherboard.type4_snap_crtc_hcc} :
         active_crtc == 2'd2 ? {motherboard.crtc2.in_adjustment, motherboard.crtc2.raster,
                                motherboard.crtc2.row, motherboard.crtc2.hcc} :
                     {motherboard.crtc.SNAP_IN_ADJ, motherboard.crtc.SNAP_LINE,

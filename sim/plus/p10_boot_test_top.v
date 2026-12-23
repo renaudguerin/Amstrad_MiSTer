@@ -832,9 +832,9 @@ module p10_boot_test_top #(
 	assign dbg_video_ce16         = ce_16;
 	assign dbg_video_cclk_p       = mb.cclk_en_p;
 	assign dbg_video_cclk_n       = cclk_en_n;
-	assign dbg_video_shift     = mb.asic_vid.shift_q; // even byte until dot 0 ends
-	assign dbg_video_pixcnt       = mb.asic_vid.pix_cnt;
-	assign dbg_video_modeq        = mb.asic_vid.mode_q;
+	assign dbg_video_shift     = mb.asic_vid.pixels.shift_q; // even byte until dot 0 ends
+	assign dbg_video_pixcnt       = mb.asic_vid.pixels.pix_cnt;
+	assign dbg_video_modeq        = mb.asic_vid.pixels.mode_q;
 	assign dbg_video_gamode       = mb.plus_gamode;
 	assign dbg_video_plus_vidword = mb.plus_vidword;
 
@@ -845,7 +845,7 @@ module p10_boot_test_top #(
     assign dbg_sync_filter = b6_mode;
     // Production applied-mode register, not the request: the fixture scores
     // the boundary at which a changed request takes effect.
-    assign b6_plus_de = mb.asic_vid.de_hold;
+    assign b6_plus_de = mb.asic_vid.pixels.de_hold;
     assign b6_plus_hsync = mb.asic_vid.HSYNC;
     assign b6_plus_scroll = mb.asic_vid.SSCR;
     assign b6_plus_hp = mb.plus_sprites.hp;

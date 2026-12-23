@@ -82,6 +82,9 @@ expect false rtl/GA40010/ga40010_test.v
 # asic_video.v is instantiated by Amstrad_motherboard.v since the P1
 # motherboard-integration commit, so it is on the manifest like the rest of
 # the production Plus path.
+expect true rtl/crtc_type34.v
+expect true rtl/pixels_40226.v
+expect true rtl/plus/pixels_40489.v
 expect true rtl/plus/asic_video.v
 expect true rtl/plus/asic_ga_timing.v
 expect false README.md

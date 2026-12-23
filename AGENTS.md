@@ -10,7 +10,7 @@ The RTL should read as the design an experienced FPGA engineer would write today
 - When asked to audit RTL or review a structural change, first describe the design you would choose today and compare it with the present one, including the cost of its state, interfaces and exceptions. Then list defects. Keeping the present design is a valid answer if you say why. In a small review, check whether the change patches a block that should be simplified instead.
 - One module owns each decision. Other modules use its outputs and do not look at its internal state.
 - Two versions are equivalent when every output and every CPU-visible read matches wherever its consumer can observe it, including inside a character, for inputs the board can produce. Private registers can change freely.
-- The board changes the CRTC type only at reset (`rtl/classic_crtc_select.v`), so no state has to survive a type change. The goal is one file per CRTC chip, sharing register storage at most. Each chip has its own counters, write timing, sync and display rules, even where two chips agree today.
+- The board changes the CRTC type only at reset (`rtl/classic_crtc_select.v`), so no state has to survive a type change. Types 0, 1 and 2 each have their own file and share at most register storage. Types 3 and 4 may share a verified timing source with a constant chip parameter and one independent instance per chip. Their pixel paths stay separate.
 
 ## Evidence
 

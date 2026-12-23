@@ -87,10 +87,11 @@ $(CRTC2_BIN): crtc_type2_test.sv ../rtl/crtc_type2.v Makefile
 	$(VERILATOR) --binary --timing --top-module crtc_type2_test \
 		--Mdir $(dir $@) $< ../rtl/crtc_type2.v
 
-$(CRTC4_BLANK_BIN): crtc_type4_blank_test.sv ../rtl/plus/asic_video.v ../rtl/plus/asic_ga_timing.v Makefile
+CRTC4_VIDEO_RTL := ../rtl/crtc_type34.v ../rtl/pixels_40226.v ../rtl/plus/pixels_40489.v ../rtl/plus/asic_video.v
+$(CRTC4_BLANK_BIN): crtc_type4_blank_test.sv $(CRTC4_VIDEO_RTL) ../rtl/plus/asic_ga_timing.v Makefile
 	mkdir -p $(dir $@)
 	$(VERILATOR) --binary --timing --top-module crtc_type4_blank_test \
-		--Mdir $(dir $@) $< ../rtl/plus/asic_video.v ../rtl/plus/asic_ga_timing.v
+		--Mdir $(dir $@) $< $(CRTC4_VIDEO_RTL) ../rtl/plus/asic_ga_timing.v
 
 plus-test:
 	"$(MAKE)" -C plus test-run

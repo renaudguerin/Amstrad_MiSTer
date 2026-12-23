@@ -152,7 +152,7 @@ public:
         return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__VSYNC;
     }
     // Origin scaffolding only (never a FIELD expectation): IVM odd-frame
-    // origins restart at C9=1 (rtl/plus/asic_video.v raster_n), while even
+    // origins restart at C9=1 (rtl/crtc_type34.v raster_n), while even
     // IVM origins and every non-IVM origin restart at C9=0. R8=1/0/2 always
     // restart at C9=0, so gating row 1 on R8==3 isolates real origins (the
     // additional line holds C4=R4, so line==0 still excludes it).

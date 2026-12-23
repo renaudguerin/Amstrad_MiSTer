@@ -129,13 +129,13 @@ public:
 		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_page__DOT__spr_x_hi[n];
 	}
 	auto* asic_r0() {
-		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__R0_h_total;
+		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__crtc__DOT__R0_h_total;
 	}
 	auto* asic_r1() {
-		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__R1_h_displayed;
+		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__crtc__DOT__R1_h_displayed;
 	}
 	auto* asic_r2() {
-		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__R2_h_sync_pos;
+		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__crtc__DOT__R2_h_sync_pos;
 	}
 	auto* asic_sscr() {
 		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_page__DOT__sscr_r;
@@ -144,13 +144,13 @@ public:
 		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__HCC;
 	}
 	auto* asic_pix_cnt() {
-		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__pix_cnt;
+		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__pixels__DOT__pix_cnt;
 	}
 	auto* asic_de_hold() {
-		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__de_hold;
+		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__pixels__DOT__de_hold;
 	}
 	auto* asic_eff_de() {
-		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__eff_de;
+		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__pixels__DOT__eff_de;
 	}
 	auto* asic_pal_addr() {
 		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__plus_pal_raddr;

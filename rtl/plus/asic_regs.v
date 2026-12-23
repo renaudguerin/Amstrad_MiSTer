@@ -341,7 +341,7 @@ module asic_regs
 	// HARDWARE VERIFIED [ASIC-DMA-ENABLE]: three forms of write all start the
 	// DMA on the current line at C0=53 and on the next line at C0=54.
 	// MODEL LIMIT [ASIC-DMA-ENABLE]: the enables store on the first clock after
-	// the strobe, like the ASIC CRTC registers (wr_commit in asic_video.v). The
+	// the strobe, like the ASIC CRTC registers (wr_commit in crtc_type34.v). The
 	// phase of the strobe inside the character comes from the T80 model.
 	// SAR and PPR have their own sampling boundaries in asic_dma.v.
 	reg       dcsr_ena_wr_q;

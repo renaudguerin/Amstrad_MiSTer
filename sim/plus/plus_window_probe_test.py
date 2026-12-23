@@ -29,7 +29,7 @@ CPR_SHA256 = '2188f7ca36047f3a8a5e8db6a9b7aa734d764e4c2fc2bfef1934445623c156d2'
 # P1: per raster line, (left-edge mark shown, right-edge mark shown); line 6
 # is (dots of C0=63 shown, dots of C0=49 shown). HARDWARE VERIFIED (IMG_4441):
 # the 40489 blank covers C0=48 dot 15 .. C0=63 dot 14, one dot early on both
-# edges (rtl/plus/asic_video.v HORIZONTAL_BLANK_DOTS).
+# edges (rtl/plus/pixels_40489.v ASIC-HBLANK).
 P1_EXPECTED = {
     1: (True, False),    # 63.15 shown, 48.15 blanked
     2: (False, True),    # 63.14 blanked, 48.14 shown
