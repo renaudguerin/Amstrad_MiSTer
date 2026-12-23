@@ -12,7 +12,7 @@ probe programs named below are built from `scripts/diagnostics/`:
 | Follow-up Probe (3 pages) | `plus_followup_probe.py` |
 | Open-items Probe (6 pages) | `plus_openitems_probe.py` |
 | Window-edge Probe (4 pages) | `plus_window_probe.py` |
-| WALK, P6.CPR | `plus_session_probe.py` |
+| WALK, P4.CPR, P4TAG.CPR, P6.CPR | `plus_session_probe.py` |
 | P1V3, P1R96, P1SWEEP | `plus_status2_probe.asm` |
 | PA7, PA8, PA9, PA10 | `pa7_dma_overlap.py`, `pa8_dma_aperture.py`, `pa9_write_phase.py`, `pa10_dma_probe.py` |
 | B20 cartridges | `b20_dma_probe.py` |
@@ -362,21 +362,46 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 ### ASIC-R0-TERMINAL
 
-- **Rule:** the end of line compares C0 with the stored R0, so writing R0 back to
-  the current C0 too late misses the wrap. ACCC FR v1.11 §13.1 p.104, §13.6.3
-  p.125.
+- **Rule:** a late restore of R0 can miss the nominal wrap. Lowering R0
+  below C0 does not force an immediate end of line. The model compares C0
+  for equality with stored R0. See ACCC FR v1.11 §13.1 p.104 and the
+  widening deadlines in §13.6.3 p.125.
 - **Measured:** original Plus.
   - SHAKER A4 shows the ordinary `OUT (C)` and `OUTI` deadlines.
-  - 22 November 2026, B31R0.CPR separates the ordinary deadline (port BD: 1100)
-    from that of the ROM-select alias (port 9D: 1110). The alias extends the
-    line at C0=3D and misses one slot later.
-  - 22 November 2026, R0REST.CPR: both late restores at C0=3D read VSYNC 0 after
-    the nominal wrap and 1 later, with all controls correct.
-- **Replayed by:** `make -C sim asic-r0-terminal-test`.
-- **Open:** the phase of the physical comparator is unmeasured. An R0 lowered
-  below C0 is assumed to let C0 count on through its eight-bit overflow
-  (`make -C sim/plus run/asic_video_tests`, t01e). A hardware test that lowers R0
-  in mid-line would settle that.
+  - 22 November 2026, B31R0.CPR (`snap 1`). At OUT start phases C0vs=3B–3E
+    the ordinary port BD gives `1100` and the ROM-select alias 9D gives
+    `1110`. The alias extends the line at 3D and misses one slot later.
+  - 22 November 2026, R0REST.CPR (`realplus.HEIC`). On the last raster
+    before VSYNC, two BD writes start six characters apart. At target
+    OUT start phases C0vs=3C and 3D, widening 63→127 gives PPI VSYNC
+    pairs `0/1` and `1/1`. Restoring 127→63 gives `1/1` and **`0/1`**.
+    Both columns agree and CONTROL reads OK. The late restore still reads
+    low after the nominal wrap and high at the later read.
+  - 19 December 2026, 6128 Plus, WALK P4 (`IMG_4509.HEIC`). For offsets
+    −2, −1, 0, +1 the probe writes R0 near the end of the raster before
+    VSYNC, reads PPI B0, restores 63, then reads B0 and STATUS1. Both
+    columns give `00 00 FE` except R0=1 at +1 (`01 00 FE`) and R0=2 at
+    0 and +1 (`01 01 FE`). All three OUT controls give `00 01 FC`.
+  - WALK P4TAG (`IMG_4510.MOV`) sets R1 to the target R0 on a visible
+    split. During the red flashes, the stripe below the split in the upper
+    block stays left (base) or moves right (SSA). In the same offset order
+    R0=0, 1, 2 give `LLLL`, `LLLR`, `LLRR`. These transitions agree with
+    the early P4 reads. Frame 49 (one-based) shows the left stripe for
+    R0=0 at −2.
+- **Discriminator:** replacing stored equality with C0≥R0 in the model
+  gives a right stripe for R0=0 at −2 and `1/1` for the late R0REST restore.
+- **Replayed by:** `make -C sim asic-r0-terminal-test` runs the four timed
+  R0REST trials once each after PPI calibration and checks both guest
+  result bytes. `make -C sim/plus plus-session-hardware` runs the standalone
+  P4 and P4TAG programs with the same timed trials as WALK, checking both
+  P4 columns and all twelve stripe positions.
+- **Open:** R0REST brackets the delay between two samples (about 6.5 and
+  371.5 characters after the nominal wrap in the T80 replay). The model
+  adds 256 characters by counting through eight-bit overflow. Neither
+  the exact length nor the comparator phase was measured. Time the next
+  VSYNC edge relative to the writes on a Plus to narrow the interval.
+  `make -C sim/plus run/asic_video_tests` (t01e) checks the inferred
+  overflow sequence for a mid-line write of 10.
 
 ### ASIC-R0-ZERO
 
@@ -513,13 +538,21 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 ### ASIC-IVM-VSYNC-WIDTH
 
-- **Rule:** in IVM, a VSYNC that starts at the half line does not count its first
-  partial line in the programmed width. ACCC FR v1.11 §16.1, §19.7.3, §21.3.4.1.
-- **Measured:** original Plus, SHAKER DU G16 (03D2) and its width controls.
-- **Replayed by:** `make -C sim/plus run/asic_video_tests` (t04m).
-- **Open:** widths 1 and 2 were checked in AmSpirit only. The RTL applies the rule
-  to ordinary body rows; a VSYNC that starts at the frame origin, during
-  adjustment or on the additional line keeps the normal count.
+- **Model limit:** for a Plus IVM midpoint start on an ordinary body row
+  with R3h>0, the model keeps VSYNC active for R3h full lines after the
+  partial line. STATUS1 bit 5 goes low on the last full line. The frame
+  origin, adjustment, additional line and R3h=0 keep the normal count.
+- **Basis:** ACCC FR v1.11 §16.1 p.161 counts lines at C0=0. The midpoint
+  start (§19.7.3 p.219) and STATUS1 definition (§21.3.4.1 p.248) do not
+  establish this extra line. On 27 November 2026, AmSpirit runs of SHAKER
+  DU G16 (03D2, R3h=7) and variants at 1 and 2 supported it. Fitted MiSTer
+  and AmSpirit charts agreed for matching entry phases. The original Plus
+  photograph cannot resolve the disputed terminal line.
+- **Tested by:** `make -C sim/plus run/asic_video_tests` (t04j, t04m and
+  the DU G16 VSYNC and STATUS1 test).
+- **Open:** on an original Plus, sample PPI B0 and STATUS1 bit 5 across
+  the final two lines for R3h=1, 2 and 7, distinguishing midpoint and
+  line-start pulses. Compare R8=3 with R8=1.
 
 ### ASIC-STATUS1-R3H0
 

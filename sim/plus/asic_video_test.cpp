@@ -583,13 +583,9 @@ void t01d_r0_widen_midline(TestBench& test) {
     test.expect_hcc("wrap only at the new R0", 0);
 }
 
-// ACCC §13.5 (p.122) says CRTC3/4 accept all R0 values without the type-0
-// freeze/stall. It does not provide a direct CRTC3 chronogram for shrinking
-// R0 below the current C0. The exact 20..255..0..10 sequence asserted here is
-// therefore an explicitly unverified P1 model assumption, retained as a
-// regression expectation pending a direct rule/chronogram, Logon observation,
-// or hardware capture. Do not use §28.1.1 as support: that section describes
-// C4/C9 identification overflow, not this C0 case.
+// MODEL LIMIT [ASIC-R0-TERMINAL]: R0REST and WALK P4/P4TAG rule out
+// ending a line as soon as C0 exceeds R0 on the Plus. They do not measure
+// the exact 20..255..0..10 sequence after a mid-line write of 10.
 void t01e_r0_shrink_overflow(TestBench& test) {
     test.write_register(0x00, 63);
     test.run_to_frame_start();
@@ -1596,8 +1592,8 @@ void t04j_ivm_mid_vsync_and_odd_frame_delay(TestBench& test) {
     test.run_characters(1);
     test.expect_hcc("t04j MID-VSYNC horizontal phase", 31);
     test.expect_vsync("t04j even frame fires at C0=R0/2", true);
-    // Original Plus DU G16 with the authored R3h set to 1 retains one
-    // complete raster after the initial partial IVM raster in AmSpirit.
+    // MODEL LIMIT [ASIC-IVM-VSYNC-WIDTH]: in AmSpirit the R3h=1 variant
+    // of DU G16 retains one complete raster after the partial IVM raster.
     // The raw fall remains on C0=0 (FR ACCC v1.11 §16.1 p.161).
     test.run_characters(32);
     test.expect_hcc("t04j before C0=0 width count", 63);
@@ -1698,8 +1694,8 @@ void t04l_r7_r4_adjustment_and_interlace_line_seams(TestBench& test) {
     // vector pins the source-backed even-frame added-line seam only.
 }
 
-// The original Plus DU G16 with the authored R3h set to 2 preserves both
-// complete rasters after its MID-VSYNC launch in AmSpirit. The C0=0 tick
+// MODEL LIMIT [ASIC-IVM-VSYNC-WIDTH]: in AmSpirit the R3h=2 variant of
+// DU G16 keeps two full rasters after its MID-VSYNC launch. The C0=0 tick
 // and the live R3h comparison are from French ACCC v1.11 §§16.1, 14.2
 // (pp.161, 133). §19.3.4 pp.202-203 makes interlace management live, so
 // an R8 exit before the pending midpoint cancels that scheduled start.
@@ -2841,9 +2837,9 @@ void t07d_status1_vsync_band_polarity(TestBench& test) {
                 0x20, 0x00);
 }
 
-// Original Plus DU G16, AmSpirit 1.18.3 stopped around the guest's BF10
-// instruction. The active bit-5 event must share the full last raw raster
-// on both launch phases. Include the zero alias and an active v3 restore
+// MODEL LIMIT [ASIC-IVM-VSYNC-WIDTH]: AmSpirit 1.18.3 stopped around
+// SHAKER DU G16's BF10 instruction places the bit-5 event on the full
+// last raw raster for both starts. Include the zero alias and a v3 restore
 // so a MID launch cannot leak across a saved C3h epoch.
 void du_g16_vsync_and_status(TestBench& test) {
     const auto pulse = [](TestBench& bench, bool midpoint, unsigned full_rasters,

@@ -28,9 +28,8 @@ CPR_SHA256 = {
 }
 
 # HARDWARE VERIFIED 6128 Plus, WALK pages 2–8, 19 Dec 2026.
-# local/captures/hardware-session-2026-12-19/6128-plus/phone/
 # IMG_4504.HEIC: CONTROL, MASK, D4 -6 through +2, then +3 and +4.
-# IMG_4509.HEIC: R0=0,1,2 at -2,-1,0,+1 then three OUT controls.
+# [ASIC-R0-TERMINAL] IMG_4509.HEIC: R0=0,1,2 at -2,-1,0,+1 then three OUT controls.
 # Both runs show the same IRQ count/tick or early VS/late VS/STATUS1.
 # IMG_4511.HEIC: LN, DCSR and DF for R2/R3/R4 then 6003, R2 then
 # 6005/6009 and plain R3 on each channel.
@@ -51,7 +50,8 @@ TABLES = {
 SPLIT = {first + 3*i: (f'{reg} {i-4:+d}', 'NEW' if i <= 4 else late)
          for first, reg, late in ((9, 'SSA', 'OLD'), (39, 'SPLT', 'BASE'))
          for i in range(7)}
-# IMG_4510.MOV: stripe below the split in the upper block during red flashes.
+# [ASIC-R0-TERMINAL] IMG_4510.MOV: stripe below the split in the upper block
+# during red flashes. One-based frame 49 shows R0=0 at phase -2.
 TAG = {f'R0 {r0} PHASE {phase:+d}': side
        for r0, sides in enumerate(('LLLL', 'LLLR', 'LLRR'))
        for phase, side in enumerate(sides, -2)}
