@@ -228,8 +228,10 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   of the bars were fitted to a grid of lines: no bar is more than 0.2 line away.
 - **Replayed by:** `classic-crtc-probe2-test`, which holds all 155 values and the
   lines of the five pages.
-- **Known mismatches:** The RTL gives another value in 48 rows and shows other lines
-  on four pages. The test records what it gives and fails on anything else.
+- **Known mismatch** in trial 040 only. The CPC 664 gives `0000 0150` and
+  the RTL gives `0000 0168`. This repeats trial 50 of C0-PROBE-BATCH.
+  The other 154 rows and all five pictures match.
+- **Measurement guide** for the counter and address rules.
 
   | Group | Rows | What the machine does | Entry |
   |---|---|---|---|
@@ -246,8 +248,7 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   | V4 | from line 150 | No additional line in IVM on an odd frame | C0-ADD-LINE-DECISION |
 - **Source:** `IMG_5163` to `IMG_5177` in
   `local/captures/crtc-probe-disk-2/664/`.
-- **Open:** The entries above state measured results that the RTL does not follow
-  yet. The rules that explain them together are not settled.
+- **Open** for 040. See C0-IVM-ODD-R9-ENTRY for the two histories to separate.
 
 ### C0-R0-LATE-WRITE
 
@@ -772,8 +773,11 @@ common test and the limits of the timing evidence.
   passes of every row agree, and so do both photographs of each page.
 - **Replayed by:** `classic-crtc-probe2-test`, which holds all 66 values and the
   lines of the seven pages.
-- **Known mismatches:** The RTL gives another value in five rows and shows other
-  lines on every page. The test records what it gives and fails on anything else.
+- **Known mismatches** in trials 049 and 050. The machine gives `FFFF 0138`
+  and the RTL gives `0000 0138`. V2 and V3 change address a line early
+  at 113, as does V4 at 117. V5 lacks ink beyond character 40 on line 119.
+  The remaining rows and picture lines match.
+- **Measurement guide** for the held writes and pictures.
 
   | Where | What the machine does | Entry |
   |---|---|---|
