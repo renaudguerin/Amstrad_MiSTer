@@ -92,7 +92,10 @@ module p1_video_test_top (
 	// ---- asic_ga_timing ----
 	wire cclk_en_p, cclk_en_n;
 	wire ras_n, cas_n, cpu_n;
-	wire crtc_hs, crtc_vs, crtc_de;
+	wire crtc_hs, crtc_vs, crtc_de, crtc_adj;
+	wire [6:0] crtc_line;
+	wire [4:0] crtc_row;
+	wire [143:0] crtc_regs;
 	wire [13:0] ma;
 	wire [4:0]  ra;
 	wire [4:0]  border;
@@ -117,7 +120,7 @@ module p1_video_test_top (
 		.VSYNC_I(crtc_vs),
 		.pri(pri_value),
 		.crtc_line(pri_line),
-		.crtc_adj(vid.in_adj),
+		.crtc_adj(crtc_adj),
 		.intack(pri_ack),
 		.int_last_raster(),
 		.CCLK(),
@@ -175,10 +178,10 @@ module p1_video_test_top (
 		.FRAME_FIELD(),
 		.MA(ma),
 		.RA(ra),
-		.HCC(),
-		.LINE(),
-		.ROW(),
-		.ADJ(),
+		.HCC(dbg_hcc),
+		.LINE(crtc_line),
+		.ROW(crtc_row),
+		.ADJ(crtc_adj),
 		.SPLT(8'd0),
 		.SSA(14'd0),
 		.SSCR(8'd0),
@@ -205,7 +208,7 @@ module p1_video_test_top (
         .SNA_RASTER({2'b0, pri_sna_line[2:0]}), .SNA_VTA(5'd0),
         .SNA_HSW(4'd3), .SNA_VSW(4'd0), .SNA_HS(pri_sna_hs),
         .SNA_VS(1'b0), .SNA_ADJ(1'b0), .SNA_MODE(2'd0),
-        .SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC()
+        .SNAP_ADDR(dbg_addr_sel), .SNAP_REGS(crtc_regs), .SNAP_HSC(), .SNAP_VSC()
 	);
 	assign dbg_vidword = vidword;
 	assign dbg_vbs = vram_bs;
@@ -335,16 +338,10 @@ module p1_video_test_top (
 	assign dbg_pen   = pen;
 	wire dbg_hde_w   = vid.hde;
 	wire dbg_vde_w   = vid.vde;
-	wire [7:0] dbg_hcc_w = vid.hcc;
-	wire [7:0] dbg_r1_w  = vid.R1_h_displayed;
-	wire [7:0] dbg_r0_w  = vid.R0_h_total;
-	wire [4:0] dbg_addr_w = vid.addr;
 	assign dbg_hde = dbg_hde_w;
 	assign dbg_vde = dbg_vde_w;
-	assign dbg_hcc = dbg_hcc_w;
-	assign dbg_r1  = dbg_r1_w;
-	assign dbg_r0  = dbg_r0_w;
-	assign dbg_addr_sel = dbg_addr_w;
+	assign dbg_r1  = crtc_regs[12:8]; // Existing five-bit probe
+	assign dbg_r0  = crtc_regs[7:0];
 	assign dbg_cclk_en_p = cclk_en_p;
 	assign dbg_vram_d = vram_d;
 	assign dbg_ras_n  = ras_n;
@@ -354,7 +351,7 @@ module p1_video_test_top (
 	assign dbg_hsync = crtc_hs;
 	assign dbg_vsync = crtc_vs;
 
-assign pri_line = {vid.charline[5:0], vid.raster[2:0]};
+assign pri_line = {crtc_line[5:0], crtc_row[2:0]};
 assign pri_fire = ga.raster_fire;
 endmodule
 

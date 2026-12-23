@@ -101,13 +101,13 @@ public:
 		return &dut.rootp->plus_vblank_release_top__DOT__mb__DOT__CPU__DOT__bench_ack;
 	}
 	auto* plus_hcc() {
-		return &dut.rootp->plus_vblank_release_top__DOT__mb__DOT__asic_vid__DOT__hcc;
+		return &dut.rootp->plus_vblank_release_top__DOT__mb__DOT__asic_vid__DOT__HCC;
 	}
 	auto* plus_line() {
-		return &dut.rootp->plus_vblank_release_top__DOT__mb__DOT__asic_vid__DOT__charline;
+		return &dut.rootp->plus_vblank_release_top__DOT__mb__DOT__asic_vid__DOT__LINE;
 	}
 	auto* plus_row() {
-		return &dut.rootp->plus_vblank_release_top__DOT__mb__DOT__asic_vid__DOT__raster;
+		return &dut.rootp->plus_vblank_release_top__DOT__mb__DOT__asic_vid__DOT__ROW;
 	}
 };
 
