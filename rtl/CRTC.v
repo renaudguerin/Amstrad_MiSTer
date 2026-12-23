@@ -222,7 +222,7 @@ wire       bus_write = ENABLE & write_selected & ~r4_strobe;
 // not (ACCC §11.6 pp.89-90).
 // MODEL LIMIT [C1-HELD-ROLLOVER]: the exact storage instant, and early
 // storage of held R5 writes that do not arm RFD, are inferred.
-// Other registers wait for ENABLE. R2 has its own rule (r2_held_write).
+// Held horizontal sync writes have a separate CLKEN rule below.
 wire       type1_held_rollover_write = CRTC_TYPE && WRITE_HELD && write_selected && RS &&
                                        ((addr == 5'd0) || (addr == 5'd5));
 wire       reg_data_write = (bus_write & RS) | type1_held_rollover_write;
@@ -243,7 +243,7 @@ reg        register_write_d;
 wire       reg_write_start = reg_data_write && !register_write_d;
 wire       r2_write_start = reg_write_start && (addr == 5'd2);
 wire       r3_write_start = reg_write_start && (addr == 5'd3);
-wire       r2_held_write = CLKEN && WRITE_HELD && write_selected && RS && (addr == 5'd2);
+wire       held_data = CLKEN && WRITE_HELD && write_selected && RS;
 
 // The R6 display latch samples at nCLKEN, while the frozen-origin
 // comparator sees the whole write.
@@ -300,12 +300,15 @@ always @(posedge CLOCK) begin
 		if (addr == 5'd0) R0_h_total     <= DI;
 		else              R5_v_total_adj <= DI[4:0];
 	end
-	// An OUTI that makes R2 equal to C0 acts as if R2 had been programmed
-	// before C0=R2 (ACCC §14.7.1 p.143). Store the held write on this edge so
-	// that every comparison of the new character reads the new value. The
-	// ENABLE write on the next clock stores the same data.
-	else if (r2_held_write) begin
-		R2_h_sync_pos <= DI;
+	// French ACCC §§14.5.4,14.7.1 pp.140–143. The incoming character
+	// sees both horizontal comparisons before the repeated ENABLE store.
+	// HARDWARE VERIFIED [CRTC-R2-HELD-WRITE]: moving R2 away can cancel the pulse.
+	// HARDWARE VERIFIED [C1-R3-ZERO]: Type 1 OUTI zero leaves paper continuous.
+	// MODEL LIMIT [CRTC-HS-WINDOW]: held R3l also changes an old terminal.
+	// Leave vertical width on its normal ENABLE edge.
+	else if (held_data) begin
+		if (addr == 5'd2) R2_h_sync_pos <= DI;
+		if (addr == 5'd3) R3_h_sync_width <= DI[3:0];
 	end
 	if (r4_store && !SNA_LOAD) R4_v_total <= r4_data[6:0];
 end
