@@ -42,7 +42,8 @@ module classic_mode_boundary_top (
     output [5:0] classic_rgb,
     output [5:0] public_rgb,
     output [7:0] r0_value, r1_value, crtc_data, byte_out,
-    output crtc_data_write, crtc_data_write_d,
+    output crtc_data_write,
+    output reg crtc_data_write_d,
     output raw_vs, raw_de, outgoing_de, force_blank,
     output ce4, fetch, bs, shift, filtered_hs, filtered_vs, hblank, vblank,
     output selected_hs, selected_hb, selected_vb, filter_nohs, filter_commit,
@@ -57,8 +58,7 @@ module classic_mode_boundary_top (
     output [3:0] hsc,
     output [7:0] seq,
     output raw_hs,
-    output [6:0] dbg_char_phase,
-    output dbg_jit_write,
+    output reg [6:0] dbg_char_phase,
     output [4:0] crtc_reg,
     output [7:0] r2_value,
     output [7:0] r3_value,
@@ -150,11 +150,19 @@ module classic_mode_boundary_top (
     // Public motherboard RGB is separate from the old GA-source oracle.
     assign public_rgb = {machine.motherboard.red[1:0], machine.motherboard.green[1:0], machine.motherboard.blue[1:0]};
     assign cpu_m1 = machine.motherboard.m1;
-    assign r0_value = machine.motherboard.crtc.R0_h_total;
-    assign r1_value = machine.motherboard.crtc.R1_h_displayed;
+    assign r0_value = machine.motherboard.crtc.SNAP_REGS[7:0];
+    assign r1_value = machine.motherboard.crtc.SNAP_REGS[15:8];
     assign crtc_data = machine.motherboard.D;
-    assign crtc_data_write = machine.motherboard.crtc.reg_data_write;
-    assign crtc_data_write_d = machine.motherboard.crtc.register_write_d;
+    // Observe the strobe at the CRTC pins, including the deferred part.
+    // The chip can choose a different clock to commit each register.
+    assign crtc_data_write = (machine.motherboard.crtc.ENABLE || machine.motherboard.crtc.WRITE_HELD)
+                             && !machine.motherboard.crtc.nCS && !machine.motherboard.crtc.R_nW
+                             && machine.motherboard.crtc.RS;
+    always @(posedge clk) begin
+        crtc_data_write_d <= crtc_data_write;
+        if (owner_reset || machine.motherboard.crtc.CLKEN) dbg_char_phase <= 0;
+        else dbg_char_phase <= dbg_char_phase + 1'd1;
+    end
     assign byte_out = machine.motherboard.vram_d;
     assign raw_vs = machine.motherboard.crtc_vs;
     assign raw_de = machine.motherboard.crtc_de;
@@ -189,16 +197,14 @@ module classic_mode_boundary_top (
     assign classic_raw_blank = machine.motherboard.GateArray.HCNTLT28 | machine.motherboard.crtc_hs;
 
     // CRTC counter and timing status
-    assign c0 = machine.motherboard.crtc.hcc;
-    assign c4 = machine.motherboard.crtc.row;
-    assign c9 = machine.motherboard.crtc.line;
-    assign hsc = machine.motherboard.crtc.hsc;
+    assign c0 = machine.motherboard.crtc.SNAP_HCC;
+    assign c4 = machine.motherboard.crtc.SNAP_ROW;
+    assign c9 = machine.motherboard.crtc.SNAP_LINE;
+    assign hsc = machine.motherboard.crtc.SNAP_HSC;
     assign raw_hs = machine.motherboard.crtc_hs;
-    assign dbg_char_phase = machine.motherboard.crtc.hsync_char_phase;
-    assign dbg_jit_write = machine.motherboard.crtc.r2_jit_write;
-    assign crtc_reg = machine.motherboard.crtc.addr;
-    assign r2_value = machine.motherboard.crtc.R2_h_sync_pos;
-    assign r3_value = {machine.motherboard.crtc.R3_v_sync_width, machine.motherboard.crtc.R3_h_sync_width};
+    assign crtc_reg = machine.motherboard.crtc.SNAP_ADDR;
+    assign r2_value = machine.motherboard.crtc.SNAP_REGS[23:16];
+    assign r3_value = machine.motherboard.crtc.SNAP_REGS[31:24];
 
     // GA status and serializer observation
     assign seq = machine.motherboard.GateArray.S;

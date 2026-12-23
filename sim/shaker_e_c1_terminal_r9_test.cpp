@@ -1,3 +1,4 @@
+#include "classic_crtc_clock.h"
 #include "VShakerEC1TerminalR9.h"
 
 #include <cstdlib>
@@ -38,8 +39,8 @@ public:
 
     void character() {
         clock(true);
-        for (unsigned phase = 1; phase < 64; ++phase) {
-            crtc.nCLKEN = phase == 32;
+        for (unsigned phase = 1; phase < kClassicCharacterClocks; ++phase) {
+            crtc.nCLKEN = phase == kClassicNClkEnPhase;
             clock(false);
         }
     }
