@@ -524,6 +524,51 @@ void test_outi_zero(bool type1) {
   b.check(!high_ticks && after == before, "OUTI must suppress HSYNC and its R52 count");
 }
 
+// R0=7 brings C0 back to R2 while C3=8. A held extension to 11
+// precedes the terminal comparison. A direct Type 1 cut to 8 instead
+// creates a collision after it. French ACCC §15.3 pp.150–152 describes
+// the collision, not this write phase. MODEL LIMIT [C1-HSYNC-RESTART]
+// and [CRTC-HS-WINDOW]. Count the GA pulse independently of raw falls.
+void test_r3_collision(bool type1, bool held) {
+  Bench b(type1, 3, 7, 25, 38, 30, 7, 6, held ? 8 : 14);
+  auto &d = b.d;
+  if (held) {
+    // LD BC,BE00h / LD HL,0040h / OUTI / HALT
+    b.load_prog(0, {0x01,0,0xbe,0x21,0x40,0,0xed,0xa3,0x76});
+    b.prog_byte(0x40,11);
+  } else {
+    // LD BC,BD08h / OUT (C),C / HALT
+    b.load_prog(0, {0x01,8,0xbd,0xed,0x49,0x76});
+  }
+  b.until([&] { return d.c0 == 6 && !d.c3 && d.raw_hs; });
+  if (held) {
+    b.run(12 * 64);
+    b.until([&] { return d.c0 == 3; });
+  } else {
+    b.until([&] { return d.c0 == 0 && d.c3 == 2; });
+  }
+  d.cpu_reset = 0;
+  b.until([&] { return d.write_active; });
+  b.check(d.crtc_addr == 3 && d.t80_a == (held ? 0xbd00 : 0xbd08) &&
+          d.t80_dout == (held ? 11 : 8) && d.seq == (held ? 1 : 0x1f) &&
+          d.c0 == (held ? 5 : 6) && d.c3 == (held ? 7 : 8) && d.raw_hs && !d.monitor_hs,
+          "wrong R3 collision phase");
+  const unsigned before = d.ga_intcnt;
+  unsigned monitor_clocks = 0;
+  b.until([&] {
+    b.check(d.raw_hs && d.ga_intcnt == before, "collision counted a spurious fall");
+    monitor_clocks += d.monitor_hs;
+    return d.c0 == (held ? 1 : 5) && d.c3 == (held ? 11 : 15);
+  });
+  if (held) {
+    b.check(!monitor_clocks, "held extension restarted monitor sync");
+    b.run(16);
+    b.check(!d.raw_hs && d.ga_intcnt == before + 1, "extended pulse must end once at C3=11");
+  } else {
+    b.check(monitor_clocks == 4 * 64, "late match must restart one full monitor pulse");
+  }
+}
+
 int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
@@ -544,6 +589,9 @@ int main(int argc, char **argv) {
     }
   };
 
+  run_case("Type 1 direct R3 14 to 8 monitor restart", [] { test_r3_collision(true, false); });
+  run_case("Type 0 held R3 8 to 11", [] { test_r3_collision(false, true); });
+  run_case("Type 1 held R3 8 to 11", [] { test_r3_collision(true, true); });
   run_case("Type 0 OUTI R3=0 at R2", [] { test_outi_zero(false); });
   run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", [] { test_outi_zero(true); });
   run_case("Type 1 OUT (C), C for R5 RFD", test_out_r5_rfd);
