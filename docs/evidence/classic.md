@@ -92,20 +92,29 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   With R0=7 and R2=6, OUTI 8 to 11 on the second visit continues the
   pulse to C3=11 without a fall or a second monitor pulse on either
   chip. The two held extension cases in `crtc-t80-test` exercise this.
-  A CPC interrupt-count probe at the old terminal could distinguish
-  the continuous pulse from an extra fall.
+  This is an inference even on Type 0, where the French ACCC describes
+  a fall and restart at a collision (see C0-R3-RESTART). The same store
+  ordering affects ordinary ends away from R2. Probe the 8 to 11 case,
+  a held zero and an extension away from R2 on a CPC. Compare raw sync,
+  monitor sync and the interrupt count to distinguish an extra fall
+  from a monitor restart with the pin still high.
 - **Late stores** take effect at the next sample. Fast captures at +25
   and +41 therefore take effect at +26 and +42. A +57 capture is held.
   See `crtc-cpu-phase-test` and the held turnover in `t33c`.
   Reopening R3 from zero or moving R2 onto the current C0 needs a live
   match. An R2 write during a pulse cannot queue another start, including
   when C0 stays at zero. The exact response in these cases is inferred.
-- **Reset and restore** clear the sample age. With reset released on
-  CLKEN, R0=63, R2=0 and R3=4, Type 0 samples the departing zero and
-  starts HSYNC while C0 advances to one. Type 1 misses that zero.
-  `hsync_reset_release` preserves this behaviour from `0e3eb691`.
-  A v3 load replaces the tick with the saved count and pin, and the
-  next sample uses those values. Legacy formats load registers only.
+- **Reset release** starts the sample age at zero. In `hsync_reset_release`,
+  E is the first active CLKEN, with R0=63, R2=0 and R3=4. Type 0 released
+  at E still samples the departing C0=0 and raises HSYNC as C0 advances
+  to one. Type 1 released at E−4 still raises HSYNC at E. For Type 1
+  released at E−3 through E, `0e3eb691` raised the pin at E+1 through E+4
+  respectively. The new sample at E+5 sees C0=1, so the first pulse waits
+  until the next line. This change follows from sampling the live match.
+  The reset phases have not been measured on a CPC.
+- **Restore** clears the sample age on a v3 load. The saved count and
+  pin replace the tick. The next sample uses those values. Legacy
+  formats load registers only.
   See `sna-round-trip-crtc-0` and `sna-round-trip-crtc-1`.
 
 ## CRTC type 0
@@ -517,9 +526,15 @@ common test and the limits of the timing evidence.
 
 ### C0-R3-RESTART
 
-- **Rule:** Changing R3 at the old terminal count, while C0 equals a relocated
-  R2, ends the current HSYNC and starts another without resetting C3
-  (ACCC §15.3.2-15.3.3 pp.150-151).
+- **Rule:** In the French ACCC §15.3.3 p.151 example, R2 moves from 11
+  to 21. At C0=21, C3 reaches the old width of 10. Changing R3 to 1
+  gives a fall and a restart about 3.5 Mode 2 dots later, retaining C3.
+  The direct OUT in `t33a` arrives after the fall.
+- **Held OUTI** is unresolved. The text gives no exception for this
+  instruction and the diagram does not resolve the store against the
+  terminal comparison. The model applies a held store before comparison.
+  An extension can therefore suppress the old fall and the restart
+  described on p.151. See CRTC-HS-WINDOW for the proposed measurement.
 - **Replayed by:** `t33a_type0_r3_terminal_write_preserves_c3_overflow`,
   `t33b_type0_r3_terminal_write_earliest_restart_phase`,
   `t33c_type0_r3_terminal_restart_lifecycle`, `crtc-cpu-phase-test`.
@@ -715,8 +730,10 @@ before another sample in the same character can restart the delay.
 With R0=7, R2=6 and width 14, a stock `OUT (C),C` writing 8 on the
 second visit to C0=6 produces a second four-character monitor pulse
 without incrementing R52. The Type 1 direct collision in `crtc-t80-test`
-checks both outputs. A monitor sync trace or a mode change needing that
-second pulse would test the inference on hardware. R52 alone cannot.
+checks that the pulses start eight characters apart, that the second
+lasts four uninterrupted characters and that R52 stays fixed. A monitor
+sync trace or a mode change needing that second pulse would test the
+inference on hardware. R52 alone cannot.
 
 ### C1-R3-JIT
 

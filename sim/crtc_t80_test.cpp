@@ -541,11 +541,14 @@ void test_r3_collision(bool type1, bool held) {
     b.load_prog(0, {0x01,8,0xbd,0xed,0x49,0x76});
   }
   b.until([&] { return d.c0 == 6 && !d.c3 && d.raw_hs; });
+  unsigned first_monitor = 0;
   if (held) {
     b.run(12 * 64);
     b.until([&] { return d.c0 == 3; });
   } else {
-    b.until([&] { return d.c0 == 0 && d.c3 == 2; });
+    b.until([&] { return d.monitor_hs; });
+    b.check(d.c0 == 0 && d.c3 == 2, "first monitor pulse missed C3=2");
+    first_monitor = b.ticks;
   }
   d.cpu_reset = 0;
   b.until([&] { return d.write_active; });
@@ -557,6 +560,11 @@ void test_r3_collision(bool type1, bool held) {
   unsigned monitor_clocks = 0;
   b.until([&] {
     b.check(d.raw_hs && d.ga_intcnt == before, "collision counted a spurious fall");
+    // Both matches are on C0=6, eight characters apart. The GA
+    // should start both monitor pulses at the same point in the line.
+    if (!held && d.monitor_hs)
+      b.check(b.ticks == first_monitor + 8 * 64 + monitor_clocks,
+              "second monitor pulse late, early or interrupted");
     monitor_clocks += d.monitor_hs;
     return d.c0 == (held ? 1 : 5) && d.c3 == (held ? 11 : 15);
   });

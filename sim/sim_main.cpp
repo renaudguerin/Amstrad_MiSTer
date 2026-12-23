@@ -133,14 +133,14 @@ public:
         reset();
     }
 
-    void reset() {
+    void reset(unsigned clocks_before_clken = 0) {
         idle_bus();
         dut_->nRESET = 0;
 
         while (tick_in_character_ != kClkEnPhase) {
             clock_tick();
         }
-        for (unsigned tick = 0; tick < character_clocks_; ++tick) {
+        for (unsigned tick = clocks_before_clken; tick < character_clocks_; ++tick) {
             clock_tick();
         }
 
@@ -1913,20 +1913,42 @@ void test_type0_r0_zero_suppresses_nonzero_r2_hsync(TestBench& test) {
     }
 }
 
-// MODEL LIMIT [CRTC-HS-WINDOW]. On CLKEN release Type 0 can
-// still see C0=0 before the first increment. Type 1 samples later.
+// MODEL LIMIT [CRTC-HS-WINDOW]. E is the first CLKEN after reset.
+// Type 1 needs four clocks before E to sample the departing C0=0.
+// An old delayed rise could still appear as late as E+4.
 void test_hsync_reset_release(TestBench& test) {
     test.use_board_clock();
-    for (unsigned type : {0u, 1u}) {
+    auto check = [&](unsigned type, unsigned lead, bool first_pulse) {
         test.set_crtc_type(type);
         test.write_register(0, 63);
         test.write_register(2, 0);
         test.write_register(3, 4);
-        test.reset();
+        test.reset(lead);
+        for (unsigned t = 0; t < lead; ++t) {
+            test.run_clock_ticks(1);
+            test.expect_hsync_low("before first CLKEN");
+        }
         test.run_clock_ticks(1);
         test.expect_byte("reset release increments C0", 1, test.hcc());
-        test.expect_byte("departing zero starts only Type 0", !type, test.raw_hsync());
-    }
+        test.expect_byte("HSYNC on first CLKEN", first_pulse, test.raw_hsync());
+        for (unsigned t = 1; t < 63 * kClassicCharacterClocks; ++t) {
+            test.run_clock_ticks(1);
+            if (!first_pulse && test.raw_hsync())
+                throw TestFailure("Type 1 reset " + std::to_string(lead) +
+                                  " clocks before E gave a delayed HSYNC at E+" + std::to_string(t));
+            if (first_pulse && t < 4 * kClassicCharacterClocks)
+                test.expect_hsync_high("first width-four pulse");
+            if (t >= 5 * kClassicCharacterClocks)
+                test.expect_hsync_low("no extra pulse before next R2 match");
+        }
+        test.run_clock_ticks(1);
+        test.expect_byte("C0 returns to R2", 0, test.hcc());
+        test.run_clock_ticks(5);
+        test.expect_hsync_high("normal pulse on the next line");
+    };
+    check(0, 0, true);
+    check(1, 4, true);
+    for (unsigned lead = 0; lead < 4; ++lead) check(1, lead, false);
 }
 
 void test_type0_r0_zero_allows_r2_zero_hsync(TestBench& test) {
