@@ -2,7 +2,7 @@
 // Technical information sourced from the "Amstrad CPC CRTC Compendium"
 // by Longshot (CC BY-NC-ND 4.0), French v1.11.
 module crtc_type2_test;
-	reg clock = 0, clken = 0, nreset = 0;
+	reg clock = 0, clken = 0, nclken = 0, nreset = 0;
 	reg write_held = 0;
 	reg enable = 0, cs_n = 1, read_port = 0, rs = 0;
 	reg [7:0] di = 0;
@@ -12,7 +12,8 @@ module crtc_type2_test;
 	wire [4:0] ra;
 
 	crtc_type2 dut (
-		.CLOCK(clock), .CLKEN(clken), .nRESET(nreset), .ENABLE(enable), .WRITE_HELD(write_held),
+		.CLOCK(clock), .CLKEN(clken), .nCLKEN(nclken), .nRESET(nreset),
+		.ENABLE(enable), .WRITE_HELD(write_held),
 		.nCS(cs_n), .R_nW(read_port), .RS(rs), .DI(di), .DO(dout),
 		.SNA_LOAD(1'b0), .SNA_V3(1'b0),
 		.SNA_ADDR('0), .SNA_REGS('0), .SNA_HCC('0), .SNA_ROW('0),
@@ -505,6 +506,30 @@ module crtc_type2_test;
 			       new_r1, x, ma, ra, expected);
 	endtask
 
+	// C2-TERMINAL-BYTE. The border byte is not an R1 transfer.
+	// With R0=3 and R1=4 the pending address stays put, even at the
+	// next character row (FR §17.6.2 p.188, remarks 1 and 2).
+	task automatic verify_terminal_pointer;
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(3);
+		find_origin();
+		write_reg(1, 4);
+		write_reg(0, 3);
+		repeat (2) begin
+			repeat (3) step(1);
+			if (!de || ma !== 14'h1283) $fatal(1, "wrong first byte at R0");
+			nclken = 1;
+			step(0);
+			nclken = 0;
+			if (de || ma !== 14'h1283) $fatal(1, "wrong border byte at R0");
+			step(1);
+			if (!de || ma !== 14'h1280)
+				$fatal(1, "terminal border changed next DE=%b MA=%04x", de, ma);
+		end
+	endtask
+
 	task automatic verify_zero_r1_pointer;
 		nreset = 0;
 		step(0);
@@ -694,6 +719,7 @@ module crtc_type2_test;
 		verify_r1_transfer(8, 255, 14'h1288);
 		verify_r1_transfer(9, 16, 14'h1290);
 		verify_r1_transfer(16, 16, 14'h1288);
+		verify_terminal_pointer();
 		verify_zero_r1_pointer();
 		verify_zero_r1_row_advance();
 		verify_hcc_overflow_address();

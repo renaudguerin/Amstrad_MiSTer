@@ -37,7 +37,7 @@
 // within one character is not measured on a CRTC 2.
 module crtc_type2 (
 	input            CLOCK,
-	input            CLKEN,
+	input            CLKEN, nCLKEN,
 	input            nRESET,
 	input            ENABLE,
 	// A CPU write whose strobe began before CLKEN and is held off ENABLE
@@ -436,6 +436,12 @@ always @(posedge CLOCK) begin
 			hsc <= hsync_state ? hsc + 4'd1 : 4'd0;
 			hsync_released <= 0;
 		end
+
+		// HARDWARE VERIFIED [C2-TERMINAL-BYTE]: if R1 has not closed
+		// display, the last byte at R0 is border (ACCC §17.6.2 p.188).
+		// MODEL LIMIT [C2-TERMINAL-BYTE]: close on the opposite CCLK
+		// edge. Line entry reopens display without an R1 transfer.
+		if (nCLKEN && line_end) horizontal_display <= 0;
 
 		if (!CLKEN && frame_reload_open && write_selected) begin
 			case (selected)
