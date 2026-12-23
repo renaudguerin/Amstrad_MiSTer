@@ -183,9 +183,13 @@ void observe(Registers regs, int reg, uint8_t value, int x, bool outi, int until
         b.tick();
         if (d.video_vs && !vs && start < 0) start = t;
         vs = d.video_vs;
-        if (start < 0) continue;
-        int age = t - start;
+        // A strobe from the preceding line can still be high at VS.
         bool data = d.cpu_iorq && d.cpu_wr && d.cpu_addr == 0xbd00 && d.mem_dout == value;
+        if (start < 0) {
+            wr = data;
+            continue;
+        }
+        int age = t - start;
         if (data && !wr) {
             if (age != writes * line + expected) {
                 std::cerr << "R" << reg << " OUT" << (outi ? "I" : "") << " at "
@@ -319,6 +323,50 @@ bool check_terminal(int last, int displayed) {
         }
     }
     throw std::runtime_error("terminal line not found");
+}
+
+// C2-R1-LIVE. French ACCC §17.5.1 p.187 and SHAKER AO 0098.
+// Write R1=0 either side of line entry, then restore 40 before C0=40.
+// A live display match cannot replace the address comparison on entry
+// (§§17.3, 17.4.3 pp.181,186). With R1=8 restored after C0=8, only
+// a match on entry to 4 or 8 can advance the next row's MA.
+bool check_live_r1() {
+    bool pass = true;
+    auto check = [&](bool outi, int value, int x, int visible, int advance) {
+        auto regs = timing;
+        if (value) regs[1] = 8;
+        const int start = origin + 16 * line; // clear of vertical blank
+        int base = -1, next = -1, bad_de = 0, bad_rgb = 0;
+        observe(regs, 1, value, x, outi, start + line, [&](auto& d, int age) {
+            int pos = age - start;
+            if (pos < 0) return;
+            if (!pos) base = (d.obs_crtc >> 24) & 0x3fff;
+            if (pos == line) next = (d.obs_crtc >> 24) & 0x3fff;
+            // Sample DE where the 40010 captures each byte. The first
+            // dot of the corresponding character appears at +60.
+            if (pos < 40 * 64 && (pos % 64 == 43 || pos % 64 == 63))
+                bad_de += d.video_de != (pos < visible * 64);
+            if (pos >= 60 && pos < 40 * 64 + 60)
+                bad_rgb += d.video_rgb != (pos < visible * 64 + 60 ? 0x3f : 0x15);
+        });
+        int delta = (next - base) & 0x3fff;
+        if (!bad_de && !bad_rgb && delta == advance) return;
+        std::cerr << "R1=" << value << " OUT" << (outi ? "I" : "") << " C0=" << x
+                  << " wrong DE bytes=" << bad_de << " RGB clocks=" << bad_rgb
+                  << " MA advance=" << delta << " expected " << advance << '\n';
+        pass = false;
+    };
+    for (bool outi : {false, true}) {
+        // Write position, visible characters, next-row MA increment.
+        check(outi, 0, 63, 0, 40);
+        check(outi, 0, 0, 0, 40);
+        check(outi, 0, 1, 40, 40);
+        check(outi, 4, 3, 4, 4);
+        check(outi, 4, 4, 4, 0);
+        check(outi, 4, 5, 40, 0); // missed both comparisons in this window
+        check(outi, 4, 8, 8, 8);  // old R1 already matched
+    }
+    return pass;
 }
 
 // FR §17.6.2 describes reaching R0 without an R1 match. Move R1
@@ -495,6 +543,7 @@ int main(int argc, char** argv) {
         pass &= check_r6(outi, true, 44);
         pass &= check_r6(outi, true, 4, true);
     }
+    pass &= check_live_r1();
     pass &= check_missed_r1();
     pass &= check_start_address();
     pass &= check_hsync_release();
