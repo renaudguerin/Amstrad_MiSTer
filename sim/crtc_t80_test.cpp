@@ -254,9 +254,9 @@ void run_outi_r5_rfd(bool on_r0) {
   b.check(b.d.ma == (on_r0 ? 0x1234 : 0x1244), "OUTI next-row address");
 }
 
-// MODEL LIMIT [C1-RFD-PARITY] A held OUTI can arm RFD at an
-// ordinary frame origin. The outgoing even parity inhibits saves
-// through the following frame. An odd arm leaves them enabled.
+// HARDWARE VERIFIED [C1-RFD-PARITY] A held OUTI on the last character of
+// an even frame leaves saves ordinary in the next one, as after an odd
+// frame (picture V9). MODEL LIMIT [C1-RFD-PARITY] Origin cancels the arm.
 void test_outi_r5_origin(bool even) {
   Bench b(true, 5, 63, 6, 5, 4, 1, 46, 0x8e, 40, 0x3000);
   auto &d = b.d;
@@ -283,7 +283,7 @@ void test_outi_r5_origin(bool even) {
   for (unsigned row = 1; row <= 5; ++row) {
     b.pos(row, 0, 0);
     std::cout << " " << d.ma;
-    match &= d.ma == (even ? 0x3000 : 0x3000 + 40 * row);
+    match &= d.ma == 0x3000 + 40 * row;
   }
   std::cout << "] " << std::dec;
   b.check(match, "wrong row addresses after an RFD arm at origin");
@@ -691,12 +691,12 @@ void test_r3_collision(bool type1, bool held) {
 
 // French ACCC v1.11 §11.6 pp.89–90, §17.4.2 pp.184–185. Moving R1
 // behind C0 on the last raster misses the save while R1 remains in range.
-// Infer that the live R12/R13 source survives until the next row's save.
-// R1>R0 or RFD on that last raster instead leaves the previous frame's
-// final save in use (3000h + 39 * 40 = 3618h).
-// The bench starts its program in the first odd frame after reset.
-// RFD armed then permits the row 1 save, giving 3640h at 2/0
-// (C1-RFD-PARITY, French §11.6.1 p.90).
+// HARDWARE VERIFIED [C1-MA-SOURCE] The row end still releases R12/R13 and
+// leaves the previous frame's final save in use (V8), here
+// 3000h + 39 * 40 = 3618h. R1>R0 does the same (p.89).
+// The bench starts its program in the first odd frame after reset. RFD on
+// that last raster is then released too, and the row 1 save gives 3640h at
+// 2/0 (C1-RFD-PARITY, French §11.6.1 p.90, case 2).
 void test_row0_save(uint8_t r1, bool rfd, unsigned first, unsigned changed) {
   Bench b(true, 5, 63, 25, 38, 30, 7, 46, 0x8e, 40, 0x3000);
   auto &d = b.d;
@@ -766,7 +766,7 @@ int main(int argc, char **argv) {
   run_case("Type 0 OUTI R3=0 at R2", [] { test_outi_zero(false); });
   run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", [] { test_outi_zero(true); });
   run_case("Type 1 R1 ahead of C0", [] { test_row0_save(36, false, 0x3024, 0x3024); });
-  run_case("Type 1 R1 behind C0", [] { test_row0_save(20, false, 0x3000, 0x1000); });
+  run_case("Type 1 R1 behind C0", [] { test_row0_save(20, false, 0x3618, 0x3618); });
   run_case("Type 1 R1 beyond R0", [] { test_row0_save(64, false, 0x3618, 0x3618); });
   run_case("Type 1 R1 behind C0, last-line RFD", [] { test_row0_save(20, true, 0x3618, 0x3618); });
   run_case("Type 1 OUT (C), C for R5 RFD", test_out_r5_rfd);

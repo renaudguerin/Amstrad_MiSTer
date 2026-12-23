@@ -245,19 +245,28 @@ void r6_sticky(Strobe phase) {
   // Do not preserve old-R6 reopening predicate as part of the RFD repair.
   b.check(!b.d.de_out, "ordinary R6 border must remain sticky");
 }
-// F17 / French §11.6.1 p90: an RFD on C9=R9 arms parity while
-// disabling the start-address source; ordinary row advance/save still wins.
-void r5_last_line(Strobe phase) {
+// An RFD on C9=R9. HARDWARE VERIFIED [C1-MA-SOURCE] An even held arm shows
+// the saved pointer for one line, then R12/R13 (V10 band 4).
+// MODEL LIMIT [C1-MA-SOURCE] An enabled write reaches the first reload. An
+// odd arm keeps the ordinary pointer (French §11.6.1 p.90, case 2).
+void r5_last_line(Strobe phase, bool odd) {
   Bench b;
+  if (odd) {
+    b.until([&] { return b.d.row == 3; });
+    b.until([&] { return b.d.row == 0; });
+  }
+  // Rows start at 1234h + 8 per row while saves continue.
   b.pos(1, 3, 15);
   b.write(phase, 1);
   b.seam();
   b.check(b.d.row == 2 && b.d.line == 0, "terminal-C9 row advance");
-  b.check(b.d.ma == 0x1244,
-          "terminal-C9 RFD must use normally saved next-row MA");
+  b.check(b.d.ma == (odd || phase.held() ? 0x1244 : 0x1234),
+          "terminal-C9 RFD first reload at 2/0");
+  b.pos(2, 1, 0);
+  b.check(b.d.ma == (odd ? 0x1244 : 0x1234), "terminal-C9 RFD second reload at 2/1");
   b.wait_release();
   b.pos(3, 0, 0);
-  b.check(b.d.ma == 0x1244, "terminal-C9 RFD suppresses the following row save");
+  b.check(b.d.ma == (odd ? 0x124c : 0x1234), "terminal-C9 RFD following row");
 }
 // Cross-module lifecycle control: an accepted bus event must not outlive
 // the selected engine or reset/snapshot ownership change before consumption.
@@ -549,7 +558,8 @@ int main() {
       test("R6 zero with no preceding equality" + aperture,
            [&] { r6_zero_across_frame(phase, write_char, false); });
     }
-    test("R5 terminal C9" + s, [&] { r5_last_line(phase); });
+    test("R5 terminal C9, even" + s, [&] { r5_last_line(phase, false); });
+    test("R5 terminal C9, odd" + s, [&] { r5_last_line(phase, true); });
   }
   test("R6 zero equality at adjustment frame boundary", r6_zero_across_adjustment);
   test("frozen R6 write completes the open Mode 2 byte", [] { r6_frozen_video(true); });

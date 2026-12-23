@@ -230,13 +230,13 @@ end
 // a held R5 can still arm RFD on the last character.
 // MODEL LIMIT [C1-RFD-PARITY] A held arm misses the current reload.
 // In RFDTEST it arms at the end of 4/0 and first shows the base on 4/2.
-wire direct_last = decoded == limit;
 wire ready5 = step && r5_was_zero && adjust != 0;
-wire arm5 = ready5 || (step && r5_was_zero && b5 && DI[4:0] != 0);
+wire held5 = step && r5_was_zero && b5 && DI[4:0] != 0;
 
 // French §13.7.1.2 p.126. Only W0 can postpone the vertical deadline.
 // MODEL LIMIT [C1-RFD-R0-WIDEN] Recheck the pair at the extended end.
 reg extended;
+wire direct_last = decoded == limit;
 wire widen = store[0] && hcc == R0_h_total && DI > hcc && direct_last &&
              row_last_w && adjust == 0 && !in_adj && !in_extra_line;
 wire arm0 = extended && step && (!direct_last || (!row_last_w && !parity_frame));
@@ -246,33 +246,29 @@ always @(posedge CLOCK) begin
 	else if (CLKEN && step) extended <= 0;
 end
 
-// HARDWARE VERIFIED [C1-RFD-PARITY] A later IVM toggle does not
-// prevent the save after an odd arm. MODEL LIMIT [C1-RFD-PARITY]
-// An even arm inhibits saves immediately and wins over origin.
-// An R5 arm on the direct match ends base selection without a VMA' save.
-// Saves use the ordinary IVM comparison (French §§11.6.1–2,19.8.2).
+// French §§11.6.1–2 pp.90–91. An even arm inhibits saves for the rest of
+// the frame. HARDWARE VERIFIED [C1-RFD-PARITY] A later IVM toggle does
+// not prevent the save after an odd arm, and rows advance normally
+// after an even arm at origin. MODEL LIMIT [C1-RFD-PARITY]
+// Origin clears that arm, rather than the arm missing.
+// HARDWARE VERIFIED [C1-MA-SOURCE] The live source ends on the ordinary
+// row end (French §19.8.2 p.226), even if C0 missed R1. An even arm keeps
+// it live, including one on that same row end or with R1 above R0.
+// MODEL LIMIT [C1-MA-SOURCE] An odd arm on the row end is released.
 reg use_base, inhibit_save;
-wire inhibit_now = (arm5 || arm0) && !parity_frame;
+wire arm = ready5 || held5 || arm0;
+wire inhibited = inhibit_save || (arm && !parity_frame);
 wire save_ma = hcc == R1_h_displayed && (ordinary_row_last || in_extra_line) &&
-               !inhibit_save && !inhibit_now;
-
-// French §§11.6,17.4.2,19.8.2 pp.89,184–185,226. MODEL LIMIT [C1-MA-SOURCE]
-// Missing R1 leaves the source live. R1 above R0 releases it at the end of
-// the row, on the comparison saves use, so both IVM fields agree. Test it
-// only at the vertical step so a temporary excursion cannot release early.
-wire release_base = save_ma || (direct_last && arm5) ||
-                    (step && ordinary_row_last && R1_h_displayed > total);
+               !inhibited;
+wire release_base = save_ma || (step && ordinary_row_last && !inhibited);
 always @(posedge CLOCK) begin
 	if (!nRESET || SNA_LOAD) begin
 		use_base <= 0;
 		inhibit_save <= 0;
 	end else if (CLKEN) begin
-		if (frame_new_w) use_base <= 1;
-		else if (release_base) use_base <= 0;
-		else if (arm5 || arm0) use_base <= 1;
-
-		if (inhibit_now) inhibit_save <= 1;
-		else if (frame_new_w) inhibit_save <= 0;
+		// Row zero selects R12/R13 by itself in load_base below.
+		use_base <= !frame_new_w && !release_base && (use_base || arm);
+		inhibit_save <= !frame_new_w && inhibited;
 	end
 end
 

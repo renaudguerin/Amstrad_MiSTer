@@ -1001,17 +1001,17 @@ common test and the limits of the timing evidence.
   The test writes the firmware's CRTC registers, then waits for 0 or 10,000 µs. The
   two waits give the ST of the two photographs, but the field and the exact position
   at the start are not known, nor is the moment R was pressed.
-- **Pictures.** V3 to V7 match. Five do not. Rows below are memory rows, eight lines
+- **Pictures.** V3 to V10 match. Two cuts differ. Rows below are memory rows, eight lines
   each unless rasters follow. B is the row at R12=32h.
 
   | Page | CPC 6128 | RTL | Entry |
   |---|---|---|---|
   | V1, V2 | cut at byte 40, 42 | 41, 43 | C0-PROBE-3 |
-  | V8, second row | blank | 0 for three lines, B for three, 0 for two | C1-MA-SOURCE |
-  | V8, third row | byte 3E0h for two lines, then 0 | 1 for two lines, then 0 | C1-MA-SOURCE |
-  | V9, last six rows | 0 1 2 3 4 5 | 0 0 0 0 0 0 | C1-RFD-PARITY |
-  | V10, fourth band | 0 1, one line of 2, then 0 | 0 1 2 2 | C1-MA-SOURCE |
-  | V10, last three rows | 0 B 0 | 1 1 1 | C1-MA-SOURCE |
+
+  V8 shows a blank second row. The third starts at byte 3E0h for two lines,
+  then returns to row zero (C1-MA-SOURCE). On V9 all three staircases advance
+  normally (C1-RFD-PARITY). The even arms on V10 keep the base selected
+  across the row end (C1-MA-SOURCE). All three run in `classic-crtc-probe3-test`.
 - **How the pictures were read.** Each photograph was fitted to the screen memory
   that the program draws, with a smooth surface. Every line was then compared with
   all the memory rows, without using the expected one. All lines agree, except where
@@ -1359,50 +1359,66 @@ timing, independently of that display policy.
 
 ### C1-MA-SOURCE
 
-- **Rule.** At C0=0 the incoming row zero can load R12/R13 independently
-  of the source selected at origin. A save at C0=R1 on the last raster
-  copies MA into VMA' and releases the live source. Missing an in-range
-  R1 leaves it selected. With R1 above R0, C9=R9 alone suffices for release
-  (French ACCC §§11.6,17.4.2,20.3.2 pp.89,184–185,242).
-- **Model limit.** Sample R1 above R0 at the vertical step, on the
-  row-end comparison that saves use. In IVM that comparison ignores
-  parity (§19.8.2 p.226), so both fields repeat VMA' from row one.
-  §17.4.2 describes this repetition without an interlace condition, but
-  neither page shows R1 above R0 in IVM. The same release applies after
-  an even RFD arm and wins over an R5 arm on that row end. Bare
-  255→0 can load the base even after a save on row zero, but only
+- **Rule.** Row zero loads each line from R12/R13. On later rows R12/R13
+  stay selected only after an RFD arm. An ordinary row end that allows
+  saves ends the selection, whether or not C0 met R1. With no save, the
+  next row shows the last VMA' (French ACCC §§11.6,17.4.2,20.3.2
+  pp.89,184–185,242). An even arm forbids saves, so the selection then
+  lasts until the frame ends.
+- **Measured on 2026-12-23.** CPC 6128, CRTC 1, third probe disk (D10),
+  pictures V8 and V10. Digits are memory rows, one per displayed row.
+
+  | Picture and band | Setup | Rows |
+  |---|---|---|
+  | V8 | R1 moved behind C0 on the last raster of row zero | Row one is blank. Row two starts at 3E0h and the moved base never appears |
+  | V10, 2 | R1=70 throughout | `055` |
+  | V10, 3 | The same with IVM on the first three rows | `0555` |
+  | V10, 4 | Even held arm on the last raster of row one | `0100` |
+  | V10, 5 | The same in IVM on raster 6 with R9=7 | `0100` |
+  | V10, 6 | Even arm on 1/0, then R1=70 across the end of row one, R12=32h for the fourth row | `0 1/0 0B0` |
+
+  Bands 4 and 5 show one line of row two before the base returns. The
+  missing right marks on the four short rows show an even field.
+- **What this corrects.** Page 89 says that the source stays live when
+  the save condition on the last raster is not met, and exempts R1
+  above R0. V8 shows the same release for an in-range R1 that C0
+  missed. Page 90 says that an arm on C9=R9 disables R12/R13. It
+  describes the second frame, which saves. Bands 4 and 5 show that the
+  even arm does the opposite.
+- **Model limit.** Four parts are inferred.
+  - An odd arm on the last raster is released (p.90, case 2). The disk
+    has no such arm away from origin.
+  - The row end is the comparison that counts C4, on the live R9. In
+    IVM it ignores parity (§19.8.2 p.226). Band 5 is the only
+    measurement that separates the two comparisons, and only for an
+    even arm. An R9 write on that same character is untested.
+  - An enabled R5 write on the last raster reaches the first reload.
+    The disk used a held OUTI, which misses it (C1-RFD-PARITY).
+  - The R0-widening arm follows C1-RFD-R0-WIDEN.
+
+  Bare 255→0 can load the base even after a save on row zero, but only
   a true horizontal wrap restores VMA' or opens horizontal display.
   Forward enabled R12/R13 writes on all base loads. A base load alone
   never changes VMA'. Keep the separate row-one adjustment rule of
   §11.2.4 p.85.
-- **Checks.** In `crtc-t80-test`, move R1 from 40 to 20 at 0/7/30,
-  restore 40 at 1/0/13 and write R12=10h at 1/2/12. The predicted MA
-  at 1/0, 1/3 and 2/0 is 3000h, 1000h and 1028h. R1=36 saves 3024h.
-  R1=64 or an RFD arm at 0/7/63 instead uses the previous frame's
-  3618h. `type1_transient_r1` briefly raises R1 above R0 before
-  missing it. `type1_row_zero_overflow` distinguishes the two wraps.
+- **Tested by.** `type1_missed_r1` for V8 and `type1_even_arm_row_end`,
+  `type1_even_arm_ivm_row_end` and `type1_even_arm_wide_r1` for bands
+  4 to 6, with the same writes on a shorter frame. In `crtc-t80-test`, move R1 from
+  40 to 20 at 0/7/30, restore 40 at 1/0/13 and write R12=10h at
+  1/2/12. MA is 3618h at 1/0 and 1/3, the previous frame's final save.
+  R1=36 saves 3024h instead. R1=64 or an odd arm at 0/7/63 also gives
+  3618h. `type1_odd_arm_row_end`, `t13c` and `t13n` hold the odd
+  controls. `type1_row_zero_overflow` distinguishes the two wraps.
 - **Checks in IVM.** An ordinary frame saves 34B0h, then R1=70 and
   R12=10h. `type1_ivm_wide_r1_r9_7` and `type1_ivm_wide_r1_r9_6`
   predict 1000h on row zero and 34B0h on rows 1–5 in both fields. An
-  R1 of 40 on row six then saves 34D8h. Including parity in the release
-  gave 1000h on rows 1–5 of even fields with R9=7 and on row 1 of odd
-  fields with R9=6. `type1_ivm_missed_r1_r9_7` and
-  `type1_ivm_missed_r1_r9_6` raise R1 above R0 briefly on the last
-  raster, then miss it in range. Row one keeps 1000h in both fields.
-- **Known mismatch:** C1-PROBE-3, pages V8 and V10.
-  - V8 misses the save of row zero in range. The next row is blank on the CPC, so it
-    shows neither the base nor the R12 change made during it. The row after it starts
-    at byte 3E0h, which the last save of the frame before would give if each row still
-    advanced by 80. The RTL keeps the live base.
-  - V10 without RFD agrees: with R1=70 the rows repeat VMA', in IVM too. After an even
-    arm at the end of a progressive row the CPC shows the base on all later rows. The
-    RTL returns to VMA'. If R1 rises above R0 after an even arm, the CPC still follows
-    R12, and the RTL does not. The same arm in IVM agrees.
-- **Open.** Repeat the R1 variants on a 6128 with distinct patterns at
-  each base and at the previous frame's final save. Move the base
-  between reloads to distinguish live selection from a copied pointer.
-  In IVM with R1 above R0, photograph rows 0–5 of each field for R9=6
-  and 7, without RFD and then after an even arm.
+  R1 of 40 on row six then saves 34D8h. `type1_ivm_missed_r1_r9_7` and
+  `type1_ivm_missed_r1_r9_6` bring R1 into range behind C0 on the last
+  raster of row zero. Row one shows 34B0h in both fields.
+- **Source:** `IMG_5205` (V8) and `IMG_5207` (V10) in
+  `local/captures/crtc-probe-disk-3/6128/`.
+- **Open.** Arm on the last raster of a middle row in an odd frame, held
+  and enabled. Repeat bands 3 and 5 in an odd field and with R9=6.
 
 ### C1-RFD-PARITY
 
@@ -1443,23 +1459,23 @@ timing, independently of that display policy.
 - **Open:** Whether that exit makes the frame odd at all. If it does not, V4 is an even
   arm, and V3 and V4 say nothing about an odd frame. That the save of VMA' is
   suppressed is one explanation of the constant memory row, a repeated reload is
-  another. Three more points are inferred. Arming in an even frame keeps the save
+  another. Two more points are inferred. Arming in an even frame keeps the save
   suppressed if the parity later turns odd. The same rule applies when an R0
-  widening arms RFD. An even arm inhibits saves through the following
-  frame if it coincides with origin.
-- **Model limit at ordinary origin.** A held OUTI writing R5=1 can
-  arm RFD while the old R5=0 still ends the frame. In `crtc-t80-test`
-  the strobe starts seven clocks before CLKEN at C4/C9/C0=5/1/63
-  with R0=63, R1=40, R4=5, R8=0, R9=1 and base 3000h. After an even
-  frame the model predicts 3000h at the start of rows 1–5. After an
-  odd frame it predicts 3028h, 3050h, 3078h, 30A0h and 30C8h.
-  In both cases row 1 starts at 3028h after the next origin.
-- **Known mismatch at ordinary origin:** Page V9 of C1-PROBE-3 repeats this
-  terminal OUTI with R9=7, in three frames of 6, 6 and 27 rows per field. After the
-  even arm the CPC 6128 advances normally over rows 0 to 5. The RTL repeats the base.
-  The rows after the odd arm and the reference agree. Line 96 below the reference is
-  not lit apart, so the frame did not slip by a line. The page cannot tell an arm that
-  missed from one that the new frame cancelled.
+  widening arms RFD.
+- **Measured at origin on 2026-12-23.** CPC 6128, CRTC 1, third probe
+  disk (D10), picture V9. An OUTI writes R5=1 at 5/7/63 with R4=5 and
+  R5=0, on the last character of an odd frame and then of an even one.
+  All three bands read `012345`. The rows advance normally in the frame
+  after either write. No separate thin line shows above the last band,
+  which would have meant that the first write delayed the second frame.
+- **Model limit at origin.** The picture cannot tell a cancelled arm
+  from one that missed. The model lets origin clear it, because the
+  same held write arms on other line ends (RFDTEST, and V2 to V4 of
+  C1-PROBE-2). Every arm yields to origin, including an R0-widening one.
+- **Tested by** `crtc-t80-test`, with the OUTI seven clocks before CLKEN
+  at 5/1/63, R9=1 and base 3000h. After even and odd frames alike,
+  rows 1–5 start at 3028h, 3050h, 3078h, 30A0h and 30C8h.
+- **Source:** `IMG_5206` in `local/captures/crtc-probe-disk-3/6128/`.
 
 ### C1-START-COMPARE
 
@@ -1481,6 +1497,9 @@ timing, independently of that display policy.
   line. At the real line end, RFD arms if C9 differs from R9. If only C4 differs
   from R4, it arms on an even ParityFrame only (ACCC §13.7.1.2 p.126, §13.6.2
   p.124).
+- **Model limit.** The comparison with R9 includes parity in IVM, and this arm
+  always reloads R12/R13 at once. No measurement covers it. The row-end
+  release of C1-MA-SOURCE then applies as for an R5 arm.
 - **Measured on another line:** Trials 027 to 029 of C1-PROBE-2. R0=87 by
   `OUT (C),r8` at C0=62 or 63 extends an ordinary line of a row (`03FF 0139`). At C0=64
   it is too late (`3FFF 0138`).

@@ -6446,7 +6446,10 @@ void test_type1_rfd_alternates_save_by_frame_parity(TestBench& test) {
     test.expect_ma("odd frame consumes the new R1 save", 0x2054);
 }
 
-void test_type1_rfd_r1_gt_r0_bare_c9_disarms(TestBench& test) {
+// French ACCC §11.6 p.89: with R1 above R0, C9=R9 alone ends the live
+// source. HARDWARE VERIFIED [C1-MA-SOURCE] On V10 band 6 an even arm keeps
+// it live across that row end. MODEL LIMIT [C1-MA-SOURCE] the odd arm here.
+void test_type1_rfd_r1_gt_r0_bare_c9(TestBench& test, bool odd) {
     test.set_crtc_type(1);
     RegisterProgram registers = kRfdRegisters;
     registers[0].second = 3;
@@ -6454,20 +6457,22 @@ void test_type1_rfd_r1_gt_r0_bare_c9_disarms(TestBench& test) {
     program_registers(test, registers);
     test.select_register(5);
     test.reset();
+    if (odd) test.run_characters(16);  // One frame of four 4-character lines.
 
-    // ACCC v1.11 section 11.6, page 88 (findings-review B6): with R1>R0,
-    // C0 can never reach R1, so the bare C9==R9 match must disarm the
-    // VMA-source state.  Trigger on C9=0, then enter C9=R9=1; no VMA' save
-    // is possible in this geometry.
+    // Arm on C9=0, then enter C9=R9=1. C0 never reaches R1, so no VMA'
+    // save is possible and VMA' stays at its reset value of zero.
     test.run_characters(3);
     test.write_selected_register_at_clken(1);
     test.run_clock_ticks(1);
-    // Change the start after the bare C9 match. A stale source would
-    // reload it on the next row even though no R1 save was possible.
+    test.write_register(5, 0);
+    // Move the base after that line has started. Only a source that is
+    // still live can show it on the next row.
     test.write_register(13, 0x55);
     test.run_characters(4);
     test.expect_c4("R1>R0 enters row one", 1);
-    test.expect_ma("bare C9 match stops R12/R13 reloads", 0);
+    test.expect_ma(odd ? "bare C9 match stops R12/R13 reloads"
+                       : "even arm keeps R12/R13 across the bare C9 match",
+                   odd ? 0 : 0x55);
 }
 
 void test_type1_rfd_final_line_write_enters_adjustment(TestBench& test) {
@@ -6498,7 +6503,12 @@ void test_type1_rfd_final_line_write_enters_adjustment(TestBench& test) {
         0x1234);
 }
 
-void test_type1_rfd_trigger_on_c9_eq_r9_disables_vma_source(TestBench& test) {
+// French ACCC §11.6.1 p.90 says that an arm on C9=R9 disables R12/R13 in
+// its description of the second frame, which saves (case 2).
+// HARDWARE VERIFIED [C1-MA-SOURCE] In an even frame (V10 bands 4 and 5) the
+// arm keeps the source live. MODEL LIMIT [C1-MA-SOURCE] the odd half and an
+// enabled write, where the disk used a held OUTI.
+void test_type1_rfd_trigger_on_c9_eq_r9(TestBench& test, bool odd) {
     test.set_crtc_type(1);
     RegisterProgram registers = kRfdRegisters;
     registers[4].second = 3;  // R4=3
@@ -6508,61 +6518,108 @@ void test_type1_rfd_trigger_on_c9_eq_r9_disables_vma_source(TestBench& test) {
     test.write_register(13, 0x34);
     test.select_register(5);
     test.reset();
-    // French 11.6.2 pp.90-91: IVM ON/OFF fixes even parity and, before an
-    // RFD, gives case 1, so case 1 is even ParityC9.  Two complete frames
-    // (19.5.3 p.209) leave the fixture even again with a normal VMA' history.
-    test.run_characters(128);
+    // Reset starts an even frame of 64 characters. Parity alternates
+    // from there (19.5.3 p.209).
+    test.run_characters(odd ? 64 : 128);
 
-    // Step 1: Trigger an initial RFD on Row 0, Line 0 (C9=0 != R9=1) at C0=R0=7:
+    // Arm once on row 0, line 0 (C9=0 != R9=1) at C0=R0=7.
     test.run_characters(7);
-    test.expect_c4("initial RFD trigger at row 0", 0);
-    test.expect_line("initial RFD trigger at C9=0", 0);
+    test.expect_c4("first arm on row 0", 0);
+    test.expect_line("first arm on C9=0", 0);
     test.write_selected_register_at_clken(1);
-    test.expect_ma(
-        "initial RFD trigger reloads R12/R13 on the arming rollover",
-        0x1234);
+    test.expect_ma("first arm reloads R12/R13 on its rollover", 0x1234);
     test.write_register(5, 0);
-
-    // During Row 0 Line 1, program a new base (0x2050):
     test.write_register(12, 0x20);
     test.write_register(13, 0x50);
 
-    // Advance through Row 0 Line 1 (8 chars) to Row 1 Line 0 (C4=1, C9=0):
+    // Row 0 saves 1234h + R1 only in the odd frame.
     test.run_characters(8);
-    test.expect_c4("reaches row 1 line 0", 1);
-    test.expect_line("reaches row 1 line 0 C9=0", 0);
-    test.expect_ma("RFD source flag reloaded 0x2050 on row 1 line 0", 0x2050);
-
-    // During Row 1 Line 0, program another base (0x3070):
+    test.expect_c4("reaches row 1", 1);
+    test.expect_line("reaches row 1 line 0", 0);
+    test.expect_ma("row 1 source", odd ? 0x1238 : 0x2050);
     test.write_register(12, 0x30);
     test.write_register(13, 0x70);
 
-    // Advance to Row 1, Line 1 (C9=1 == R9=1) at C0=R0=7:
+    // Arm again on the last raster of row 1. In the odd frame the row
+    // already saved 1238h + R1 at C0=R1 on this line.
     test.run_characters(8 + 7);
-    test.expect_c4("reaches row 1 line 1", 1);
-    test.expect_line("reaches C9=R9=1", 1);
-
-    // Step 2: Trigger repeated RFD on line where C9==R9:
+    test.expect_c4("second arm on row 1", 1);
+    test.expect_line("second arm on C9=R9", 1);
     test.select_register(5);
     test.write_selected_register_at_clken(1);
+    test.write_register(5, 0);
+    for (unsigned line : {0, 1}) {
+        test.run_characters(line ? 8 : 1);  // Sample at C0=1.
+        test.expect_c4("row after the second arm", 2);
+        test.expect_line("raster after the second arm", line);
+        test.expect_ma("source after an arm on the last raster", odd ? 0x123d : 0x3071);
+    }
+}
 
-    // Complete the OUT R5,0 recipe so adjustment does not engage:
+// The row ends of picture V10 on the third 6128 probe disk. R0=63, R1=40,
+// R9=7 and the base is 3000h, so row n starts at 3000h + 40n after ordinary
+// saves. HARDWARE VERIFIED [C1-MA-SOURCE] The three even cases.
+// MODEL LIMIT [C1-MA-SOURCE] An odd arm on the last raster is released.
+enum class RowEnd { kEven, kEvenIvm, kEvenWideR1, kOdd };
+void test_type1_arm_and_row_end(TestBench& test, RowEnd kind) {
+    test.use_board_clock();
+    test.set_crtc_type(1);
+    program_registers(test, {{
+        {0, 63}, {1, 40}, {2, 46}, {3, 0x8e}, {4, 6}, {5, 0}, {6, 25}, {7, 30}, {8, 0}, {9, 7},
+    }});
+    test.write_register(12, 0x30);
+    test.write_register(13, 0);
+    test.reset();
+    // Reset starts an even frame. Frames alternate from there.
+    test.run_characters((kind == RowEnd::kOdd ? 1 : 2) * 7 * 8 * 64);
+
+    const bool wide = kind == RowEnd::kEvenWideR1;
+    if (kind == RowEnd::kEvenIvm) {
+        d6_wait_position(test, 1, 0, 28);
+        test.write_register(8, 3);
+    }
+    d6_wait_position(test, 1, wide ? 0 : kind == RowEnd::kEvenIvm ? 6 : 7, 62);
+    test.run_to_c0(63);  // Align to the character for the OUTI strobe.
+    test.select_register(5);
+    test.run_clock_ticks(55);
+    test.expect_byte("strobe starts on C0=R0", 63, test.c0());
+    test.held_write_selected_register(1, 32);
+    test.run_to_c0(2);
     test.write_register(5, 0);
 
-    // Advance across the rollover to Row 2 Line 0 (C4=2, C9=0):
-    // Because the source flag was disabled by the C9=R9 trigger, VMA must NOT reload
-    // 0x3070 (which would produce MA=0x3071 at C0=1). Instead, it loads VMA' (0x1244), retained from the preceding frame:
-    // base 0x1234 + four rows * R1=4 (French 11.6.1 p.90).
-    test.run_characters(1);
-    test.expect_c4("advances to row 2 line 0", 2);
-    test.expect_line("reaches row 2 line 0", 0);
-    test.expect_ma("MA on row 2 line 0 did not reload from R12/R13 (0x3070)", 0x1245);
-
-    // Advance through line 0 of Row 2 to line 1 of Row 2:
-    test.run_characters(8);
-    test.expect_c4("advances to row 2 line 1", 2);
-    test.expect_line("reaches row 2 line 1", 1);
-    test.expect_ma("MA on row 2 line 1 continues without reloading 0x3070", 0x1245);
+    if (wide) {
+        // Row 0 saved 3028h. The held arm shows its base from raster 2.
+        test.run_to_c0(0);
+        test.expect_ma("live base on 1/2", 0x3000);
+        d6_wait_position(test, 1, 2, 12);
+        test.write_register(1, 70);
+        d6_wait_position(test, 2, 0, 0);
+        test.expect_ma("wide R1 does not release an even arm", 0x3000);
+        test.run_to_c0(12);
+        test.write_register(1, 40);
+        d6_wait_position(test, 2, 7, 28);
+        test.write_register(12, 0x32);
+        d6_wait_position(test, 3, 0, 0);
+        test.expect_ma("row 3 follows the moved base", 0x3200);
+        test.run_to_c0(28);
+        test.write_register(12, 0x30);
+        d6_wait_position(test, 4, 0, 0);
+        test.expect_ma("row 4 follows it back", 0x3000);
+        return;
+    }
+    // Row 1 saved 3050h at C0=40, before the arm. A held arm misses the
+    // reload at its own line end, so that pointer shows for one line.
+    test.expect_c4("row after the arm", 2);
+    test.expect_ra("raster after the arm", 0);
+    test.expect_ma("saved pointer on 2/0", 0x3050 + 2);
+    if (kind == RowEnd::kEvenIvm) {
+        test.run_to_c0(28);
+        test.write_register(8, 0);
+    }
+    d6_wait_position(test, 2, 1, 0);
+    test.expect_ma("source on 2/1", kind == RowEnd::kOdd ? 0x3050 : 0x3000);
+    d6_wait_position(test, 3, 0, 0);
+    test.expect_ma("source on 3/0", kind == RowEnd::kOdd ? 0x3078 : 0x3000);
 }
 
 // t13o-t13q: RFD parity management is frame-local and keyed to ParityFrame
@@ -6696,21 +6753,26 @@ void test_type1_rfd_successful_save_retires_parity_management(
     test.expect_ma("row 2 consumes the saved VMA'", 0x1050);
 }
 
-// French ACCC §§11.6,17.4.2 pp.89,184–185. MODEL LIMIT [C1-MA-SOURCE]
-// R1 above the total releases the live base only at the vertical step.
-// A transient excursion followed by a missed save leaves it selected.
-void test_type1_transient_r1(TestBench& test) {
-    test.prepare_for_reset(1);
-    test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, 30, 0, 7});
-    test.write_register(12, 0x30);
-    test.reset();
-    test.run_characters(39 * 8 * 64);
-    d6_wait_position(test, 0, 7, 10);
-    test.write_register(1, 70);
-    test.run_to_c0(20);
-    test.write_register(1, 15);
-    d6_wait_position(test, 1, 0, 0);
-    test.expect_ma("transient R1>R0 preserves the live base", 0x3000);
+// HARDWARE VERIFIED [C1-MA-SOURCE] On picture V8 of the third 6128 probe
+// disk C0 misses an in-range R1 on 0/7, and row one shows the last pointer
+// of the previous frame. French ACCC §11.6 p.89 states this for R1 above R0
+// only. A brief excursion above R0 must not matter either.
+void test_type1_missed_r1(TestBench& test) {
+    for (bool excursion : {false, true}) {
+        test.prepare_for_reset(1);
+        test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, 30, 0, 7});
+        test.write_register(12, 0x30);
+        test.write_register(13, 0);
+        test.reset();
+        test.run_characters(39 * 8 * 64);
+        d6_wait_position(test, 0, 7, 10);
+        if (excursion) test.write_register(1, 70);
+        test.run_to_c0(20);
+        test.write_register(1, 15);
+        d6_wait_position(test, 1, 0, 0);
+        // The first frame saved 39 rows of 40 characters.
+        test.expect_ma("row after a missed R1", 0x3000 + 39 * 40);
+    }
 }
 
 // Enter interlace video mode with pin-level writes. An ordinary frame of
@@ -6778,10 +6840,11 @@ void test_type1_ivm_wide_r1(TestBench& test, unsigned r9) {
     test.expect_ma("an in-range R1 saves the next row", 0x34d8);
 }
 
-// French ACCC §11.6 p.89: a missed in-range R1 keeps R12/R13 selected. In
-// IVM neither the row end nor an earlier R1 above R0 may release it.
+// C1-MA-SOURCE (V8), extended to IVM: the row that misses an in-range R1
+// releases R12/R13 in both fields. R1 is 70 everywhere else, so nothing
+// saves and VMA' keeps the 34B0h of the ordinary frame.
 void test_type1_ivm_missed_r1(TestBench& test, unsigned r9) {
-    enter_ivm_after_ordinary_frame(test, r9, 40);
+    enter_ivm_after_ordinary_frame(test, r9, 70);
     std::array<bool, 2> fields{};
     for (unsigned frame = 0; frame < 2; ++frame) {
         run_to_next_frame(test);
@@ -6789,15 +6852,14 @@ void test_type1_ivm_missed_r1(TestBench& test, unsigned r9) {
         fields[even] = true;
         for (unsigned n = 0; n < 4 && test.ra() + 2u <= r9; ++n) test.run_characters(64);
         test.expect_c4("miss R1 on row zero", 0);
-        test.run_to_c0(10);
-        test.write_register(1, 70);
+        test.expect_ma("live base on row zero", 0x1000);
         test.run_to_c0(20);
         test.write_register(1, 15);
         test.run_to_c0(0);
         test.expect_c4("row after the missed save", 1);
-        test.expect_ma(std::string("live base after a missed R1, ") +
-                           (even ? "even" : "odd") + " field", 0x1000);
-        test.write_register(1, 40);
+        test.expect_ma(std::string("released base after a missed R1, ") +
+                           (even ? "even" : "odd") + " field", 0x34b0);
+        test.write_register(1, 70);
     }
     if (!fields[0] || !fields[1]) throw TestFailure("both fields must be sampled");
 }
@@ -12521,9 +12583,10 @@ int main(int argc, char** argv) {
         {"t13b_type1_rfd_alternates_save_by_frame_parity",
          "ACCC v1.11 sections 11.6.1-11.6.3 pp.88-91; F7",
          test_type1_rfd_alternates_save_by_frame_parity},
-        {"t13c_type1_rfd_r1_gt_r0_bare_c9_disarms",
-         "ACCC v1.11 section 11.6 p.88; F7/B6",
-         test_type1_rfd_r1_gt_r0_bare_c9_disarms},
+        {"t13c_type1_rfd_r1_gt_r0_even_arm_stays_live", "C1-MA-SOURCE, V10 band 6",
+         [](TestBench& t) { test_type1_rfd_r1_gt_r0_bare_c9(t, false); }},
+        {"t13c_type1_rfd_r1_gt_r0_odd_arm_bare_c9_disarms", "French §11.6 p.89",
+         [](TestBench& t) { test_type1_rfd_r1_gt_r0_bare_c9(t, true); }},
         {"t13d_type1_rfd_final_line_write_enters_adjustment",
          "ACCC v1.11 sections 11.4 p.87 and 11.6 p.88; F7 rollover race",
          test_type1_rfd_final_line_write_enters_adjustment},
@@ -12551,9 +12614,18 @@ int main(int argc, char** argv) {
         {"t13m_type1_rfd_r0_extend_blanks_from_c0_r1",
          "ACCC v1.11 sections 6.1.3 p.34 and 13.7.1.2 p.125; F-1",
          test_type1_rfd_r0_extend_blanks_from_c0_r1},
-        {"t13n_type1_rfd_trigger_on_c9_eq_r9_disables_vma_source",
-         "ACCC v1.11 section 11.6.1 p.89 (RFD triggered on C9=R9 disables VMA-source); F17",
-         test_type1_rfd_trigger_on_c9_eq_r9_disables_vma_source},
+        {"t13n_type1_rfd_even_arm_on_c9_eq_r9_keeps_vma_source", "C1-MA-SOURCE, V10 bands 4 and 5",
+         [](TestBench& t) { test_type1_rfd_trigger_on_c9_eq_r9(t, false); }},
+        {"t13n_type1_rfd_odd_arm_on_c9_eq_r9_disables_vma_source", "French §11.6.1 p.90, case 2",
+         [](TestBench& t) { test_type1_rfd_trigger_on_c9_eq_r9(t, true); }},
+        {"type1_even_arm_row_end", "C1-MA-SOURCE, V10 band 4",
+         [](TestBench& t) { test_type1_arm_and_row_end(t, RowEnd::kEven); }},
+        {"type1_even_arm_ivm_row_end", "C1-MA-SOURCE, V10 band 5",
+         [](TestBench& t) { test_type1_arm_and_row_end(t, RowEnd::kEvenIvm); }},
+        {"type1_even_arm_wide_r1", "C1-MA-SOURCE, V10 band 6",
+         [](TestBench& t) { test_type1_arm_and_row_end(t, RowEnd::kEvenWideR1); }},
+        {"type1_odd_arm_row_end", "French §11.6.1 p.90, case 2",
+         [](TestBench& t) { test_type1_arm_and_row_end(t, RowEnd::kOdd); }},
         {"t13o_type1_rfd_r0_widen_r4_cancel_odd_frame_does_not_arm",
          "French ACCC v1.11 section 13.7.1.2 p.126 (R12/R13 one frame in two); 19.5.3 p.209",
          test_type1_rfd_r0_widen_r4_cancel_odd_frame_does_not_arm},
@@ -12776,14 +12848,14 @@ int main(int argc, char** argv) {
         {"b1_type0_r8_at_next_raster", "French §19.8.1 p.220; CPC 664 Q6 EVEN C0=0",
          test_type0_b1_r8_at_next_raster},
         {"type0_live_first_word", "C0-PROBE-2 V2/V3", test_type0_live_first_word},
-        {"type1_transient_r1", "C1-MA-SOURCE, French §11.6 p.89", test_type1_transient_r1},
+        {"type1_missed_r1", "C1-MA-SOURCE, V8", test_type1_missed_r1},
         {"type1_ivm_wide_r1_r9_7", "C1-MA-SOURCE, French §§17.4.2,19.8.2 pp.184,226",
          [](TestBench& t) { test_type1_ivm_wide_r1(t, 7); }},
         {"type1_ivm_wide_r1_r9_6", "C1-MA-SOURCE, French §§17.4.2,19.8.2 pp.184,226",
          [](TestBench& t) { test_type1_ivm_wide_r1(t, 6); }},
-        {"type1_ivm_missed_r1_r9_7", "C1-MA-SOURCE, French §11.6 p.89",
+        {"type1_ivm_missed_r1_r9_7", "C1-MA-SOURCE, French §19.8.2 p.226",
          [](TestBench& t) { test_type1_ivm_missed_r1(t, 7); }},
-        {"type1_ivm_missed_r1_r9_6", "C1-MA-SOURCE, French §11.6 p.89",
+        {"type1_ivm_missed_r1_r9_6", "C1-MA-SOURCE, French §19.8.2 p.226",
          [](TestBench& t) { test_type1_ivm_missed_r1(t, 6); }},
         {"type1_row_zero_overflow", "C1-MA-SOURCE, French §20.3.2 p.242", test_type1_row_zero_overflow},
         {"type1_terminal_entry_settle", "C1-IVM-STAGE-A-LINE-END, French §§19.5.3,19.8.2 pp.210,226",
