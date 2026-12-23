@@ -519,7 +519,8 @@ module asic_ga_timing
 	// its Gate Array interval by 1 us and limits it to 6 us (ACCC FR v1.11
 	// §§9.3.1-9.3.3 pp.52-53).
 	//
-	// On CCLK_EN_N the CRTC still presents the character just ending.
+	// Outside reset and SNA_LOAD both CRTCs change HSYNC only on CCLK_EN_N.
+	// The sample on that edge still belongs to the character just ending.
 	// A low sample after 2..5 high characters qualifies one character after
 	// the fall. After 6 the window closes on this edge even if HSYNC stays
 	// high. Park at 7 until low so a long or restored pulse cannot retrigger.
