@@ -21,13 +21,14 @@ module b16_load_model_test_top (
  output apply_pending,
  output [15:0] status_menumask
 );
- wire [2:0] apply_cnt;
+ wire sna_prepare;
  wire [1:0] plus_model_requested;
  sna_apply apply_sequence (
   .clk(clk), .sna_download(sna_download), .romdl_wait(drain_busy),
-  .boot_wr(1'b0), .sna_rle_pending(1'b0), .sna_abort(1'b0), .plus_sna_busy(1'b0),
+  .boot_wr(1'b0), .sna_rle_pending(1'b0), .plus_sna_busy(1'b0),
+  .sna_parser_reset(reset_apply || dan_download), .sna_invalid(1'b0),
   .phase_ready(1'b1),
-  .finish_pending(), .apply_cnt(apply_cnt), .sna_load(sna_load),
+  .sna_prepare(sna_prepare), .sna_load(sna_load),
   .sna_hold(sna_hold), .owner_reset_hold(owner_reset_hold)
  );
  // The production header decoders, fed by the test's byte stream.
@@ -46,7 +47,7 @@ module b16_load_model_test_top (
   .clk(clk), .status(status), .reset_apply(reset_apply),
   .fn_toggle(fn_toggle), .cpr_apply(cpr_apply), .cpr_image_valid(cpr_image_valid),
   .sna_download(sna_download), .sna_version(sna_version),
-  .sna_plus_model(sna_plus_model), .sna_prepare(apply_cnt == 3'd5),
+  .sna_plus_model(sna_plus_model), .sna_prepare(sna_prepare),
   .plus_model(plus_model), .plus_model_requested(plus_model_requested),
   .status_in(status_in), .status_set(status_set),
   .no_cartridge(no_cartridge)

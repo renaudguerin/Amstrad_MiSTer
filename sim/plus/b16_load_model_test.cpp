@@ -97,6 +97,16 @@ int main(int argc,char**argv) {
    b.start(0); b.apply(0); check(b.requests.empty(),"aborted Plus header cannot leak"); }
  { Bench b; b.start(6,1); b.apply(0); }
  { Bench b; b.start(6,2); b.apply(0); }
+ // EOF and an idle drain edge put model selection on the next clock.
+ // Reset or a replacement upload on that clock must win over the old header.
+ for (bool reset : {false,true}) {
+   Bench b; b.start(4); b.d.sna_download=0; b.ticks(2);
+   check(b.d.plus_model==0 && b.d.owner_reset_hold,"no selection before prepare");
+   if (reset) b.reset();
+   else { b.start(0); b.apply(0); }
+   b.ticks();
+   check(b.d.plus_model==0 && b.requests.empty(),"cancelled prepare must not select or publish Plus");
+ }
  // Fn held across a load must neither swallow the model request nor toggle twice.
  { Bench b; b.d.status=(1ULL<<32) | (1ULL<<45); b.d.fn_toggle=1; b.tick();
    b.d.cpr_apply=1; b.tick(); b.d.cpr_apply=0; b.ticks();

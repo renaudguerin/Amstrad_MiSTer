@@ -16,18 +16,25 @@ module sna_apply
 	input            romdl_wait,
 	input            boot_wr,
 	input            sna_rle_pending,
-	input            sna_abort,
+	input            sna_parser_reset,
+	input            sna_invalid,
 	input            plus_sna_busy,
 	input            phase_ready,       // selected CCLK_EN_N
 
-	output reg       finish_pending,
-	output reg [2:0] apply_cnt,
+	output wire      sna_prepare,       // select model while owners are in reset
 	output wire      sna_load,          // all owners on the character edge
 	output wire      sna_hold,          // hold through apply
 	output wire      owner_reset_hold   // combinational owner reset term
 );
 
 	reg       old_sna_download;
+	reg       finish_pending;
+	reg [2:0] apply_cnt;
+
+	// Validate at drain and load. Only parser reset masks the prepare
+	// edge itself. plus_load_model rejects a simultaneous new download.
+	wire sna_abort = sna_parser_reset || sna_invalid;
+	assign sna_prepare = !sna_parser_reset && (apply_cnt == 3'd5);
 	assign sna_load = (apply_cnt == 3'd1) && phase_ready && !sna_abort && !sna_download;
 	assign sna_hold         = sna_download | old_sna_download |
 	                          finish_pending | (apply_cnt != 3'd0);

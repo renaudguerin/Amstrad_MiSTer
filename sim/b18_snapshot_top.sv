@@ -373,9 +373,10 @@ sna_cpu_header sna_cpu_header
 
     sna_apply apply_controller (
         .clk(clk), .sna_download(sna_download), .romdl_wait(1'b0),
-        .boot_wr(load_mem_wr), .sna_rle_pending(1'b0), .sna_abort(1'b0), .plus_sna_busy(plus_sna_busy),
+        .boot_wr(load_mem_wr), .sna_rle_pending(1'b0), .plus_sna_busy(plus_sna_busy),
+        .sna_parser_reset(1'b0), .sna_invalid(1'b0),
         .phase_ready(plus_cclk),
-        .finish_pending(), .apply_cnt(), .sna_load(sna_load),
+        .sna_prepare(), .sna_load(sna_load),
         .sna_hold(sna_hold), .owner_reset_hold(owner_reset_hold)
     );
 

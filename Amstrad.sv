@@ -368,8 +368,7 @@ wire  [1:0] sna_model = sna_chunk_force_128k ? 2'd0 : sna_hdr_model;
 // RAM in bank 0 to match mem_bank at resume. When Plus is Off, a header
 // that will select Plus at prepare already decodes to classic bank 0.
 wire  [1:0] sna_ram_bank = plus_mode ? 2'd0 : sna_model;
-wire  [2:0] sna_apply_cnt;
-wire        sna_finish_pending;
+wire        sna_prepare;
 wire        sna_load;
 wire        sna_hold;
 wire        sna_v3;
@@ -699,11 +698,11 @@ sna_apply sna_apply
 	.romdl_wait(romdl_wait),
 	.boot_wr(boot_wr),
 	.sna_rle_pending(sna_rle_pending),
-	.sna_abort(sna_parser_reset || !sna_fixed_done || sna_mem_abort),
+	.sna_parser_reset(sna_parser_reset),
+	.sna_invalid(!sna_fixed_done || sna_mem_abort),
 	.plus_sna_busy(plus_sna_busy),
 	.phase_ready(cclk_en_n),
-	.finish_pending(sna_finish_pending),
-	.apply_cnt(sna_apply_cnt),
+	.sna_prepare(sna_prepare),
 	.sna_load(sna_load),
 	.sna_hold(sna_hold),
 	.owner_reset_hold(sna_owner_reset_hold)
@@ -724,7 +723,7 @@ plus_load_model load_model
  .sna_download(sna_download),
  .sna_version(sna_version),
  .sna_plus_model(sna_plus_model),
- .sna_prepare(!sna_parser_reset && sna_apply_cnt == 3'd5),
+ .sna_prepare(sna_prepare),
  .plus_model(plus_model),
  .plus_model_requested(plus_model_requested),
  .status_in(load_status_in),
@@ -938,7 +937,7 @@ classic_crtc_select classic_crtc_selector
 
 // The SNA parser owns its download lifecycle.  In particular it must remain
 // live while sna_download is asserted and retain its CPC+ RMR2/unlock shadows
-// through sna_finish_pending/sna_apply_cnt until the delayed apply pulses.
+// through drain and model selection until sna_load.
 // Other reset/download sources still discard an incomplete or retained SNA.
 wire sna_parser_reset = reset_apply | rom_download | board_hold | dan_download | cart_reset_hold;
 

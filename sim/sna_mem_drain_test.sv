@@ -48,12 +48,12 @@ module sna_mem_drain_test;
             check(dut.sna_cpc_plus_data == plus_bytes[7:0], "CPC+ payload lost or reordered");
             plus_bytes++;
         end
-        if (dut.sna_apply_cnt == 3'd5) prepares++;
+        if (dut.sna_prepare) prepares++;
         if (dut.sna_load) begin
             loads++;
             start_bank = dut.mem_bank;
         end
-        if (dut.sna_load || dut.sna_apply_cnt == 3'd5)
+        if (dut.sna_load || dut.sna_prepare)
             check(!dut.romdl_wait && !dut.boot_wr && (writes == expected),
                   "restore started before expected RAM writes retired");
     end
@@ -350,9 +350,10 @@ module sna_mem_drain_test;
         ioctl_download = 0;
         repeat (64) begin
             @(negedge clk_sys);
-            if (dut.sna_apply_cnt == 2) break;
+            if (dut.sna_hold && !dut.sna_owner_reset_hold) break;
         end
-        check(prepares == 1 && !loads, "reached the apply window");
+        check(prepares == 1 && !loads && dut.sna_hold && !dut.sna_owner_reset_hold,
+              "reached owner reset release before apply");
         status[0] = 1;
         repeat (16) @(negedge clk_sys);
         status[0] = 0;
