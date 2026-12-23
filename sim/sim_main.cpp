@@ -1128,6 +1128,55 @@ void test_r7_level_write_and_active_rearm(TestBench& test) {
     }
 }
 
+// MODEL LIMIT [CRTC-VSYNC-ACTIVE-MATCH] French ACCC §16.3 p.169.
+// Ten rasters per row place the second landing six lines before expiry.
+// If that row did not match at entry, the later write can still start VS.
+void test_active_vsync_landing(TestBench& test, unsigned type) {
+    for (bool match : {false, true}) {
+        test.prepare_for_reset(type);
+        test.load_snapshot_registers({63, 40, 46, 0x0e, 38, 0, 25, 1, 0, 9});
+        test.reset();
+        test.run_characters(10 * 64 + 12);
+        test.expect_vsync_high("16-line pulse started on row 1");
+        test.write_selected_register_now(match ? 2 : 3);
+        test.run_characters(10 * 64);
+        test.expect_c4("landed on row 2", 2);
+        test.expect_line("first raster at landing", 0);
+        test.expect_vsync_high("original pulse still active at landing");
+        test.run_characters(6 * 64);
+        test.expect_vsync_low("original pulse expired within row 2");
+        test.expect_line("sixth line boundary after landing", 6);
+        test.write_selected_register_now(2);
+        test.run_characters(1);
+        test.expect_c4("still on row 2 after W7", 2);
+        test.expect_byte("only a previously unequal row admits W7", !match, test.published_vsync());
+    }
+}
+
+// MODEL LIMIT [CRTC-SNA-LATCHES] Direct pulse, stable R0, saved past
+// MID in the last line. AF alone cannot distinguish the two halves.
+void test_type1_v3_active_half_line(TestBench& test) {
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, 1, 0, 7});
+    test.reset();
+    test.run_characters((8 + 15) * 64 + 40);
+    test.expect_byte("save after MID", 40, test.c0());
+    test.expect_byte("15 complete lines", 15, test.vsync_width_elapsed());
+    test.expect_vsync_high("active at capture");
+    TestBench restored("");
+    restored.prepare_for_reset(1);
+    restored.restore_v3_from(test);
+    for (unsigned clock = 0; clock < 25 * kClockTicksPerCharacter; ++clock) {
+        test.expect_byte("restored logical VS through expiry",
+                         test.snapshot_vsync(), restored.snapshot_vsync());
+        test.expect_byte("restored pin through expiry",
+                         test.published_vsync(), restored.published_vsync());
+        test.run_clock_ticks(1);
+        restored.run_clock_ticks(1);
+    }
+    test.expect_vsync_low("uninterrupted pulse expired");
+}
+
 void test_type0_dynamic_vsync_width_extremes(TestBench& test) {
     for (const unsigned programmed_width : {0U, 1U, 15U}) {
         const unsigned effective_width = programmed_width == 0 ? 16 : programmed_width;
@@ -11595,6 +11644,12 @@ int main(int argc, char** argv) {
          test_type0_vsync_no_zero_midpoint},
         {"type0_odd_r7_on_seam", "C0-R7-ROW-END, odd DI with R7 previously even",
          test_type0_odd_r7_on_seam},
+        {"type0_active_vsync_landing", "MODEL LIMIT [CRTC-VSYNC-ACTIVE-MATCH] French §16.3 p.169",
+         [](TestBench& t) { test_active_vsync_landing(t, 0); }},
+        {"type1_active_vsync_landing", "MODEL LIMIT [CRTC-VSYNC-ACTIVE-MATCH] French §16.3 p.169",
+         [](TestBench& t) { test_active_vsync_landing(t, 1); }},
+        {"type1_v3_active_half_line", "CRTC-SNA-LATCHES, restore after MID and compare through expiry",
+         test_type1_v3_active_half_line},
         {"type1_mid_active_write", "C1-MID-VSYNC-R8, continuous replacement at expiry",
          [](TestBench& t) { test_type1_mid_active_write(t, false); }},
         {"type1_mid_after_direct", "C1-MID-VSYNC-R8, direct pulse ends before MID",

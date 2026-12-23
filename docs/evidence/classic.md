@@ -63,6 +63,10 @@ is never evidence of what the chip does.
     registers as saved, not the ones that decided at C0<2.
 - **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`,
   `type0_line_end_snapshot`.
+- **Derived control.** `type1_v3_active_half_line` saves at C0=40 on
+  the last line of a direct pulse with R0=63 and AF=15. It compares
+  logical VSYNC and the pin with an uninterrupted run on every clock
+  through expiry. Discarding the half tick delays the fall until MID.
 - **Restore comparison, 2026-12-23.** In the production T80 `vsync-match`
   profiles, the previous type 0 seed allowed a second match on a blocked
   or expired row and shifted the first interrupt by four or two lines.
@@ -76,6 +80,20 @@ is never evidence of what the chip does.
   C4 alone. Ordinary arrival had instead emitted a pulse. The same later
   R7 write started VSYNC only after the carry. Prefer the ordinary history.
   These are simulations. Q8 measures blocking on a running machine.
+
+### CRTC-VSYNC-ACTIVE-MATCH
+
+- **Model.** On both chips, reaching C4=R7 during a pulse consumes the
+  match. The pulse ends at its original deadline and a later write of
+  the same R7 on that row cannot restart it. This extends the rule on
+  repeated equality in the French ACCC §16.3 p.169.
+- **Derived controls.** `type0_active_vsync_landing` and
+  `type1_active_vsync_landing` start a 16-line pulse on row 1 with ten
+  rasters per row. Set R7 to 2 or 3 while the pulse is high. Six lines
+  into row 2, after expiry, write R7=2. Only the run with R7=3 at entry
+  starts another pulse.
+- **Open.** Repeat this pair on each chip and sample PPI B.0 after
+  the second write to distinguish the two histories.
 
 ### CRTC-FIELD
 

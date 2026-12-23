@@ -496,9 +496,9 @@ wire  [7:0] crtc_dout_sel = plus_mode ? plus_crtc_dout :
 
 wire classic_crtc_enable = (io_rd | io_wr) & ~crtc_wr_deferred;
 wire [7:0] classic_crtc_di = ~RD_n ? 8'hFF : D;
-// SNA v3 records the logical VSYNC in B0. In interlace (R8 bit 0) the type 0 pin
-// shows it later (rtl/CRTC.v), and PPI port B bit 0 holds the pin. Elsewhere the
-// two agree, and B0 does not depend on what another program wrote for port B.
+// B0.0 stores logical VSYNC. Only Type 0 interlace uses PPI B.0 to
+// restore the delayed pin taps. A direct R7 write also precedes pin
+// publication, but v3 has no transport history. Seed that path from B0.0.
 wire sna_vs_pin = (crtc_type == 2'd0 && sna_crtc_regs[64]) ? sna_ppi_b[0] : sna_crtc_vs;
 CRTC crtc
 (

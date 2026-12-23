@@ -478,9 +478,9 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// FIELD follows IVM immediately. ASCAL needs the even-high tag of the
-// incoming frame to survive mode writes and the additional line (FR §19.7
-// p.219 for sync parity, host polarity checked by ascal-field-test).
+// MODEL LIMIT [CRTC-FIELD] FIELD follows IVM immediately. ASCAL needs
+// the even-high tag of the incoming frame to survive mode writes and the
+// additional line (FR §19.7 p.219 for sync parity, ascal-field-test for polarity).
 wire incoming_odd = (CLKEN && pf_write) ? pf_value : parity_frame;
 assign FIELD = (&R8_interlace) && !parity_frame;
 always @(posedge CLOCK) begin

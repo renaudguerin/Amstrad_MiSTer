@@ -411,9 +411,9 @@ end
 // character of the frame's first line (ACCC v1.10 §21.3).
 assign vde_toggle = !CRTC_TYPE && row == 0 && line == 0 && R6_v_displayed == 0;
 
-// FIELD follows IVM immediately. ASCAL needs the even-high tag of the
-// incoming frame to survive mode writes and the additional line (FR §19.7
-// p.219 for sync parity, host polarity checked by ascal-field-test).
+// MODEL LIMIT [CRTC-FIELD] FIELD follows IVM immediately. ASCAL needs
+// the even-high tag of the incoming frame to survive mode writes and the
+// additional line (FR §19.7 p.219 for sync parity, ascal-field-test for polarity).
 wire incoming_odd = (CLKEN && pf_write) ? pf_value : parity_frame;
 assign FIELD = (&R8_interlace) && !parity_frame;
 always @(posedge CLOCK) begin
