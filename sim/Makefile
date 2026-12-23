@@ -59,7 +59,7 @@ PARALLEL := -j$(JOBS) $(if $(filter 3.%,$(MAKE_VERSION)),,-Otarget)
 SIM_TESTS := crtc-test crtc-type2-test crtc-type4-blank-test \
 	crt-filter-blank-test crtc-cpu-phase-test video-color-test \
 	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test sna-mem-drain-test emu-cdc-test hps-loader-test \
-	ga40010-test u765-test b18-save-admission-test hardware-loop-host-test crt-response-test
+	ga40010-test u765-test b18-save-admission-test hardware-loop-host-test crt-response-test crt-vertical-test
 
 .PHONY: full test-run full-run list-tests crtc-test plus-test plus-full ga40010-test u765-test
 test full:
@@ -538,6 +538,16 @@ classic-b25-test: $(CLASSIC_B25_BIN)
 	python3 ../scripts/diagnostics/classic_b25_sim.py $<
 
 # Private V1 standalone receiver/renderer contract.
+
+CRT_VERTICAL_BIN := $(OBJ_DIR)/crt_vertical/Vcrt_response_vertical
+.PHONY: crt-vertical-test
+crt-vertical-test: $(CRT_VERTICAL_BIN)
+	$<
+
+$(CRT_VERTICAL_BIN): ../rtl/crt_response_vertical.sv crt_vertical_test.cpp Makefile
+	mkdir -p $(@D)
+	$(VERILATOR) --cc --exe --build -j 1 --top-module crt_response_vertical \
+		--Mdir $(@D) -CFLAGS "$(CXXFLAGS)" $< $(abspath crt_vertical_test.cpp)
 
 CRT_RESPONSE_BIN := $(OBJ_DIR)/crt_response/crt_response_tests
 .PHONY: crt-response-test
