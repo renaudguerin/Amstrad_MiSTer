@@ -960,6 +960,10 @@ is never evidence of what the chip does.
   of the SHAKER marker or the frame captured on MiSTer.
 - `crtc2-board-test` checks both directions and both bytes at 39–41.
   `crtc-type2-test` covers moving R1, repeated transfers and zero.
+  At R1=0, p.186 describes writes after C0=0. MODEL LIMIT
+  [C2-START-DEADLINE] treats an R12 write within C0=0 after entry
+  the same way. The pin test expects #1280 AND #3080 = #1080 at
+  frame entry. Compare C0=0 and 2 on a CPC to settle the boundary.
   MODEL LIMIT [C2-START-DEADLINE] extends the rule to OUTI using the
   character containing its fifth microsecond. Repeat the sweep with OUTI
   and R13 on a CPC to check which side of the edge accepts a held write.

@@ -552,7 +552,7 @@ module crtc_type2_test;
 			$fatal(1, "after R6 restore DE=%b MA=%04x RA=%0d", de, ma, ra);
 	endtask
 
-	task automatic verify_zero_r1_pointer;
+	task automatic verify_zero_r1_pointer(input int x);
 		nreset = 0;
 		step(0);
 		nreset = 1;
@@ -562,16 +562,20 @@ module crtc_type2_test;
 		find_origin();
 		step(1);
 		write_reg(1, 0);
-		repeat (33) step(1);
+		repeat (31 + x) step(1);
 
-		// On the last line, R1=0 has already been compared at C0=0.
-		// R12/R13 written at C0=2 reach VMA' on the next C0=0
-		// through the AND stage only (FR §17.4.3 p.186).
-		write_reg(12, 8'h10);
-		write_reg(13, 8'hc1);
-		repeat (30) step(1);
+		// R1=0 reloads by AND alone after C0=0 (FR §17.4.3 p.186).
+		// MODEL LIMIT [C2-START-DEADLINE]: a write inside C0=0 also
+		// follows its entry comparison. #12 AND #30 gives #10, while
+		// an ordinary R1 deadline would replace the high byte by #30.
+		if (x == 0) write_reg(12, 8'h30);
+		else begin
+			write_reg(12, 8'h10);
+			write_reg(13, 8'hc1);
+		end
+		repeat (32 - x) step(1);
 		if (ma !== 14'h1080 || ra !== 0)
-			$fatal(1, "R1=0 AND-only reload was %04x at frame origin", ma);
+			$fatal(1, "R1=0 write at C0=%0d gave MA=%04x RA=%0d, expected 1080/0", x, ma, ra);
 	endtask
 
 	task automatic verify_zero_r1_row_advance;
@@ -743,7 +747,8 @@ module crtc_type2_test;
 		verify_r1_transfer(16, 16, 14'h1288);
 		verify_terminal_pointer();
 		verify_second_raster_r6();
-		verify_zero_r1_pointer();
+		verify_zero_r1_pointer(2);
+		verify_zero_r1_pointer(0);
 		verify_zero_r1_row_advance();
 		verify_hcc_overflow_address();
 		verify_ivm(7, 1);
