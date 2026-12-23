@@ -747,6 +747,22 @@ void test_cro_group_switch() {
                 "other slot set lost a group or failed to clear an empty group");
     }
 
+    // GROUPQUERY reports the boot GNUM's low byte. Selection compares the
+    // full number, so a later 0x10001 must not shadow 1 in this shorter CRO.
+    h.download(build_riff_image({
+        cro_group({number("GNUM", 0x10002), cro_rom(2, 0, {0x70, 0x70, 0x70, 0x70})}),
+        cro_group({number("GNUM", 1),       cro_rom(2, 0, {0x71, 0x71, 0x71, 0x71})}),
+        cro_group({number("GNUM", 0x10001), cro_rom(2, 0, {0x72, 0x72, 0x72, 0x72})})
+    }, "CRO "), 0x48);
+    require(read(0) == 0x70, "shorter CRO did not boot its first group");
+    query(2, 0);
+    require(select(1) == 0x71, "GNUM 0x10001 shadowed group 1");
+    query(1, 0);
+    require(select(2) == 0x71, "byte 2 selected boot GNUM 0x10002");
+    query(1, 1);
+    require(select(3) == 0x71, "group 3 survived the shorter CRO");
+    query(1, 1);
+
     h.download(build_riff_image({{"cb00", std::vector<uint8_t>(0x100, 0x93)}}));
     command(0x11);
     require(read(0) == 0x93 && read(1) == 0x93, "CPR responded to CRO GROUPQUERY");
