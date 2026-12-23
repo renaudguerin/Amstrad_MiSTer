@@ -12,11 +12,9 @@
 // Programming is production I/O throughout for the Plus engine: C++ drives
 // a bounded bench CPU source (b8_field_cpu.v, module T80pa) that issues real
 // I/O writes; the motherboard decode delivers them to BOTH CRTCs, exactly
-// like a Z80 OUT. The ONLY hierarchical register poke is the inactive
-// classic R8 in the negative-control case (deliberate: it proves the mux,
-// and the classic engine is unselected). Plus R8 is never poked and
-// parity_c9 is never forced; entry seeding (ParityC9=C9.0) happens inside
-// the RTL from the live bus write.
+// like a Z80 OUT.
+// The n1 isolation check alternates the inactive classic FIELD and FRAME_FIELD
+// outputs at the mux inputs. Both engines retain their programmed registers.
 //
 // Rule basis (French ACCC v1.11 canonical; English pages differ by reflow):
 //   - FR §19.5.5 pp.214-216 (EN pp.214-216): ParityFrame toggles every frame
@@ -68,7 +66,7 @@
 //      scandoubler re-enabled.
 //   p1 Plus R8=0 via bus: constant 0, all seam, equal lengths.
 //   p2 Plus R8=2 via bus: constant 0 progressive guard (R8[0]=0).
-//   n1 negative control: Plus R8=0 via bus, classic R8=3 poked (inactive):
+//   n1 negative control: Plus R8=0 via bus, inactive classic field pins perturbed:
 //      pin constant 0 at three witnessed selected accepts, all seam,
 //      consumer stays enabled after sampling the perturbed window.
 // Unchanged RTL fails s1/s2/z1/z2 (no toggle), t1/t2 (no toggle/recovery)
@@ -109,6 +107,8 @@ public:
     Bench() : dut("b8_field_bench_top") {
         dut.clk = 0;
         dut.reset = 1;
+        dut.perturb_classic = 0;
+        dut.inactive_field = 0;
         dut.sync_filter_i = 1; // normal filtered path (never raw 2)
         dut.asic_page_on = 0;
         dut.plus_mode_i = 1;
@@ -150,10 +150,6 @@ public:
     }
     auto* plus_vsync_raw() {
         return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__VSYNC;
-    }
-    // Deliberate negative-control poke: INACTIVE classic engine only.
-    auto* classic_r8() {
-        return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__crtc__DOT__R8_interlace;
     }
     // Origin scaffolding only (never a FIELD expectation): IVM odd-frame
     // origins restart at C9=1 (rtl/plus/asic_video.v raster_n), while even
@@ -545,16 +541,17 @@ int run() {
                            "p2 Plus-R8=2 progressive guard", false, false, false);
 
     // n1: negative control. Plus R8=0 over the bus (also lands classic=0),
-    // then poke the INACTIVE classic engine to 3. The pin must ignore it.
+    // then drive the inactive field pins high through the span.
     program_at_origin(b, 0, 5, "n1");
-    *b.classic_r8() = 3;
+    b.dut.inactive_field = 1;
+    b.dut.perturb_classic = 1;
     b.tick();
     {
         // Span pins phase/length on the selected pin while perturbed; its
         // verdict is deferred (report=false) so this case prints one final
         // PASS/FAIL after the accept and consumer assertions below.
         FieldSpan span = collect_two_settled_fields(b, "n1");
-        int sub = check_span(b, span, "n1 inactive-classic-R8=3 negative control",
+        int sub = check_span(b, span, "n1 inactive classic FIELD negative control",
                              false, false, false, false);
         // Count three ACTUAL selected filtered VSYNC rises while the classic
         // engine stays perturbed (8M explicit bound); the pin must read 0 at
@@ -566,7 +563,7 @@ int run() {
         while (sel_rises < 3) {
             b.tick();
             if (++m > kN1AcceptTimeout) {
-                std::printf("FAIL n1 inactive-classic-R8=3 negative control: "
+                std::printf("FAIL n1 inactive classic FIELD negative control: "
                             "only %u/3 selected VSYNC rises while classic perturbed\n",
                             sel_rises);
                 ++sub;
@@ -575,18 +572,22 @@ int run() {
             bool sel = b.dut.vsync_o != 0;
             if (sel && !prev_sel) {
                 ++sel_rises;
-                if ((b.dut.vsync_field & 1) != 0) {
-                    std::printf("FAIL n1 inactive-classic-R8=3 negative control: "
-                                "selected pin read 1 at accept %u while Plus R8=0\n",
-                                sel_rises);
+                if (b.dut.classic_fields != ((sel_rises & 1) ? 3 : 0) ||
+                    b.dut.vsync_field || b.dut.vga_f1) {
+                    std::printf("FAIL n1 accept %u classic pair=%u selected FIELD=%u FRAME_FIELD=%u\n",
+                                sel_rises, (unsigned)b.dut.classic_fields,
+                                (unsigned)b.dut.vsync_field, (unsigned)b.dut.vga_f1);
                     ++sub;
                 }
+                // The consumer samples this rise at the next system clock.
+                b.tick();
+                b.dut.inactive_field ^= 1;
             }
             prev_sel = sel;
         }
         if (sel_rises >= 3 &&
             (b.dut.interlace_o != 0 || b.dut.scandoubler_o != 1)) {
-            std::printf("FAIL n1 inactive-classic-R8=3 negative control: "
+            std::printf("FAIL n1 inactive classic FIELD negative control: "
                         "consumer moved on unselected toggling after %u witnessed accepts "
                         "(interlace_o=%u scandbl=%u)\n",
                         sel_rises, (unsigned)b.dut.interlace_o,
@@ -594,14 +595,14 @@ int run() {
             ++sub;
         }
         if (sub == 0)
-            std::printf("PASS n1 inactive-classic-R8=3 negative control "
+            std::printf("PASS n1 inactive classic FIELD negative control "
                         "(%u selected accepts, consumer 0/enabled)\n", sel_rises);
         else
-            std::printf("FAIL n1 inactive-classic-R8=3 negative control: "
+            std::printf("FAIL n1 inactive classic FIELD negative control: "
                         "%d assertion(s) failed\n", sub);
         failures += sub;
     }
-    *b.classic_r8() = 0;
+    b.dut.perturb_classic = 0;
     b.tick();
 
     {

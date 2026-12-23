@@ -232,9 +232,9 @@ module classic_irq_phase_top(
   assign crtc_hs_o = crtc_hs;
   assign ga_irq_o = ga_irq;
 
-  assign crtc_row = crtc.row;
-  assign crtc_line = crtc.line;
-  assign crtc_hcc = crtc.hcc;
+  assign crtc_row = crtc.SNAP_ROW;
+  assign crtc_line = crtc.SNAP_LINE;
+  assign crtc_hcc = crtc.SNAP_HCC;
 
   assign t80_a = A;
   assign t80_dout = DO;

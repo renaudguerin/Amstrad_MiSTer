@@ -172,7 +172,6 @@ CaseResult run_case(const TestCase& c) {
     unsigned sync_after_apply = 0, rmr_edges = 0, marker_loads = 0;
     uint64_t store_tick = 0, rise_tick = 0, fall_tick = 0;
     unsigned store_c0 = 0, store_phase = 0, wait_samples = 0;
-    bool jit_write_flag = false;
 
     // Buffer to record classic RGB for active window [0..3000)
     std::vector<uint8_t> recorded_rgb(3000, 0);
@@ -212,7 +211,6 @@ CaseResult run_case(const TestCase& c) {
                 store_tick = relative;
                 store_c0 = d.c0;
                 store_phase = d.dbg_char_phase;
-                jit_write_flag = d.dbg_jit_write;
             }
         }
 

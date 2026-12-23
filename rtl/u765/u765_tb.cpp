@@ -480,11 +480,11 @@ void issue_rw_data(Bench& bench, std::uint8_t opcode,
     }
 }
 
-void issue_seek(Bench& bench, std::uint8_t cylinder) {
-    const std::uint8_t command[] = {0x0f, 0x00, cylinder};
+void issue_seek(Bench& bench, std::uint8_t cylinder, std::uint8_t drive = 0) {
+    const std::uint8_t command[] = {0x0f, drive, cylinder};
     for (const auto byte : command) {
         bench.wait_until("u765 ready for SEEK byte", [&] {
-            return (bench.status() & 0x80) != 0;
+            return (bench.status() & 0xc0) == 0x80;
         });
         bench.write_data(byte, true);
     }
@@ -804,21 +804,20 @@ void test_normal_seek_keeps_other_drive_idle() {
                        unexpected_drive_b_busy);
 }
 
-void test_completed_seek_stays_busy_until_sense_interrupt() {
-    Bench bench;
-    mount_synthetic_edsk(bench);
-    wait_for_track_ready(bench, 0);
-    bench.expect_equal("both drives idle before fast SEEK", 0,
-                       bench.status() & 0x03);
-    issue_seek(bench, 1);
-    // Internal position/metadata observations only bound fixture setup.
-    // The public SIS result below must independently prove a successful
-    // completed drive-A seek before interpreting the saved MSR sample.
-    wait_for_track_ready(bench, 1);
+void check_completed_seek(Bench& bench, unsigned drive) {
     bench.wait_until("command-ready after completed SEEK", [&] {
         return (bench.status() & 0xd0) == 0x80;
     });
     const auto before_sis = bench.status();
+    const auto snap_a = bench.dut().snap_pcn_a;
+    const auto snap_b = bench.dut().snap_pcn_b;
+    unsigned busy_all = 3, busy_any = 0;
+    for (unsigned i = 0; i < 64; ++i) {
+        const auto busy = bench.status() & 3;
+        busy_all &= busy;
+        busy_any |= busy;
+        bench.fdc_step();
+    }
 
     bench.write_data(0x08, true);  // SENSE INTERRUPT STATUS
     bench.wait_until("SIS result available after completed SEEK", [&] {
@@ -830,24 +829,40 @@ void test_completed_seek_stays_busy_until_sense_interrupt() {
         return (bench.status() & 0xd0) == 0x80;
     });
     const auto after_sis = bench.status();
-    std::cout << "Completed SEEK/SIS: command=0F 00 01 fast=1 MSR_before=0x"
+    std::cout << "Completed SEEK/SIS: drive=" << drive << " MSR_before=0x"
               << std::hex << unsigned(before_sis) << " ST0=0x" << unsigned(st0)
               << " PCN=0x" << unsigned(pcn) << " MSR_after=0x"
               << unsigned(after_sis) << std::dec << '\n';
 
-    // NEC uPD765A datasheet, "Sense Interrupt Status", Table 9:
-    // normal seek termination has IC=00/SE=1; unit0/head0 gives ST0=20.
-    bench.expect_equal("SIS reports normal Seek End for drive A", 0x20, st0);
+    // NEC uPD765A, Sense Interrupt Status, Table 9. Normal Seek End
+    // returns IC=00, SE=1 and the selected unit, followed by the PCN.
+    bench.expect_equal("SIS reports normal Seek End on selected drive", 0x20 | drive, st0);
     bench.expect_equal("SIS reports completed SEEK cylinder 1", 1, pcn);
-    bench.expect_equal("drive B remains idle before SIS", 0, before_sis & 0x02);
-    bench.expect_equal("completed SEEK releases controller busy before SIS", 0,
-                       before_sis & 0x10);
-    bench.expect_equal("SIS retires drive-A busy while drive B stays idle", 0,
-                       after_sis & 0x03);
-    // NEC uPD765A datasheet, "Seek": D0B-D3B are set during seeking
-    // and cleared by SENSE INTERRUPT STATUS, after physical stepping ends.
-    bench.expect_equal("completed SEEK retains drive-A busy until SIS", 1,
-                       before_sis & 0x01);
+    // The snapshot writer samples both positions independently of SIS.
+    bench.expect_equal("snapshot PCN A before SIS", drive == 0 ? pcn : 0, snap_a);
+    bench.expect_equal("snapshot PCN B before SIS", drive == 1 ? pcn : 0, snap_b);
+    // NEC uPD765A, Seek. The drive remains busy after physical stepping
+    // until SIS, even though the controller can take another command.
+    bench.expect_equal("completed SEEK releases controller busy", 0, before_sis & 0x10);
+    bench.expect_equal("selected drive stays busy until SIS", 1u << drive, busy_all);
+    bench.expect_equal("other drive remains idle", 1u << drive, busy_any);
+    bench.expect_equal("SIS retires drive busy", 0, after_sis & 3);
+    bench.expect_equal("SIS preserves PCN A", snap_a, bench.dut().snap_pcn_a);
+    bench.expect_equal("SIS preserves PCN B", snap_b, bench.dut().snap_pcn_b);
+}
+
+void test_completed_seek_stays_busy_until_sense_interrupt() {
+    Bench bench;
+    mount_synthetic_edsk(bench);
+    wait_for_track_ready(bench, 0);
+    bench.expect_equal("both drives idle before fast SEEK", 0,
+                       bench.status() & 0x03);
+    issue_seek(bench, 1);
+    // Internal position/metadata observations only bound fixture setup.
+    // The public SIS result below must independently prove a successful
+    // completed drive-A seek before interpreting the saved MSR sample.
+    wait_for_track_ready(bench, 1);
+    check_completed_seek(bench, 0);
 }
 
 // Extended DSK Rev. 5 specification: Sector Information List offsets 06-07 store
@@ -904,6 +919,76 @@ std::vector<std::uint8_t> build_edsk_drive_b_image() {
     for (unsigned i = 0; i < 512; ++i)
         img[0x700 + i] = static_cast<std::uint8_t>(0x40 + (i & 0x3f));
     return img;
+}
+
+void test_mount_b_during_a_track_read_and_seek_b() {
+    Bench bench;
+    bench.reset();
+    auto& d = bench.dut();
+    d.fast = 1;
+    // A has only cylinder 0. If B parses A's stale header instead of
+    // fetching its own, the subsequent SEEK to B cylinder 1 must fail.
+    // Seek End proves recognition of the header only.
+    const auto a = build_std_dsk_image("ONE-TRACK-A", 2, 0xa0, 13, 0x11);
+    const auto b = build_edsk_drive_b_image();
+    auto mount = [&](unsigned mask, const auto& image) {
+        d.img_size = image.size();
+        d.img_mounted = mask;
+        bench.tick(true);
+        d.ready |= mask;  // Amstrad.sv latches ready on the mount edge.
+        for (unsigned i = 1; i < 8; ++i) bench.tick();
+        d.img_mounted = 0;
+    };
+    bool read_b_header = false;
+    auto serve = [&] {
+        const unsigned mask = d.sd_rd;
+        const unsigned lba = d.sd_lba;
+        if (mask != 1 && mask != 2) throw TestFailure("expected one SD reader");
+        const auto& image = mask == 1 ? a : b;
+        if (mask == 2 && lba == 0) read_b_header = true;
+        // The board ORs the host ACKs and keeps ce running throughout
+        // the transfer. A single response belongs to the original drive.
+        d.sd_ack = 1;
+        bench.fdc_step();
+        for (unsigned i = 0; i < 512; ++i) {
+            d.sd_buff_addr = i;
+            d.sd_buff_dout = image.at(512 * lba + i);
+            d.sd_buff_wr = 1;
+            bench.tick(true);
+            d.sd_buff_wr = 0;
+            for (unsigned j = 1; j < 8; ++j) bench.tick();
+        }
+        bench.expect_equal("ACK retires the read request", 0, d.sd_rd);
+        d.sd_ack = 0;
+        bench.fdc_step();
+    };
+    auto run_host = [&](unsigned steps) {
+        for (unsigned i = 0; i < steps; ++i) {
+            if (d.sd_rd) serve();
+            bench.fdc_step();
+        }
+    };
+
+    mount(1, a);
+    bench.wait_until("A disk header", [&] { return d.sd_rd == 1; });
+    bench.expect_equal("A disk header LBA", 0, d.sd_lba);
+    serve();
+    bench.wait_until("A Track-Info", [&] { return d.sd_rd == 1; });
+    mount(2, b);
+    for (unsigned i = 0; i < 128; ++i) {
+        bench.expect_equal("A retains SD request until ACK", 1, d.sd_rd);
+        bench.expect_equal("A retains Track-Info LBA", 0, d.sd_lba);
+        bench.expect_equal("no SD write during mount", 0, d.sd_wr);
+        bench.fdc_step();
+    }
+    serve();
+    run_host(2000);
+    bench.expect_equal("B fetches its own disk header", 1, read_b_header);
+    bench.expect_equal("idle after mounting both drives", 0x80, bench.status());
+    d.motor = 3;
+    issue_seek(bench, 1, 1);
+    run_host(128);
+    check_completed_seek(bench, 1);
 }
 
 struct EdskDriveContextRun {
@@ -1216,6 +1301,8 @@ int main(int argc, char** argv) {
             test_normal_seek_keeps_other_drive_idle);
         run("u765_completed_seek_stays_busy_until_sense_interrupt",
             test_completed_seek_stays_busy_until_sense_interrupt);
+        run("u765_mount_b_during_a_track_read_and_seek_b",
+            test_mount_b_during_a_track_read_and_seek_b);
         run("u765_edsk_r2_read_preserves_drive_context_after_sds",
             test_edsk_r2_read_preserves_drive_context_after_sds);
     } catch (...) {

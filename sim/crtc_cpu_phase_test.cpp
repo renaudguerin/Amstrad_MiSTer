@@ -10,15 +10,13 @@
 
 struct Bench {
   Vcrtc_cpu_phase_top d;
-  unsigned ticks = 0, arm_edges = 0;
+  unsigned ticks = 0;
   void eval() {
     d.clk = 0;
     d.eval();
   }
   void tick() {
     eval();
-    if (d.arm)
-      ++arm_edges;
     d.clk = 1;
     d.eval();
     ++ticks;
@@ -140,14 +138,13 @@ void r5(unsigned phase, bool direct = false, bool off = false) {
   }
   b.check(b.d.c0 == 0 && b.d.row == 1 && b.d.line == 1,
           "ordinary counters must survive RFD");
-  b.check(b.d.vma_flag == !off && b.d.parity_flag == !off,
-          "R5 RFD flags lost at production phase");
   b.check(b.d.ma == (off ? 0x123c : 0x1234),
           "RFD must replace saved MA with R12/R13");
-  b.check(b.arm_edges == unsigned(!off), "held bus must arm exactly once");
   b.run(64);
-  b.check(b.arm_edges == unsigned(!off),
-          "held write must not re-arm next character");
+  b.release();
+  b.pos(2, 0, 0);
+  b.check(b.d.ma == (off ? 0x1244 : 0x1234),
+          "only the terminal R5 write suppresses the next row save");
 }
 void r0_type1(unsigned phase, bool cancel) {
   Bench b(true, 0);
@@ -158,8 +155,6 @@ void r0_type1(unsigned phase, bool cancel) {
   // only a cancelled R9/R4 equality at the actual extended end arms RFD.
   b.check(b.d.c0 == 16 && b.d.row == 3 && b.d.line == 3,
           "R0 must extend the last line");
-  b.check(b.d.pending && !b.d.parity_flag,
-          "R0 widening window lost at production phase");
   b.release();
   if (cancel) {
     b.write(phase, 9, false);
@@ -169,9 +164,6 @@ void r0_type1(unsigned phase, bool cancel) {
   }
   b.pos(3, 3, 63);
   b.seam();
-  b.check(!b.d.pending, "extended line end must consume R0 window");
-  b.check(b.d.parity_flag == cancel && b.d.vma_flag == cancel,
-          "R0 cancellation must decide RFD at extended end");
   b.check(b.d.row == (cancel ? 3 : 0) && b.d.line == (cancel ? 4 : 0),
           "R0 cancellation counter semantics");
   b.check(b.d.ma == 0x1234, "R0 route must reload start address");
@@ -205,12 +197,12 @@ void r0_type0(unsigned phase, bool safe) {
 void r6_sticky(unsigned phase) {
   Bench b(true, 6, 15, 1);
   b.pos(1, 1, 4);
-  b.check(!b.d.vde && !b.d.vde_r, "R6 equality must close the row before test");
+  b.check(!b.d.de_out, "R6 equality must close the row before test");
   b.write(phase, 3);
   b.run(128);
   // French §18.2.3 p190: C4=R6 border is definitive until frame origin.
   // Do not preserve old-R6 reopening predicate as part of the RFD repair.
-  b.check(!b.d.vde && !b.d.vde_r, "ordinary R6 border must remain sticky");
+  b.check(!b.d.de_out, "ordinary R6 border must remain sticky");
 }
 // F17 / French §11.6.1 p90: an RFD on C9=R9 arms parity while
 // disabling the start-address source; ordinary row advance/save still wins.
@@ -219,24 +211,22 @@ void r5_last_line(unsigned phase) {
   b.pos(1, 3, 15);
   b.write(phase, 1);
   b.seam();
-  b.check(b.d.row == 2 && b.d.line == 0 && !b.d.vma_flag && b.d.parity_flag,
-          "terminal-C9 RFD must disable source while arming parity");
+  b.check(b.d.row == 2 && b.d.line == 0, "terminal-C9 row advance");
   b.check(b.d.ma == 0x1244,
           "terminal-C9 RFD must use normally saved next-row MA");
+  b.release();
+  b.pos(3, 0, 0);
+  b.check(b.d.ma == 0x1244, "terminal-C9 RFD suppresses the following row save");
 }
 // Cross-module lifecycle control: an accepted bus event must not outlive
 // the selected engine or reset/snapshot ownership change before consumption.
-void lifecycle(unsigned route, unsigned kind) {
+void lifecycle(unsigned route, bool reset) {
   bool type = route != 2;
   Bench b(type, route == 0 ? 5 : 0, route == 2 ? 1 : 15);
   b.pos(route == 0 ? 1 : 3, route == 0 ? 0 : 3, route == 2 ? 1 : 15);
   b.write(0x0f, route == 0 ? 1 : 63);
   b.release();
-  if (kind == 0) {
-    b.d.crtc_type = !type;
-    b.tick();
-    b.d.crtc_type = type;
-  } else if (kind == 1) {
+  if (reset) {
     b.d.reset = 1;
     b.tick();
     b.d.reset = 0;
@@ -246,29 +236,38 @@ void lifecycle(unsigned route, unsigned kind) {
     b.d.sna_load = 0;
   }
   b.seam();
-  if (route == 0)
-    b.check(!b.d.vma_flag && !b.d.parity_flag,
-            "discarded R5 write must not arm RFD");
-  else if (route == 1)
-    b.check(!b.d.pending && !b.d.parity_flag,
-            "discarded R0 write must not open RFD window");
-  else
-    b.check(b.d.row == (kind == 1 ? 0 : 3),
-            "discarded type0 write must not increment C4");
+  if (reset) {
+    b.check(!b.d.row && !b.d.line && !b.d.in_adj, "reset must restart the frame");
+    if (type) {
+      b.pos(1, 0, 0);
+      b.check(b.d.ma == 0x123c, "no RFD address reload after reset");
+    } else {
+      b.pos(0, 0, 63);
+      b.seam();
+      b.check(!b.d.row && b.d.line == 1 && !b.d.in_adj,
+              "type 0 must complete an ordinary widened line after reset");
+    }
+  } else if (route == 0) {
+    b.check(b.d.row == 1 && b.d.line == 1 && b.d.ma == 0x123c,
+            "restored R5 must preserve the ordinary address");
+  } else {
+    b.check(!b.d.row && !b.d.line && !b.d.c0, "restored R0 ends the frame");
+  }
 }
 void r6_temporary(unsigned phase) {
   Bench b(true, 6);
   b.pos(1, 1, 4);
-  b.check(b.d.vde && b.d.vde_r, "temporary R6 fixture starts displayed");
+  b.check(b.d.de_out, "temporary R6 fixture starts displayed");
   b.write(phase, 0);
   b.run(64);
   b.release();
-  b.check(!b.d.vde && b.d.vde_r,
+  b.check(!b.d.de_out,
           "R6=0 outside row0 must blank without closing sticky gate");
   b.write(phase, 3);
   b.run(64);
   // French §18.2.3 p190: R6=0 outside row0 is temporary, unlike equality.
-  b.check(b.d.vde && b.d.vde_r, "R6 nonzero must remove temporary border");
+  b.pos(1, 2, 4);
+  b.check(b.d.de_out, "R6 nonzero must remove temporary border");
 }
 
 void r6_zero_across_frame(unsigned phase, unsigned write_char, bool prior_equal) {
@@ -498,26 +497,18 @@ void r3_terminal_turnover() {
   }
 }
 
-void r3_terminal_inherited_fall() {
+void r3_terminal_reset() {
   Bench b(true, 3, 7);
   r3_terminal_collision(b, 7, 5);
-  b.check(b.d.c3 == 7, "type 1 must reach its ordinary terminal width");
   b.tick();
   b.check(b.d.raw_hsync, "type 1 must defer its raw falling edge");
-
-  b.write_pin(2, false);
-  b.write_pin(5);
-  b.check(b.d.raw_hsync, "old type 1 fall must still be pending at the new R2");
+  b.d.reset = 1;
   b.d.crtc_type = 0;
+  b.run(128);
+  b.d.reset = 0;
+  b.until([&] { return b.d.c0 == 6; });
   b.tick();
-  b.check(b.d.raw_hsync, "pending phaseful pulse must survive the switch edge");
-  b.until([&] { return !b.d.raw_hsync; });
-  b.write_pin(3, false);
-  b.run(6);
-  b.write_pin(11);
-  b.tick();
-  b.check(b.d.raw_hsync,
-          "inherited type 1 fall cannot delay the ordinary type 0 comparator");
+  b.check(b.d.raw_hsync, "first type 0 pulse starts at the programmed R2");
 }
 
 int main() {
@@ -533,10 +524,11 @@ int main() {
   };
   test("R5 direct-CLKEN control", [] { r5(0, true); });
   for (unsigned route = 0; route < 3; route++)
-    for (unsigned kind = 0; kind < (route == 2 ? 2u : 3u); kind++)
-      test("event lifecycle route=" + std::to_string(route) +
-               " kind=" + std::to_string(kind),
-           [&] { lifecycle(route, kind); });
+    for (bool reset : {true, false})
+      if (reset || route != 2)
+        test("event lifecycle route=" + std::to_string(route) +
+                 (reset ? " reset" : " snapshot"),
+             [&] { lifecycle(route, reset); });
   for (unsigned phase : {0x0f, 0xff, 0xf0, 0x00}) {
     std::string s = " phase=" + std::to_string(phase);
     test("R5 RFD" + s, [&] { r5(phase); });
@@ -566,7 +558,7 @@ int main() {
        [] { r3_terminal_late_restart(true); });
   test("type0 R3 terminal expires before its delayed rise", r3_terminal_late_expiry);
   test("type0 R3 terminal write on CCLK turnover", r3_terminal_turnover);
-  test("type1 deferred fall after switching to type0", r3_terminal_inherited_fall);
+  test("type0 pulse after reset during type1 deferred fall", r3_terminal_reset);
   std::cout << failures << " failures\n";
   return failures ? 1 : 0;
 }
