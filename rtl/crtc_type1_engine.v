@@ -333,11 +333,11 @@ end
 // MODEL LIMIT [C1-VSYNC-R0-ZERO]: count 32 half lines, coalescing zero
 // and MID when they coincide. Even bare C0 overflow reaches zero.
 function [7:0] mid_slot;
-	input [7:0] total;
+	input [7:0] line_total;
 	reg [8:0] length;
 	begin
-		length = {1'b0, total} + 9'd1;
-		mid_slot = total < 3 ? total : length[8:1] + 8'd1;
+		length = {1'b0, line_total} + 9'd1;
+		mid_slot = line_total < 3 ? line_total : length[8:1] + 8'd1;
 	end
 endfunction
 
