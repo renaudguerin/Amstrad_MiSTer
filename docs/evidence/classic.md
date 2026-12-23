@@ -957,8 +957,31 @@ is never evidence of what the chip does.
   `crtc2-board-test` gives the strobe phase.
 - **Open:** The `OUT (C),r` strobe begins 9 of 64 clocks into the character.
   Seven more clocks place the pin 16 clocks (4 Pixel-M2) after the ordinary
-  onset, which itself follows the character edge by one clock. Neither onset
-  has been measured optically on a CRTC 2.
+  onset, which itself follows the character edge by one clock. Longshot
+  reports optical blanking one Pixel-M2 earlier than Type 0 (§14.7.1
+  p.143) and draws 33 dots for R3=2 (§14.9 p.146). The existing pin
+  model and mode split test do not settle that optical difference.
+
+### C2-R3-JIT
+
+- Longshot, French ACCC v1.11 §§14.5.1, 14.5.4–14.5.4.2 pp.137,140–141.
+  Lowering R3 to the active count by OUT releases HS four Pixel-M2
+  after the ordinary fall. OUTI takes the ordinary edge. Zero encodes
+  sixteen (§14.6 p.143). A missed match counts through wrap.
+- HARDWARE VERIFIED [C2-R3-JIT] for the short band only. Logon System
+  original CPC Type 2 SHAKER `AY_00C8_E.webp` shows a dark band about
+  four characters wide ending in column #0E for R3=4, excluding the
+  twenty-character result. The still cannot locate the pin edge.
+- `crtc2-board-test` checks falls relative to VS and verifies the CPU
+  strobes. `crtc-type2-test` moves R2 during HS, ends HS at R0 and
+  checks the next VS. The short-line control keeps HS active on a
+  simultaneous R2 restart (§§15.3.1–2 p.150). The private 2026-12-23
+  replay runs SHAKE27A AY and SHAKE27B BI with their own R3 restores.
+- MODEL LIMIT [C2-R3-JIT] uses pin phases +17 and +1 at 64 MHz for
+  OUT and OUTI respectively. R2 priority on a live shrink is inferred.
+  Probe CCLK, /WR, HS and GA blanking together. Also vary a second
+  write after a miss and a held write extending a pulse at expiry.
+  Neither case is decided by the AY or BI photographs.
 
 ### C2-VSYNC-MIDPOINT
 

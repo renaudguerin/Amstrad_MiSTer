@@ -286,20 +286,58 @@ module crtc_type2_test;
 			$fatal(1, "adjustment did not retire at the wrapped target");
 	endtask
 
-	task automatic verify_hsync_collision;
+	task automatic verify_hsync_collision(input bit late);
 		nreset = 0;
 		step(0);
 		nreset = 1;
 		write_reg(0, 3);
 		write_reg(2, 1);
-		write_reg(3, 4);
+		write_reg(3, late ? 10 : 4);
+		bus_write(0, 3);
 
 		// R0+1 equals the width. Returning to R2 on the expiry
 		// edge holds HSYNC while C3 wraps (FR §15.3.1–2 p.150).
 		for (int tick = 0; tick < 22; tick++) begin
 			step(1);
+			// MODEL LIMIT [C2-R3-JIT] R2 also wins against a live shrink.
+			if (late && tick == 4) begin
+				repeat (7) step(0);
+				bus_write(1, 4);
+				repeat (8) step(0);
+			end
 			if (!hs) $fatal(1, "HSYNC dropped on a simultaneous restart, tick=%0d", tick);
 		end
+	endtask
+
+	// C2-R3-JIT. Once running, C3 counts from the original start even
+	// after R2 moves. End at R0 to expose the outgoing HS level to the
+	// next natural VS comparison (FR §15.4.4 p.156).
+	task automatic verify_r3_line_end;
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(14);
+		find_origin();
+		repeat (9 * 32) step(1);
+		write_reg(2, 21);
+		repeat (22) step(1);
+		if (!hs) $fatal(1, "expected HS before moving R2");
+		write_reg(2, 12);
+		repeat (4) step(1);
+		bus_write(0, 3);
+		repeat (5) step(1);
+		rs = 1;
+		di = 10;
+		for (int phase = 2; phase < 64; phase++) begin
+			enable = phase >= 9;
+			step(0);
+			if (hs !== (phase < 17))
+				$fatal(1, "R2 moved during HS, R3=10 at R0, HS=%b phase=%0d", hs, phase);
+		end
+		step(1);
+		enable = 0;
+		if (hs || !vs || !de)
+			$fatal(1, "R3 release at R0 left HS/VS/DE=%b%b%b", hs, vs, de);
 	endtask
 
 	task automatic verify_previous_last_line(input bit previous_match);
@@ -621,7 +659,8 @@ module crtc_type2_test;
 		#1;
 		if (dout !== 8'hff) $fatal(1, "deselected CRTC must release the data bus");
 		enable = 0;
-		verify_hsync_collision();
+		verify_hsync_collision(0);
+		verify_hsync_collision(1);
 		verify_previous_last_line(0);
 		verify_previous_last_line(1);
 		verify_last_line_opening(0, 0);
@@ -633,6 +672,7 @@ module crtc_type2_test;
 		verify_line_start_sync(0, 6, 1, 1, 0);
 		verify_line_start_sync(18, 14, 0, 0, 1);
 		verify_line_start_sync(18, 15, 1, 0, 0);
+		verify_r3_line_end();
 		verify_r2_jit(20);
 		verify_r2_jit(14);
 		verify_r1_transfer(7, 255, 14'h1280);

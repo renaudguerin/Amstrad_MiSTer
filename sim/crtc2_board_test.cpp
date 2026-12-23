@@ -213,6 +213,45 @@ bool check_start_address() {
     return pass;
 }
 
+// C2-R3-JIT. Check the falling edge against VS, independently of the
+// unresolved optical onset. Longshot FR §§14.5.1, 14.5.4.2, 14.6
+// pp.137, 141, 143. R2=11 as in SHAKER AY. Restore after C3 has wrapped.
+bool check_hsync_release() {
+    bool pass = true;
+    auto check = [&](int old, int width, int x, bool outi, int end, int phase) {
+        auto regs = timing;
+        regs[2] = 11;
+        regs[3] = old;
+        int fall = -1, count = 0;
+        bool high = false;
+        observe(regs, 3, width, x, outi, line - 1, [&](auto& d, int age) {
+            if (high && !d.video_hs) {
+                fall = age;
+                ++count;
+            }
+            high = d.video_hs;
+        });
+        if (count == 1 && fall == end * 64 + phase) return;
+        std::cerr << "R3 " << old << "->" << width << " OUT" << (outi ? "I" : "")
+                  << " C0=" << x << ", " << count << " HS falls at " << fall
+                  << " expected one at " << end * 64 + phase << '\n';
+        pass = false;
+    };
+    for (bool outi : {false, true}) {
+        check(10, 0, 11, outi, 27, 1); // zero means 16
+        check(10, 1, 12, outi, 12, outi ? 1 : 17);
+        check(10, 2, 12, outi, 13, 1);
+        check(10, 2, 13, outi, 13, outi ? 1 : 17);
+        check(10, 2, 14, outi, 29, 1); // missed, count through wrap
+        check(10, 3, 14, outi, 14, outi ? 1 : 17);
+        check(10, 4, 14, outi, 15, 1);
+        check(10, 4, 15, outi, 15, outi ? 1 : 17);
+        check(10, 4, 16, outi, 31, 1);
+        check(0, 4, 15, outi, 15, outi ? 1 : 17);
+    }
+    return pass;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -317,6 +356,7 @@ int main(int argc, char** argv) {
     }
 
     pass &= check_start_address();
+    pass &= check_hsync_release();
     if (pass) std::cout << "CRTC2 board PASS: CPU I/O reads, GA HSYNC/VSYNC, blackout and VRAM display\n";
     return pass ? 0 : 1;
 }
