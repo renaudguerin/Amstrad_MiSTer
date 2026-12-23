@@ -326,7 +326,18 @@ wire sna_opening_hs = SNA_HS && {4'd0, SNA_HSC} >= SNA_HCC;
 wire sna_vde = !SNA_ADJ && SNA_ROW < SNA_REGS[48 +: 7];
 assign MA = video_addr;
 assign RA = ivm_mode ? {ivm_raster, frame_odd} : raster;
-assign DE = horizontal_display && vertical_display;
+
+// HARDWARE VERIFIED [C2-R6-ZERO-BYTES]: at the origin R6=0 masks
+// the first byte only (SHAKER AP 009C/D, ACCC §18.3.2 p.191).
+// MODEL LIMIT [C2-R6-ZERO-BYTES]: follow the two CCLK edges. The
+// enables are pulses, so retain the phase for the whole byte.
+reg second_byte;
+always @(posedge CLOCK) begin
+	if (!nRESET || SNA_LOAD || CLKEN) second_byte <= 0;
+	else if (nCLKEN) second_byte <= 1;
+end
+wire origin_conflict = first_frame_line && v_displayed == 0;
+assign DE = horizontal_display && vertical_display && (!origin_conflict || second_byte);
 
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
@@ -371,7 +382,8 @@ always @(posedge CLOCK) begin
 		vsc <= SNA_VSW;
 		VSYNC <= SNA_VS;
 		hsync_released <= 1'b0;
-		vertical_display <= sna_vde;
+		// V3 has no R1 history. Assume no earlier match before R1.
+		vertical_display <= sna_vde || (sna_origin && SNA_HCC < SNA_REGS[8 +: 8]);
 		horizontal_display <= SNA_HCC < SNA_REGS[8 +: 8];
 		vsync_mid_pending <= 1'b0;
 		vsync_matched <= SNA_ROW == SNA_REGS[56 +: 7];
@@ -457,7 +469,9 @@ always @(posedge CLOCK) begin
 		// OUT closes display before either byte (ACCC §§18.1–2 p.189).
 		// MODEL LIMIT [C2-R6-LIVE]: compare stored R6 on every clock,
 		// even in border. Frame entry below reopens display.
-		if ((row != 0 || raster != 0) && row == v_displayed)
+		// On the first raster the match remains reversible until
+		// C0=R1 (ACCC §18.3.2 p.191). Closing display survives a restore.
+		if (row == v_displayed && (!first_frame_line || at_r1))
 			vertical_display <= 0;
 
 		if (!CLKEN && frame_reload_open && write_selected) begin
@@ -494,7 +508,7 @@ always @(posedge CLOCK) begin
 				    (frame_end || next_row != row))
 					next_frame_odd <= frame_end ? !next_frame_odd : !frame_odd;
 				if (frame_end || next_row == v_displayed)
-					vertical_display <= frame_end && v_displayed != 0;
+					vertical_display <= frame_end;
 				line_addr <= line_addr_on_wrap;
 				// Ordinary R1=0 uses the incoming raster and VMA. The
 				// transfer at the frame end above uses the outgoing last-line

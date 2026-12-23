@@ -1038,6 +1038,38 @@ timing, independently of that display policy.
   pin edge or establish OUTI timing. Measure CCLK, /WR, DE and RGB
   together. The R6=0 conflict at C4=C9=0 is separate (§18.3.2 p.191).
 
+### C2-R6-ZERO-BYTES
+
+- Longshot, French ACCC v1.11 §18.3.2 p.191. On the first raster,
+  R6=0 alternates border and ink while horizontal display is open.
+  Restoring a positive R6 cancels the effect. Zero at C0=R1 closes
+  vertical display until frame restart. The DE sentence and the two
+  BORDER steps on this page suggest opposite byte orders.
+- HARDWARE VERIFIED [C2-R6-ZERO-BYTES] for the visible byte pattern.
+  Logon System's original Type 2 CPC SHAKER photo `AP_009C_A2.webp`
+  shows 40 isolated dashes in the middle stripe. `AP_009D_B.webp`
+  has three groups of four gaps. Its two end runs measure about 9.2
+  and 11.3 characters. The guest writes zero at C0=9, 17 and 25 and
+  restores 8 four characters later each time. Border first predicts
+  9 and 11.5 characters, ink first 9.5 and 11. The last odd byte is
+  visible before R1. `AP_009F_D.webp` shows four gaps before the wide
+  line ends. `AP_009E_C.webp` and `AP_00A4_E.webp` start the pulse
+  loop on the next raster and leave the first stripe solid.
+- The private 2026-12-23 replay enters SHAKE27A at &4832, including
+  the countdown rollover for 009C. It checks both byte samples, MA,
+  RA and unblanked RGB on both rasters. `crtc-type2-test` checks
+  the address transfer and the terminal mask. `crtc2-board-test`
+  covers short pulses and pulses spanning R1 with OUT and OUTI.
+- MODEL LIMIT [C2-R6-ZERO-BYTES] uses the two CCLK edges for the
+  DE waveform. The 40010 samples low then high and shifts equal
+  eight-dot bytes. The photos do not resolve pin phase or OUTI.
+  Only an actual R1 equality locks a pulse on this raster. A later
+  pulse restored before line end can escape the lock. A repeated
+  odd IVM origin uses the ordinary rule. V3 lacks write history and
+  assumes no previous R1 hit when restored before R1. Measure CCLK,
+  /WR, DE and RGB across R1, with a missed R1 and on a repeated
+  origin to settle these cases.
+
 ### C2-TERMINAL-BYTE
 
 - Longshot, French ACCC v1.11 §17.6.2 p.188. If C0 reaches R0
