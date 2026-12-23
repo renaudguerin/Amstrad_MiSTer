@@ -140,13 +140,13 @@ public:
     }
     // Stimulus-adjacent counter taps (never parity; never expectations).
     auto* plus_hcc() {
-        return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__hcc;
+        return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__HCC;
     }
     auto* plus_line() {
-        return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__charline;
+        return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__LINE;
     }
     auto* plus_row() {
-        return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__raster;
+        return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__ROW;
     }
     auto* plus_vsync_raw() {
         return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__VSYNC;
@@ -156,8 +156,10 @@ public:
     // IVM origins and every non-IVM origin restart at C9=0. R8=1/0/2 always
     // restart at C9=0, so gating row 1 on R8==3 isolates real origins (the
     // additional line holds C4=R4, so line==0 still excludes it).
-    auto* plus_r8() {
-        return &dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__R8_interlace;
+    bool plus_ivm() {
+        // R8[1:0] occupies bits 65:64 of the live register image.
+        const auto& regs = dut.rootp->b8_field_bench_top__DOT__mb__DOT__asic_vid__DOT__SNAP_REGS;
+        return (regs[2] & 3u) == 3u;
     }
 };
 
@@ -192,7 +194,7 @@ void write_crtc(Bench& b, uint8_t reg, uint8_t val, const char* ctx) {
 bool at_plus_origin(Bench& b) {
     const uint8_t row = *b.plus_row();
     return *b.plus_hcc() == 0 && *b.plus_line() == 0 &&
-           (row == 0 || ((*b.plus_r8() & 3) == 3 && row == 1));
+           (row == 0 || (b.plus_ivm() && row == 1));
 }
 
 void run_to_plus_origin(Bench& b, uint64_t timeout, const char* ctx) {
