@@ -104,7 +104,16 @@ reg parity_frame, parity_r6, line_ivm, stretch;
 wire [1:0] mode = r8_write ? DI[1:0] : R8_interlace;
 wire [4:0] limit = r9_write ? DI[4:0] : R9_v_max_line;
 wire ivm = &mode;
-wire raster_parity = parity_frame ^ (row[0] && limit[0]);
+// MODEL LIMIT [C0-IVM-ODD-R9-EXIT] On exit retain the last doubled
+// address until the next line. A later W9 replaces the only copy of
+// the old R9 parity (French §19.8.1 p.221), so keep that address bit.
+reg exit_parity;
+wire live_parity = parity_frame ^ (row[0] && R9_v_max_line[0]);
+always @(posedge CLOCK) begin
+	if (&R8_interlace && r8_write) exit_parity <= live_parity;
+end
+wire pin_parity = &R8_interlace ? live_parity : exit_parity;
+wire raster_parity = ivm ? parity_frame ^ (row[0] && limit[0]) : pin_parity;
 wire doubled = hcc == 0 ? ivm : line_ivm;
 wire [4:0] raster = doubled ? {line[3:0], raster_parity} : line;
 wire exact = raster == (ivm ? {limit[4:1], raster_parity} : limit);
@@ -114,7 +123,7 @@ wire defer = ivm && limit[0] && !raster_parity;
 // registers between clocks, without exposing unclocked bus data.
 wire raster_match = stretch || (exact && !defer);
 assign address_ra = (hcc == 0 ? &R8_interlace : line_ivm) ?
-                    {line[3:0], parity_frame ^ (row[0] && R9_v_max_line[0])} : line;
+                    {line[3:0], pin_parity} : line;
 
 // French ACCC §§10.3.1.2,11.2.2,11.3.1,12.2 pp.76–77,82–83,87,94–95.
 // HARDWARE VERIFIED [C0-LAST-LINE-R4] Either opening character can arm adjustment.
@@ -136,6 +145,8 @@ wire [4:0] adjust = r5_write ? DI[4:0] : R5_v_total_adj;
 wire [4:0] candidate = hcc == 2 ? (pair_at_one ? 5'd0 : increment) : next_raster;
 wire hit = (hcc != 0 && stop) || (!opening && running && candidate == adjust);
 // HARDWARE VERIFIED [C0-R9-TERMINAL-R4] C4 alone remembers the previous match.
+// MODEL LIMIT [CRTC-SNA-LATCHES] A register-only load still steps, but
+// replacing the bank invalidates the preceding match. V3 replaces C4.
 wire step_row = selected && (raster_match || (!opening && previous_match && !SNA_LOAD));
 
 // French ACCC §§13.2.5–6,13.6.1,13.7.2 pp.109–110,124,126–128.
@@ -144,12 +155,11 @@ wire step_row = selected && (raster_match || (!opening && previous_match && !SNA
 reg frozen, widen, single_line;
 wire widen_now = r0_write && hcc == 1 && R0_h_total == 1 && DI > 1 &&
                  !in_adj && adjust == 0 && mode == 0 && (armed || line == limit);
-wire widening = widen;
 assign r0_frozen = hcc == 0 && R0_h_total == 0;
 assign line_new = hcc == R0_h_total && hcc != 0;
 assign hcc_next = hcc == R0_h_total ? 8'd0 : hcc + 8'd1;
 wire freeze_step = r0_frozen && !frozen && !in_adj && line == limit;
-wire carry = freeze_step || widening;
+wire carry = freeze_step || widen;
 
 // French ACCC §§11.9,19.6.1 pp.93,217. Completion can precede origin.
 // HARDWARE VERIFIED [C0-ADD-LINE-DECISION] R8 can still remove the line at h=50.
@@ -189,10 +199,12 @@ always @(posedge CLOCK) begin
 	end else if (CLKEN) begin
 		widen <= 0;
 		frozen <= r0_frozen;
-		armed <= !line_new && !r0_frozen && !widening && arm;
-		pair_at_one <= hcc == 1 && !line_new && !widening && pair_match;
-		previous_match <= !line_new && !r0_frozen && !widening && raster_match;
-		stop <= !line_new && hit;
+		// At zero none of these four samples is read. Only h=2 uses the pair.
+		// A widening carry skips zero and must discard the old row here.
+		armed <= !widen && arm;
+		pair_at_one <= !widen && pair_match;
+		previous_match <= !widen && raster_match;
+		stop <= hit;
 	end else if (widen_now) widen <= 1;
 end
 
@@ -217,7 +229,7 @@ always @(posedge CLOCK) begin
 		if (line_new) begin
 			line <= line_next;
 			in_adj <= !frame_new_w && (running || add_line);
-		end else if ((freeze_step && equal4) || (widening && armed)) in_adj <= 1;
+		end else if ((freeze_step && equal4) || (widen && armed)) in_adj <= 1;
 		// HARDWARE VERIFIED [C0-R6-PARITY-ROW] A row-only carry also samples R6.
 		if (frame_new_w) parity_frame <= parity_r6;
 		else if (row_r6_landing) parity_r6 <= !parity_frame;

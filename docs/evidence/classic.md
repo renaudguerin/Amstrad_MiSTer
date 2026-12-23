@@ -29,7 +29,8 @@ is never evidence of what the chip does.
   (ACCC §19.5.2 p.207 table). ParityFrame is then C4.0, and ParityR6 its inverse
   once C4 has reached R6. Every other raster fits both fields, and both parities
   restart even. Infer a deferred match only outside adjustment on that
-  later raster.
+  later raster. With R8 cleared, v3 cannot distinguish a doubled exit
+  line from a progressive one. Restore a progressive line.
 - **Type 1 in IVM:** AC contains the displayed raster. Undo the odd-row
   inversion using the saved R9 to recover the base raster. The unknown
   frame parity starts even. Neither a legacy nor a v3 load is an R8
@@ -484,14 +485,17 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   `t29a`, `t29b` and `t29g_type0_even_r9_fields_alternate` check the rasters of
   both fields against the ACCC.
 - **Open:** Vertical adjustment and the additional line are measured with R9=7 only.
-  In `t30a` writing R9=7 on an odd row of an odd frame moves RA from 7
-  to 6, so the recovery recipe of §19.8.1 p.221 misses. A picture marking
-  both sides of the write would test that timing.
 
 ### C0-IVM-ODD-R9-EXIT
 
 - **Rule:** After C0=0, leaving IVM keeps the doubled address until the
-  next line but immediately restores the plain R9 limit. An already
+  next line but immediately restores the plain R9 limit. French ACCC
+  §19.8.1 p.221 gives R9=6, C9=3 in an odd frame. C9.VMA=7 still
+  compares equal when R9 becomes 7 after exit, so the next row starts.
+- **MODEL LIMIT [C0-IVM-ODD-R9-EXIT]** Hold the low address bit at exit
+  on either row parity. On an odd row the same W9 before exit changes
+  that bit. A later W9 overwrites the register, so the counters and
+  current R9 alone cannot distinguish those histories. An already
   deferred match survives exit (C0-IVM-ODD-R9-ENTRY). In D062 changing
   R9 to 5 at RA=6 cannot substitute for an earlier match at RA=4.
 - **Measured:** CPC 664, CRTC 0. Q7 and Q13 of C0-PROBE-BATCH are in even frames.
@@ -507,10 +511,14 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
     for both pairs of R9. The preceding-line writes 050, 056, 062, 068
     and the continued IVM controls 055, 061, 067, 073 are separate cases.
 - **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`,
-  `type0_b1_odd_r9_ivm_exit`, from SHAKER 0138 and 013A with the 03ED
-  calibration.
+  `t30a`, `t30b`, `type0_exit_write_order` and `type0_b1_odd_r9_ivm_exit`.
+  The last follows SHAKER 0138 and 013A with the 03ED calibration.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
-- **Open:** The late R9 rewrite in the pin test is a model prediction.
+- **Open:** Mark the next row on a 664 after writing R9=7 either side
+  of exit at C9=3, starting from R9=6 in an odd frame. On an odd row
+  the model predicts RA=6 then C9=4 for the earlier write, RA=7 then
+  C9=0 for the later one. Both orders should reset C9 on an even row.
+  The late R9 rewrite in the SHAKER pin test is a separate prediction.
   Raising R9 to 7 at RA=4 and restoring 5 at RA=6 misses the earlier match.
   Repeat that rewrite on a 664 alongside the original 0138/013A programs.
 
@@ -792,9 +800,12 @@ common test and the limits of the timing evidence.
 
 ### C1-HELD-ROLLOVER
 
-- **Rule:** On C0=R0 the held R0 feeds horizontal wrap and the held R5
-  can arm RFD. Vertical uses the stored values through CLKEN. Both stores
-  wait for ENABLE (French ACCC §§11.6,13.3,13.6.2 pp.89–90,115,124).
+- **MODEL LIMIT [C1-HELD-ROLLOVER]** On C0=R0 the held R0 feeds
+  horizontal wrap and the held R5 can arm RFD. Vertical uses the stored
+  values through CLKEN. Both stores wait for ENABLE. An enabled R0
+  write feeds both comparisons, including the direct pin control where
+  ENABLE first arrives at CLKEN (French ACCC §§11.6,13.3,13.6.2
+  pp.89–90,115,124).
 - **Measured:** CPC 6128, CRTC 1, programs RFDTEST (5506) and RFD1 (5505),
   2026-12-21. The strobe of 5506 starts 7 clocks before the CLKEN of the C0=R0
   line end and arms RFD on 24 of 24 trial frames. The strobe of 5505 starts one
@@ -970,13 +981,22 @@ timing, independently of that display policy.
 - **MODEL LIMIT [C1-IVM-STAGE-A-LINE-END]** On the second edge of entry,
   frame parity and the base low bit both take their logical AND before
   counting. Exit removes the inversion. See C1-RFD-PARITY for V1/V3/V4.
+- **Opening comparison:** Use the same settled raster for the opening
+  frame match and the terminal step. In an even frame with R0=63, R4=2,
+  R5=3 and R9=6, enter IVM at C4/C9/C0=2/5/62. The low bit settles
+  to zero, so the comparison uses 4 and the next line shows 6 outside
+  adjustment. A separate comparison using the outgoing 5 would start
+  adjustment one line earlier. A write at 63 still compares 5 and starts
+  adjustment immediately. With three R5 lines and one added line, the
+  model predicts origins after 25 and 24 lines respectively.
 - **Measured:** A photograph of SHAKER B9 page B on a physical machine shows
   `FRAME SIZE=#2740` for a toggle at C0=#3F, one line less than `#2780`.
 - **Replayed by:** `crtc-test`, the frame size check of its `t21` vectors,
-  `type1_live_r9` and `type1_legacy_odd_wrap`.
+  `type1_live_r9`, `type1_terminal_entry_settle` and `type1_legacy_odd_wrap`.
 - **Open:** ACCC §19.5.3 p.210 gives both parity stages and §19.8.2 p.226 counts
   when C0 returns to 0. Neither orders a stage and a line end that coincide, so
-  the mechanism is inferred from the frame length.
+  the mechanism is inferred from the frame length. Measure both 62 and
+  63 on a 6128 to distinguish the opening comparisons.
 
 ### C1-ADDED-LINE-COUNT
 

@@ -98,10 +98,10 @@ module crtc_type1_engine
 
 
 // UM6845R, French ACCC §§13.3,13.6.2,13.7.1 pp.115,124,126.
-// HARDWARE VERIFIED [C1-HELD-ROLLOVER] B0 can extend h without
-// postponing the vertical step. B5 can arm RFD but only W5 changes C5.
-// An enabled W0 feeds both comparisons, including the direct pin
-// case coincident with CLKEN. Only B0 bypasses one of them.
+// HARDWARE VERIFIED [C1-HELD-ROLLOVER] M031 reads FFFF 0138 after
+// OUTI R0=87 at h=63. M043 and M046 keep the old adjustment deadline.
+// MODEL LIMIT [C1-HELD-ROLLOVER] B0 extends h alone. Enabled W0 feeds
+// both comparisons even at CLKEN. B5 can arm RFD but only W5 changes C5.
 wire [7:0] total = r0_write ? DI : R0_h_total;
 wire step = hcc == total;
 wire wrap = hcc == (b0 ? DI : total);
@@ -134,6 +134,8 @@ wire pair_match = row_last_w && ordinary_row_last;
 // MODEL LIMIT [C1-START-COMPARE] Sample on the first clock after CLKEN.
 // Forward a newly enabled store, including R0 after a held split. A
 // nonterminal character must forget both results (FR §11.2.4 p.85).
+// MODEL LIMIT [C1-IVM-STAGE-A-LINE-END] Opening and end use the
+// same comparator, including the settled low bit on the second edge.
 reg char_start, frame_was_matched, r5_was_zero;
 reg type1_add_line_active;
 always @(posedge CLOCK) begin

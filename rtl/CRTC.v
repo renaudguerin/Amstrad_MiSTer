@@ -219,10 +219,9 @@ wire       held_data = CLKEN && WRITE_HELD && write_selected && RS;
 // comparator sees the whole write.
 wire       r6_latch_write = nCLKEN && r6_write;
 
-// Registers are stored on the system clock because R2, R3, R6 and R8 act
-// within a character. The type engines capture qualified old-value R0/R5
-// events before this edge updates storage, then consume them at CLKEN.
-// Storing registers at CLKEN instead would lose sub-character writes.
+// Store enabled writes on CLOCK so sub-character changes reach the pins.
+// Type 0 R4 waits for release. Held Type 1 R0 and R5 feed their own
+// comparisons at CLKEN without advancing the bank write.
 always @(posedge CLOCK) begin
 	if (SNA_LOAD) begin
 		addr <= SNA_ADDR;
