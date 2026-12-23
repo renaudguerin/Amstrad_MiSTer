@@ -199,18 +199,9 @@ wire       r4_data_pending = r4_strobe_d && ENABLE && r4_strobe;
 wire [6:0] r4_operand = r4_store ? r4_data : DI[6:0];
 
 wire       bus_write = ENABLE & write_selected & ~r4_strobe;
-// CRTC 1 accepts a held write to R0 or R5 before the CLKEN decision, so a
-// fifth-microsecond OUTI on C0=R0 takes part in that rollover. R0: ACCC §13.3
-// p.115, §13.6.2 p.124, §13.7.1.1 p.126.
-// HARDWARE VERIFIED [C1-HELD-ROLLOVER]: an R5 OUTI whose strobe starts 7
-// clocks before the C0=R0 rollover arms RFD, and one a character earlier does
-// not (ACCC §11.6 pp.89-90).
-// MODEL LIMIT [C1-HELD-ROLLOVER]: the exact storage instant, and early
-// storage of held R5 writes that do not arm RFD, are inferred.
-// Held horizontal sync writes have a separate CLKEN rule below.
-wire       type1_held_rollover_write = CRTC_TYPE && WRITE_HELD && write_selected && RS &&
-                                       ((addr == 5'd0) || (addr == 5'd5));
-wire       reg_data_write = !SNA_LOAD && ((bus_write & RS) | type1_held_rollover_write);
+// Held R0/R5 feed separate Type 1 comparisons at CLKEN. The bank
+// waits for ENABLE so neither write changes the outgoing vertical step.
+wire       reg_data_write = !SNA_LOAD && bus_write && RS;
 wire       r0_write = reg_data_write && (addr == 5'd0);
 wire       r1_write = reg_data_write && (addr == 5'd1);
 wire       r4_write = r4_store || (reg_data_write && (addr == 5'd4));
@@ -275,10 +266,6 @@ always @(posedge CLOCK) begin
 			endcase
 		end
 	end
-	else if (type1_held_rollover_write) begin
-		if (addr == 5'd0) R0_h_total     <= DI;
-		else              R5_v_total_adj <= DI[4:0];
-	end
 	// French ACCC §§14.5.4,14.7.1 pp.140–143. The incoming character
 	// sees both horizontal comparisons before the repeated ENABLE store.
 	// HARDWARE VERIFIED [CRTC-R2-HELD-WRITE]: moving R2 away can cancel the pulse.
@@ -338,27 +325,17 @@ crtc_type0_engine crtc_type0_engine
 	.spurious_border_off(e0_spurious_border_off),
 	.vde_toggle(e0_vde_toggle),
 	.r6_vder_write(e0_r6_vder_write), .r6_vder_value(e0_r6_vder_value),
-	 .address_ra(e0_address_ra)
+	.address_ra(e0_address_ra)
 );
 
-reg [7:0] e1_hcc;
-reg [4:0] e1_line, c5;
-reg [6:0] e1_row;
-reg e1_in_adj, crtc1_adj_from_row0, parity_frame, parity_c9;
-wire e1_last = e1_hcc == R0_h_total;
-wire e1_wrap = e1_last && !e1_rfd_r0_extend;
-wire [7:0] e1_hcc_next = e1_wrap ? 8'd0 : e1_hcc + 8'd1;
-wire       e1_line_new, e1_row_frame_last, e1_row_new, e1_frame_adj;
-wire       e1_adj_from_row0;
+wire [7:0] e1_hcc, e1_hcc_next;
+wire [4:0] e1_line, c5;
+wire [6:0] e1_row;
+wire e1_in_adj, e1_wrap, e1_row_new, e1_frame_new, e1_row_r6_landing;
 wire       e1_reload, e1_row0_reload, e1_row_addr_save;
 wire e1_vsync, e1_vs_active, e1_field, e1_frame_field;
 wire [3:0] e1_vs_elapsed;
 wire       e1_r6_vde_value, e1_r6_write_match, e1_status_bit5;
-wire       e1_rfd_r0_extend;
-wire       e1_pf_write, e1_pf_value, e1_pc9_write, e1_pc9_value;
-wire       e1_line_poke, e1_line_poke_bit;
-wire [4:0] e1_line_next, e1_c5_next;
-wire [6:0] e1_row_next;
 wire [1:0] e1_de_index;
 
 crtc_type1_engine crtc_type1_engine
@@ -373,62 +350,24 @@ crtc_type1_engine crtc_type1_engine
 	.R5_v_total_adj(R5_v_total_adj), .R6_v_displayed(R6_v_displayed),
 	.R7_v_sync_pos(R7_v_sync_pos), .R8_interlace(R8_interlace),
 	.R9_v_max_line(R9_v_max_line),
-	.hcc(e1_hcc), .hcc_next(e1_hcc_next), .hcc_last(e1_last), .hcc_end(e1_wrap), .line(e1_line),
-	.row(e1_row), .c5(c5), .in_adj(e1_in_adj), .crtc1_adj_from_row0(crtc1_adj_from_row0),
+	.b0(held_data && addr == 0), .b5(held_data && addr == 5),
+	.sna_ivm(sna_ivm), .sna_r9_odd(SNA_REGS[72]), .SNA_ROW(SNA_ROW),
+	.SNA_LINE(SNA_LINE), .SNA_ADJ(SNA_ADJ), .SNA_VTA(SNA_VTA),
+	.hcc(e1_hcc), .hcc_next(e1_hcc_next), .line(e1_line),
+	.row(e1_row), .c5(c5), .in_adj(e1_in_adj), .row_r6_landing(e1_row_r6_landing),
 	.SNA_VS(SNA_VS), .SNA_VS_PIN(SNA_VS_PIN), .SNA_VSW(SNA_VSW),
 	.VSYNC(e1_vsync), .vs_active(e1_vs_active), .vs_elapsed(e1_vs_elapsed),
 	.FIELD(e1_field), .FRAME_FIELD(e1_frame_field),
 	.SNA_R0(SNA_REGS[7:0]), .SNA_HCC(SNA_HCC),
-	.vde_r(vde_r), .parity_frame(parity_frame), .parity_c9(parity_c9),
-
-	.line_new(e1_line_new), .line_next(e1_line_next),
-	.c5_next(e1_c5_next),
-	.row_frame_last(e1_row_frame_last), .row_next(e1_row_next),
-	.row_new(e1_row_new), .frame_adj(e1_frame_adj),
-	.adj_from_row0(e1_adj_from_row0),
+	.vde_r(vde_r), .line_new(e1_wrap), .row_new(e1_row_new), .frame_new_w(e1_frame_new),
 	.reload(e1_reload), .row0_reload(e1_row0_reload), .row_addr_save(e1_row_addr_save),
 	.de_index(e1_de_index),
 	.HSYNC(e1_hsync), .hsc(e1_hsc), .HSYNC_RESTART(e1_hsync_restart),
 	.r6_vde_value(e1_r6_vde_value), .r6_write_match(e1_r6_write_match),
-	.rfd_r0_extend(e1_rfd_r0_extend),
-	.pf_write(e1_pf_write), .pf_value(e1_pf_value), .pc9_write(e1_pc9_write),
-	.pc9_value(e1_pc9_value),
-	.line_poke(e1_line_poke), .line_poke_bit(e1_line_poke_bit),
 	.status_bit5(e1_status_bit5)
 );
 
 assign status_bit5 = e1_status_bit5;
-
-wire e1_frame_new = e1_row_new && e1_row_frame_last;
-wire e1_row_r6_landing = e1_row_new && e1_row_next == R6_v_displayed;
-always @(posedge CLOCK) begin
-	if (!nRESET || (CLKEN && sna_seed)) begin
-		e1_hcc <= nRESET ? SNA_HCC : 0;
-		e1_row <= nRESET ? SNA_ROW : 0;
-		e1_line <= nRESET ? SNA_LINE : 0;
-		c5 <= nRESET ? SNA_VTA : 0;
-		e1_in_adj <= nRESET && SNA_ADJ;
-		crtc1_adj_from_row0 <= 0;
-		parity_frame <= 0;
-		parity_c9 <= 0;
-	end else if (CLKEN) begin
-		e1_hcc <= e1_hcc_next;
-		if (e1_line_new) e1_line <= e1_line_next;
-		else if (e1_line_poke) e1_line[0] <= e1_line_poke_bit;
-		c5 <= e1_c5_next;
-		if (e1_row_new) e1_row <= e1_row_next;
-		if (e1_frame_adj && e1_line_new) begin
-			e1_in_adj <= 1;
-			if (e1_adj_from_row0) crtc1_adj_from_row0 <= 1;
-		end else if (e1_frame_new) begin
-			e1_in_adj <= 0;
-			crtc1_adj_from_row0 <= 0;
-		end else if (e1_row_new && e1_in_adj && e1_row_next != 1)
-			crtc1_adj_from_row0 <= 0;
-		if (e1_pf_write) parity_frame <= e1_pf_value;
-		if (e1_pc9_write) parity_c9 <= e1_pc9_value;
-	end
-end
 
 wire [7:0] hcc = CRTC_TYPE ? e1_hcc : e0_hcc;
 wire [7:0] hcc_next = CRTC_TYPE ? e1_hcc_next : e0_hcc_next;

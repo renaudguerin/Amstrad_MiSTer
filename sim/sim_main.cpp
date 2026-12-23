@@ -10025,6 +10025,26 @@ void test_type0_live_first_word(TestBench& test) {
     test.expect_ra("progressive again", 3);
 }
 
+// C1-PROBE-2 V1/V3/V4. An odd row shows RA=3 twice across exit.
+// French §19.5.3 p.210. Check the intermediate decode separately.
+void test_type1_live_r9(TestBench& test) {
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x4e, 38, 0, 127, 0, 3, 6});
+    test.reset();
+    test.run_characters(5 * 64 + 8);
+    test.expect_c4("odd row", 1);
+    test.expect_ra("before W9", 3);
+    test.write_register(9, 7);
+    test.expect_ra("R9 removes the odd-row inversion", 2);
+    test.expect_line("AC follows RA", 2);
+    test.run_to_c0(20);
+    test.write_register(8, 0);
+    test.run_to_c0(24);
+    test.expect_ra("after IVM exit", 2);
+    test.run_to_c0(0);
+    test.expect_ra("first progressive increment repeats RA=3", 3);
+}
+
 // Direct pins exercise an R8 write on the actual rollover and context
 // replacement while an address for the first C0 has already been selected.
 void test_type0_ivm_first_address_context(TestBench& test) {
@@ -12214,6 +12234,7 @@ int main(int argc, char** argv) {
         {"b1_type0_r8_at_next_raster", "French §19.8.1 p.220; CPC 664 Q6 EVEN C0=0",
          test_type0_b1_r8_at_next_raster},
         {"type0_live_first_word", "C0-PROBE-2 V2/V3", test_type0_live_first_word},
+        {"type1_live_r9", "C1-PROBE-2 V1/V3/V4", test_type1_live_r9},
         {"b1_type0_ivm_first_address_context", "French §19.8.1, same-edge R8 admission and reset/SNA address context",
          test_type0_ivm_first_address_context},
         {"t22_type0_steady_ivm_snapshot", "French §19.8.1 p.220, SNA v3 restore keeps the doubled count and VSYNC line",
