@@ -16,10 +16,7 @@
 // active while CRTC_TYPE is low.
 //
 //  It handles the R0=0 freeze, last line and vertical adjustment, the C0=0
-// comparisons, the partial VSYNC hold and display enable. The wrapper decodes
-// the CPU bus and owns the shared counters, so a live type change preserves
-// them. The engine qualifies writes for its own timing and keeps its private
-// state here.
+// comparisons, VSYNC and display enable. The wrapper owns the shared counters.
 
 module crtc_type0_engine
 (
@@ -65,9 +62,18 @@ module crtc_type0_engine
 	// Wrapper-owned shared counter state read by type-0 rules.
 	input            row_r6_landing, // any C4 commit reaching stored R6
 
-	// Wrapper-owned VSYNC state read by type-0 rules.
-	input            VSYNC_r,
-	input            vsync_allow,
+	input            SNA_VS,
+	input            SNA_VS_PIN,
+	input      [3:0] SNA_VSW,
+	output reg       VSYNC,
+	output reg       vs_active,
+	output           FIELD,
+	output reg       FRAME_FIELD,
+	output reg [3:0] vs_elapsed,
+	input      [6:0] SNA_ROW,
+	input      [6:0] SNA_R7,
+	input            sna_pf,
+	input      [3:0] R3_v_sync_width,
 
 	// Wrapper-owned interlace parity state (ACCC v1.10 ch.19).
 	input            parity_frame,
@@ -95,21 +101,12 @@ module crtc_type0_engine
 	output           row_addr_save,
 
 	// Output-stage terms.
-	output           field_count_tick,
 	output reg [3:0] hsc,
 	output reg       HSYNC,
 	output     [1:0] de_index,
 	// Type 0 substitutes a border start when R1>R0 (ACCC v1.10 §17.6.2). The
 	// wrapper injects it ahead of the skew delay line.
 	output           spurious_border_off,
-	output           vsync_line_fire,
-	// The type-0 C4=R7 comparison counts only if C0 reached 2 on the
-	// preceding line (ACCC §16.4.1.2 p.170). Both are valid at a line end;
-	// blocked marks an entry into C4=R7 that does not count.
-	output           vsync_c0_2_qualified,
-	output           vsync_line_blocked,
-	output           r7_write_fire,
-	output           vsync_holdoff,
 	output           vde_toggle,
 	output           r6_vder_write,
 	output           r6_vder_value,
@@ -121,9 +118,6 @@ module crtc_type0_engine
 	output           pf_value,
 	output           pr6_write,
 	output           pr6_value,
-	output           ivm_disp,
-	// The row in progress, or the one that this CLKEN starts, uses an odd R9.
-	output           row_r9_odd,
 	output     [4:0] address_ra
 );
 
@@ -179,9 +173,7 @@ reg        type0_row_r9_odd;
 wire       type0_row_r9_odd_next = (!ivm_disp_r || (CLKEN && row_new)) ? type0_r9_now[0] :
                                                                        type0_row_r9_odd;
 always @(posedge CLOCK) type0_row_r9_odd <= nRESET && (SNA_LOAD ? sna_r9_odd : type0_row_r9_odd_next);
-assign     row_r9_odd = type0_row_r9_odd_next;
 wire       parity_c9 = parity_frame ^ (type0_row_r9_odd && row[0]);
-assign ivm_disp  = ivm_disp_r;
 
 // A line that starts in IVM uses its C9.VMA from the first fetch on, and the
 // line after an exit uses raw C9 (ACCC §19.8.1 pp.220-221).
@@ -415,71 +407,104 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// Partial first line of a VSYNC started by an R7=C4 write after C0=1. The
-// count tick that ends it must not use up the first C3h unit (ACCC v1.10
-// §14.2, §16.4.1). Cleared on a snapshot load and while another type is
-// selected.
-reg        type0_vsync_wait_line_start;
-
-// C0 must actually reach 2 on the line before C4=R7 (ACCC §13.2.2 p.107,
-// §16.4.1.2 p.170, confirmed by Longshot on 2026-08-31). Every C0=0 cancels
-// that state, so the C0 at which the line ends decides. This does not test the
-// current R0: changing R0 from above 2 to 0 or 1 at C0=0 of the target line
-// still starts VSYNC.
-// HARDWARE VERIFIED [C0-VSYNC-SHORT-LINE]: this also blocks a pulse that the pin
-// would show at the midpoint of the C4=R7 line.
-assign vsync_c0_2_qualified = hcc >= 8'd2;
-
-assign field_count_tick = !r0_frozen_w && (hcc_next == {1'b0, R0_h_total[7:1]});
-
-// On a row's last line, the R7 comparison at C0=R0 already concerns the next
-// row (ACCC §16.4 p.170). Writing the current C4 there is therefore the next
-// row's C0<2 case, which is blocked (§16.4.1.1 p.170).
-// MODEL LIMIT [C0-R7-ROW-END]: blocking the pulse is inferred from a
-// measurement, not stated on p.170. If the next row keeps the same C4 (R4=0
-// or a held row), the match stands and VSYNC starts at once.
-// The test uses this engine's C4 commit (row_new), so held adjustment lines
-// and IVM row ends follow the counters.
-wire r7_write_row_end_t0 = (hcc == R0_h_total) && row_new && (row_next != row);
-wire r7_write_fire_t0 = !VSYNC_r && vsync_allow && (hcc > 1) && !r7_write_row_end_t0;
-assign r7_write_fire = r7_write_fire_t0;
-assign vsync_holdoff = !CRTC_TYPE && type0_vsync_wait_line_start;
-
-always @(posedge CLOCK) begin
-	if(~nRESET) begin
-		type0_vsync_wait_line_start <= 0;
-	end
-	else begin
-		if(CLKEN && line_new) begin
-			if(!CRTC_TYPE && type0_vsync_wait_line_start)
-				type0_vsync_wait_line_start <= 0;
-		end
-		if(r7_write) begin
-			if(row != DI[6:0]) begin
-				// A false comparison only re-arms. It leaves the hold
-				// unchanged.
-			end
-			else if(r7_write_fire_t0)
-				type0_vsync_wait_line_start <= !(CLKEN && line_new);
-			else if(!VSYNC_r) begin
-				type0_vsync_wait_line_start <= 0;
-			end
-		end
-		if(CRTC_TYPE || SNA_LOAD) type0_vsync_wait_line_start <= 0;
-	end
-end
-
 // With R6=0, display alternates between border and display within each
 // character of the frame's first line (ACCC v1.10 §21.3).
 assign vde_toggle = !CRTC_TYPE && row == 0 && line == 0 && R6_v_displayed == 0;
 
-// Use the committed row (row_new), because an R4 write that selects C9/R5
-// holds C4 even while C9/R9 matches (§11.2.2 p.83 example 2). VSYNC starts
-// when C4 reaches R7 (§16.4.1 p.170).
-wire       vsync_fire_seam_raw = row_new && (row_next == R7_v_sync_pos);
-wire       vsync_fire_seam = vsync_fire_seam_raw && vsync_c0_2_qualified;
-assign vsync_line_blocked = vsync_fire_seam_raw && !vsync_c0_2_qualified;
-assign vsync_line_fire = vsync_fire_seam;
+// FIELD follows IVM immediately. ASCAL needs the even-high tag of the
+// incoming frame to survive mode writes and the additional line (FR §19.7
+// p.219 for sync parity, host polarity checked by ascal-field-test).
+wire incoming_odd = (CLKEN && pf_write) ? pf_value : parity_frame;
+assign FIELD = (&R8_interlace) && !parity_frame;
+always @(posedge CLOCK) begin
+	if (!nRESET || (SNA_LOAD && SNA_V3)) FRAME_FIELD <= 0;
+	else if (CLKEN && frame_new_w) FRAME_FIELD <= (&R8_interlace) && !incoming_odd;
+end
+
+// HD6845S, French ACCC §§13.2.2,16.3–4 pp.107,169–170.
+// HARDWARE VERIFIED [C0-VSYNC-ROW-REARM]: a new row can immediately
+// match after a block. MODEL LIMIT [C0-VSYNC-ROW-REARM]: apply that
+// order to every C4 change. Row-only carries reopen without a line tick.
+reg vs_allow;
+wire seam = CLKEN && line_new;
+wire entry = CLKEN && row_new;
+wire changed = CLKEN && ((row_new && row_next != row) ||
+                         frozen_row_advance || r0_widen_row_step);
+wire [6:0] vs_target = r7_write ? DI[6:0] : R7_v_sync_pos;
+wire unequal = (row_new ? row_next : row) != vs_target;
+wire rearm = changed || (seam && line_next == 0 && unequal) ||
+             (r7_write && vs_active && row != vs_target);
+
+// MODEL LIMIT [C0-R7-ROW-END]: suppress the departing comparison only
+// where C4 changes at this line end. A coincident write feeds the landing.
+wire landing = entry && row_next == vs_target;
+wire jit = r7_write && row == vs_target && !(row_new && row_next != row);
+wire match = landing || jit;
+
+// HARDWARE VERIFIED [C0-VSYNC-SHORT-LINE]: a short predecessor consumes
+// the match even when the pin would be delayed. A write cannot prolong VS.
+// MODEL LIMIT [C0-VSYNC-WIDTH]: only whole lines clock the live R3h
+// comparison (FR §14.2 p.133). A missed deadline waits for wrap.
+reg partial;
+wire whole = vs_active && !partial;
+wire expires = seam && whole && vs_elapsed == R3_v_sync_width - 4'd1;
+wire launch = (vs_allow || changed) && hcc >= 2 &&
+              ((landing && (!vs_active || expires)) || (jit && !vs_active));
+wire next_active = launch || (vs_active && !expires);
+
+// HARDWARE VERIFIED [C0-VSYNC-PIN-DELAY]: the delayed pin skips the
+// partial line after W7 (FR §§16.5.1,19.5.2,19.7.2 pp.173,206–208,219).
+// MODEL LIMIT [C0-R7-JIT]: sample the new direct level at CLKEN, even
+// on IVM exit. R8 still selects live ahead of the output register
+// (FR §§16.2.1,16.4.1.1 pp.161–162,170).
+reg even_start, odd_row;
+reg direct_tap, half_tap, late_tap;
+wire [8:0] vs_length = {1'b0, R0_h_total} + 9'd1;
+wire pin_source = (R8_interlace[0] && even_start) ? half_tap :
+                  ((&R8_interlace) && odd_row) ? late_tap : direct_tap;
+always @(posedge CLOCK) begin
+	if (!nRESET) begin
+		vs_allow <= 1;
+		vs_active <= 0;
+		vs_elapsed <= 0;
+		partial <= 0;
+		even_start <= 0;
+		odd_row <= 0;
+		direct_tap <= 0;
+		half_tap <= 0;
+		late_tap <= 0;
+		VSYNC <= 0;
+	end else if (SNA_LOAD && SNA_V3) begin
+		// MODEL LIMIT [CRTC-SNA-LATCHES]: an ordinary equal landing
+		// has consumed its match even if blocked or already expired.
+		vs_allow <= SNA_ROW != SNA_R7;
+		vs_active <= SNA_VS;
+		vs_elapsed <= SNA_VSW;
+		partial <= 0;
+		even_start <= !sna_pf;
+		odd_row <= 0;
+		direct_tap <= SNA_VS;
+		half_tap <= SNA_VS_PIN;
+		late_tap <= SNA_VS_PIN;
+		VSYNC <= SNA_VS_PIN;
+	end else begin
+		vs_allow <= (vs_allow || rearm) && !match;
+		vs_active <= next_active;
+		if (launch) begin
+			vs_elapsed <= 0;
+			even_start <= !incoming_odd;
+			odd_row <= incoming_odd && vs_target[0] && R9_v_max_line[0];
+		end else if (seam && whole && !expires)
+			vs_elapsed <= vs_elapsed + 4'd1;
+
+		if (seam || SNA_LOAD) partial <= 0;
+		else if (launch) partial <= 1;
+		if (CLKEN || SNA_LOAD) direct_tap <= next_active;
+		if (CLKEN && R0_h_total != 0 && hcc_next == vs_length[8:1]) half_tap <= whole;
+		if (seam) late_tap <= whole;
+		VSYNC <= pin_source;
+	end
+end
 
 // HD6845S, French ACCC §§14.5–7 pp.136–143 and §15.3 pp.150–151.
 // C3 counts across a line end. A limit behind it waits for wrap, even zero.
