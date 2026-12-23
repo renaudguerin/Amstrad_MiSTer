@@ -167,9 +167,18 @@ unsigned boundary_case(unsigned mode, unsigned& failures) {
 // Observe public RGB; do not expose/history-test individual pipeline stages.
 struct Lifecycle : Bench {
     unsigned checks = 0, failures = 0;
-    void edge(bool pix = false, bool ce = false) { d.life_pix = pix; d.life_ce = ce; tick(); }
-    void dot() { for (int i = 0; i < 3; ++i) edge(); edge(true); }
+    // Keep the GA running through loads. A character edge is also a dot,
+    // with fifteen intervening dots before the next character.
+    unsigned phase = 0;
+    void edge() {
+        d.life_pix = phase % 4 == 0;
+        d.life_ce = phase == 0;
+        tick();
+        phase = (phase + 1) % 64;
+    }
+    void dot() { do { edge(); } while (!d.life_pix); }
     void apply(bool hs, unsigned hcc = 10, unsigned hsw = 0) {
+        if (phase % 4 == 0) edge();
         d.life_hs = hs; d.life_hcc = hcc; d.life_hsw = hsw;
         d.life_load = 1; edge(); d.life_load = 0;
         require(bool(d.life_raw_hs) == hs, "SNA lifecycle stimulus did not restore accepted HS");
@@ -183,8 +192,12 @@ struct Lifecycle : Bench {
             }
         }
     }
-    void rise() { apply(false, 21); edge(false, true); require(d.life_raw_hs, "raw rise stimulus"); }
-    void fall() { apply(true, 10, 1); edge(false, true); require(!d.life_raw_hs, "raw fall stimulus"); }
+    void transition(bool rising) {
+        while (phase != 63) edge();
+        apply(!rising, rising ? 21 : 10, rising ? 0 : 1);
+        edge();
+        require(bool(d.life_raw_hs) == rising, "raw HS transition stimulus");
+    }
     void reset_pending(const char* name) {
         d.life_reset_n = 0; edge();
         require(!d.life_raw_hs && d.life_rgb == 0, "reset must clear rawHS and forceRGBblack");
@@ -195,13 +208,13 @@ struct Lifecycle : Bench {
         apply(false); check_dots(false, 1, "initial inactive restore");
         apply(true); check_dots(true, 20, "incomingHS1 vs oldHS0 must not leak during history fill");
         apply(false); check_dots(false, 20, "incomingHS0 must discard prior active blank");
-        rise(); check_dots(false, 5, "onset is still pending before replacement");
+        transition(true); check_dots(false, 5, "onset is still pending before replacement");
         apply(false); check_dots(false, 20, "SNA cancels stale pending onset");
-        fall(); check_dots(true, 5, "fall is still pending before replacement");
+        transition(false); check_dots(true, 5, "fall is still pending before replacement");
         apply(true); check_dots(true, 20, "SNA cancels stale pending fall");
         reset_pending("reset cancels active blank");
-        rise(); for (int i = 0; i < 5; ++i) dot(); reset_pending("reset cancels pending onset");
-        fall(); for (int i = 0; i < 5; ++i) dot(); reset_pending("reset cancels pending fall");
+        transition(true); for (int i = 0; i < 5; ++i) dot(); reset_pending("reset cancels pending onset");
+        transition(false); for (int i = 0; i < 5; ++i) dot(); reset_pending("reset cancels pending fall");
         std::cout << "Lifecycle " << checks << " publicRGB checks, failures=" << failures << '\n';
         return failures;
     }

@@ -44,7 +44,7 @@ assign {plus_out, mode_out, raw_crt_out, native_cadence_out, transported_pixel_v
         progress_out} = pixel[24:12];
 // HARDWARE VERIFIED [VID-PLUS-VBLANK-LEAD]: on the Plus the vertical blank
 // starts one native dot (four clocks) ahead of its pixels, the same lead as
-// the horizontal blank (HORIZONTAL_BLANK_DOTS in asic_video.v).
+// the horizontal blank (ASIC-HBLANK in pixels_40489.v).
 // MODEL LIMIT [VID-PLUS-VBLANK-LEAD]: the release edge uses the same lead. No
 // photo resolves the release dot.
 localparam PLUS_VBLANK_LEAD_CLOCKS = 4;

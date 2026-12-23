@@ -52,6 +52,7 @@ module asic_r3_position_top (
  assign raw_vs = machine.motherboard.plus_crtc_vs;
  assign raw_de = machine.motherboard.plus_crtc_de;
  assign eff_de = ~palette_addr[4]; // Entry 16 is the border before the RGB latch.
+ // CSV diagnostic for the upcoming RGB sample. Only valid on ce16.
  assign blank = machine.motherboard.asic_vid.pixels.blank;
  assign pen = machine.motherboard.asic_vid.PEN;
  assign video_byte = machine.motherboard.vram_d;

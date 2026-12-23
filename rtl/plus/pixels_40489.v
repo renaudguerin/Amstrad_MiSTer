@@ -70,6 +70,8 @@ reg  [3:0] pix_cnt;    // dot index within the character (0..15)
 reg        de_hold;    // DE captured at the character edge (post-skew)
 
 reg  [1:0] mode_q;     // GAMODE latched on the qualified GA event
+// Bit 0 holds the previous character's HSYNC. A restore can interrupt
+// a character, so seed the whole history with the restored pin level.
 reg  [3:0] mode_hsync_history;
 reg  [1:0] previous_mode;
 reg        mixed_byte;
@@ -241,23 +243,11 @@ assign PAL_ADDR = eff_de ? {1'b0, pen_delayed} : 5'd16;
 wire [11:0] asic_rgb = {PAL_RGB[7:4], PAL_RGB[11:8], PAL_RGB[3:0]};
 
 wire [11:0] rgb_mux = PAL_EN ? asic_rgb : legacy_colour(hw_sel);
-// Delay only the RGB blank. Raw HSYNC and the mode and interrupt logic keep
-// their own timing.
-// HARDWARE VERIFIED [ASIC-HBLANK]: on the 40489 both edges of the horizontal
-// blank are one dot ahead of the character grid, which is a 15-dot delay in
-// this pipeline.
-localparam HORIZONTAL_BLANK_DOTS = 15;
-reg [HORIZONTAL_BLANK_DOTS-1:0] horizontal_blank_history;
-always @(posedge CLOCK) begin
-    if (!nRESET) horizontal_blank_history <= {HORIZONTAL_BLANK_DOTS{1'b0}};
-    // The pixel history is not in the format. Fill it with the restored HSYNC
-    // level, because HSYNC itself changes on this edge and an older value
-    // would show colour during a restored HSYNC.
-    else if (SNA_LOAD) horizontal_blank_history <= {HORIZONTAL_BLANK_DOTS{SNA_HS}};
-    else if (PIXEN) horizontal_blank_history <=
-        {horizontal_blank_history[HORIZONTAL_BLANK_DOTS-2:0], HSYNC};
-end
-wire        blank = horizontal_blank_history[HORIZONTAL_BLANK_DOTS-1];
+
+// HARDWARE VERIFIED [ASIC-HBLANK]: both edges lead the next character
+// by one dot (ACCC FR v1.11 §14.7.2 p.144). At RGB sampling, take the
+// new level on the final dot, before it shifts into history bit 0.
+wire blank = CLKEN ? HSYNC : mode_hsync_history[0];
 
 // Priority: HSYNC blank, then border, then sprites, then screen ([ARNOLD
 // §2.1]). The border includes the first character when BORDER_EXT extends it

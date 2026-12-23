@@ -2118,7 +2118,7 @@ void t02j_ivm_exit_returns_to_plain_counting(TestBench& test) {
 // after align_to_character_start(); RGB is registered once per dot, so the
 // value sampled during dot d reflects the pixel decoded at dot d-1. That
 // one-dot presentation latency is part of the documented unverified
-// phase-alignment assumption in asic_video.v.
+// phase-alignment assumption in pixels_40489.v.
 // ------------------------------------------------------------------
 
 // Frame used by the pixel vectors: 64-character lines with display on
@@ -2542,7 +2542,7 @@ void t05i_asic_palette_drives_rgb(TestBench& test) {
 // pen changes on every single dot, so any half-dot slip in either direction
 // shows up as a swapped colour rather than as a repeated one.
 //
-// The two pipeline facts being pinned (both read off asic_video.v, not out of
+// The two pipeline facts being pinned (both read off pixels_40489.v, not out of
 // the simulator):
 //   - PAL_ADDR is combinational from pen_delayed, which is registered on
 //     PIXEN. So after the PIXEN edge that opens dot d, PAL_ADDR names dot d.

@@ -53,6 +53,8 @@ reg  [3:0] pix_cnt;    // dot index within the character (0..15)
 reg        de_hold;    // DE captured at the character edge (post-skew)
 
 reg  [1:0] mode_q;     // GAMODE latched on the qualified GA event
+// Bit 0 holds the previous character's HSYNC. A restore can interrupt
+// a character, so seed the whole history with the restored pin level.
 reg  [3:0] mode_hsync_history;
 reg  [1:0] requested_mode;
 reg        mode_pending;
@@ -216,22 +218,10 @@ wire [4:0] hw_sel = eff_de ? displayed_palette[pen_nib*5 +: 5] :
 
 wire [11:0] rgb = legacy_colour(hw_sel);
 
-// Delay only the RGB blank. Raw HSYNC and the mode and interrupt logic keep
-// their own timing.
-// Blank starts at Mode 2 pixel 19 (ACCC FR v1.11 §14.7.2
-// p.144).
-localparam HORIZONTAL_BLANK_DOTS = 17;
-reg [HORIZONTAL_BLANK_DOTS-1:0] horizontal_blank_history;
-always @(posedge CLOCK) begin
-    if (!nRESET) horizontal_blank_history <= {HORIZONTAL_BLANK_DOTS{1'b0}};
-    // The pixel history is not in the format. Fill it with the restored HSYNC
-    // level, because HSYNC itself changes on this edge and an older value
-    // would show colour during a restored HSYNC.
-    else if (SNA_LOAD) horizontal_blank_history <= {HORIZONTAL_BLANK_DOTS{SNA_HS}};
-    else if (PIXEN) horizontal_blank_history <=
-        {horizontal_blank_history[HORIZONTAL_BLANK_DOTS-2:0], HSYNC};
-end
-wire        blank = horizontal_blank_history[HORIZONTAL_BLANK_DOTS-1];
+// MODEL LIMIT [ASIC-HBLANK]: blank begins at Mode 2 pixel 19 (ACCC
+// FR v1.11 §14.7.2 p.144). Delay both edges one dot past the character
+// boundary by keeping the older HSYNC sample for dot 0.
+wire blank = pix_cnt == 4'd0 ? mode_hsync_history[1] : mode_hsync_history[0];
 
 always @(posedge CLOCK) begin
 	if (!nRESET || SNA_LOAD) {RGB_R, RGB_G, RGB_B} <= 12'd0;
