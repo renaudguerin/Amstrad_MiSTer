@@ -1157,6 +1157,81 @@ is never evidence of what the chip does.
 - **Open:** The release edge uses the same lead as the onset. No photograph
   resolves the release dot.
 
+## CTM644 monitor
+
+The measurements describe movement of the image on a CTM644, in Mode 2
+dots, positive to the right. The horizontal receiver estimates that motion
+from Gate Array sync. Its coefficients do not identify the circuitry inside
+the monitor. The public tests in `sim/crt_response_test.cpp` drive pulse
+schedules at the receiver inputs. They do not run the original disks.
+Unless otherwise stated, the source was a CPC 6128 with a UM6845R (CRTC 1)
+and a 40010 Gate Array.
+
+### VID-CTM-TRACK
+
+- **Measured on 21 December 2026.** SHAKER 2.6 D3 sweeps the positions of
+  two pulses of equal width over 204 pages (IMG_4610–4813). The picture
+  ramps or locks to one side. D4 and D4CTRL (IMG_4597–4598) show a dip of
+  about eight dots, a plateau near +12 and a brief exit spike near +18.
+  Full SHIFT P1 (IMG_4594–4596) moves +6.2, +8.1 and −14.9 dots when R3
+  steps from 6 to 5 to 4 and back to 6.
+- **Tested by** `crt-response-test` and `crt-response-d3-sweep`. The latter
+  checks first and third fields against `crt_response_d3.h`. The original
+  fit used a fixed 256-clock primary. That synthetic case checks stability.
+  With both widths varied, the third field gets 201 of 204 regimes right
+  but the R3=3 mean absolute peak error is 51 dots. The ceilings record
+  regression limits. The D4 dip and spike are about a line early.
+- **Open.** The phase detector, gain bands and recharge thresholds are
+  inferred. Resolve the narrow-pulse response with matched primary and
+  secondary sweeps. The two-window collector accepts periods 641–16383
+  clocks to bound overlapping pulses and signed ages. The forward-trace
+  fit assumes nominal 64 µs lines and requires disjoint timing windows.
+  Neither bound is a measured limit of the monitor. The synthetic D3 fit
+  favoured an eight-count threshold for entering a higher gain band. The
+  measured responses do not settle the width of this hysteresis.
+
+### VID-CTM-GAP
+
+- **Measured on 21 December 2026.** SHAKER D8 (IMG_4599–4604) removes HS
+  for six intervals from 8 through 64 lines. The ruler moves left by about
+  0.95 dots per missing line, then returns.
+- **Tested by** `ctm644_missing_hsync` using `crt_response_d8.h` and
+  `ctm644_vs_hold`. A window masked by VS cannot establish missing HS.
+- **Open.** Coincidence discharge rates of six and seven fit these gaps.
+  Measure every return line after gaps of 18–22 and 28–32 lines.
+
+### VID-CTM-WEAK
+
+- **Measured on 21 December 2026.** PULSE.DSK 01–07 (IMG_4851–4857).
+  A 69-clock extra beside a primary of 133–256 clocks moves the ruler by
+  about a dot or less. Page 04 holds −14.6 dots for 64 lines. On 07 eight
+  256-clock extras beside a 69-clock primary move it about 65 dots left.
+- **Measured on 22 December.** FOLLOWUP.DSK HOLD 12–15 on the 6128 and
+  CPC 664 (IMG_5101–5102 and 5116–5120). Page 14 holds −14 to −15 dots
+  for 140 lines. Narrowing a lone primary from 197 clocks to 69 on page
+  15 gives initial drift and then a slower move to −87 dots at line 138.
+  COAST.DSK 01–04 on the 6128 (IMG_5152–5158) extends the eight extras to
+  nine, ten and twelve. At paper line 144 the additional displacement is
+  about −10, −20 and −40 dots. All four settled pages return right by 208.
+- **Tested by** `ctm644_pulse_selection`, `ctm644_hold` and `ctm644_coast`
+  with the sampled curves in `crt_response_pulse.h` and `crt_response_hold.h`.
+- **Open.** The separator time constant, peak attack and decay, coincidence
+  penalty, half-weight cutoff and tracking span are fitted. Spans of 15.5
+  through 18 dots can all account for page 04. PULSE 07 and
+  settled COAST 01 give the same pulses but different absolute positions at
+  line 208. Repeat both with one camera position and a common reference.
+  The launch image (IMG_5151) lacks an undisturbed upper reference.
+
+### VID-CTM-VERTICAL
+
+The 350-line fallback with rows 55–325 visible follows AmSpirit Lite 1.18.3
+on B4 019A. The watchdog, acceptance threshold for short shaped VS pulses
+and first synthetic line are display policy. The `crt-vertical-test` bench
+checks the receiver pins during loss and return of sync. The
+`b6-response-handoff` bench checks profile switches at the motherboard
+and native VGA pins. Measure acquisition and the return to ordinary sync
+on a CTM644 before attributing them to hardware.
+
 ## Plus paths in the shared board
 
 ### ASIC-BOARD-IACK-SPLIT

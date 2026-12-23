@@ -46,8 +46,13 @@ the same scene. Leave scanlines and the HDMI shadow mask off at first.
 The mask is applied after scaling, so when enabled it stays fixed as the
 picture moves across it.
 
-The horizontal model is fitted to a CPC 6128 and CTM644. It can shift a
-line by up to 112 Mode 2 dots in either direction. Some sync patterns on
+On SHAKER D3, the model reproduces the direction of lock or drift on
+201 of 204 pages. With the narrowest pulses (R3=3), the peak position
+differs from the photographed CTM644 by an average of 51 Mode 2 dots
+in the third field. See [monitor measurements](evidence/classic.md#vid-ctm-track).
+
+The horizontal model can shift a line by up to 112 Mode 2 dots in either
+direction. Some sync patterns on
 the real tube exceed that range. [Vertical loss of lock](../rtl/crt_response_vertical.sv)
 is an approximation. Changing the **Display** palette to **Green (GT-65)**
 still uses the same receiver.

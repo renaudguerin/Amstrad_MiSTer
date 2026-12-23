@@ -1,6 +1,6 @@
 #pragma once
 
-// HARDWARE VERIFIED: FOLLOWUP.DSK, RUN"HOLD", original CTM644 on a CPC
+// HARDWARE VERIFIED [VID-CTM-WEAK]: FOLLOWUP.DSK, RUN"HOLD", original CTM644 on a CPC
 // 6128 (CRTC 1) and CPC 664 (CRTC 0), 2026-12-22. The maintainer's
 // ctm644-followup-20261222/hold-lines.csv gives the solid bar displacement
 // against page 11 in Mode 2 dots, positive right. Each row below is one

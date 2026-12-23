@@ -2,7 +2,7 @@
 #include <cmath>
 
 // SHAKER 2.6 D8 measured CTM644 return after missing HSYNC, central ruler.
-// HARDWARE VERIFIED: CPC 6128 (CRTC1 UM6845R, classic 40010 GA) driving its
+// HARDWARE VERIFIED [VID-CTM-GAP]: CPC 6128 (CRTC1 UM6845R, classic 40010 GA) driving its
 // original CTM644 monitor, SHAKER 2.6 D8 (R2=#FF for #08..#40 lines, so no
 // HSYNC), photographs IMG_4599..IMG_4604 of 2026-12-21 in the maintainer's
 // capture set crtc1-ctm644-20261221, extraction v1-ctm644-optics-2026-12-21.csv

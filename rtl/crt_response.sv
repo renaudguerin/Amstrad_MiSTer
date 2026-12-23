@@ -76,7 +76,7 @@ module crt_response (
     // Sync separator input: one pole on the GA pin. The level a tip reaches
     // grows with its width, and a tip that follows another closely starts
     // from the charge left behind. The back decides what the level is worth.
-    // MODEL LIMIT: the 85-clock (1.3 us) time constant is fitted.
+    // MODEL LIMIT [VID-CTM-WEAK] The separator time constant is about 85 clocks (1.3 us).
     localparam logic signed [17:0] SEP_FULL = 18'sd65520;
     logic [15:0] sep_q;
     logic signed [17:0] sep_gap;
@@ -216,10 +216,7 @@ module crt_response (
                     else coordinate=moved[9:0];
                 end
                 if(!primed && have_hs) begin
-                    // MODEL LIMIT (B26): two records require L>640 for the
-                    // frozen ±192 coordinate/256 cap bounds. Signed timestamp
-                    // arithmetic additionally bounds L<=16383; other periods
-                    // deliberately retain native position and re-prime.
+                    // MODEL LIMIT [VID-CTM-TRACK] The period must fit two windows and signed 16-bit ages.
                     if(line_count==2'd1 && p>16'sd640 && p<=16'sd16383) begin
                         if(p==candidate_period && line_rise==candidate_tip && line_width==candidate_width) healthy=healthy+4'd1;
                         else begin candidate_period=p; candidate_tip=line_rise; candidate_width=line_width; healthy=1; end
@@ -289,23 +286,8 @@ module crt_response (
 
     // ----------------------------------------------------------------- back
     // Horizontal AFC of the CTM644 monitor, one update per finalized window.
-    // HARDWARE VERIFIED (CPC 6128 CRTC1 + 40010 + CTM644, 2026-12-21; the
-    // regressions in sim/crt_response_test.cpp cite each capture): SHAKER
-    // 2.6 D3 (204 pages: Regime A ramp, cliff #0B->#0C, Regime B plateau
-    // scaling with width, recovery inversion), D4/D4CTRL transients and
-    // plateau, D8 free-running drift -0.95 dots per missing line, Full SHIFT
-    // P1 steps.
-    // MODEL LIMIT: the equations and gains below are a fitted integer model
-    // of those observations, not a pin-level circuit: the CTM644 service
-    // documentation shows an LA7800, so no TDA2595 internals are claimed.
-    // The D3 terms were fitted with a synthetic stimulus, not the SHAKER
-    // program: a fixed 256-clock primary on every line and only the extra
-    // pulse at the page's R3 width. SHAKER 2.6 D3 drives both pulses at that
-    // width. Agreement with the measurements under the synthetic stimulus is
-    // a property of the fit, not hardware evidence for the mechanism. Under
-    // the SHAKER pulse train the model keeps 201 of 204 regimes and misses
-    // the narrow-pulse peaks, locks and #03 tails by up to 54 dots; the D3
-    // caller regression in sim/crt_response_test.cpp pins that state.
+    // HARDWARE VERIFIED [VID-CTM-TRACK] Changing pulse placement can switch D3 from drift to lock.
+    // MODEL LIMIT [VID-CTM-TRACK] The fixed-primary fit misses narrow equal-pulse peaks by up to 54 dots.
     // Units: x is Q8.8 dots, positive rightward. Pulse phase is Q4 dots
     // (1 clock = 4) from the nominal primary start: a 256-clock primary on
     // its learned rise has start -512 and midpoint 0. Areas count whole
@@ -319,14 +301,8 @@ module crt_response (
     localparam int CLIFF_SPAN = 640;
     // An empty calibrated window outside VS discharges the coincidence
     // charge by CD_MISS, so a long missing-HSYNC gap returns in a faster band.
-    // HARDWARE VERIFIED: the D8 return of the central ruler (CPC 6128 CRTC1
-    // UM6845R + 40010 + CTM644, SHAKER 2.6 D8, IMG_4599..IMG_4604, 2026-12-21;
-    // ctm644_missing_hsync in sim/crt_response_test.cpp).
-    // MODEL LIMIT: the rate is fitted. 6 and 7 fit the six gaps equally; 6 is
-    // the smaller change. After 32 misses the charge reaches 63, one count
-    // below the band boundary. It improves the slew of the first return
-    // steps but worsens the first step. Gaps 18..22 and 28..32 photographed
-    // on every scanline would separate rates 6 and 7.
+    // HARDWARE VERIFIED [VID-CTM-GAP] The D8 ruler drifts 0.95 dots left per missing line.
+    // MODEL LIMIT [VID-CTM-GAP] Each missing line outside VS removes six counts of charge.
     localparam int CD_EARLY = 76, CD_LATE = 52, CD_BIAS = 20, CD_MISS = 6;
     localparam int FREE_RUN = -243;    // D8: -0.9492 dots per missing line
     localparam int X_MAX = 28672;      // +/-112 dots
@@ -339,28 +315,10 @@ module crt_response (
     // unit per window, 26/64 when no tip gets through. Below full weight
     // a tip acts as a shorter one. At zero weight it is absent, and a
     // window left empty is a missing line.
-    // HARDWARE VERIFIED: 69-clock extras move the line by about a dot at most
-    // beside a primary of 133 to 256 clocks, and a 133-clock extra beside 256
-    // holds it 6 dots left. A sole primary that narrows from 256 to 69 clocks
-    // drifts nearly like a missing one. Eight lines of 256-clock extras beside
-    // a 69-clock primary throw the line 65 dots left, and it needs about 110
-    // lines to return (CPC 6128 CRTC1 UM6845R + 40010 + CTM644, PULSE.DSK,
-    // IMG_4851..IMG_4857, 2026-12-21; ctm644_pulse_selection in
-    // sim/crt_response_test.cpp).
-    // HARDWARE VERIFIED: narrowing a sole 197-clock pulse to 69 clocks
-    // gives nearly free drift at first, slowing to -87 dots after 138 lines
-    // without reversing (CPC 6128 CRTC1 + CTM644, FOLLOWUP.DSK HOLD 15,
-    // IMG_5120, 2026-12-22, sim/crt_response_hold.h).
-    // HARDWARE VERIFIED: extending the eight extras to nine, ten and
-    // twelve adds about 10, 20 and 40 dots left at paper line 144. All
-    // four settled rulers move back right by line 208 (CPC 6128 CRTC 1
-    // + CTM644, COAST.DSK, IMG_5152..5158, 2026-12-22, ctm644_coast in
-    // sim/crt_response_test.cpp).
-    // MODEL LIMIT: the separator and loop gains are inferred. The
-    // short bursts constrain how fast the peak can rise near a stronger
-    // tip. HOLD 15 requires residual drift after a prolonged dropout.
-    // Empty VS windows preserve both states. Neither initial acquisition
-    // nor the half-weight threshold for restoring full lock is measured.
+    // HARDWARE VERIFIED [VID-CTM-WEAK] A narrow extra has little effect beside a strong primary.
+    // HARDWARE VERIFIED [VID-CTM-WEAK] A lone weak primary initially drifts like missing sync.
+    // HARDWARE VERIFIED [VID-CTM-WEAK] All four settled COAST rulers return right after the burst.
+    // MODEL LIMIT [VID-CTM-WEAK] Peak tracking and residual drift persist through empty VS windows.
     // Loss is -176*ln(level), level in 64ths, entry 63 first.
     localparam logic [63:0][7:0] SEP_LOSS = {
         8'd1,8'd4,8'd7,8'd10,8'd13,8'd16,8'd19,8'd22,8'd25,8'd28,8'd32,8'd35,8'd38,8'd42,8'd45,8'd49,
@@ -372,10 +330,7 @@ module crt_response (
     localparam logic [13:0] PEAK_ATTACK = 14'd64, ATTACK_KNEE = 14'd2048;
     localparam logic [6:0] HALF_WEIGHT = 7'd32;
     localparam int DRIFT_LIMIT = (-FREE_RUN)/2;
-    // MODEL LIMIT: forward-trace terms were fitted on 64 us lines. They need
-    // the flyback window and the forward trace up to CLIFF_B to be disjoint
-    // intervals of one line. Shorter learned periods keep primary tracking
-    // and hold the phase of an empty window.
+    // MODEL LIMIT [VID-CTM-TRACK] Use forward-trace terms only when their window cannot overlap flyback.
     localparam int CAL_PERIOD = (CLIFF_B + PRIM_EARLY) / 4;  // 2344 clocks
 
     // Per gain band, mode 0..3: deep fast-catch .. slow lock.
@@ -383,14 +338,8 @@ module crt_response (
     // the primary's pull stops growing, and once the line itself is displaced
     // further than the span the soft lower frequency limit applies. The two
     // tracking bands hold a larger phase error than the two catching bands.
-    // HARDWARE VERIFIED: a 197-clock extra beside a 256-clock primary is held
-    // at -14.6 dots for 64 lines without slewing (CPC 6128 CRTC1 UM6845R +
-    // 40010 + CTM644, PULSE.DSK page 04, IMG_4854, 2026-12-21;
-    // ctm644_pulse_selection in sim/crt_response_test.cpp).
-    // MODEL LIMIT: a tracking loop holding a larger error is an inference. The
-    // spans and the band that separates them are fitted: 15.5 to 18 dots hold
-    // page 04 alike, and the wider span in a catching band exceeds the D3
-    // regression ceilings. Sustaining tracking depends on coincidence below.
+    // HARDWARE VERIFIED [VID-CTM-WEAK] PULSE 04 holds the ruler 14.6 dots left for 64 lines.
+    // MODEL LIMIT [VID-CTM-WEAK] The tracking bands tolerate a larger phase error.
     function automatic logic signed [11:0] span_m(input logic [1:0] m);
         span_m = m>=2'd2 ? 12'sd256 : 12'sd192;
     endfunction
@@ -417,12 +366,7 @@ module crt_response (
     // gain band it selects. The band follows cd[7:6] with uniform
     // hysteresis: falling charge drops to its band at once, rising charge
     // enters the next band 8 counts above its boundary.
-    // MODEL LIMIT: the hysteresis is a fitted refinement; under the
-    // synthetic fixed-primary D3 stimulus it cuts the R3 #04..#06 Rec90
-    // error (worst #0B/#04: 48 -> 23 lines, measured 25) and leaves every
-    // measured plateau and the D8 drift unchanged. Under the SHAKER caller
-    // no scored D3, D4, D8 or P1 result depends on it (16 counts give the
-    // same values), so no current hardware comparison supports the width.
+    // MODEL LIMIT [VID-CTM-TRACK] Only the synthetic D3 fit supports the eight-count hysteresis.
     logic signed [15:0] afc_x;
     logic signed [9:0] afc_v;
     logic [7:0] afc_cd;
@@ -558,12 +502,8 @@ module crt_response (
             b_peak = sep_peak-PEAK_ATTACK-((b_rise-ATTACK_KNEE)>>2);
         else
             b_peak = b_rise>PEAK_ATTACK ? sep_peak-PEAK_ATTACK : b_strongest;
-        // HARDWARE VERIFIED: the -14 to -15 dot hold lasts at least
-        // 140 lines (CPC 6128 CRTC1 + CTM644, FOLLOWUP.DSK HOLD 14,
-        // IMG_5119, 2026-12-22, sim/crt_response_hold.h).
-        // MODEL LIMIT: the additional half-weight discharge from competing
-        // forward-trace pulses tapers to zero as coincident area exceeds
-        // their area. Equal competing tips retain the full discharge.
+        // HARDWARE VERIFIED [VID-CTM-WEAK] HOLD 14 holds the ruler 14–15 dots left for 140 lines.
+        // MODEL LIMIT [VID-CTM-WEAK] Excess coincident area reduces the discharge from competing pulses.
         b_margin = 16'(acc_bal)-16'(acc_ext);
         b_penalty = 16'(acc_ext>>1);
         if(b_margin>0) b_penalty = b_margin>=b_penalty ? 16'sd0 : b_penalty-b_margin;
@@ -575,8 +515,7 @@ module crt_response (
         b_knee_dx = 24'(g_knee) + ((g_raw-24'(g_knee))>>>4);
         if(g_raw>=24'(g_knee)) b_knee_dx = g_raw;
         if(b_knee_dx<24'(DX_FLOOR)) b_knee_dx = 24'(DX_FLOOR);
-        // MODEL LIMIT: the limit is a balance with the primary, so a primary
-        // below half weight does not sustain it. Fitted to PULSE.DSK page 07.
+        // MODEL LIMIT [VID-CTM-WEAK] A primary below half weight releases the frequency limit.
         if(afc_x<-(16'(span_m(g_mode))<<<4) && g_raw<24'(knee_m(g_mode)) && !g_weak) b_dx = 12'(b_knee_dx);
         else b_dx = g_raw<24'(DX_MIN) ? 12'(DX_MIN) :
                     (g_raw>24'(dx_max_m(g_mode)) ? dx_max_m(g_mode) : 12'(g_raw));

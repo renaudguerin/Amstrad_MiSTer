@@ -2,7 +2,7 @@
 // Provisional loss-of-lock presentation for the private V1 mode. Original
 // B4 019A retains 1024-dot HS and source RGB without a VS pulse. AmSpirit
 // Lite 1.18.3 completes 350-line displays with rows 55..325 visible.
-// The watchdog and first synthetic line are policy, not measured CRT phase.
+// MODEL LIMIT [VID-CTM-VERTICAL] Free-run uses a 350-line raster after sustained loss of usable VS.
 module crt_response_vertical (
     input  logic clk, ce_16, reset, enable, source_missing,
     input  logic allow_sync_absence, owner_changed,

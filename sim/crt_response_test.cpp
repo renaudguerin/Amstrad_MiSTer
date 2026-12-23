@@ -330,7 +330,7 @@ static void receiver_controls() {
         Case c; c.extra=kind; auto z=observable_case(c);
         for(int r=20;r<100;r++) require(z[r]==400,"glitch/overlong/VS tip rejection with low rearm",r*4096);
     }
-    // HARDWARE VERIFIED (D8, see ctm644_missing_hsync): a line without any
+    // HARDWARE VERIFIED [VID-CTM-GAP] (D8, see ctm644_missing_hsync): a line without any
     // GA HS outside VS drifts left by 0.95 +/- 0.05 dots; 22 lines here.
     Case no_tip; no_tip.width=133; no_tip.extra=6; auto held=observable_case(no_tip);
     require(held[25]>400 && held[47]-held[25]>=-23 && held[47]-held[25]<=-19,
@@ -433,7 +433,7 @@ static int ga_width(int r3) { return r3==6 ? 256 : r3==5 ? 197 : r3==4 ? 133 : 6
 // Synthetic D3 stimulus, not the SHAKER program: 312-line fields, GA VS on
 // lines 0..3, the second GA HS on lines 156..219 at R2+2 characters, a fixed
 // 256-clock primary at 4 us and the second at the GA width of the page's R3.
-// The receiver's D3 terms were fitted to it (MODEL LIMIT). It remains an
+// The receiver's D3 terms were fitted to it (MODEL LIMIT [VID-CTM-TRACK]). It remains an
 // electrical stress only: dense second pulses across both cliffs and every
 // width. No optical expectation applies to it.
 static std::vector<int> d3_synthetic(int r2,int r3,int fields,int phase=0,VerilatedContext* ctx=nullptr) {
@@ -469,7 +469,7 @@ static void d3_stress_bounds(const std::vector<int>& d,int fields,int r2) {
 // 64*((R2-46) mod 64) clocks after its primary; from half a line on it falls
 // in the next window (carry). GA VS starts at CRTC 241 and removes the
 // primaries of f=2..5, and of f=1 too for narrow pulses, whose fall it meets.
-// MODEL LIMIT: the receiver holds those windows whole.
+// MODEL LIMIT [VID-CTM-GAP]: the receiver holds those windows whole.
 // Display line L of a field shows the windows before it, paper line L-71
 // (the window of CRTC n moves paper line n+2): the band shows on paper lines
 // 81+carry..144+carry.
@@ -511,14 +511,14 @@ static D3Metrics d3_metrics(const std::vector<int>& disp,int field,int r2) {
 }
 
 // Regression of the caller against the measurements in crt_response_d3.h
-// (HARDWARE VERIFIED). Hardware budget for one page observable: about a dot of registration, the
+// (HARDWARE VERIFIED [VID-CTM-TRACK]). Hardware budget for one page observable: about a dot of registration, the
 // half-dot display quantum and up to 1.5 dots of variation within a page give
 // 3 dots for peak and lock and 3 lines for Rec90; 5 dots at paper line 190,
 // where only 15 of 24 #03 frames registered independently.
 enum D3Metric { kPeak, kLock, kRecovery };
 static const char* const kD3MetricName[]={"peak","lock","Rec90/tail"};
 static const double kD3Budget[4][3]={{3,3,3},{3,3,3},{3,3,3},{3,3,5}};
-// MODEL LIMIT: the receiver's D3 terms were fitted to the synthetic stimulus.
+// MODEL LIMIT [VID-CTM-TRACK]: the receiver's D3 terms were fitted to the synthetic stimulus.
 // Under the SHAKER pulse train it misses three regimes, and its narrow-pulse
 // peaks, locks and #03 tails are far from the measurements (see the printed
 // score). The tables below pin that state. A ceiling is the present worst
@@ -658,12 +658,12 @@ static int ctm644_d3_sweep() {
     std::puts("PASS CTM644 D3 synthetic stress: 204 pages, three fields, bounded and relocked");
     return 0;
 }
-// HARDWARE VERIFIED: CPC 6128 + CTM644, stock SHAKER 2.6 D4 (037F, eight
+// HARDWARE VERIFIED [VID-CTM-TRACK]: CPC 6128 + CTM644, stock SHAKER 2.6 D4 (037F, eight
 // 4 us CSYNC every 8 us for 64 lines, IMG_4597) against D4CTRL (IMG_4598),
 // 2026-12-21, captures crtc1-ctm644-20261221/d4-and-b-analysis.md: entry
 // dip -7.94 at band line +2, plateau +12.15 +/- 0.74, exit spike
 // +18.0..+18.9 at +2..+3, within 1 dot by +9, undershoot -1.0 at +10..+11.
-// MODEL LIMIT: the train starts on the band's first primary, and the
+// MODEL LIMIT [VID-CTM-TRACK]: the train starts on the band's first primary, and the
 // windowed response puts the dip and spike one line earlier; the
 // undershoot decays over ~20 lines instead of settling by +12.
 static Monitor d4_train(int n0,bool control) {
@@ -698,7 +698,7 @@ static void ctm644_d4() {
         require(displayed(d4_train(n0,false),phase)==d,"CTM644 response is independent of CE phase",phase);
     std::printf("PASS CTM644 D4/D4CTRL: dip %d, plateau %.2f, spike %d, undershoot %d, four CE phases\n",dip,plateau,spike,under);
 }
-// HARDWARE VERIFIED: CPC 6128 + CTM644, stock SHAKER 2.6 D8 (no HSYNC for
+// HARDWARE VERIFIED [VID-CTM-GAP]: CPC 6128 + CTM644, stock SHAKER 2.6 D8 (no HSYNC for
 // #08..#40 lines, IMG_4599..IMG_4604, 2026-12-21, hardware-run note
 // crtc1-ctm644-2026-12-21): linear leftward drift -0.95 +/- 0.05 dots per
 // line, and the return trajectory of the central ruler in crt_response_d8.h.
@@ -790,10 +790,10 @@ static void ctm644_vs_hold() {
     }
     std::puts("PASS CTM644 VS: masked GA HS holds phase, velocity and charge");
 }
-// HARDWARE VERIFIED: CPC 6128 + CTM644, Full SHIFT P1 (R3 6->5->4->6,
+// HARDWARE VERIFIED [VID-CTM-TRACK]: CPC 6128 + CTM644, Full SHIFT P1 (R3 6->5->4->6,
 // IMG_4594..IMG_4596, 2026-12-21, hardware-run note crtc1-ctm644-2026-12-21):
 // +6.2, +8.1, -14.9 dots, smooth settling without overshoot.
-// MODEL LIMIT: narrow-primary steady displacement follows the pulse midpoint
+// MODEL LIMIT [VID-CTM-TRACK]: narrow-primary steady displacement follows the pulse midpoint
 // (+7/+8/-15 displayed) and 5->4 settles in ~10 lines, not 5..6.
 static void ctm644_p1() {
     Monitor m; m.lines=200;
@@ -810,7 +810,7 @@ static void ctm644_p1() {
     }
     std::printf("PASS CTM644 P1: %d/%d/%d dots\n",d[99]-d[59],d[139]-d[99],d[199]-d[139]);
 }
-// PULSE.DSK (crt_response_pulse.h, HARDWARE VERIFIED): which tips the sync
+// PULSE.DSK (crt_response_pulse.h, HARDWARE VERIFIED [VID-CTM-WEAK]): which tips the sync
 // separator lets through. 69-clock extras move nothing beside a wider primary
 // (02, 03, 06) and a 133-clock extra beside 256 holds a small offset (01). A
 // sole primary that narrows to 69 clocks drifts like a missing one (05), and
@@ -867,11 +867,11 @@ static void ctm644_pulse_selection() {
     std::printf("PASS CTM644 pulse selection: seven measured pages within %.2f dots RMS\n",worst);
 }
 
-// HARDWARE VERIFIED: CPC 6128 CRTC 1 + CTM644, COAST.DSK, 2026-12-22.
+// HARDWARE VERIFIED [VID-CTM-WEAK]: CPC 6128 CRTC 1 + CTM644, COAST.DSK, 2026-12-22.
 // On the settled pages the ruler moves right from line 144 to 208.
 // Bounds cover repeats and three fits of the undisturbed upper ruler,
 // rounded outwards (ctm644-coast-20261222/captures/coast-lines.csv).
-// MODEL LIMIT: IMG_5151 on launch has no straight upper reference.
+// MODEL LIMIT [VID-CTM-WEAK]: IMG_5151 on launch has no straight upper reference.
 // The returned 01 (IMG_5158) and PULSE 07 have identical settled pins
 // but disagree at 208 (-23 to -11 vs -1 dots with a lower anchor).
 // Keep the PULSE curve above and check motion within each COAST page.
