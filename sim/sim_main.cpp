@@ -9268,6 +9268,41 @@ void t30_type0_post_ivm_exit_recovery_recipe_even(TestBench& test) {
     t22_walk(test, "t30 even recovered row", recovered_steps);
 }
 
+// MODEL LIMIT [C0-IVM-ODD-R9-EXIT] Cross W9=7 with the R8 exit.
+// t30a checks the odd-frame, odd-row recovery through the following row.
+void test_type0_exit_write_order(TestBench& test) {
+    struct Trial {
+        bool odd_frame;
+        unsigned row;
+        bool before_exit;
+        unsigned initial_ra, final_ra;
+    };
+    const Trial trials[] = {
+        {true,  1, true,  7, 6},
+        {true,  2, true,  7, 7}, {true,  2, false, 7, 7},
+        {false, 1, true,  6, 7}, {false, 1, false, 6, 6},
+    };
+    for (const auto& t : trials) {
+        t22_configure(test, t.odd_frame);
+        test.run_to_c0(4);
+        test.write_register(8, 3);
+        test.run_characters((4 * t.row + 3) * 64);
+        test.expect_c4("row before exit", t.row);
+        test.expect_line("raw raster before exit", 3);
+        test.expect_ra("doubled address before writes", t.initial_ra);
+        if (t.before_exit) test.write_register(9, 7);
+        test.run_to_c0(12);
+        test.expect_ra("address at exit", t.final_ra);
+        test.write_register(8, 0);
+        test.run_to_c0(20);
+        if (!t.before_exit) test.write_register(9, 7);
+        test.expect_ra("address after both writes", t.final_ra);
+        test.run_to_c0(0);
+        test.expect_c4("plain R9 compares with the exit address", t.row + (t.final_ra == 7));
+        test.expect_line("following progressive raster", t.final_ra == 7 ? 0 : 4);
+    }
+}
+
 // Same exit sequence as t30b (French ACCC v1.11 §19.8.1 p.221), with a
 // consumed R7 comparison and an even R7 target. The departing IVM raster
 // still owns the row transition after the guest clears R8.
@@ -10038,6 +10073,36 @@ void test_type1_live_r9(TestBench& test) {
     test.expect_ra("after IVM exit", 2);
     test.run_to_c0(0);
     test.expect_ra("first progressive increment repeats RA=3", 3);
+}
+
+// MODEL LIMIT [C1-IVM-STAGE-A-LINE-END] In the even frame, entering
+// at 62 lets raster 5 settle to 4 for the comparison at 63. A write
+// at 63 instead compares 5 immediately and starts adjustment one line sooner.
+void test_type1_terminal_entry_settle(TestBench& test) {
+    for (const unsigned h : {62u, 63u}) {
+        test.prepare_for_reset(1);
+        test.load_snapshot_registers({63, 40, 46, 0x2e, 2, 3, 2, 30, 0, 6});
+        test.reset();
+        test.run_characters(19 * 64);
+        test.run_to_c0(h);
+        test.expect_c4("entry row", 2);
+        test.expect_line("entry raster", 5);
+        test.write_register(8, 3);
+        test.run_to_c0(0);
+        if (h == 62) {
+            test.expect_adjustment_inactive("settled raster misses R9");
+            test.expect_line("raster advances to 6 before adjustment", 6);
+            test.run_characters(64);
+        }
+        test.expect_adjustment_active("first of three R5 lines");
+        test.expect_c4("adjustment follows the last row", 3);
+        test.run_characters(3 * 64);
+        test.expect_adjustment_inactive("even frame adds one line after R5");
+        test.expect_c4("three odd-row rasters precede the added line", 4);
+        test.run_characters(64);
+        test.expect_c4("origin after the added line", 0);
+        test.expect_line("odd frame starts at one", 1);
+    }
 }
 
 // MODEL LIMIT [C1-START-COMPARE] A terminal R5=0 sample from the
@@ -12264,6 +12329,8 @@ int main(int argc, char** argv) {
         {"b1_type0_r8_at_next_raster", "French §19.8.1 p.220; CPC 664 Q6 EVEN C0=0",
          test_type0_b1_r8_at_next_raster},
         {"type0_live_first_word", "C0-PROBE-2 V2/V3", test_type0_live_first_word},
+        {"type1_terminal_entry_settle", "C1-IVM-STAGE-A-LINE-END, French §§19.5.3,19.8.2 pp.210,226",
+         test_type1_terminal_entry_settle},
         {"type1_shortened_line", "C1-START-COMPARE, French §11.6 p.89", test_type1_shortened_line},
         {"type1_legacy_odd_wrap", "French §19.8.2 p.226, CRTC-SNA-LATCHES", test_type1_legacy_odd_wrap},
         {"type1_live_r9", "C1-PROBE-2 V1/V3/V4", test_type1_live_r9},
@@ -12468,6 +12535,8 @@ int main(int argc, char** argv) {
         {"t30b_type0_post_ivm_exit_recovery_recipe_even",
          "ACCC v1.11 section 19.8.1 p.221 prose (recovery recipe by programming R9=C9.VMA, even frame); F16",
          t30_type0_post_ivm_exit_recovery_recipe_even},
+        {"type0_exit_write_order", "C0-IVM-ODD-R9-EXIT, French §19.8.1 p.221",
+         test_type0_exit_write_order},
         {"t30c_type0_ivm_exit_frozen_mismatch_resumes_frames",
          "Hardware SHAKER B1 00FB/00FC; ACCC v1.11 FR section 19.8.1 p.221",
          test_type0_ivm_exit_frozen_mismatch_resumes_frames},
