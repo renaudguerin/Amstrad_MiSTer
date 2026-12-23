@@ -543,7 +543,7 @@ plus-sprite-ram-lint:
 # in SLOW_TESTS; `slow` runs only those; `full` runs both. The public targets
 # re-invoke make in parallel because GNU Make 3.81 (macOS) ignores -j set
 # inside a makefile; JOBS=1 gives serial, readable output.
-SLOW_TESTS := b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-tape-dma d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware plus-window-probe plus-status2-hardware plus-session-hardware d6read-hardware
+SLOW_TESTS := b6-response-handoff b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-tape-dma d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware plus-window-probe plus-status2-hardware plus-session-hardware d6read-hardware
 
 # Original-Plus photographs: unchanged four-page CPR, production T80/ASIC.
 .PHONY: pa7-dma-overlap
@@ -1233,3 +1233,16 @@ $(B6_RESPONSE_BIN): $(P10BOOT_TEST_TOP) $(B6_RESPONSE_RTL) $(B6_VIDEO_RTL) $(B6_
 		--public-flat-rw --top-module $(P10BOOT_TOP) --Mdir $(@D) \
 		-Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o $(@F) $(P10BOOT_TEST_TOP) $(B6_RESPONSE_RTL) $(B6_VIDEO_RTL) $(B6_RESPONSE_BRIDGE_RTL) $(abspath b6_response_consumer_test.cpp)
+
+B6_HANDOFF_BIN := obj_dir/b6_handoff/b6_handoff_tests
+B6_PRESENTATION := $(abspath ../../rtl/amstrad_video_presentation.v)
+.PHONY: b6-response-handoff
+b6-response-handoff: $(B6_HANDOFF_BIN)
+	./$(B6_HANDOFF_BIN)
+$(B6_HANDOFF_BIN): $(P10BOOT_TEST_TOP) $(B6_RESPONSE_RTL) $(B6_VIDEO_RTL) $(B6_RESPONSE_BRIDGE_RTL) $(B6_PRESENTATION) b6_response_handoff_test.cpp b6_video_boundary_test.cpp $(B7_TEST_SRC) Makefile
+	mkdir -p $(@D)
+	$(VERILATOR) --cc --exe --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv \
+		-UVERILATOR -DB7_DARK_SILICON_MUTATION -DB6_VIDEO_BOUNDARY -DB6_RESPONSE_CONSUMER -DB6_RESPONSE_HANDOFF -DP10_DMA_MOBO_REAL_IO \
+		--public-flat-rw --top-module $(P10BOOT_TOP) --Mdir $(@D) \
+		-Wno-fatal -CFLAGS "$(CXXFLAGS)" \
+		-o $(@F) $(P10BOOT_TEST_TOP) $(B6_RESPONSE_RTL) $(B6_VIDEO_RTL) $(B6_RESPONSE_BRIDGE_RTL) $(B6_PRESENTATION) $(abspath b6_response_handoff_test.cpp)

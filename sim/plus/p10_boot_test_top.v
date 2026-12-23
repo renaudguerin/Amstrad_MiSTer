@@ -485,6 +485,10 @@ module p10_boot_test_top #(
 
 `ifdef B6_RESPONSE_CONSUMER
     wire b6_field;
+`ifdef B6_RESPONSE_HANDOFF
+    wire phase_valid;
+    wire [11:0] phase_rgb;
+`endif
 `endif
 	Amstrad_motherboard
 `ifdef B6_RESPONSE_CONSUMER
@@ -600,7 +604,11 @@ module p10_boot_test_top #(
 		.vblank(mb_vblank),
 		.hsync(mb_hsync),
 		.vsync(mb_vsync),
-		.full_phase_valid(), .full_phase_rgb(),
+`ifdef B6_RESPONSE_HANDOFF
+        .full_phase_valid(phase_valid), .full_phase_rgb(phase_rgb),
+`else
+        .full_phase_valid(), .full_phase_rgb(),
+`endif
 		.red(mb_red),
 		.green(mb_green),
 		.blue(mb_blue),
@@ -874,19 +882,49 @@ module p10_boot_test_top #(
     assign b6_color_rgb = {b6_r,b6_g,b6_b};
     assign b6_color_tuple = {b6_hs,b6_vs,b6_hb,b6_vb};
     assign b6_gamma[20:0] = 21'd0; // production gamma pipeline, correction disabled
+`ifdef B6_RESPONSE_HANDOFF
+    // Same two-dot presentation stage and native output as Amstrad.sv.
+    wire [11:0] view_rgb;
+    wire [1:0] view_mode;
+    wire view_plus, view_native, view_raw, view_tag, view_field;
+    wire view_hs, view_vs, view_hbl, view_vbl;
+    amstrad_video_presentation presentation (
+        .clk(clk), .rgb_in({mb_red,mb_green,mb_blue}),
+        .full_phase_rgb(phase_rgb), .full_phase_valid(phase_valid),
+        .plus_in(plus_mode), .mode_in(mb_mode), .raw_crt_in(b6_raw_crt),
+        .native_cadence_in(b6_native_cadence), .pixel_vblank_in(b6_pixel_vblank),
+        .field_in(b6_field), .frame_field_in(b6_motherboard_frame), .progress_in(1'b0),
+        .hs_in(mb_hsync), .vs_in(mb_vsync), .hblank_in(mb_hblank), .vblank_in(mb_vblank),
+        .rgb_out(view_rgb), .plus_out(view_plus), .mode_out(view_mode),
+        .raw_crt_out(view_raw), .native_cadence_out(view_native), .pixel_vblank_out(view_tag),
+        .field_out(view_field), .frame_field_out(), .progress_out(),
+        .hs_out(view_hs), .vs_out(view_vs), .hblank_out(view_hbl), .vblank_out(view_vbl)
+    );
+`endif
     amstrad_video_output b6_output (
+`ifdef B6_RESPONSE_HANDOFF
+        .CLK_VIDEO(clk), .ce_16(ce_16), .native_cadence(view_native), .raw_crt(view_raw),
+        .pixel_vblank(view_tag), .plus_mode(view_plus), .mode(view_mode),
+        .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0), .plus_display(3'd0),
+        .r4(view_rgb[11:8]), .g4(view_rgb[7:4]), .b4(view_rgb[3:0]),
+        .hs(view_hs), .vs(view_vs), .hbl(view_hbl), .vbl(view_vbl), .field_in(view_field),
+`else
         .CLK_VIDEO(clk), .ce_16(ce_16), .native_cadence(b6_native_cadence), .raw_crt(b6_raw_crt),
         .pixel_vblank(b6_pixel_vblank),
         .plus_mode(plus_mode), .mode(mb_mode),
         .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0), .plus_display(3'd0),
         .r4(mb_red), .g4(mb_green), .b4(mb_blue),
         .hs(mb_hsync), .vs(mb_vsync), .hbl(mb_hblank), .vbl(mb_vblank),
+`endif
 `ifdef B6_RESPONSE_CONSUMER
         .obs_r(b6_consumer_rgb[23:16]), .obs_g(b6_consumer_rgb[15:8]),
         .obs_b(b6_consumer_rgb[7:0]),
         .obs_hs(b6_consumer_meta[3]), .obs_vs(b6_consumer_meta[2]),
         .obs_hbl(b6_consumer_meta[1]), .obs_vbl(b6_consumer_meta[0]),
-        .obs_field(b6_consumer_field), .field_in(b6_field),
+        .obs_field(b6_consumer_field),
+`ifndef B6_RESPONSE_HANDOFF
+        .field_in(b6_field),
+`endif
 `else
         .field_in(1'b0),
 `endif
