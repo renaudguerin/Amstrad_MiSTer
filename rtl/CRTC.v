@@ -33,11 +33,12 @@
 //
 //  This wrapper owns the CPU register file, the counters and the pin timing.
 //  The Type 0 and Type 1 engines receive decoded writes and the current
-// counter values. They keep private latches and return updates for the shared
-// state. CRTC_TYPE can change while the machine runs, for example on snapshot
-// restore, so both engines continue from the same counters.
+//  counter values. They keep private latches and return updates for shared
+//  state. The board selects the chip under reset and keeps that selection
+//  through snapshot restore (classic_crtc_select.v). No counter or pending
+//  event has to pass from one running chip to the other.
 //  HSYNC_RESTART carries a Type 1 restart to the Gate Array even when the
-// HSYNC pin stays asserted.
+//  HSYNC pin stays asserted.
 
 module CRTC
 (

@@ -158,9 +158,9 @@ void test_out_r5_rfd() {
   b.check(margin > 0, "positive margin required from first store to next CLKEN decision");
   std::cout << "[obs: interval=" << out_interval << "t, margin=" << margin << "t] " << std::flush;
 
-  b.check(b.d.vma_flag == 1, "vma_flag must be armed on current engine");
-  b.check(b.d.parity_flag == 1, "parity_flag must be armed on current engine");
   b.check(b.d.ma == 0x1234, "ma must be reloaded to 0x1234 on current engine");
+  b.pos(2, 0, 0);
+  b.check(b.d.ma == 0x1234, "even-frame RFD suppresses the next row save");
 }
 
 // Case 2: Type 1 OUTI for R5 RFD (French ACCC v1.11 §11.6 pp.89-92)
@@ -235,14 +235,12 @@ void run_outi_r5_rfd(bool on_r0) {
   std::cout << "[obs: interval=" << outi_interval << "t, margin=" << margin << "t] " << std::flush;
 
   if (on_r0) {
-    b.check(b.d.vma_flag == 1, "vma_flag must be armed on current engine");
-    b.check(b.d.parity_flag == 1, "parity_flag must be armed on current engine");
     b.check(b.d.ma == 0x1234, "ma must be reloaded to 0x1234 on current engine");
   } else {
-    b.check(b.d.vma_flag == 0, "early OUTI (RFD1) must not arm vma_flag");
-    b.check(b.d.parity_flag == 0, "early OUTI (RFD1) must not arm parity_flag");
-    b.check(b.d.ma != 0x1234, "early OUTI (RFD1) must not reload ma to 0x1234");
+    b.check(b.d.ma == 0x123c, "early OUTI (RFD1) must keep the ordinary row address");
   }
+  b.pos(2, 0, 0);
+  b.check(b.d.ma == (on_r0 ? 0x1234 : 0x1244), "OUTI next-row address");
 }
 
 void test_outi_r5_rfd() { run_outi_r5_rfd(true); }
@@ -299,8 +297,10 @@ void test_out_r0_type1_widen() {
   // Program:
   // 0: LD BC, 0xBD3F (3 bytes: 01 3F BD) - write 63 to R0
   // 3: OUT (C), C    (2 bytes: ED 49)
-  // 5: HALT          (1 byte: 76)
-  b.load_prog(0, {0x01, 0x3F, 0xBD, 0xED, 0x49, 0x76});
+  // 5: Select R9, write 5 and halt, all within the widened line.
+  b.load_prog(0, {0x01, 0x3F, 0xBD, 0xED, 0x49,
+                  0x01, 0x09, 0xBC, 0xED, 0x49,
+                  0x01, 0x05, 0xBD, 0xED, 0x49, 0x76});
 
   b.pos(3, 3, 9);
   unsigned start_tick = b.ticks;
@@ -335,7 +335,13 @@ void test_out_r0_type1_widen() {
   b.check(b.d.row == 3, "row must remain 3 on current engine");
   b.check(b.d.line == 3, "line must remain 3 on current engine");
   b.check(b.d.c0 == 16, "c0 must continue past 15 to 16 on current engine");
-  b.check(b.d.pending == 1, "pending must be 1 on current engine");
+  // Rewrite R9 before the extended end. C9 continues and the RFD
+  // reload selects R12/R13 instead of the saved address of row three.
+  b.pos(3, 3, 63);
+  b.check(b.d.crtc_addr == 9, "R9 selection before extended end");
+  b.seam();
+  b.check(b.d.row == 3 && b.d.line == 4, "R9 cancels the original frame end");
+  b.check(b.d.ma == 0x1234, "R0 cancellation must reload MA");
 }
 
 enum class R7WritePhase { Fourth, Fifth, AfterCarry };

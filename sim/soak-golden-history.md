@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0x8841e4b0e61215a3` | 2026-12-23 | [Observable comparison](README.md#comparing-classic-crtc-revisions). New stimulus and projection, unchanged RTL. The previous bench reproduced `0x67947153c09553b2` on `9ed85740` over 2,845,246 character samples. Replaying the new driver in lockstep against that commit found zero differences over 149,352,353 system clocks and 15,200 CPU reads on Type 0, 149,817,313 clocks and 15,019 reads on Type 1. A temporary inversion of DO bit 0 only during selected reads away from CLKEN left the old hash unchanged. Lockstep caught it on Type 0 at character 327, phase 9. |
 | `0x67947153c09553b2` | 2026-12-22 | The CRTC0 and CRTC1 changes below together. They were made on separate branches, so each of their hashes lacks the other type's changes. |
 | `0xedfeeb7d4f5b0c8d` | 2026-12-22 | Projection only: CRTC0 no longer keeps "R5 was 0 at C0=2", and the flop leaves the sampled state. The previous RTL with that one `mix` line dropped gives this hash. |
 | `0x4a3071c63356b260` | 2026-12-22 | The one-line VSYNC delay of CRTC0 in IVM takes the R9 parity of the row and the R7 written by the write that starts the pulse (French ACCC v1.11 §19.5.2 p.207). It took both from the registers before the write. |

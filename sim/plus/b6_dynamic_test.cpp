@@ -9,6 +9,9 @@
 #define CRTC(name) d.rootp->p10_boot_test_top__DOT__mb__DOT__crtc__DOT__##name
 
 namespace {
+unsigned r3_width(Vp10_boot_test_top& d) {
+    return (CRTC(SNAP_REGS)[0] >> 24) & 15u;
+}
 constexpr unsigned stages=6;
 const char* names[stages]={"ordinary","short","missing","multiple","wide","restore"};
 Program dynamic_program() {
@@ -78,7 +81,7 @@ public:
             selected_tuple(d),d.b6_mixer_de,FILTER(hSyncSize),
             FILTER(hSyncReg),FILTER(no_hsync),FILTER(hsync_mask),
             d.b6_shift,FILTER(hs4),FILTER(shift),FILTER(hsync_i),
-            FILTER(syncgen__DOT__old_hsync),CRTC(R3_h_sync_width),FILTER(syncs)};
+            FILTER(syncgen__DOT__old_hsync),r3_width(d),FILTER(syncs)};
         const unsigned count=FILTER(syncgen__DOT__hSyncCount);
         const bool ce4=d.rootp->p10_boot_test_top__DOT__mb__DOT__phi_en_n;
         // Event bits: 1 initial, 2 stage entry, 4 observed state change,
@@ -198,7 +201,7 @@ Samples dynamic_run(unsigned machine,unsigned mode,bool probe,const std::string&
         mixer_r=gamma_output;
         if(ce&&!old_ce){gamma_output=gamma_input;gamma_input=d.b6_color_rgb;}
         old_ce=ce;
-        const unsigned old_r3=CRTC(R3_h_sync_width), old_hs4=FILTER(hs4), old_size=FILTER(hSyncSize);
+        const unsigned old_r3=r3_width(d), old_hs4=FILTER(hs4), old_size=FILTER(hSyncSize);
         const unsigned old_count=FILTER(syncgen__DOT__hSyncCount);
         if(probe&&stage<=1&&stage>=0&&age<40000&&d.rootp->p10_boot_test_top__DOT__mb__DOT__phi_en_n && FILTER(syncgen__DOT__old_hsync)!=FILTER(hsync_i))
             std::cerr<<"B22 machine="<<machine<<" mode="<<mode<<" edge tick="<<n<<" stage="<<stage<<" age="<<age<<" hs="<<unsigned(FILTER(hsync_i))
@@ -207,9 +210,9 @@ Samples dynamic_run(unsigned machine,unsigned mode,bool probe,const std::string&
         const bool armed_fall=d.rootp->p10_boot_test_top__DOT__mb__DOT__phi_en_n &&
             FILTER(syncgen__DOT__old_hsync) && !FILTER(hsync_i) && FILTER(hSyncReg);
         h.tick();++pipeline_age;elapsed=n+1;
-        if(probe && (old_r3!=CRTC(R3_h_sync_width)||old_hs4!=FILTER(hs4)||old_size!=FILTER(hSyncSize)))
-            std::cerr<<"B22 machine="<<machine<<" mode="<<mode<<" tick="<<n<<" stage="<<stage<<" R3="<<old_r3<<"->"<<unsigned(CRTC(R3_h_sync_width))
-                     <<" C0="<<unsigned(CRTC(hcc))<<" C3="<<unsigned(CRTC(hsc))
+        if(probe && (old_r3!=r3_width(d)||old_hs4!=FILTER(hs4)||old_size!=FILTER(hSyncSize)))
+            std::cerr<<"B22 machine="<<machine<<" mode="<<mode<<" tick="<<n<<" stage="<<stage<<" R3="<<old_r3<<"->"<<unsigned(r3_width(d))
+                     <<" C0="<<unsigned(CRTC(SNAP_HCC))<<" C3="<<unsigned(CRTC(SNAP_HSC))
                      <<" count="<<old_count<<"->"<<unsigned(FILTER(syncgen__DOT__hSyncCount))
                      <<" size="<<old_size<<"->"<<unsigned(FILTER(hSyncSize))<<" hs4="<<old_hs4<<"->"<<unsigned(FILTER(hs4))<<" shift="<<unsigned(FILTER(shift))<<'\n';
         if(stage>=0&&age++>20000) {
