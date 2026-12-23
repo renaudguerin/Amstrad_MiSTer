@@ -161,7 +161,6 @@ wire        sna_ivm    = sna_seed && !CRTC_TYPE && (SNA_REGS[64 +: 2] == 2'b11);
 wire        sna_field  = sna_ivm && SNA_REGS[72] && !SNA_ADJ && (SNA_LINE > {1'b0, SNA_REGS[73 +: 4]});
 wire        sna_pf     = sna_field && SNA_ROW[0];
 wire        sna_pr6    = sna_field && (SNA_ROW[0] == sna_vde);
-wire        sna_t1_hs  = CRTC_TYPE && SNA_HS;
 
 always @(*) begin
 	DO = 8'hFF;
@@ -237,12 +236,6 @@ wire       r9_write = reg_data_write && (addr == 5'd9);
 wire       r12_write = reg_data_write && (addr == 5'd12);
 wire       r13_write = reg_data_write && (addr == 5'd13);
 
-// One OUT can span several system clocks. R2 and R3 use the leading edge of
-// the enabled write. A held R2 store can precede ENABLE.
-reg        register_write_d;
-wire       reg_write_start = reg_data_write && !register_write_d;
-wire       r2_write_start = reg_write_start && (addr == 5'd2);
-wire       r3_write_start = reg_write_start && (addr == 5'd3);
 wire       held_data = CLKEN && WRITE_HELD && write_selected && RS;
 
 // The R6 display latch samples at nCLKEN, while the frozen-origin
@@ -593,298 +586,51 @@ end
 
 // horizontal output
 reg        hde;
-reg  [3:0] hsc;
-reg  [6:0] hsync_char_phase;
-reg  [6:0] hsync_start_phase;
-reg  [6:0] hsync_off_count;
-reg        hsync_off_pending;
-reg        hsync_phaseful;
-reg        type1_hsync_start_pending;
-reg  [1:0] type1_hsync_start_count;
-reg        type0_hsync_restart_pending;
-reg        type0_hsync_restart_late;
-reg  [3:0] type0_hsync_restart_count;
-reg  [3:0] type0_hsync_terminal_age;
-reg        r2_jit_pending;
-reg        jit_on_pending;
-reg  [3:0] jit_on_count;
-reg        hsync_type_d;
-reg        type0_short_r3_jit;
-
-// An OUTI that makes R2 equal to C0 sends HSYNC 0.25 us sooner than
-// OUT(C),r8, as if R2 had been programmed earlier (ACCC §14.7.1 p.143, §14.9
-// p.146). The register file stores the held write at CLKEN, so hsync_on and
-// the §15.3.4 p.152 end-character test see it as an early write. r2_jit_write
-// excludes it.
-// MODEL LIMIT [CRTC-R2-HELD-WRITE]: the rule is applied to every write whose
-// strobe starts before CLKEN, and such a write that moves R2 away from the
-// incoming C0 cancels that pulse.
-reg write_held_d;
-wire hsync_context_changed = SNA_LOAD || CRTC_TYPE != hsync_type_d;
-wire hsync_on = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
-
-// When C0=R2 at the character where C3l reaches R3l, type 1 does not end
-// HSYNC. C3l keeps counting, wraps, and the test repeats at the next match
-// (ACCC §15.3.2 p.150, §15.3.4 p.152).
-// HARDWARE VERIFIED [C1-HSYNC-INFINITE]: R0=R2=0 with R3l=1 gives an HSYNC
-// that never ends.
-wire type1_hsync_overflow = (hcc == R2_h_sync_pos) && (R3_h_sync_width != 0);
-wire type0_r3_jit_hold = type0_short_r3_jit && !CLKEN && !SNA_LOAD &&
-                         (hsync_char_phase < 7'd16);
-wire hsync_off = CRTC_TYPE ? (e1_hsync_off && !type1_hsync_overflow) :
-                            (e0_hsync_off && !type0_r3_jit_hold);
-
-// In that case the GA sees an invisible end and restart at the ordinary
-// trailing-edge phase (ACCC §15.3.4 p.152). HSYNC_RESTART carries it. A low
-// pulse on the HSYNC pin would also advance the GA's R52 and V26 counters and
-// release FORCE_BLANK, so the pin stays high.
-reg type1_restart_seen;
-reg type1_restart_pending;
-reg [6:0] type1_restart_count;
-wire type1_restart_due = HSYNC && CRTC_TYPE && e1_hsync_off &&
-							type1_hsync_overflow;
+wire r1_write_border = r1_write && hcc == DI;
 always @(posedge CLOCK) begin
-	if (!nRESET || SNA_LOAD || !CRTC_TYPE) begin
-		HSYNC_RESTART <= 0;
-		type1_restart_seen <= 0;
-		type1_restart_pending <= 0;
-		type1_restart_count <= 0;
-	end else begin
-		HSYNC_RESTART <= 0;
-		if (!type1_restart_due) type1_restart_seen <= 0;
-		if (type1_restart_pending) begin
-			if (type1_restart_count == 0) begin
-				HSYNC_RESTART <= 1;
-				type1_restart_pending <= 0;
-			end else type1_restart_count <= type1_restart_count - 1'd1;
-		end else if (type1_restart_due && !type1_restart_seen) begin
-			type1_restart_seen <= 1;
-			if (hsync_phaseful && hsync_start_phase != 0) begin
-				type1_restart_pending <= 1;
-				type1_restart_count <= hsync_start_phase - 1'd1;
-			end else HSYNC_RESTART <= 1;
+	if (!nRESET) hde <= 0;
+	else begin
+		if (r1_write_border) hde <= 0;
+		if (CLKEN) begin
+			if (line_new) hde <= 1;
+			// The incoming C0 includes an R0 widening (§13.7.1.2 p.126).
+			if (hcc_next == R1_h_displayed) hde <= 0;
 		end
+		if (sna_seed) hde <= sna_hde;
 	end
 end
 
-// An OUT(C),r8 to R3 at C3=0 or 1 leaves 4 or 20 Mode 2 dots of blanking on
-// the GA40010 (ACCC §14.5.4.1 p.141). Widths of 2 or more also drive the GA's
-// mode-update and C-HSYNC sequence.
-// MODEL LIMIT [C0-R3-JIT]: the write is recognised by its OUT phase and the
-// pulse ends at the nominal quarter character. The ACCC positions have dot
-// precision.
-wire type0_r3_write_start = !CRTC_TYPE && r3_write_start;
-wire type0_short_r3_jit_write = type0_r3_write_start &&
-                               HSYNC && !hsync_phaseful && (hsync_char_phase == 7'd8) &&
-                               (DI[3:0] == hsc) && (hsc < 4'd2) &&
-                               (R3_h_sync_width > DI[3:0]);
-
-wire r1_write_border = r1_write && hcc == DI;
-// R2.JIT: an OUT(C),r8 that makes R2 equal to the current C0 (ACCC §14.7.1
-// p.143). The bus write lasts several clocks. Only its first edge counts, and
-// the updated comparator fires on the next edge.
-wire r2_jit_write = r2_write_start & ~write_held_d & (hcc == DI) &
-					(R2_h_sync_pos != DI) & (R3_h_sync_width != 0);
-// On type 0, changing R3l at the old terminal count while C0 equals a
-// relocated R2 drops HSYNC and starts another pulse without resetting C3l
-// (ACCC §15.3.2-15.3.3 pp.150-151). R3l=0 still suppresses HSYNC. Changing
-// only R3v does not count as an R3l write.
-// MODEL LIMIT [C0-R3-RESTART]: a write that arrives after the pin has fallen
-// restarts HSYNC 15 clocks after that fall. The exact window is not measured.
-localparam [3:0] TYPE0_LATE_RESTART_TICKS = 4'd15;
-wire type0_hsync_terminal_live = (type0_hsync_terminal_age != 0) &&
-                                 (type0_hsync_terminal_age < TYPE0_LATE_RESTART_TICKS);
-wire type0_hsync_late_write = !HSYNC && !CLKEN && type0_hsync_terminal_live;
-wire type0_late_restart_pending = type0_hsync_restart_pending &&
-                                 type0_hsync_restart_late && !CRTC_TYPE && !SNA_LOAD;
-wire type0_r3_terminal_write = type0_r3_write_start & (HSYNC | type0_hsync_late_write) &
-					(hcc == R2_h_sync_pos) & (hsc == R3_h_sync_width) &
-					(DI[3:0] != 0) & (DI[3:0] != R3_h_sync_width);
+// French ACCC §§14.5–7 pp.136–143 and §15.3 pp.150–152.
+// MODEL LIMIT [CRTC-HS-WINDOW]: sample once after CLKEN and
+// continuously after the first quarter of the character.
+reg [3:0] hsc;
+reg [4:0] hs_age;
+reg hs_collision_seen;
+wire hs_start = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
+wire hs_collision = hs_start && e1_hsync_off;
+wire hs_sample = hs_age == (CRTC_TYPE ? 5'd4 : 5'd0) || hs_age[4];
 
 always @(posedge CLOCK) begin
-	if(~nRESET) begin
-		hsc                       <= 0;
-		hde                       <= 0;
-		HSYNC                     <= 0;
-		hsync_char_phase          <= 0;
-		hsync_start_phase         <= 0;
-		hsync_off_count           <= 0;
-		hsync_off_pending         <= 0;
-		hsync_phaseful            <= 0;
-		type1_hsync_start_pending <= 0;
-		type1_hsync_start_count   <= 0;
-		type0_hsync_restart_pending <= 0;
-		type0_hsync_restart_late    <= 0;
-		type0_hsync_restart_count   <= 0;
-		type0_hsync_terminal_age    <= 0;
-		r2_jit_pending            <= 0;
-		jit_on_pending <= 0;
-		jit_on_count <= 0;
-		hsync_type_d <= CRTC_TYPE;
-		register_write_d          <= 0;
-		write_held_d              <= 0;
-		type0_short_r3_jit       <= 0;
-	end
-	else begin
-		register_write_d <= reg_data_write;
-		write_held_d <= WRITE_HELD;
-		hsync_type_d <= CRTC_TYPE;
-		if (CLKEN) hsync_char_phase <= 0;
-		else       hsync_char_phase <= hsync_char_phase + 1'd1;
-
-		if (hsync_context_changed || CRTC_TYPE || CLKEN)
-			type0_short_r3_jit <= 0;
-		else if (type0_short_r3_jit_write) type0_short_r3_jit <= 1;
-
-		if (r2_jit_write) r2_jit_pending <= 1;
-		// The expired comparison stays usable only for the rest of its C0
-		// character.
-		if (SNA_LOAD || CRTC_TYPE || CLKEN) type0_hsync_terminal_age <= 0;
-		else if (type0_hsync_terminal_live)
-			type0_hsync_terminal_age <= type0_hsync_terminal_age + 1'd1;
-
-		// A late restart expires if C3 reaches the new width before the pin
-		// rises.
-		if (SNA_LOAD || CRTC_TYPE || (!HSYNC && hsync_off && type0_late_restart_pending)) begin
-			type0_hsync_restart_pending <= 0;
-			type0_hsync_restart_late    <= 0;
-			type0_hsync_restart_count   <= 0;
-		end else if (type0_r3_terminal_write) begin
-			// A write that coincides with the fall restarts 14 master clocks
-			// later.
-			type0_hsync_restart_pending <= 1;
-			type0_hsync_restart_late    <= !HSYNC;
-			type0_hsync_restart_count   <= HSYNC ? 4'd13 :
-				(TYPE0_LATE_RESTART_TICKS - 4'd1) - type0_hsync_terminal_age;
-		end
-
-		// R2.JIT delays only the onset. Displayed blanking starts four (type
-		// 0) or three (type 1) Pixel-M2 later and ends at its usual position
-		// (ACCC §9.3.4 pp.54, 56, 57). The trailing phase below is therefore
-		// the ordinary one for each type.
-		if (hsync_off_pending) begin
-			if (hsync_off_count == 0) begin
-				HSYNC             <= 0;
-				hsync_off_pending <= 0;
-				hsync_phaseful    <= 0;
-			end else begin
-				hsync_off_count <= hsync_off_count - 1'd1;
-			end
-		end else if (hsync_off) begin
-			if (HSYNC && hsync_phaseful && hsync_start_phase != 0) begin
-				hsync_off_pending <= 1;
-				hsync_off_count   <= hsync_start_phase - 1'd1;
-			end else begin
-				HSYNC          <= 0;
-				hsync_phaseful <= 0;
-				// Only a nonphaseful type-0 pin fall can open the aperture.
-				if (HSYNC && !hsync_phaseful && !SNA_LOAD && !CRTC_TYPE &&
-				    !CLKEN && hcc == R2_h_sync_pos)
-					type0_hsync_terminal_age <= 1;
-			end
-		end else if (!HSYNC) begin
-			if (jit_on_pending) begin
-				// A delayed onset is valid only while its character still
-				// matches and the CRTC type and state are unchanged.
-				if (!hsync_on || hsync_context_changed) begin
-					jit_on_pending <= 0;
-					jit_on_count <= 0;
-				end else if (jit_on_count == 0) begin
-					HSYNC <= 1;
-					jit_on_pending <= 0;
-				end else jit_on_count <= jit_on_count - 1'd1;
-			end else if (!SNA_LOAD && !CRTC_TYPE && type0_hsync_restart_pending) begin
-				if (type0_hsync_restart_count == 0) begin
-					HSYNC                       <= 1;
-					hsync_phaseful              <= 0;
-					hsync_start_phase           <= 0;
-					type0_hsync_restart_pending <= 0;
-					type0_hsync_restart_late    <= 0;
-				end else begin
-					type0_hsync_restart_count <=
-						type0_hsync_restart_count - 1'd1;
-				end
-			end else if (r2_jit_pending && hsync_on) begin
-				// R2.JIT onset (ACCC §14.7.1 pp.143-144, §9.3.4 pp.54, 56,
-				// 57). Eight clocks of delay place the blanking on the ninth
-				// Pixel-M2 after the GA's own blank and RGB pipeline.
-				jit_on_pending <= 1;
-				jit_on_count <= 7;
-				hsync_phaseful            <= CRTC_TYPE;
-				hsync_start_phase         <= CRTC_TYPE ? 7'd4 : 7'd0;
-				r2_jit_pending            <= 0;
-				type1_hsync_start_pending <= 0;
-			end else if (CRTC_TYPE) begin
-				if (type1_hsync_start_pending) begin
-					if (type1_hsync_start_count == 0) begin
-						HSYNC                     <= 1;
-						hsync_phaseful            <= 1;
-						hsync_start_phase         <= hsync_char_phase;
-						type1_hsync_start_pending <= 0;
-					end else begin
-						type1_hsync_start_count <= type1_hsync_start_count - 1'd1;
-					end
-				end else if (hsync_on) begin
-					type1_hsync_start_pending <= 1;
-					type1_hsync_start_count   <= 3;
-				end
-			end else if (hsync_on) begin
-				HSYNC              <= 1;
-				hsync_phaseful     <= 0;
-			end
-		end
-
-		// A comparison that has passed cannot act on a later line or on
-		// another CRTC type.
-		if (CLKEN && hcc != R2_h_sync_pos) r2_jit_pending <= 0;
-		// These clears come after the launch logic so that they win on this
-		// edge.
-		if (hsync_context_changed) begin
-			r2_jit_pending <= 0;
-			jit_on_pending <= 0;
-			jit_on_count <= 0;
-		end
-
-		// R3=0 prevents the pulse (ACCC §14.5.4 p.140, §14.6 p.143), so it
-		// must not leave a start pending for a later R3 write.
-		// HARDWARE VERIFIED [C1-R3-ZERO]: an OUTI that sets R3=0 on C0=R2
-		// shows no HSYNC blank after R3 is restored.
-		// On a context change this also cancels a start armed on the same
-		// edge. A start that expires on this edge still launches. Only a v3
-		// seed overrides the pin.
-		if (hsync_context_changed || !CRTC_TYPE || R3_h_sync_width == 0)
-			type1_hsync_start_pending <= 0;
-
-		if (r1_write_border) hde <= 0;
-
+	HSYNC_RESTART <= 0;
+	if (!nRESET || sna_seed) begin
+		hs_age <= 0;
+		hsc <= nRESET ? SNA_HSC : 4'd0;
+		HSYNC <= nRESET && SNA_HS;
+		hs_collision_seen <= 0;
+	end else begin
 		if (CLKEN) begin
-			if(line_new)                   hde <= 1;
-			// hcc_next already continues past the old total on a widened
-			// line, so the comparison also finds R1 on that line (ACCC §6.1.3
-			// p.34, §13.7.1.2 p.126).
-			if(hcc_next == R1_h_displayed) hde <= 0;
+			hs_age <= 0;
+			hsc <= HSYNC ? hsc + 1'd1 : 4'd0;
+		end else if (!hs_age[4]) hs_age <= hs_age + 1'd1;
 
-			// C3l keeps counting while the pin is low before an accepted
-			// type-0 restart (ACCC §15.3.3 p.151).
-			if (HSYNC || type0_late_restart_pending)
-				hsc <= hsc + 1'd1;
-			else hsc <= 0;
+		if (!SNA_LOAD && hs_sample) begin
+			if (CRTC_TYPE) begin
+				HSYNC <= hs_start || (HSYNC && !e1_hsync_off);
+				HSYNC_RESTART <= HSYNC && hs_collision && !hs_collision_seen;
+			end else HSYNC <= !e0_hsync_off && (HSYNC || hs_start);
 		end
-
-		if (sna_seed) begin
-			hsc                         <= SNA_HSC;
-			hde                         <= sna_hde;
-			HSYNC                       <= SNA_HS;
-			hsync_phaseful              <= sna_t1_hs;
-			hsync_start_phase           <= sna_t1_hs ? 7'd4 : 7'd0;
-			hsync_off_pending           <= 0;
-			hsync_off_count             <= 0;
-			type1_hsync_start_count     <= 0;
-			type0_hsync_restart_pending <= 0;
-			type0_hsync_restart_late    <= 0;
-			type0_hsync_restart_count   <= 0;
-			type0_hsync_terminal_age    <= 0;
-		end
+		if (CLKEN || SNA_LOAD) hs_collision_seen <= 0;
+		else if (hs_sample) hs_collision_seen <= hs_collision;
 	end
 end
 
