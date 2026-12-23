@@ -285,17 +285,20 @@ The caption is memory row 2. V9 and V10 have one step per memory row.
 | V9 | R5=1 by OUTI on the last character of a frame. Reference, odd arm and even arm, six rows each |
 | V10 | Six bands. Reference. R1=70. R1=70 with IVM. Even arm at the end of row 1. The same in IVM. Even arm, then R1=70 across the end of row 1 and R12=32h for one row |
 
-## Type 1 VSYNC disk for the CPC 6128
+## Type 1 VSYNC disks for the CPC 6128
 
-[crtc_probe4.asm](crtc_probe4.asm) is the machine code of disk 4. The binary must keep
-the hash in `crtc_probe4.sha256`. On the disk a BASIC program loads it at &4000, calls it
-and prints the results from &7000. That loader is not here: it only formats the page. A
-CPC 6128 with CRTC 1 ran the disk twice on 23 December 2026. The result is under
-C1-PROBE-4 in the [evidence page](../../docs/evidence/classic.md).
+[crtc_probe4.asm](crtc_probe4.asm) and [crtc_probe5.asm](crtc_probe5.asm) are the machine
+code of disks 4 and 5. Each binary must keep the hash in its `.sha256` file. On the disks a
+BASIC program loads the code at &4000, calls it and prints the results from &7000. The
+replay calls the measurement code directly. A CPC 6128 with CRTC 1 ran each disk twice
+on 23 December 2026. The results are under C1-PROBE-4 and C1-PROBE-5 in the
+[evidence page](../../docs/evidence/classic.md).
+
+### Disk 4: matches during a pulse
 
 | Rows | What they do |
 |---|---|
-| 00 to 09 | R0=R9=0, so each character is a row. A pulse starts on row 2 and R7 changes on row 12. READS is VSYNC on rows 30 to 37, one bit each |
+| 00 to 09 | R0=R9=0, so each character is a row. R7 is 2 until a write on row 12. READS is VSYNC on rows 30 to 37, one bit each |
 | 10 to 15 | R7=30. R8=0 is written on the row shown, near the start of the pulse |
 | 16 to 19 | R7=34 on row 12, then R8=0 near the end of the pulse |
 | 20 to 23 | R8=0 on row 12, then R7 made equal to the row just reached |
@@ -304,8 +307,24 @@ C1-PROBE-4 in the [evidence page](../../docs/evidence/classic.md).
 E and O are even and odd interlaced frames. MASK is 16 samples of VSYNC, 32 µs apart,
 from C0=20 of line 75 (line 329 on rows 24 to 28).
 
-`make -C sim classic-crtc-probe4-test` replays all 29 rows in two passes. `PROBE4`
-selects less:
+### Disk 5: where a pulse rises and falls
+
+Trials 00–16 shorten the line for 96 characters, with one line in each row. BITS is two groups of eight reads
+of VSYNC, one character apart. The short-line trials sample near both edges. The page also
+works out RISE, counted from C0=0 of the row that matches R7, and LENGTH.
+
+| Rows | What they do |
+|---|---|
+| 00 to 08 | R0=0, 1, 2 and 3, even and odd. 02 is R0=0 in an even frame with R8=0 |
+| 09 to 13 | R0=0 with a second R7 match 33, 34 or 35 rows after the first |
+| 14 to 16 | R0=42 and 43. The pulse starts in the second group |
+| 17, 18 | R0=63, an ordinary pulse |
+| 19 | Rows 24 to 28 of disk 4 with R7=32 at C0=28 to 35. One read for each position |
+
+### Replay
+
+`make -C sim classic-crtc-probe4-test` replays all 29 rows of disk 4 in two passes, and
+`classic-crtc-probe5-test` all 20 rows of disk 5. `PROBE4` and `PROBE5` select less:
 
 ```sh
 make -C sim classic-crtc-probe4-test PROBE4="26"            # one row. 00 to 09 take longer
@@ -314,7 +333,7 @@ make -C sim classic-crtc-probe4-test PROBE4="whole"         # all rows in one ru
 ```
 
 A row passes if it gives the measured values, or the recorded value of a known mismatch.
-A record that is no longer needed fails: delete it from `kKnown`. With `--strict` only
+Delete a record from `kKnown` when the bench reports it as fixed. With `--strict` only
 the measured values pass, so it fails until the RTL is right.
 
 ## CPC 664 interlace parity and IVM entry

@@ -324,17 +324,17 @@ classic-crtc-probe3-test classic-crtc-probe3-quick: $(PROBE3_BIN)
 	cd $(PROBE3_DIR) && shasum -a 256 -c $(abspath $(PROBE_BATCH_SRC)/crtc_probe3.sha256)
 	$< $(PROBE3_DIR)/C.BIN $(PROBE3_DIR)/C.sym $(PROBE3)
 
-# Fourth probe disk, Type 1 VSYNC at R0=0, replayed against the CPC 6128. PROBE4
-# selects rows and options, e.g. PROBE4="--strict 0 26". The usage is at the top of
-# the test.
-PROBE4 ?=
-PROBE4_SRC := $(PROBE_BATCH_SRC)/crtc_probe4
-PROBE4_DIR := $(OBJ_DIR)/classic_crtc_probe4
-PROBE4_BIN := $(PROBE4_DIR)/classic_crtc_probe4_tests
-$(eval $(call classic_boundary_bench,$(PROBE4_BIN),classic_crtc_probe4_test.cpp))
-$(PROBE4_BIN): classic_disk_machine.h
-.PHONY: classic-crtc-probe4-test
-classic-crtc-probe4-test: $(PROBE4_BIN)
-	sjasmplus --nologo --msg=err --raw=$(PROBE4_DIR)/P4.BIN --sym=$(PROBE4_DIR)/P4.sym $(PROBE4_SRC).asm
-	cd $(PROBE4_DIR) && shasum -a 256 -c $(abspath $(PROBE4_SRC).sha256)
-	$< $(PROBE4_DIR)/P4.BIN $(PROBE4_DIR)/P4.sym $(PROBE4)
+# Fourth and fifth probe disks, Type 1 VSYNC on short lines, replayed against the CPC
+# 6128. PROBE4 and PROBE5 select rows and options, e.g. PROBE4="--strict 0 26". The
+# usage is at the top of classic_vsync_probe.h.
+define vsync_probe_bench
+$(call classic_boundary_bench,$(OBJ_DIR)/classic_crtc_probe$(1)/classic_crtc_probe$(1)_tests,classic_crtc_probe$(1)_test.cpp)
+$(OBJ_DIR)/classic_crtc_probe$(1)/classic_crtc_probe$(1)_tests: classic_vsync_probe.h classic_disk_machine.h
+.PHONY: classic-crtc-probe$(1)-test
+classic-crtc-probe$(1)-test: $(OBJ_DIR)/classic_crtc_probe$(1)/classic_crtc_probe$(1)_tests
+	sjasmplus --nologo --msg=err --raw=$$(<D)/P$(1).BIN --sym=$$(<D)/P$(1).sym $(PROBE_BATCH_SRC)/crtc_probe$(1).asm
+	cd $$(<D) && shasum -a 256 -c $(abspath $(PROBE_BATCH_SRC)/crtc_probe$(1).sha256)
+	$$< $$(<D)/P$(1).BIN $$(<D)/P$(1).sym $$(PROBE$(1))
+endef
+$(eval $(call vsync_probe_bench,4))
+$(eval $(call vsync_probe_bench,5))

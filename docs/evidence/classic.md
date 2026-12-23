@@ -1135,8 +1135,9 @@ common test and the limits of the timing evidence.
 - **Ordinary lines.** Trial 19 sweeps the R7=32 write of Probe 4
   from C0=28 to 35. The resulting `0F` places the first high sample
   at write position 32, confirming the boundary in Probe 4 trial 26.
-- **Replay.** P5.BIN on the production T80 and both runs of the fitted
-  core at 3c142228 give `9FA2`, with differences on 13 trials.
+- **Replayed by** `classic-crtc-probe5-test`. P5.BIN on the production
+  T80 and both runs of the fitted core at 3c142228 give `9FA2`, with
+  differences on 13 trials.
 
 ### C1-HELD-ROLLOVER
 
