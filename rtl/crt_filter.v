@@ -35,19 +35,17 @@ module crt_filter
 	output reg HSYNC_O,
 	output reg VSYNC_O,
 	output reg HBLANK,
-	output     HBLANK_LIVE,
 	output reg VBLANK,
 	output     SHIFT,
 	output reg EXTRA_BYTE,
 	output reg START_GEN,
 	output reg END_GEN,
-	// Passive acquisition state for the debug trace. The motherboard adds the
-	// mode fields above these bits.
+	// Passive acquisition state for the debug trace. The display appends
+	// the applied and requested profiles in the low four bits.
 	output        SOURCE_MISSING,
 	output [15:0] SYNC_OBSERVATION
 );
 
-wire resync = 1;
 reg hs4,shift;
 reg masked_byte_pulse, recovered_byte_phase;
 initial begin
@@ -118,45 +116,6 @@ wire byte_recovery_live = BYTE_PHASE_RECOVERY && !H_CONTEXT_CLEAR &&
 wire effective_byte_shift = shift | (recovered_byte_phase & byte_recovery_live);
 assign SOURCE_MISSING = no_hsync;
 
-// Live horizontal blank, driven directly by the selected raw CRTC HSYNC. The
-// pulse alone is shorter than the acquisition blank, so it is extended to
-// 1024 master clocks (64 CE_4 ticks). Counting master clocks keeps a
-// three-Pixel-M2 (12-clock) R2.JIT displacement, which CE_4 would round away.
-// HSYNC changes after a CLK edge, so the remainder starts one clock later and
-// ends exactly 1024 clocks after the pin transition. Further edges inside the
-// window do not restart it. A longer pulse still wins, and the ordinary Full
-// blank takes over when horizontal sync is absent.
-localparam [9:0] LIVE_HBLANK_REMAINDER = 10'd1022;
-reg live_hblank_ext;
-reg old_live_hsync;
-reg [9:0] live_hblank_count;
-
-initial begin
-	live_hblank_ext = 0;
-	old_live_hsync = 0;
-	live_hblank_count = 0;
-end
-
-assign HBLANK_LIVE = no_hsync ? HBLANK : (HSYNC_I | live_hblank_ext);
-
-always @(posedge CLK) begin : liveblankgen
-	old_live_hsync <= HSYNC_I;
-	// A transition on the expiry edge belongs to the next window. Earlier
-	// ones are ignored, so a malformed short cadence cannot extend the blank
-	// indefinitely.
-	if (~old_live_hsync & HSYNC_I &
-			(~live_hblank_ext || live_hblank_count == 0)) begin
-		live_hblank_ext <= 1;
-		live_hblank_count <= LIVE_HBLANK_REMAINDER;
-	end
-	else if (live_hblank_ext) begin
-		if (live_hblank_count == 0)
-			live_hblank_ext <= 0;
-		else
-			live_hblank_count <= live_hblank_count - 1'd1;
-	end
-end
-
 always @(posedge CLK) begin : hsyncgen
 	reg [15:0] dcnt;
 	reg [10:0] hsz, hcnt;
@@ -167,9 +126,8 @@ always @(posedge CLK) begin : hsyncgen
 	if(CE_4) begin
 		if(&dcnt) begin
 			no_hsync_next <= 1;
-			// VSYNC normally commits the absence detector. A missing or stuck
-			// VSYNC must not leave Live blanking asserted, so reuse the
-			// cadence learned from healthy HSYNC edges.
+			// VSYNC normally commits the absence detector. If it too has
+			// stopped, fall back to the last learned horizontal cadence.
 			if(|hsz) no_hsync <= 1;
 		end
 		else dcnt <= dcnt + 1'd1;
@@ -377,8 +335,6 @@ always @(posedge CLK) begin : syncgen
     reg admitted_rise, raw_h_rise, retain_h, use_shadow;
     reg short_v_arm;
 
-
-	localparam HFLT_SZ = 50*4;
 	localparam VFLT_SZ = 260;
 	localparam [4:0] WIDE_PULSE_TICKS    = 5'd16;
 	localparam [4:0] MIDPOINT_SLOT_TICKS = 5'd18;
@@ -412,6 +368,9 @@ always @(posedge CLK) begin : syncgen
 
 	if(CE_4) begin
 		old_hsync <= hsync_i;
+
+        // Short VS and stretched-line detection use the counts and period
+        // from before this CE_4 sample.
         short_v_arm = short_v_live && raw_vs_delayed && !VSYNC_I &&
                       short_v_left == 0 && short_v_rejected && old_vsync &&
                       vSyncFlt == 0 && vSyncCount == 0;
@@ -501,40 +460,26 @@ always @(posedge CLK) begin : syncgen
             end
         end
 
+        // Horizontal training. Re-anchor on the first admitted HS in VS.
+        // Width and phase use this tick's count and the previous period.
+        phase_anchor = ~retain_h & ~old_vs & VSYNC_I & admitted_rise;
+        if (~&hSyncCount) hSyncCount = hSyncCount + 1'd1;
+        if (admitted_rise) old_vs <= VSYNC_I;
+        if (phase_anchor || hSyncCount >= hSyncSize) begin
+            hSyncCount = 0;
+            if (admitted_rise) hSyncReg <= 1;
+        end
 
-
-		if(resync) begin
-			if(~&hSyncCount) hSyncCount = hSyncCount + 1'd1;
-			if(~old_hsync & hsync_i) old_vs <= VSYNC_I;
-
-			// Re-align the restored HSYNC to the first HSYNC of VSYNC.
-			if((~retain_h & ~old_vs & VSYNC_I & ~old_hsync & hsync_i) || (hSyncCount >= hSyncSize)) begin
-				hSyncCount = 0;
-				if(~old_hsync & hsync_i) begin
-					hSyncReg <= 1;
-				end
-			end
-			
-			// Measure the line size over the first two lines after VSYNC. Two
-			// lines cancel the half-line offset of fake interlace.
-			if(~&hSyncCount2x) hSyncCount2x = hSyncCount2x + 1'd1;
-			if(~old_hsync & hsync_i) begin
-				// The estimate below consumes the updated training count on this edge.
-				// Preserve the existing blocking order after exposing syncs for observation.
-				/* verilator lint_off BLKSEQ */
-				if(~VSYNC_I & ~&syncs) syncs = syncs + 1'd1;
-				if(VSYNC_I && !retain_h) {syncs,hSyncCount2x} = 0;
-				/* verilator lint_on BLKSEQ */
-				if(syncs == 2) hSyncSize <= hSyncCount2x[9:1];
-			end
-		end
-		else begin
-			if(hSyncCount < HFLT_SZ) hSyncCount = hSyncCount + 1'd1;
-			else if(~old_hsync & hsync_i) begin
-				hSyncCount = 0;
-				hSyncReg <= 1;
-			end
-		end
+        // Two lines cancel the half-line offset of fake interlace. Test
+        // the updated training count so the second rise sets the period.
+        if (~&hSyncCount2x) hSyncCount2x = hSyncCount2x + 1'd1;
+        if (admitted_rise) begin
+            /* verilator lint_off BLKSEQ */
+            if (~VSYNC_I & ~&syncs) syncs = syncs + 1'd1;
+            if (VSYNC_I && !retain_h) {syncs,hSyncCount2x} = 0;
+            /* verilator lint_on BLKSEQ */
+            if (syncs == 2) hSyncSize <= hSyncCount2x[9:1];
+        end
 
 		if(old_hsync & ~hsync_i & hSyncReg) begin
 			hSyncReg <= 0;
@@ -564,7 +509,9 @@ always @(posedge CLK) begin : syncgen
             end
         end
 
-        // Ordinary output follows the raw falling edge. A recovered line ends
+        // Vertical recovery runs on the legacy horizontal phase, even
+        // when the selected output pulse moves. Ordinary VS ends at
+        // the raw fall. A recovered line ends
         // at the next checkpoint, or when raw VSYNC rises first.
         if ((!VSYNC_I && !short_v_active) || (VSYNC_I && short_v_active))
             VSYNC_O <= 0;
@@ -605,9 +552,8 @@ always @(posedge CLK) begin : syncgen
 
 		if(hSyncCount == 6*4) legacy_hsync <= 0;
 
-        // The measurement uses the updated line count. The output phase never
-        // feeds back into that counter, the training, the width or SHIFT.
-        phase_anchor = (~retain_h & ~old_vs & VSYNC_I & ~old_hsync & hsync_i);
+        // Measure horizontal phase against the old period. Keep the selected
+        // phase out of line training, pulse width and SHIFT.
         phase_value = $signed({2'd0, hSyncCount});
         if (hSyncCount > {1'b0, hSyncSize[8:1]})
             phase_value = phase_value - $signed({2'd0, hSyncSize});
@@ -645,7 +591,7 @@ always @(posedge CLK) begin : syncgen
             phase_fall_valid <= 0;
             phase_check_fall <= 0;
             phase_hold_step <= 0;
-        end else if (~old_hsync & hsync_i) begin
+        end else if (admitted_rise) begin
             // A leading edge at +/-1, with a matching interval of P +/-1,
             // follows one at zero. Use the fall of that pulse as the
             // reference, so that later R3 changes do not make the grid stale.
@@ -664,7 +610,7 @@ always @(posedge CLK) begin : syncgen
             phase_check_fall <= 0;
             phase_previous_fall <= hSyncCount;
         end
-        if (~old_hsync & hsync_i) begin
+        if (admitted_rise) begin
             phase_age <= 0;
             if (phase_epoch && !phase_anchor && !no_hsync &&
                     hSyncSize >= 32 && phase_period == hSyncSize && syncs == 3) begin
@@ -721,7 +667,7 @@ always @(posedge CLK) begin : syncgen
                 phase_midpoint_pending <= 0;
             end
         end
-        relock_rise = ~old_hsync & hsync_i;
+        relock_rise = admitted_rise;
         relock_fall = old_hsync & ~hsync_i;
         relock_source_bad = no_hsync || hSyncSize < 32 || phase_period != hSyncSize;
         relock_ordinary = relock_fall && rgb_meta_open && rgb_meta_real &&

@@ -55,6 +55,45 @@ module crt_filter_blank_test_top (
     assign {HSYNC_O, VSYNC_O, HBLANK, VBLANK} = dut.filtered_tuple;
     assign START_GEN = dut.crtc_start_gen;
     assign END_GEN = dut.crtc_end_gen;
-    assign HBLANK_LIVE = dut.crt_filter.HBLANK_LIVE;
+
+// Diagnostic only. No production profile consumes this extension.
+// Live horizontal blank, driven directly by the selected raw CRTC HSYNC. The
+// pulse alone is shorter than the acquisition blank, so it is extended to
+// 1024 master clocks (64 CE_4 ticks). Counting master clocks keeps a
+// three-Pixel-M2 (12-clock) R2.JIT displacement, which CE_4 would round away.
+// HSYNC changes after a CLK edge, so the remainder starts one clock later and
+// ends exactly 1024 clocks after the pin transition. Further edges inside the
+// window do not restart it. A longer pulse still wins, and the ordinary Full
+// blank takes over when horizontal sync is absent.
+localparam [9:0] LIVE_HBLANK_REMAINDER = 10'd1022;
+reg live_hblank_ext;
+reg old_live_hsync;
+reg [9:0] live_hblank_count;
+
+initial begin
+	live_hblank_ext = 0;
+	old_live_hsync = 0;
+	live_hblank_count = 0;
+end
+
+assign HBLANK_LIVE = NO_HSYNC_DEBUG ? HBLANK : (HSYNC_I | live_hblank_ext);
+
+always @(posedge CLK) begin : liveblankgen
+	old_live_hsync <= HSYNC_I;
+	// A transition on the expiry edge belongs to the next window. Earlier
+	// ones are ignored, so a malformed short cadence cannot extend the blank
+	// indefinitely.
+	if (~old_live_hsync & HSYNC_I &
+			(~live_hblank_ext || live_hblank_count == 0)) begin
+		live_hblank_ext <= 1;
+		live_hblank_count <= LIVE_HBLANK_REMAINDER;
+	end
+	else if (live_hblank_ext) begin
+		if (live_hblank_count == 0)
+			live_hblank_ext <= 0;
+		else
+			live_hblank_count <= live_hblank_count - 1'd1;
+	end
+end
 
 endmodule

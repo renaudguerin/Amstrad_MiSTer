@@ -92,9 +92,6 @@ crt_filter crt_filter
     .HSYNC_O(hsync_filtered),
     .VSYNC_O(vsync_filtered),
     .HBLANK(hblank_filtered),
-    // The live-blanking extension is not an output policy. The filter keeps
-    // it as a diagnostic with its own test.
-    .HBLANK_LIVE(),
     .VBLANK(vblank_filtered),
     .SHIFT(crtc_shift),
     .EXTRA_BYTE(crtc_extra_byte),

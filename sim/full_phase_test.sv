@@ -12,7 +12,7 @@ module full_phase_test;
     crt_filter filter (
         .CLK(clk), .CE_4(ce4), .HSYNC_I(hs), .VSYNC_I(vs),
         .H_CONTEXT_CLEAR(clear), .BYTE_PHASE_RECOVERY(1'b1), .WRAPPED_HSYNC_REARM(1'b0),
-        .HSYNC_O(), .VSYNC_O(filtered_vs), .HBLANK(hb), .VBLANK(vb), .HBLANK_LIVE(),
+        .HSYNC_O(), .VSYNC_O(filtered_vs), .HBLANK(hb), .VBLANK(vb),
         .SHIFT(shift), .EXTRA_BYTE(extra_byte), .START_GEN(start_gen), .END_GEN(end_gen),
         .SOURCE_MISSING(missing), .SYNC_OBSERVATION()
     );
