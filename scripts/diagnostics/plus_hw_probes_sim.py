@@ -21,8 +21,8 @@ PORTS = {
     'g_fire': (1, 'mb.asic_ga.raster_fire'),
     'g_int_n': (1, 'mb.INT_n'),
     'g_adj': (1, 'mb.asic_vid.ADJ'),
-    'g_split': (1, 'mb.asic_vid.split_latch_event'),
-    'g_store': (14, 'mb.asic_vid.vma_latch'),
+    'g_split': (1, 'mb.asic_vid.crtc.split_latch_event'),
+    'g_store': (14, 'mb.asic_vid.crtc.vma_latch'),
     'g_ssa': (14, 'mb.asic_vid.SSA'),
     'g_splt': (8, 'mb.asic_vid.SPLT'),
     # PA7 follow-up: passive cause-chain taps (diagnostic fixture only).

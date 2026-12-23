@@ -225,7 +225,7 @@ always @(posedge CLK) begin : hsyncfilt
     localparam [8:0] WRAPPED_HIGH_BUDGET = 9'd60;
     // A 64-us line may arrive one character early after R2 moves. The budget
     // includes the low sample that retires the mask. 252 ticks are 63
-    // four-tick characters. asic_video.v also requires R0 >= 62 for
+    // four-tick characters. crtc_type34.v also requires R0 >= 62 for
     // HSYNC_WRAP_REARM. Change both together and keep both checks, because a
     // short R0 can alias to a nominal learned period.
     localparam [8:0] WRAPPED_MIN_PERIOD = MIN_LOW_TICKS + WRAPPED_HIGH_BUDGET + 9'd2;
