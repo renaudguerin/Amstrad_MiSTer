@@ -103,17 +103,19 @@ always @* begin
 	if (SNA_LOAD) store = 16'd0;
 end
 
-// These held samples feed comparisons at CLKEN without advancing storage.
+// Bn is a held Rn write sampled at CLKEN. It can feed a comparison
+// before the enabled write (Wn) reaches storage.
 wire b0 = CLKEN && held[0];
 wire b1 = CLKEN && held[1];
 wire b5 = CLKEN && held[5];
 wire b6 = CLKEN && held[6];
 
 // UM6845R, French ACCC §§13.3,13.6.2,13.7.1 pp.115,124,126.
-// HARDWARE VERIFIED [C1-HELD-ROLLOVER] M031 reads FFFF 0138 after
-// OUTI R0=87 at h=63. M043 and M046 keep the old adjustment deadline.
-// MODEL LIMIT [C1-HELD-ROLLOVER] B0 extends h alone. Enabled W0 feeds
-// both comparisons even at CLKEN. B5 can arm RFD but only W5 changes C5.
+// HARDWARE VERIFIED [C1-HELD-ROLLOVER] In crtc_probe2, trial M031 reads
+// FFFF 0138 after OUTI R0=87 at h=63. M043 and M046 keep the old R5 deadline.
+// MODEL LIMIT [C1-HELD-ROLLOVER] Held R0 (B0) affects only C0 wrap.
+// Enabled R0 (W0) also sets the vertical deadline. B5 can arm the
+// address reload below (RFD) but only W5 changes the C5 comparison.
 wire [7:0] total = store[0] ? DI : R0_h_total;
 wire step = hcc == total;
 wire wrap = hcc == (b0 ? DI : total);
@@ -124,11 +126,15 @@ wire [4:0] limit = store[9] ? DI[4:0] : R9_v_max_line;
 wire [1:0] mode = store[8] ? DI[1:0] : R8_interlace;
 
 // French ACCC §§19.5.3,19.8.2 pp.209–212,226. Store the raster before
-// the odd-row inversion. AC, RA and the cursor see the same live decode.
+// the odd-row inversion. SNA byte AC, RA and CURSOR see the live decode.
 // HARDWARE VERIFIED [C1-PROBE-2] Changing R9 parity removes the inversion.
-// HARDWARE VERIFIED [C1-IVM-STAGE-A-LINE-END] The first edge counts in the new mode.
-// MODEL LIMIT [C1-IVM-STAGE-A-LINE-END] On entry settle F and b.0
-// together one character later, before any increment on that edge.
+// HARDWARE VERIFIED [C1-IVM-STAGE-A-LINE-END] SHAKER B9 page B shows
+// FRAME SIZE=#2740 when R8 changes at C0=63.
+// MODEL LIMIT [C1-IVM-STAGE-A-LINE-END] Stage A is the first CLKEN
+// seeing IVM change. Count in the new mode then to fit that frame size.
+// On entry, p.210 updates parity one character later. Removing the row
+// XOR leaves frame parity (1 for odd) AND base_raster[0]. Set both
+// bits to that result before counting. The order at line end is inferred.
 reg [4:0] base_raster;
 reg parity_frame, ivm, settle;
 assign line = {base_raster[4:1], base_raster[0] ^ (ivm && row[0] && !R9_v_max_line[0])};
@@ -218,10 +224,12 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// French §11.6 pp.89–92. HARDWARE VERIFIED [C1-HELD-ROLLOVER]
-// A held R5 can still arm RFD on the last character (5506).
+// RFD ("Rupture for Dummies", French §11.6 pp.89–92) lets a line
+// reload R12/R13 outside row zero without restarting the counters.
+// HARDWARE VERIFIED [C1-HELD-ROLLOVER] In RFDTEST (delay 5506)
+// a held R5 can still arm RFD on the last character.
 // MODEL LIMIT [C1-RFD-PARITY] Only an enabled write reaches this
-// reload. The held arm selects the base after it, first seen at 4/2.
+// reload. The held arm first shows the base on row 4, raster 2.
 wire direct_last = decoded == limit;
 wire ready5 = step && r5_was_zero && adjust != 0;
 wire arm5 = ready5 || (step && r5_was_zero && b5 && DI[4:0] != 0);
@@ -279,9 +287,11 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// French §20.3.2 p.242. Every return to zero can load the live base,
-// including bare overflow in row zero. Only a real wrap restores VMA'.
-// MODEL LIMIT [C1-MA-SOURCE] All base loads see enabled R12/R13 writes.
+// French §20.3.2 p.242. MODEL LIMIT [C1-MA-SOURCE] At incoming C0=0
+// load live R12/R13 (including enabled writes) on row zero, entry to
+// the added line, adj_base or arm0. Only use_base and ready5 yield to
+// release. Without a base load, a real wrap takes VMA' including a
+// same-edge save. Otherwise MA advances, even on bare C0 overflow.
 wire [13:0] live_base = SNA_LOAD ? sna_start :
                         {store[12] ? DI[5:0] : start_addr[13:8],
                          store[13] ? DI : start_addr[7:0]};
@@ -430,8 +440,8 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// HARDWARE VERIFIED [C1-PROBE-2] V5: a held R1 at 39 can move the
-// end of paper past 40. MA still saves at the outgoing stored R1.
+// HARDWARE VERIFIED [C1-PROBE-2] On picture page V5 a held R1 at 39
+// can extend paper past 40. MA still saves at the outgoing stored R1.
 // French ACCC §§17.1–6 pp.177–188.
 reg hde;
 always @(posedge CLOCK) begin
@@ -491,7 +501,7 @@ always @(posedge CLOCK) begin
 end
 
 // French §22 p.250. MODEL LIMIT [CRTC-CURSOR] Compare the outgoing
-// decoded raster (AC), with start priority even across a frame boundary.
+// decoded raster, with start priority even across a frame boundary.
 reg cursor_window;
 always @(posedge CLOCK) begin
 	if (!nRESET || (SNA_LOAD && SNA_V3)) cursor_window <= 0;

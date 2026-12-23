@@ -37,6 +37,7 @@
 // within one character is not measured on a CRTC 2.
 module crtc_type2 (
 	input            CLOCK,
+	// Active-high pulses at character start and 44 master clocks later.
 	input            CLKEN, nCLKEN,
 	input            nRESET,
 	input            ENABLE,
@@ -72,6 +73,10 @@ module crtc_type2 (
 	output     [4:0] RA
 );
 
+// CPU index and data registers. The board holds this separate bank
+// in reset while deselected. Clearing it even on soft reset is inherited.
+// The MC6845 /RESET description says control registers retain their values,
+// as the shared Type 0/1 bank does here.
 reg [4:0] selected;
 reg [7:0] h_total, h_displayed, h_sync_pos;
 reg [3:0] h_sync_width;
@@ -156,6 +161,8 @@ always @(posedge CLOCK) begin
 	end
 end
 
+// C0 steps at CLKEN. C4, C9, the IVM address raster and adjustment
+// count C5 step at line end. R6 selects parity for the next frame.
 reg [7:0] hcc;
 reg [6:0] row;
 reg [4:0] raster;
@@ -164,17 +171,23 @@ reg frame_odd, next_frame_odd;
 reg [4:0] adjustment;
 reg in_adjustment;
 reg interlace_extra, first_frame_line, odd_origin_ivm;
+// Keep the current line start for repeats, VMA' for the next transfer
+// at wrap and the running VMA for character fetches.
 reg [13:0] line_addr, next_line_addr;
 reg [13:0] video_addr;
+// Last Line has separate opening and write comparisons (§12.4.1 pp.97–99).
 reg last_line, previous_last_line, last_line_enabled;
 reg at_line_opening, opening_raster_match;
+// Count HS in characters and VS in lines, including a hidden pulse.
 reg [3:0] hsc, vsc;
-// Internal HSYNC state, updated at the character edge like the counters.
-// The HSYNC pin follows it one clock later (end of module).
+// Internal HS changes at CLKEN or on a delayed write match. A release
+// still hides VS starts for the rest of that character.
 reg hsync_state;
 reg hsync_released;
+// A row match can reserve a midpoint even before the VS count starts.
 reg vsync_counting, vsync_matched;
 reg vsync_mid_pending;
+// Horizontal and vertical display gates reopen on line and frame entry.
 reg horizontal_display, vertical_display;
 
 wire line_end = hcc == h_total;
@@ -250,7 +263,8 @@ wire r3_match = hsc + 4'd1 == r3_compare && !r2_match;
 // A later OUT can start HS by moving R2 onto C0, or end it by
 // lowering R3 onto the live count (§14.5.4 pp.140–141, §14.7.1
 // pp.143–144). C3 continues from the original start even if R2 moves.
-// HARDWARE VERIFIED [C2-R3-JIT]: AY 00C8 ends near four characters.
+// HARDWARE VERIFIED [C2-R3-JIT]: SHAKER AY 00C8 shows a dark band
+// about four characters wide. The photo cannot locate the pin edge.
 // MODEL LIMIT [C2-R3-JIT]: R2 retains priority on a live shrink.
 wire r2_jit = selected == 5'd2 && DI == hcc && hcc != h_sync_pos;
 wire r3_jit = selected == 5'd3 && DI[3:0] == hsc && hsc != 0 &&
@@ -264,8 +278,11 @@ wire jit_due = jit_delay == 1;
 wire hsync_end = hsync_state && (CLKEN ? r3_match : jit_due);
 wire hsync_next = hsync_state ? !hsync_end : (CLKEN ? r2_match : jit_due);
 
-// Both vertical matches arm the current last line (ACCC §12.4.1 pp.97-99).
-// The last HSYNC character stores the previous match.
+// French ACCC §12.4.1 pp.97–99. Test C4=R4 and C9=R9 at line opening
+// even on frame restart. last_line_enabled gates only later R4/R9 writes.
+// It starts closed at C4=C9=0 or under HS. A mismatch at HS end
+// within the line opens it and clears previous_last_line. A match
+// blocks repeat detection until another HS ends unequal.
 wire [6:0] compare_r4 = write_selected && selected == 5'd4 ? DI[6:0] : v_total;
 wire [4:0] compare_r9 = write_selected && selected == 5'd9 ? DI[4:0] : max_raster;
 wire last_line_match = row == compare_r4 && raster == compare_r9;
@@ -531,10 +548,10 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// The HSYNC pin follows the character-edge state one master clock later, as
-// in CRTC.v. An R3=2 HSYNC must make the Gate Array take a mode change and
-// emit a 1-2 Pixel-M2 C-HSYNC on CRTC 2 (ACCC §9.3.1 p.52), and the change
-// lands after display resumes (§9.3.4.1 p.54). The sync generator advances
+// The HSYNC pin follows internal HS one master clock later, including
+// live write matches. At R3=2 the Gate Array must emit a 1-2 Pixel-M2
+// C-HSYNC (ACCC §9.3.1 p.52) and take a mode change after display
+// resumes (§9.3.4.1 p.54). The sync generator advances
 // its delay chain on the same CCLK edge, so a pin released on that edge would
 // clear the chain before C-HSYNC and its mode strobe. Both edges move
 // together, so widths are unchanged.

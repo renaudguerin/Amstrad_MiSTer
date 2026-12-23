@@ -40,6 +40,8 @@
 module CRTC
 (
 	input            CLOCK,
+	// Both enables pulse high. CLKEN starts a 64-clock character.
+	// nCLKEN marks the opposite CCLK edge at +44 on the discrete board.
 	input            CLKEN,
 	input            nCLKEN,
 	input            nRESET,
@@ -112,6 +114,9 @@ reg [6:0] R7_v_sync_pos;
 reg [1:0] R8_skew;
 reg [1:0] R8_interlace;
 reg [4:0] R9_v_max_line;
+// MODEL LIMIT [CRTC-CURSOR] Keep R10[6:5] for snapshot round trips.
+// The CPC draws no hardware cursor (French §22 p.250). PlayCity sees
+// the address and raster pulse, with blink and disable unmodelled.
 reg [1:0] R10_cursor_mode;
 reg [4:0] R10_cursor_start;
 reg [4:0] R11_cursor_end;
@@ -124,8 +129,9 @@ reg [4:0] addr;
 wire [7:0] e0_do, e1_do;
 assign DO = ENABLE && !nCS ? (CRTC_TYPE ? e1_do : e0_do) : 8'hff;
 
-// Decode the two bus phases without imposing character timing. R16–31
-// decode to zero. The selected chip decides which registers store on CLOCK.
+// Wn means an enabled data write to Rn. Bn means the same write
+// held off ENABLE. R16–31 decode to zero. The selected chip decides
+// which registers store on CLOCK.
 wire bus_write = !nCS && !R_nW;
 wire [15:0] selected = bus_write && RS ? (16'b1 << addr) : 16'd0;
 wire [15:0] enabled = ENABLE ? selected : 16'd0;

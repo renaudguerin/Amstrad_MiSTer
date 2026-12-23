@@ -108,6 +108,7 @@ wire sna_pr6 = sna_stretch && (SNA_ROW[0] == sna_vde);
 // strobe. The last-line comparison can also sample the data before that, once
 // the board no longer holds the write (ACCC §12.2 pp.94-95). The adjustment
 // comparison keeps its inclusive window (§11.2.2 pp.82-83).
+// Any SNA_LOAD cancels the pending transfer so release cannot overwrite R4.
 wire r4_strobe = enabled[4] || held[4];
 reg r4_strobe_d;
 always @(posedge CLOCK) begin
@@ -182,9 +183,10 @@ wire hit = (hcc != 0 && stop) || (!opening && running && candidate == adjust);
 // replacing the bank invalidates the preceding match. V3 replaces C4.
 wire step_row = selected && (raster_match || (!opening && previous_match && !SNA_LOAD));
 
-// French ACCC §§13.2.5–6,13.6.1,13.7.2 pp.109–110,124,126–128.
+// At R0=0 only the first repeated zero can advance C4. C9 and MA
+// stay put until C0 can move again (French §13.2.6 p.110).
 // MODEL LIMIT [C0-R0-WIDENING] Widening 1 at h=1 can leave a C4 carry
-// without a line end. B0 still waits for ENABLE.
+// without a line end. Held R0 waits for ENABLE (§§13.6.1,13.7.2 pp.124,126–128).
 reg frozen, widen, single_line;
 wire widen_now = store[0] && hcc == 1 && R0_h_total == 1 && DI > 1 &&
                  !in_adj && adjust == 0 && mode == 0 && (armed || line == limit);
@@ -198,6 +200,9 @@ wire carry = freeze_step || widen;
 // HARDWARE VERIFIED [C0-ADD-LINE-DECISION] R8 can still remove the line at h=50.
 // MODEL LIMIT [C0-ADD-LINE-DECISION] Sample at completion, excluding odd
 // IVM with odd R9. The added line has its own unconditional end.
+// At R0=1 the last line ends before C0=2 can cancel adjustment.
+// single_line ends adjustment after one line if R5 stays zero
+// (§13.2.5 p.109). V3 cannot distinguish this from ordinary adjustment.
 reg added;
 wire complete = added || hit || (single_line && adjust == 0) ||
                 (in_adj && opening && next_raster == adjust);
@@ -344,8 +349,13 @@ wire next_active = launch || (vs_active && !expires);
 
 // HARDWARE VERIFIED [C0-VSYNC-PIN-DELAY]: the delayed pin skips the
 // partial line after W7 (FR §§16.5.1,19.5.2,19.7.2 pp.173,206–208,219).
-// MODEL LIMIT [C0-R7-JIT]: sample the new direct level at CLKEN, even
-// on IVM exit. R8 still selects live ahead of the output register
+// MODEL LIMIT [C0-VSYNC-PIN-DELAY] Frame, R7 and R9 parity at launch
+// qualify the delayed taps. Both sample the preceding whole-line level.
+// Even interlace uses the midpoint, entering C0=floor((R0+1)/2) for
+// nonzero R0. Odd IVM with odd R7 and R9 uses line end. A mid-line
+// start on line n thus appears midway through n+1 or at the start of n+2.
+// MODEL LIMIT [C0-R7-JIT] The direct tap takes the new level at CLKEN.
+// Live R8 selects the tap for both edges, including on IVM exit
 // (FR §§16.2.1,16.4.1.1 pp.161–162,170).
 reg even_start, odd_row;
 reg direct_tap, half_tap, late_tap;
@@ -462,10 +472,10 @@ always @(posedge CLOCK) begin
 		vde <= (vde || (CLKEN && frame_new_w)) && !close_display;
 end
 
-// HARDWARE VERIFIED [C0-R6-ZERO-BYTES] AP 009C/D/F and B7 01BC show
-// border on the even byte and paper on the odd. Use live R6 for AP.
+// HARDWARE VERIFIED [C0-R6-ZERO-BYTES] SHAKER pages AP 009C/D/F and
+// B7 01BC show border on the even byte and paper on the odd. Use live R6 for AP.
 // MODEL LIMIT [C0-R6-WRITE-APERTURE] At frozen origin only, let an
-// already open even byte finish before applying the mask (BU 021B).
+// already open even byte finish before applying the mask (SHAKER BU 021B).
 reg late_byte, zero_at_start;
 always @(posedge CLOCK) begin
 	if (!nRESET || (SNA_LOAD && SNA_V3)) late_byte <= 0;

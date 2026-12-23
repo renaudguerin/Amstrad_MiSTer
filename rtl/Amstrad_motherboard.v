@@ -61,8 +61,9 @@ module Amstrad_motherboard #(
 	input   [1:0] sync_filter,
 	input         no_wait,
 
-	// All owners apply the snapshot on the selected character edge. V1/v2
-	// files leave the classic CRTC and Gate Array counters running.
+	// All owners apply on the selected character edge. On v1/v2 the
+	// discrete CRTCs and 40010 keep counting. The integrated CRTCs
+	// load the zero timing fields supplied by plus_sna_header.
 	input         sna_load,
 	input         sna_v3,
 	input [211:0] sna_cpu_dir,
@@ -449,6 +450,9 @@ wire crtc_hsync_restart = !classic_crtc2 && legacy_crtc_restart;
 wire [13:0] MA = classic_crtc2 ? type2_ma : legacy_ma;
 wire  [4:0] RA = classic_crtc2 ? type2_ra : legacy_ra;
 wire  [7:0] crtc_dout = classic_crtc2 ? type2_crtc_dout : legacy_crtc_dout;
+// PlayCity CTC channel 1 can turn a CURSOR edge into an NMI. Plus mode
+// also passes the discrete cursor selected by crtc_type[0]. The physical
+// Plus waveform is unknown.
 assign cursor = !classic_crtc2 && !classic_crtc4 && legacy_cursor;
 wire  [7:0] plus_crtc_dout;
 // Only the selected machine's CRTC may drive the wired-AND CPU data bus.
@@ -481,6 +485,8 @@ CRTC crtc
 	.SNA_ADDR(sna_crtc_addr),
 	.SNA_REGS(sna_crtc_regs),
 	.SNA_HCC(sna_crtc_hcc),
+	// Header AB is C4 (character row), AC is C9 (raster). Discrete
+	// SNA_ROW/SNA_LINE map to integrated SNA_LINE/SNA_RASTER.
 	.SNA_ROW(sna_crtc_line),
 	.SNA_LINE(sna_crtc_raster),
 	.SNA_VTA(sna_crtc_vta),
@@ -630,11 +636,11 @@ wire        plus_hs_wrap_rearm;
 wire        hs_sel = plus_mode ? plus_crtc_hs : classic_crtc4 ? type4_crtc_hs : crtc_hs;
 wire        vs_sel = plus_mode ? plus_crtc_vs : classic_crtc4 ? type4_crtc_vs : crtc_vs;
 wire        de_sel = plus_mode ? plus_crtc_de : classic_crtc4 ? type4_crtc_de : crtc_de;
-// FIELD belongs to the selected machine. The Plus value comes from the ASIC's
-// own frame parity (see asic_video).
+// Board field tags for live video and scaler F1. Types 0/1 and Plus
+// supply a separate frame tag. Type 4 routes live FIELD to both, even
+// across R8 writes. Type 2 keeps parity internal and sends two zeros.
 wire        plus_field, plus_frame_field, plus_progressive;
 wire source_field = plus_mode ? plus_field : classic_crtc4 ? type4_field : crtc_field;
-// F1 output uses the frame identity of the selected CRTC.
 wire source_frame_field = plus_mode ? plus_frame_field : classic_crtc4 ? type4_field : crtc_frame_field;
 
 wire plus_mode_update_en;
@@ -816,8 +822,8 @@ asic_video asic_vid
 );
 
 // The 40226 has no split, soft scroll or sprites. Its pixels take the
-// live R8 skew and both field outputs use FIELD. Only the Plus supplies
-// a wrap hint and the progressive flag to the monitor path.
+// live R8 skew. Only the Plus supplies a wrap hint and the progressive
+// flag to the monitor path.
 crtc_type34 #(.ASIC_40226(1'b1)) crtc4 (
 	.CLOCK(clk),
 	.CLKEN(plus_cclk_en_n && classic_crtc4),

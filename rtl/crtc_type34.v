@@ -67,11 +67,9 @@ module crtc_type34 #(
 	// Horizontal counter C0 for the interrupt, sprite and DMA logic
 	output     [7:0] HCC,
 
-	// Vertical counters: C4 (character row), C9 (line in the row, and the
-	// adjustment line index on types 3/4, ACCC §11.2.6) and the
-	// adjustment-active flag.
-	output     [6:0] LINE,
-	output     [4:0] ROW,
+	// During adjustment C9 counts adjustment lines (ACCC §11.2.6 p.85).
+	output     [6:0] LINE,       // C4, character row (discrete SNAP_ROW)
+	output     [4:0] ROW,        // C9, unscrolled raster (discrete SNAP_LINE)
 	output           ADJ,
 
 	// Split screen and soft scroll registers (asic_regs)
@@ -79,13 +77,13 @@ module crtc_type34 #(
 	input     [13:0] SSA,
 	input      [2:0] SCROLL_Y,   // SSCR[6:4]
 
-	// ---- Snapshot restore (CRTC registers and v3 counters) ----
+	// ---- Snapshot restore (CRTC registers and counters on every load) ----
 	//
-	// SNA_LOAD is the shared sna_apply pulse and every input is a settled
-	// header value. This module is already out of reset when it arrives. SNA
-	// v3 does not record the pointer latches, the field parity, pending
-	// interlace events or the pixel shifter. The pointers restart from R12/R13
-	// and the rest from reset values, so the first frame may differ.
+	// SNA_LOAD arrives after reset. For v1/v2 plus_sna_header supplies
+	// zero counters, inactive syncs and no adjustment. Even v3 omits
+	// the pointers, field parity, pending interlace events and pixel
+	// shifter. Pointers restart from R12/R13 and parity starts even,
+	// so the first frame may differ.
 	input            SNA_LOAD,
 	input      [4:0] SNA_ADDR,   // header 42: selected register index
 	// The header carries whole bytes while several CRTC registers are
