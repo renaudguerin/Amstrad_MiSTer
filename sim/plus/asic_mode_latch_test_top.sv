@@ -11,7 +11,7 @@ module asic_mode_latch_test_top(input clk, RESET_N, sna_load,
  always @(posedge clk) div<=div+1'b1;
  wire fast=0; wire[15:0] ga_addr=16'h7f00; wire ga_m1_n=1;
  wire vid_enable=0,vid_nCS=1,vid_R_nW=0,vid_RS=0;wire[7:0] vid_di=0;
- wire cclk_en_p,cclk_en_n,ras_n,cas_n,cpu_n,crtc_hs,crtc_vs,crtc_de;
+ wire cclk_en_p,cclk_en_n,ras_n,cas_n,cpu_n,crtc_hs,crtc_vs,crtc_de,crtc_adj;
  wire[13:0]ma;wire[4:0]ra,border,pen;wire[79:0]inkr;wire[1:0]gamode;
  wire[3:0]rgb_r,rgb_g,rgb_b;
 	asic_ga_timing ga (
@@ -30,7 +30,7 @@ module asic_mode_latch_test_top(input clk, RESET_N, sna_load,
 		.VSYNC_I(crtc_vs),
 		.pri(8'd0),
 		.crtc_line(9'd0),
-		.crtc_adj(vid.in_adj),
+		.crtc_adj(crtc_adj),
 		.intack(1'b0),
 		.int_last_raster(),
 		.CCLK(),
@@ -81,10 +81,10 @@ module asic_mode_latch_test_top(input clk, RESET_N, sna_load,
 		.DE(crtc_de),
 		.MA(ma),
 		.RA(ra),
-		.HCC(),
+		.HCC(hcc),
 		.LINE(),
 		.ROW(),
-		.ADJ(),
+		.ADJ(crtc_adj),
 		.SPLT(8'd0),
 		.SSA(14'd0),
 		.SSCR(8'd0),
@@ -114,5 +114,5 @@ module asic_mode_latch_test_top(input clk, RESET_N, sna_load,
 	);
 
  assign dot=cen_16;assign pen_o=pen;assign hs=crtc_hs;assign de=crtc_de;
- assign hcc=vid.hcc;assign requested_mode=gamode;
+ assign requested_mode=gamode;
 endmodule

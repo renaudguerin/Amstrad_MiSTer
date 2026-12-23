@@ -142,7 +142,7 @@ module sprite_rgb_phase_test;
 			if (hwrap) seams++;
 			if (dut.spr_en) begin
 				if (dut.video.blank) sync_masked++;
-				else if (!dut.video.eff_de) border_masked++;
+				else if (dut.pal_addr[4]) border_masked++; // Border selects entry 16.
 				else visible++;
 				if (dut.spr_x[10*dut.spr_idx + 8 +: 2] == 2'b11) negative++;
 			end
