@@ -298,10 +298,10 @@ always @(posedge CLOCK) begin
 	// HARDWARE VERIFIED [CRTC-R2-HELD-WRITE]: moving R2 away can cancel the pulse.
 	// HARDWARE VERIFIED [C1-R3-ZERO]: Type 1 OUTI zero leaves paper continuous.
 	// MODEL LIMIT [CRTC-HS-WINDOW]: held R3l also changes an old terminal.
-	// Leave vertical width on its normal ENABLE edge.
+	// Store R3 atomically. The vertical counter still uses the old byte on this edge.
 	else if (held_data) begin
 		if (addr == 5'd2) R2_h_sync_pos <= DI;
-		if (addr == 5'd3) R3_h_sync_width <= DI[3:0];
+		if (addr == 5'd3) {R3_v_sync_width,R3_h_sync_width} <= DI;
 	end
 	if (r4_store && !SNA_LOAD) R4_v_total <= r4_data[6:0];
 end
