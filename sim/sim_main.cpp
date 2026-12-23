@@ -17,6 +17,7 @@
 #include <verilated.h>
 #include <verilated_vcd_c.h>
 
+#include "classic_crtc_clock.h"
 #include "VCRTC.h"
 #ifdef SOAK_COMPARE
 #include "Vreference.h"
@@ -38,6 +39,8 @@
 
 namespace {
 
+// Synthetic direct-pin vectors use two evenly spaced enables in 16 ticks.
+// Only the 64-clock fixtures below reproduce the board's enable positions.
 constexpr unsigned kClockTicksPerCharacter = 16;
 constexpr unsigned kClkEnPhase = 0;
 constexpr unsigned kNClkEnPhase = 8;
@@ -10898,7 +10901,7 @@ std::uint8_t soak_random_value(SoakRng& rng) {
 // A character on the motherboard is 64 system clocks. The directed vectors
 // above use a shorter clock for historical reasons. Keep this driver separate.
 class Soak {
-    static constexpr unsigned clocks = 64;
+    static constexpr unsigned clocks = kClassicCharacterClocks;
     std::uint64_t ticks = 0, reads = 0;
     VCRTC dut;
 #ifdef SOAK_COMPARE
@@ -10932,7 +10935,7 @@ class Soak {
         while (count--) {
             const unsigned phase = ticks % clocks;
             dut.CLKEN = phase == 0;
-            dut.nCLKEN = phase == clocks / 2;
+            dut.nCLKEN = phase == kClassicNClkEnPhase;
             dut.CLOCK = 0;
             dut.eval();
             const auto sample = outputs(dut);

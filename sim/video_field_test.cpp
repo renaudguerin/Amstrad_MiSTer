@@ -1,6 +1,7 @@
 // Observe the public framebuffer metadata of the real ASCAL after replaying
 // production CRTC/output pins. A short R8 pulse is not an interlaced frame;
 // holding IVM must still deliver both alternating fields.
+#include "classic_crtc_clock.h"
 #include "Vvideo_field_test_top.h"
 #include "verilated.h"
 #include <cstdint>
@@ -19,8 +20,8 @@ struct Bench {
     bool old_field = false;
 
     void tick() {
-        d.clken = ticks % 64 == 0;
-        d.nclken = ticks % 64 == 32;
+        d.clken = ticks % kClassicCharacterClocks == 0;
+        d.nclken = ticks % kClassicCharacterClocks == kClassicNClkEnPhase;
         d.ce_16 = ticks % 4 == 0;
         d.clk = 0; d.eval();
         d.clk = 1; d.eval();
@@ -66,7 +67,7 @@ struct Bench {
             if (recovery && frames == 5 && !exited) {
                 reg(8,0); exited = true;
             }
-            if (pulses && ticks % 64 == 1 && d.c4 == 0 && d.c9 == 2) {
+            if (pulses && ticks % kClassicCharacterClocks == 1 && d.c4 == 0 && d.c9 == 2) {
                 if (d.c0 == 1 && !pulsed) { reg(8,3); pulsed = true; ++pulse_count; }
                 if (d.c0 == 4 && pulsed && !restored) { reg(8,0); restored = true; }
             }
