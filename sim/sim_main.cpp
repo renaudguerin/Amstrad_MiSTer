@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <functional>
 #include <iomanip>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -168,6 +169,20 @@ public:
 
     void write_selected_register_now(std::uint8_t value) {
         bus_write(true, value);
+    }
+
+    // Allow a pin observer to sample every clock of an enabled strobe.
+    void begin_bus_write(bool register_data, std::uint8_t value) {
+        dut_->ENABLE = 1;
+        dut_->nCS = 0;
+        dut_->R_nW = 0;
+        dut_->RS = register_data ? 1 : 0;
+        dut_->DI = value;
+    }
+
+    void end_bus_write() {
+        idle_bus();
+        eval_comb();
     }
 
     // Drive the CRTC data write pins within the current character and keep
@@ -586,14 +601,9 @@ private:
     }
 
     void bus_write(bool register_data, std::uint8_t value) {
-        dut_->ENABLE = 1;
-        dut_->nCS = 0;
-        dut_->R_nW = 0;
-        dut_->RS = register_data ? 1 : 0;
-        dut_->DI = value;
+        begin_bus_write(register_data, value);
         clock_tick();
-        idle_bus();
-        eval_comb();
+        end_bus_write();
     }
 
     void clock_tick() {
@@ -1711,6 +1721,89 @@ void test_type1_live_ticket_context_cancel(TestBench& test,unsigned context) {
     }
 }
 
+
+// French ACCC v1.11 §16.4.2 p.171 gives immediate R7.JIT. In even
+// interlace §§16.5.2,19.7.1–2 pp.173,219 restrict launch to MID.
+// MODEL LIMIT [C1-MID-VSYNC-R8] Sample live equality and R8 at entry
+// to h=33. K020/K021 bracket sustained cancellation at 32/40, without
+// resolving transient writes or the exact slot. §14.2 p.133 gives 16 lines.
+// MODEL LIMIT [C1-VSYNC-DELAY] E+5 models the relative GA timing on p.162.
+struct MidWrite {
+    unsigned raster, h;
+    std::uint8_t value;
+};
+
+void test_type1_mid_sample(TestBench& test, std::uint8_t r7, std::uint8_t index,
+                           std::initializer_list<MidWrite> writes,
+                           std::optional<unsigned> launch_raster) {
+    constexpr unsigned clocks = kClassicCharacterClocks;
+    constexpr unsigned line = 64 * clocks;
+    constexpr unsigned strobe = 88;
+    test.use_board_clock();
+    test.set_crtc_type(1);
+    test.reset();
+    // Ordinary pin strobes at E+9, four characters apart. N is E+44.
+    test.run_clock_ticks(9);
+    auto program = [&](bool data, std::uint8_t value) {
+        test.begin_bus_write(data, value);
+        test.run_clock_ticks(strobe);
+        test.end_bus_write();
+        test.run_clock_ticks(4 * clocks - strobe);
+    };
+    const std::array<std::uint8_t, 10> regs = {63, 40, 46, 0x8e, 38, 0, 25, r7, 1, 7};
+    for (unsigned i = 0; i < regs.size(); ++i) {
+        program(false, i);
+        program(true, regs[i]);
+    }
+    program(false, index);
+    test.reset();
+    // Reset starts even. The first E enters h=1. Stop just before 3/0/0.
+    test.run_characters(3 * 8 * 64 - 1);
+    test.expect_low("logical VS before row 3", test.snapshot_vsync());
+    test.expect_vsync_low("pin VS before row 3");
+
+    unsigned tick = 0;
+    std::vector<unsigned> logical, pin;
+    auto observe_until = [&](unsigned end) {
+        for (; tick < end; ++tick) {
+            test.run_clock_ticks(1);
+            if (tick % clocks == 0) {
+                test.expect_c4("MID row", 3 + tick / (8 * line));
+                test.expect_ra("MID raster", tick / line % 8);
+                test.expect_byte("MID character", tick / clocks % 64, test.hcc());
+            }
+            if (test.snapshot_vsync() != (logical.size() % 2)) logical.push_back(tick);
+            if (test.published_vsync() != (pin.size() % 2)) pin.push_back(tick);
+        }
+    };
+    for (const auto& w : writes) {
+        const unsigned start = w.raster * line + w.h * clocks + 9;
+        observe_until(start);
+        test.begin_bus_write(true, w.value);
+        observe_until(start + strobe);
+        test.end_bus_write();
+    }
+    observe_until(24 * line); // Rows 3–5 also capture a spurious late pulse in full.
+
+    std::vector<unsigned> expected, published;
+    if (launch_raster) {
+        const unsigned rise = *launch_raster * line + 33 * clocks;
+        expected = {rise, rise + 16 * line};
+        published = {rise + 5, rise + 16 * line + 5};
+    }
+    if (logical != expected || pin != published) {
+        auto edges = [](const std::vector<unsigned>& times) {
+            std::ostringstream out;
+            for (unsigned t : times)
+                out << ' ' << 3 + t / (8 * line) << '/' << t / line % 8
+                    << '/' << t / clocks % 64 << '+' << t % clocks;
+            return times.empty() ? std::string(" none") : out.str();
+        };
+        throw TestFailure("VS edges C4/RA/h+clock: expected logical" + edges(expected) +
+                          ", pin" + edges(published) + ", got logical" + edges(logical) +
+                          ", pin" + edges(pin));
+    }
+}
 
 void configure_vsync_reentrancy_fixture(TestBench& test,
                                         unsigned type,
@@ -11413,6 +11506,18 @@ int main(int argc, char** argv) {
         {"t02w_type1_live_r7_pending_snapshot",
          "CRTC SNA context replacement; accepted live MID comparison lifecycle",
          [](TestBench& t) { test_type1_live_ticket_context_cancel(t, 1); }},
+        {"type1_mid_late_r7_continuing_row", "C1-MID-VSYNC-R8, next MID still in row 3",
+         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 40, 3}}, 3); }},
+        {"type1_mid_late_r7_departing_row", "C1-MID-VSYNC-R8, next MID in row 4",
+         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{7, 40, 3}}, std::nullopt); }},
+        {"type1_mid_r7_withdrawn", "C1-MID-VSYNC-R8, equality lost before MID",
+         [](TestBench& t) { test_type1_mid_sample(t, 3, 7, {{0, 12, 99}}, std::nullopt); }},
+        {"type1_mid_r8_restored", "C1-MID-VSYNC-R8, interlace restored before MID",
+         [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {{0, 12, 0}, {0, 20, 1}}, 0); }},
+        {"type1_mid_r8_held_off", "C1-MID-VSYNC-R8, sustained cancellation at h=12",
+         [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {{0, 12, 0}}, std::nullopt); }},
+        {"type1_mid_ordinary", "C1-MID-VSYNC-R8, uninterrupted row match",
+         [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {}, 0); }},
         {"t03a_vsync_compare_lock_and_rearm", "French ACCC v1.11 sections 16.3/16.4.1.1 pp169-170; AI/0091; Type1 legacy unverified",
          test_vsync_compare_lock_and_rearm},
         {"t03b_vsync_reentrancy_bypass", "ACCC v1.10 section 16.3; F11b",
