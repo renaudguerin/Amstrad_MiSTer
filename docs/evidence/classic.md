@@ -1190,6 +1190,33 @@ timing, independently of that display policy.
   ink transients of the L36C, M, B and D probes are unresolved; see
   [the Gate Array notes](../ga40010.md).
 
+### GA-BLANK-RELEASE
+
+The model keeps both blanking stages black when negative PHI accepts a
+shaped HS fall. This can delay the first visible colour by two dots. The
+CPC 664 SHAKER BI 01E0, 01E4 and 01E5 replays do not exercise this case.
+The first fresh LOAD after a snapshot is a separate core timing contract.
+With no pending fall, colour reaches the pins three dots after LOAD in
+Mode 2 and four dots after LOAD in the other modes.
+
+In the production T80 simulation (2026-12-23), both Fast `OUT` and stock
+`INI` can cause a late fall. For the stock case use CRTC 0 or 1, solid
+white Mode 0, R0=63, R1=40, R2=2 and R3=11. Write R2=13 at C0=3,
+select R3 at C0=8 and write R3=10 at C0=13. At C0=17, `INI` reads
+BD03h. The core also writes FFh to R3 on this read. Counting 64 MHz
+clocks from the CCLK falling enable, raw and shaped HS fall at +26.
+White returns at +44. Omitting the flush exposes white at +36.
+Replacing `INI` with `IN A,(C)` gives a +17 fall and white at +28 either way.
+
+`ga40010-test` checks the six colour pins after restore and uses direct
+R3 writes to reproduce the +17, +26, +42 and +58 falls on both CRTC types.
+On an original CPC, first check what the CRTC stores during the read by
+repeating it with R15 selected and reading R15 back. The byte stored by
+`INI` in RAM cannot establish that. Confirm the second shaped pulse in
+C-SYNC and the same raw HS cut, especially on Type 1. Capture RGB, HS,
+C-SYNC, CCLK, CPU PHI and 16 MHz together on marked 37AA and 36AA chips
+to distinguish the two release times.
+
 ## Classic board
 
 ### BOARD-IRQ-DELAY

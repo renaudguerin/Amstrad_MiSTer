@@ -153,11 +153,15 @@ end
 
 // After reset or restore the first fresh LOAD is followed by positive PHI.
 // Mode 2 can use that dot if no fall is pending. All modes are ready on
-// the next dot. A negative PHI accepting a fall flushes both stages and
-// can extend blanking by two dots on late Fast R3 cuts.
+// the next dot.
 reg byte_valid = 0, previous_byte_valid = 0;
 reg blank_stage1 = 1, blank_stage2 = 1;
-wire flush = PHASE_N && mode_pending && byte_valid;
+
+// MODEL LIMIT [GA-BLANK-RELEASE]: a fall accepted on negative PHI
+// flushes both stages, extending blanking by two dots on late HS cuts.
+// Fast OUT and stock INI can reach this phase in the core. Before a
+// fresh byte arrives both stages are already blank.
+wire flush = PHASE_N && mode_pending;
 wire grant = byte_valid && !flush &&
              (previous_byte_valid || (last_closed_is_2 && !mode_pending));
 
