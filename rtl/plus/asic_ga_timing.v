@@ -517,48 +517,22 @@ module asic_ga_timing
 	// Graphic-mode qualification, separate from the monitor and interrupt
 	// shaping. All chips need a raw HSYNC of at least 2 us. The ASIC delays
 	// its Gate Array interval by 1 us and limits it to 6 us (ACCC FR v1.11
-	// §§9.3.1-9.3.3 pp.52-53). The request therefore stays open one character
-	// after a valid raw fall, and a long pulse reaches its deadline 7 us after
-	// the raw start.
-	// asic_video changes HSYNC_I only on CCLK_EN_N or SNA_LOAD, so the edge
-	// detector sees falls between CCLK enables.
-	reg       mode_hsync_d, mode_tracking, mode_fell;
-	reg [2:0] mode_elapsed;
+	// §§9.3.1-9.3.3 pp.52-53).
+	//
+	// On CCLK_EN_N the CRTC still presents the character just ending.
+	// A low sample after 2..5 high characters qualifies one character after
+	// the fall. After 6 the window closes on this edge even if HSYNC stays
+	// high. Park at 7 until low so a long or restored pulse cannot retrigger.
+	reg [2:0] mode_hs_chars;
 	always @(posedge clk) begin
 		ASIC_MODE_SYNC_EN <= 1'b0;
-		if (reset) begin
-			mode_hsync_d <= 1'b0;
-			mode_tracking <= 1'b0;
-			mode_fell <= 1'b0;
-			mode_elapsed <= 3'd0;
-		end
-		else if (SNA_LOAD) begin
-			mode_hsync_d  <= SNA_HS;
-			mode_tracking <= 1'b0;
-			mode_fell     <= 1'b0;
-			mode_elapsed  <= 3'd0;
-		end
-		else begin
-			mode_hsync_d <= HSYNC_I;
-			if (HSYNC_I & ~mode_hsync_d) begin
-				mode_tracking <= 1'b1;
-				mode_fell <= 1'b0;
-				mode_elapsed <= 3'd0;
-			end
-			else if (mode_tracking) begin
-				if (~HSYNC_I & mode_hsync_d) begin
-					if (mode_elapsed < 3'd2) mode_tracking <= 1'b0;
-					else mode_fell <= 1'b1;
-				end
-				if (CCLK_EN_N) begin
-					if (mode_fell | (mode_elapsed == 3'd6)) begin
-						ASIC_MODE_SYNC_EN <= 1'b1;
-						mode_tracking <= 1'b0;
-						mode_fell <= 1'b0;
-					end
-					else mode_elapsed <= mode_elapsed + 3'd1;
-				end
-			end
+		if (reset) mode_hs_chars <= 3'd0;
+		else if (SNA_LOAD) mode_hs_chars <= SNA_HS ? 3'd7 : 3'd0;
+		else if (CCLK_EN_N) begin
+			ASIC_MODE_SYNC_EN <= (mode_hs_chars == 3'd6) ||
+			                     (!HSYNC_I && mode_hs_chars >= 3'd2 && mode_hs_chars < 3'd6);
+			if (!HSYNC_I) mode_hs_chars <= 3'd0;
+			else if (mode_hs_chars != 3'd7) mode_hs_chars <= mode_hs_chars + 3'd1;
 		end
 	end
 
