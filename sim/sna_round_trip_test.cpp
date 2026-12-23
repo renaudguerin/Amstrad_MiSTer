@@ -510,12 +510,20 @@ void check_type0_half_line_vsync() {
 
 // MODEL LIMIT [CRTC-SNA-LATCHES]. On type 0 an ordinary row match has
 // already counted, whether the preceding short line blocked VSYNC
-// [C0-VSYNC-SHORT-LINE] or a two-line pulse has ended. On type 1 an even
-// interlaced row still awaits its midpoint. All three save with VSYNC low.
-bool check_vsync_match(unsigned type, bool short_line) {
+// [C0-VSYNC-SHORT-LINE] or a two-line pulse has ended. Repeat the short
+// line with R7=5 so the same OUT creates the first match on row 1.
+// On type 1 an even interlaced row still awaits its midpoint.
+enum class VsyncSave { Blocked, Unmatched, Expired, BeforeMid };
+
+bool check_vsync_match(VsyncSave point) {
+    const unsigned type = point == VsyncSave::BeforeMid;
+    const bool short_line = point == VsyncSave::Blocked || point == VsyncSave::Unmatched;
+    const uint8_t r7 = point == VsyncSave::Unmatched ? 5 : 1;
+    const bool first_line_pulse = type || point == VsyncSave::Unmatched;
     Program p(false, type);
-    const std::string name = type ? "before MID" : short_line ? "blocked VSYNC" : "expired VSYNC";
-    const uint8_t regs[] = {uint8_t(short_line ? 1 : 63), 40, 46, 0x2e, 7, 0, 6, 1, uint8_t(type), 7};
+    const std::string name = type ? "before MID" : short_line ?
+                             "short line R7=" + std::to_string(r7) : "expired VSYNC";
+    const uint8_t regs[] = {uint8_t(short_line ? 1 : 63), 40, 46, 0x2e, 7, 0, 6, r7, uint8_t(type), 7};
     std::copy(std::begin(regs), std::end(regs), p.header.begin() + 0x43);
     p.header[0xac] = short_line ? 6 : 7; // two short lines or one full line before row 1
     std::fill(p.ram.begin() + 0x8000, p.ram.end(), 0); // NOPs, interrupts disabled
@@ -537,9 +545,9 @@ bool check_vsync_match(unsigned type, bool short_line) {
             return (b.obs.crtc & 0xfffff) == position;
         },
         [=](const std::vector<uint8_t>& s) {
-            return s[0x43] == 63 && s[0x4a] == 1 && s[0xa9] == 8 && s[0xab] == 1 &&
+            return s[0x43] == 63 && s[0x4a] == r7 && s[0xa9] == 8 && s[0xab] == 1 &&
                    s[0xac] == raster && !((s[0x57] | s[0xb0]) & 1) ? std::string() :
-                   "missed the low pin and logical level on the matching row";
+                   "expected row 1 with saved R7=" + std::to_string(r7) + " and VSYNC low";
         }};
     const Saved s = save(false, type, p, sp);
     Bench ref(false, type), rep(false, type);
@@ -551,7 +559,7 @@ bool check_vsync_match(unsigned type, bool short_line) {
         pulse |= bool(ref.obs.crtc & vs);
         ref.tick();
     }
-    require(pulse == (!type && !short_line), name + ": wrong VSYNC history before save");
+    require(pulse == (point == VsyncSave::Expired), name + ": wrong VSYNC history before save");
     require((ref.obs.crtc & 0x4fffff) == position && (ref.obs.ga & irq),
             name + ": expected low VSYNC and no pending IRQ at the saved character");
     rep.load(s.image, 64);
@@ -568,15 +576,8 @@ bool check_vsync_match(unsigned type, bool short_line) {
     for (unsigned i = 0; i < window; ++i) {
         if (((ref.obs.crtc ^ rep.obs.crtc) & vs) && first_vs == window) first_vs = i;
         if (((ref.obs.ga ^ rep.obs.ga) & irq) && first_irq == window) first_irq = i;
-        const bool pin = ref.obs.crtc & vs;
-        if (pin && !old) {
-            if (!rises) require((i < 64 * clocks_per_character) == bool(type),
-                                name + ": wrong first-line VSYNC");
-            ++rises;
-        }
-        old = pin;
         // WR_n and IORQ_n low. Check the guest actually repeated the write
-        // at the same clock in both runs, while C4 still equals R7.
+        // at the same clock in both runs, while C4 is still 1.
         if (!(ref.obs.cpu & 0x05000000) || !(rep.obs.cpu & 0x05000000)) {
             require(!((ref.obs.cpu ^ rep.obs.cpu) & 0x05ffffff), name + ": different I/O write");
             const unsigned bus = ref.obs.cpu & 0xffffff;
@@ -584,11 +585,21 @@ bool check_vsync_match(unsigned type, bool short_line) {
             if (selected && bus == 0x01bd01 && !((ref.obs.crtc ^ position) & 0xfff00))
                 written = true;
         }
+        const bool pin = ref.obs.crtc & vs;
+        if (pin && !old) {
+            if (!rises) {
+                require((i < (64 - 8) * clocks_per_character) == first_line_pulse,
+                        name + ": wrong first-line VSYNC");
+                require(type || written, name + ": VSYNC before the guest wrote R7");
+            }
+            ++rises;
+        }
+        old = pin;
         ref.tick();
         rep.tick();
     }
-    require(type || written, name + ": missing matching R7 write");
-    require(rises == (type ? 2 : 1) && !(ref.obs.ga & irq), name + ": missing reference pulse or IRQ");
+    require(rises == (first_line_pulse ? 2 : 1) && !(ref.obs.ga & irq),
+            name + ": missing reference pulse or IRQ");
     if (first_vs != window) std::cerr << name << ": VSYNC differs at +" << first_vs << '\n';
     if (first_irq != window) std::cerr << name << ": GA INT_n differs at +" << first_irq << '\n';
     return first_vs == window && first_irq == window;
@@ -626,8 +637,10 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
 
     int failures = 0;
     if (type <= 1 && (only.empty() || std::find(only.begin(), only.end(), "vsync-match") != only.end())) {
-        if (type == 0 && !check_vsync_match(type, true)) ++failures;
-        if (!check_vsync_match(type, false)) ++failures;
+        if (type == 0) {
+            for (auto point : {VsyncSave::Blocked, VsyncSave::Unmatched, VsyncSave::Expired})
+                if (!check_vsync_match(point)) ++failures;
+        } else if (!check_vsync_match(VsyncSave::BeforeMid)) ++failures;
         std::cout << (failures ? "FAIL " : "PASS ") << machine << " vsync-match" << std::endl;
         if (points.empty()) return failures ? 1 : 0;
     }
