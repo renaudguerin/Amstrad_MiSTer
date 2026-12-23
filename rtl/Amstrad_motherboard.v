@@ -559,6 +559,7 @@ CRTC crtc
 crtc_type2 crtc2 (
 	.CLOCK(clk),
 	.CLKEN(cclk_en_n && classic_crtc2),
+	.nCLKEN(cclk_en_p && classic_crtc2),
 	.nRESET(~reset && classic_crtc2),
 	.ENABLE(classic_crtc_enable && classic_crtc2),
 	.WRITE_HELD(crtc_wr_deferred && classic_crtc2),

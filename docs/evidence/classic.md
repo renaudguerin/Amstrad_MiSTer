@@ -986,6 +986,97 @@ timing, independently of that display policy.
 
 ## CRTC type 2
 
+### C2-R1-LIVE
+
+- Longshot, French ACCC v1.11 §17.3 p.181. The first live C0=R1
+  match ends display for the line. §17.5.1 p.187 shows OUT R1,0
+  still giving border at C0=0 and missing at C0=1. The address
+  transfer has its own deadline. Type 2 uses the R1 value on entry
+  (§17.4.3 p.186), even when a later write changes display.
+- HARDWARE VERIFIED [C2-R1-LIVE] for the visible bands. Logon System's
+  original Type 2 CPC SHAKER photo `AO_0098_G.webp` shows solid red,
+  green and red bands followed by the checker strip. The private
+  2026-12-23 replay runs the SHAKE27A loop at &52FF. The four groups
+  write zero at C0=62, 63, 0 and 1. The third must hide the text
+  underneath, while the fourth must allow ink.
+- MODEL LIMIT [C2-R1-LIVE] closes on the enabled write, including
+  nonzero matches and deferred OUTI. The board accepts these before
+  the 40010 samples the first byte at +44. The still cannot locate
+  the DE edge. Probe /WR, CCLK, DE and RGB for OUT and OUTI moving
+  R1 from 8 to 4 at C0=3, 4 and 5. Record MA at the next line too.
+  `crtc2-board-test` checks both byte samples, RGB and next-row MA
+  for zero, nonzero and a write away from the old match.
+
+### C2-R6-LIVE
+
+- Longshot, French ACCC v1.11 §§18.1–18.2.2 p.189. Outside C4=C9=0,
+  R6=C4 closes vertical display until frame restart, including in
+  horizontal border or vertical adjustment. A restore cannot undo it.
+- HARDWARE VERIFIED [C2-R6-LIVE] for the visible cut. Logon System's
+  original Type 2 CPC SHAKER photos `AP_00A5_F.webp` and
+  `AP_00A6_G.webp` show the field ending with a short step on the left.
+  `AP_00AE_K.webp` shows a cut in the adjustment band. The photographs
+  do not distinguish the exact dot or pin delay.
+- The private 2026-12-23 Type 2 replay runs the SHAKE27A OUT pairs at
+  &4B3E and &4C59. MA and RA place the first writes at C0=4 on row 9
+  rasters 0/1 and row 37 raster 0 in adjustment. `crtc2-board-test`
+  checks OUT and OUTI, a miss, a hit in horizontal border, adjustment,
+  the restore and frame restart. The test leaves field selection alone.
+- MODEL LIMIT [C2-R6-LIVE] uses the next CCLK edge at +44, allowing the
+  40010 to take one more byte. At C0=4 this predicts nine visible bytes
+  (72 dots). This fits the step, but the photographs alone cannot rule
+  out eight bytes. Measure CCLK, /WR, DE and RGB together, especially
+  for OUTI. The R6=0 conflict at C4=C9=0 is separate (§18.3.2 p.191).
+- A second sample of the outgoing row at character entry is redundant.
+  The board defers writes starting after +44 until after entry. The row
+  and raster also stay fixed through that interval. Line entry compares
+  the incoming row independently. Snapshot apply coincides with entry,
+  where v3 seeds display and older formats load registers for later use.
+
+### C2-TERMINAL-BYTE
+
+- Longshot, French ACCC v1.11 §17.6.2 p.188. If C0 reaches R0
+  with horizontal display still open, the last byte is border. This
+  includes R0=0. A missed R1 leaves the pending line address alone.
+- HARDWARE VERIFIED [C2-TERMINAL-BYTE] for the visible seam. Logon
+  System original CPC Type 2 SHAKER A2 `0009_C` shows the full yellow
+  stripe at R1=63, `000A_D` a half stripe at 64. A3 `000D_B1` and
+  `0013_E1`–`0016_F2` show the short-line seams. The E and F files
+  repeat a photo pair. See the private 2026-12-23 Type 2 replay record.
+- `crtc2-board-test` checks every DE and GA RGB clock across three
+  lines at R0=0,1,3,63 with R1 equal and one higher. It also moves R1
+  behind C0 while display is open. MODEL LIMIT [C2-TERMINAL-BYTE]
+  puts the DE transition at the other CCLK edge (+44 of 64). The
+  [40010](../ga40010.md) shifts two equal eight-dot bytes. The R1=R0
+  controls locate the first output dot at +60 on this board model.
+  Measure DE, CCLK and RGB together on a Type 2 to test the pin phase.
+
+### C2-START-DEADLINE
+
+- Longshot, French ACCC v1.11 §20.3.3 p.243 shows an OUT changing R12
+  from #10 to #30 on the last raster. With R1=40 the next frame uses #30
+  for C0=39 and 40, #10 for 41. The old R1 decides whether a transfer
+  starts (§17.4.3 p.186). R1=0 has a separate AND-only frame reload.
+- HARDWARE VERIFIED [C2-START-DEADLINE] for the reverse change only.
+  Logon System's original CPC Type 2 SHAKER ACOPY photos
+  `ACOPY_008A_A1.webp` and `ACOPY_008B_A2.webp` show the other bank
+  below the caption at #28 and repeated text at #29. The caption specifies
+  C4=R4=1, C9=7 and R1=#28. Chip markings and pin phases are unknown.
+- SHAKE27A at &46B3 calls &4ABD with DE=#1000, then #3000.
+  The production T80 caller replay checks the R12 OUT at &4AC3 and MA on
+  the next raster for #27–#2A. See the 2026-12-23 private Type 2 replay
+  record for inputs and setup. These are caption positions, independent
+  of the SHAKER marker or the frame captured on MiSTer.
+- `crtc2-board-test` checks both directions and both bytes at 39–41.
+  `crtc-type2-test` covers moving R1, repeated transfers and zero.
+  At R1=0, p.186 describes writes after C0=0. MODEL LIMIT
+  [C2-START-DEADLINE] treats an R12 write within C0=0 after entry
+  the same way. The pin test expects #1280 AND #3080 = #1080 at
+  frame entry. Compare C0=0 and 2 on a CPC to settle the boundary.
+  MODEL LIMIT [C2-START-DEADLINE] extends the rule to OUTI using the
+  character containing its fifth microsecond. Repeat the sweep with OUTI
+  and R13 on a CPC to check which side of the edge accepts a held write.
+
 ### C2-PIN-TIMING
 
 - **Open:** The stock write window on an odd frame origin, and the timing of R0,
@@ -1018,8 +1109,31 @@ timing, independently of that display policy.
   `crtc2-board-test` gives the strobe phase.
 - **Open:** The `OUT (C),r` strobe begins 9 of 64 clocks into the character.
   Seven more clocks place the pin 16 clocks (4 Pixel-M2) after the ordinary
-  onset, which itself follows the character edge by one clock. Neither onset
-  has been measured optically on a CRTC 2.
+  onset, which itself follows the character edge by one clock. Longshot
+  reports optical blanking one Pixel-M2 earlier than Type 0 (§14.7.1
+  p.143) and draws 33 dots for R3=2 (§14.9 p.146). The existing pin
+  model and mode split test do not settle that optical difference.
+
+### C2-R3-JIT
+
+- Longshot, French ACCC v1.11 §§14.5.1, 14.5.4–14.5.4.2 pp.137,140–141.
+  Lowering R3 to the active count by OUT releases HS four Pixel-M2
+  after the ordinary fall. OUTI takes the ordinary edge. Zero encodes
+  sixteen (§14.6 p.143). A missed match counts through wrap.
+- HARDWARE VERIFIED [C2-R3-JIT] for the short band only. Logon System
+  original CPC Type 2 SHAKER `AY_00C8_E.webp` shows a dark band about
+  four characters wide ending in column #0E for R3=4, excluding the
+  twenty-character result. The still cannot locate the pin edge.
+- `crtc2-board-test` checks falls relative to VS and verifies the CPU
+  strobes. `crtc-type2-test` moves R2 during HS, ends HS at R0 and
+  checks the next VS. The short-line control keeps HS active on a
+  simultaneous R2 restart (§§15.3.1–2 p.150). The private 2026-12-23
+  replay runs SHAKE27A AY and SHAKE27B BI with their own R3 restores.
+- MODEL LIMIT [C2-R3-JIT] uses pin phases +17 and +1 at 64 MHz for
+  OUT and OUTI respectively. R2 priority on a live shrink is inferred.
+  Probe CCLK, /WR, HS and GA blanking together. Also vary a second
+  write after a miss and a held write extending a pulse at expiry.
+  Neither case is decided by the AY or BI photographs.
 
 ### C2-VSYNC-MIDPOINT
 

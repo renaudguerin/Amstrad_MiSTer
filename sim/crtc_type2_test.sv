@@ -1,6 +1,9 @@
 `timescale 1ns/1ps
+// Technical information sourced from the "Amstrad CPC CRTC Compendium"
+// by Longshot (CC BY-NC-ND 4.0), French v1.11.
 module crtc_type2_test;
-	reg clock = 0, clken = 0, nreset = 0;
+	reg clock = 0, clken = 0, nclken = 0, nreset = 0;
+	reg write_held = 0;
 	reg enable = 0, cs_n = 1, read_port = 0, rs = 0;
 	reg [7:0] di = 0;
 	wire [7:0] dout;
@@ -9,7 +12,8 @@ module crtc_type2_test;
 	wire [4:0] ra;
 
 	crtc_type2 dut (
-		.CLOCK(clock), .CLKEN(clken), .nRESET(nreset), .ENABLE(enable), .WRITE_HELD(1'b0),
+		.CLOCK(clock), .CLKEN(clken), .nCLKEN(nclken), .nRESET(nreset),
+		.ENABLE(enable), .WRITE_HELD(write_held),
 		.nCS(cs_n), .R_nW(read_port), .RS(rs), .DI(di), .DO(dout),
 		.SNA_LOAD(1'b0), .SNA_V3(1'b0),
 		.SNA_ADDR('0), .SNA_REGS('0), .SNA_HCC('0), .SNA_ROW('0),
@@ -20,17 +24,18 @@ module crtc_type2_test;
 		.SNAP_HSYNC(), .SNAP_VSYNC_R(),
 		.HSYNC(hs), .VSYNC(vs), .DE(de), .MA(ma), .RA(ra));
 
-	// The HSYNC pin follows the character edge by one master clock, so a
-	// character step also clocks once more before callers sample outputs.
-	task automatic step(input bit character);
+	task automatic clock_edge(input bit character);
 		clken = character;
 		#5 clock = 1;
 		#5 clock = 0;
-		if (character) begin
-			clken = 0;
-			#5 clock = 1;
-			#5 clock = 0;
-		end
+		clken = 0;
+	endtask
+
+	// The HSYNC pin follows the character edge by one master clock, so a
+	// character step also clocks once more before callers sample outputs.
+	task automatic step(input bit character);
+		clock_edge(character);
+		if (character) clock_edge(0);
 	endtask
 
 	task automatic bus_write(input bit data_port, input logic [7:0] value);
@@ -284,20 +289,58 @@ module crtc_type2_test;
 			$fatal(1, "adjustment did not retire at the wrapped target");
 	endtask
 
-	task automatic verify_hsync_collision;
+	task automatic verify_hsync_collision(input bit late);
 		nreset = 0;
 		step(0);
 		nreset = 1;
 		write_reg(0, 3);
 		write_reg(2, 1);
-		write_reg(3, 4);
+		write_reg(3, late ? 10 : 4);
+		bus_write(0, 3);
 
 		// R0+1 equals the width. Returning to R2 on the expiry
 		// edge holds HSYNC while C3 wraps (FR §15.3.1–2 p.150).
 		for (int tick = 0; tick < 22; tick++) begin
 			step(1);
+			// MODEL LIMIT [C2-R3-JIT] R2 also wins against a live shrink.
+			if (late && tick == 4) begin
+				repeat (7) step(0);
+				bus_write(1, 4);
+				repeat (8) step(0);
+			end
 			if (!hs) $fatal(1, "HSYNC dropped on a simultaneous restart, tick=%0d", tick);
 		end
+	endtask
+
+	// C2-R3-JIT. Once running, C3 counts from the original start even
+	// after R2 moves. End at R0 to expose the outgoing HS level to the
+	// next natural VS comparison (FR §15.4.4 p.156).
+	task automatic verify_r3_line_end;
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(14);
+		find_origin();
+		repeat (9 * 32) step(1);
+		write_reg(2, 21);
+		repeat (22) step(1);
+		if (!hs) $fatal(1, "expected HS before moving R2");
+		write_reg(2, 12);
+		repeat (4) step(1);
+		bus_write(0, 3);
+		repeat (5) step(1);
+		rs = 1;
+		di = 10;
+		for (int phase = 2; phase < 64; phase++) begin
+			enable = phase >= 9;
+			step(0);
+			if (hs !== (phase < 17))
+				$fatal(1, "R2 moved during HS, R3=10 at R0, HS=%b phase=%0d", hs, phase);
+		end
+		step(1);
+		enable = 0;
+		if (hs || !vs || !de)
+			$fatal(1, "R3 release at R0 left HS/VS/DE=%b%b%b", hs, vs, de);
 	endtask
 
 	task automatic verify_previous_last_line(input bit previous_match);
@@ -333,7 +376,8 @@ module crtc_type2_test;
 			       previous_match, vs, de, ma);
 	endtask
 
-	task automatic verify_last_line_opening(input bit r9_write, opening, input bit held_strobe = 0);
+	task automatic verify_last_line_opening(input bit r9_write, opening, input bit held_strobe = 0,
+	                                        input bit deferred_r4 = 0);
 		nreset = 0;
 		step(0);
 		nreset = 1;
@@ -343,7 +387,17 @@ module crtc_type2_test;
 		find_origin();
 		repeat (38 * 32 + 2) step(1);
 		if (r9_write) write_reg(9, 2);
-		repeat (30) step(1);
+		if (deferred_r4) bus_write(0, 4);
+		repeat (29) step(1);
+		if (deferred_r4) begin
+			// OUTI presents data before the edge. R4 must still be
+			// evaluated on its first enabled clock in C0=0.
+			rs = 1;
+			di = 21;
+			write_held = 1;
+			clock_edge(1);
+			write_held = 0;
+		end else step(1);
 		if (!opening) step(1);
 		if (hs || ra !== 1 || vs)
 			$fatal(1, "expected the opening of the second raster of C4=19");
@@ -364,7 +418,8 @@ module crtc_type2_test;
 			step(0);
 			enable = 0;
 			step(0);
-		end else if (r9_write) write_reg(9, 1);
+		end else if (deferred_r4) bus_write(1, 21);
+		else if (r9_write) write_reg(9, 1);
 		else write_reg(4, 21);
 		repeat ((opening ? 32 : 31) - int'(held_strobe)) step(1);
 		if (opening ? (!vs || de) : (vs || !de || ma !== 14'h1280))
@@ -433,7 +488,71 @@ module crtc_type2_test;
 			       position, release_char, position + 2);
 	endtask
 
-	task automatic verify_zero_r1_pointer;
+	// C2-START-DEADLINE. The old R1 still transfers VMA on entry to
+	// C0=R1 (FR §17.4.3 p.186). A later equality in border can transfer
+	// again. Moving R1 back onto the current C0 cannot create an entry.
+	task automatic verify_r1_transfer(input int x, input logic [7:0] new_r1,
+	                                  input logic [13:0] expected);
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(3);
+		find_origin();
+		repeat (32 + x) step(1);
+		write_reg(1, new_r1);
+		repeat (32 - x) step(1);
+		if (ma !== expected || ra !== 0)
+			$fatal(1, "R1=8 to %0d at C0=%0d gave MA=%04x RA=%0d, expected %04x/0",
+			       new_r1, x, ma, ra, expected);
+	endtask
+
+	// C2-TERMINAL-BYTE. The border byte is not an R1 transfer.
+	// With R0=3 and R1=4 the pending address stays put, even at the
+	// next character row (FR §17.6.2 p.188, remarks 1 and 2).
+	task automatic verify_terminal_pointer;
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(3);
+		find_origin();
+		write_reg(1, 4);
+		write_reg(0, 3);
+		repeat (2) begin
+			repeat (3) step(1);
+			if (!de || ma !== 14'h1283) $fatal(1, "wrong first byte at R0");
+			nclken = 1;
+			step(0);
+			nclken = 0;
+			if (de || ma !== 14'h1283) $fatal(1, "wrong border byte at R0");
+			step(1);
+			if (!de || ma !== 14'h1280)
+				$fatal(1, "terminal border changed next DE=%b MA=%04x", de, ma);
+		end
+	endtask
+
+	// C2-R6-LIVE. C4=0 is ordinary once C9 has left zero. R6 closes
+	// display without preventing the row transfer (FR §18.2.2 p.189).
+	task automatic verify_second_raster_r6;
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(3);
+		find_origin();
+		repeat (32 + 2) step(1);
+		write_reg(6, 0);
+		if (!de || ra !== 1) $fatal(1, "expected display before the R6 byte edge");
+		nclken = 1;
+		step(0);
+		nclken = 0;
+		if (de) $fatal(1, "R6=0 did not close the second raster");
+		repeat (4) step(1);
+		write_reg(6, 12);
+		repeat (26) step(1);
+		if (de || ma !== 14'h1288 || ra !== 0)
+			$fatal(1, "after R6 restore DE=%b MA=%04x RA=%0d", de, ma, ra);
+	endtask
+
+	task automatic verify_zero_r1_pointer(input int x);
 		nreset = 0;
 		step(0);
 		nreset = 1;
@@ -443,16 +562,20 @@ module crtc_type2_test;
 		find_origin();
 		step(1);
 		write_reg(1, 0);
-		repeat (33) step(1);
+		repeat (31 + x) step(1);
 
-		// On the last line, R1=0 has already been compared at C0=0.
-		// R12/R13 written at C0=2 reach VMA' on the next C0=0
-		// through the AND stage only (FR §17.4.3 p.186).
-		write_reg(12, 8'h10);
-		write_reg(13, 8'hc1);
-		repeat (30) step(1);
+		// R1=0 reloads by AND alone after C0=0 (FR §17.4.3 p.186).
+		// MODEL LIMIT [C2-START-DEADLINE]: a write inside C0=0 also
+		// follows its entry comparison. #12 AND #30 gives #10, while
+		// an ordinary R1 deadline would replace the high byte by #30.
+		if (x == 0) write_reg(12, 8'h30);
+		else begin
+			write_reg(12, 8'h10);
+			write_reg(13, 8'hc1);
+		end
+		repeat (32 - x) step(1);
 		if (ma !== 14'h1080 || ra !== 0)
-			$fatal(1, "R1=0 AND-only reload was %04x at frame origin", ma);
+			$fatal(1, "R1=0 write at C0=%0d gave MA=%04x RA=%0d, expected 1080/0", x, ma, ra);
 	endtask
 
 	task automatic verify_zero_r1_row_advance;
@@ -601,21 +724,31 @@ module crtc_type2_test;
 		#1;
 		if (dout !== 8'hff) $fatal(1, "deselected CRTC must release the data bus");
 		enable = 0;
-		verify_hsync_collision();
+		verify_hsync_collision(0);
+		verify_hsync_collision(1);
 		verify_previous_last_line(0);
 		verify_previous_last_line(1);
 		verify_last_line_opening(0, 0);
 		verify_last_line_opening(1, 0);
 		verify_last_line_opening(1, 1);
 		verify_last_line_opening(0, 1);
+		verify_last_line_opening(0, 1, 0, 1);
 		verify_last_line_opening(1, 0, 1);
 		verify_last_line_opening(1, 1, 1);
 		verify_line_start_sync(0, 6, 1, 1, 0);
 		verify_line_start_sync(18, 14, 0, 0, 1);
 		verify_line_start_sync(18, 15, 1, 0, 0);
+		verify_r3_line_end();
 		verify_r2_jit(20);
 		verify_r2_jit(14);
-		verify_zero_r1_pointer();
+		verify_r1_transfer(7, 255, 14'h1280);
+		verify_r1_transfer(8, 255, 14'h1288);
+		verify_r1_transfer(9, 16, 14'h1290);
+		verify_r1_transfer(16, 16, 14'h1288);
+		verify_terminal_pointer();
+		verify_second_raster_r6();
+		verify_zero_r1_pointer(2);
+		verify_zero_r1_pointer(0);
 		verify_zero_r1_row_advance();
 		verify_hcc_overflow_address();
 		verify_ivm(7, 1);
