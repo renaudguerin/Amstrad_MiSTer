@@ -999,6 +999,15 @@ wire s1_bit5 = (R3_v_sync_width == 0) ?
 wire s1_bit7 = ~((!hcc_stored_match && (vma[7:0] == 8'hFF)) ||
                  (hcc_stored_match && (vma_latch[7:0] == 8'h00)));
 
+// STATUS2 bit 3 toggles every 16 pointer origins (ACCC FR v1.11
+// §20.3.4 p.243, §21.3.4.2 p.249). Progressive C4 overflow also
+// reloads R12/R13, even though frame parity need not change.
+reg [4:0] frame16;
+always @(posedge CLOCK) begin
+	if (!nRESET || SNA_LOAD) frame16 <= 5'd0;
+	else if (frame_origin) frame16 <= frame16 + 5'd1;
+end
+
 // STATUS2 (ACCC FR §21.3.4.2 p.249): vertical events
 // HARDWARE VERIFIED [ASIC-STATUS2-B0]: bit 0 is low at the end of the last
 // body line, never during adjustment (ACCC FR v1.11 §11.2.6 pp.85-86).
@@ -1010,7 +1019,7 @@ wire s2_bit1 = ~((charline == (R6_v_displayed - 7'd1)) &&
                  (raster == R9_v_max_line) && hcc_equal);
 wire s2_bit2 = ~((charline == (R7_v_sync_pos - 7'd1)) &&
                  (raster == R9_v_max_line) && hcc_equal);
-wire s2_bit3 = frame16_toggle;
+wire s2_bit3 = frame16[4];
 // HARDWARE VERIFIED [ASIC-STATUS2-B4]: bit 4 stays high when R5=0 and
 // otherwise pulses high on the last character of the frame, including the
 // additional interlace line (refines ACCC FR v1.11 §21.3.4.2 p.249).
@@ -1028,31 +1037,6 @@ wire s2_bit5 = interlace_line ? (R5_v_total_adj < R9_v_max_line) :
 wire s2_bit7 = !(interlace_line && R5_v_total_adj != 5'd0) &&
                ((!in_adj && (raster == R9_v_max_line) && hcc_equal) ||
                 ((raster == 5'd0) && !hcc_stored_match));
-
-// The 16-frame timer counts frame_origin, the edge that loads R12/R13 (§20.3.4
-// p.243).
-reg  [3:0] frame16_cnt;
-reg        frame16_toggle;
-
-always @(posedge CLOCK) begin
-	if (!nRESET) begin
-		frame16_cnt    <= 4'd0;
-		frame16_toggle <= 1'b0;
-	end
-	else if (SNA_LOAD) begin
-		frame16_cnt    <= 4'd0;
-		frame16_toggle <= 1'b0;
-	end
-	else if (frame_origin) begin
-		if (frame16_cnt == 4'd15) begin
-			frame16_cnt    <= 4'd0;
-			frame16_toggle <= ~frame16_toggle;
-		end
-		else begin
-			frame16_cnt <= frame16_cnt + 4'd1;
-		end
-	end
-end
 
 always @(*) begin
 	DO = 8'hFF;
