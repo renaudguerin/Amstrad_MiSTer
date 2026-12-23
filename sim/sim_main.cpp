@@ -397,8 +397,8 @@ public:
         expect_high(expectation, dut_->HSYNC);
     }
 
-    void expect_field_low(const std::string& expectation) const {
-        expect_low(expectation, dut_->FIELD);
+    void expect_field_high(const std::string& expectation) const {
+        expect_high(expectation, dut_->FIELD);
     }
 
     void expect_ra(const std::string& expectation, std::uint8_t expected) const {
@@ -892,9 +892,8 @@ void type0_vsync_permission(TestBench& test, std::uint8_t r4, std::uint8_t r5,
     }
 }
 
-// Preserve the accepted VSYNC behavior on the R5 entry described in French
-// ACCC v1.11 §11.2.2 pp.82–83. C4 increments on the same edge that enters
-// adjustment, so a consumed comparison cannot use the ordinary-row rearm.
+// French ACCC v1.11 §11.2.2 pp.82–83. C4 increments on the same edge that enters
+// adjustment. MODEL LIMIT [C0-VSYNC-ROW-REARM] That change also rearms VS.
 void test_type0_blocked_vsync_adjustment_entry(TestBench& test) {
     test.set_crtc_type(0);
     const std::array<std::uint8_t, 10> registers = {
@@ -913,7 +912,7 @@ void test_type0_blocked_vsync_adjustment_entry(TestBench& test) {
     test.expect_adjustment_active("row entry starts R5 adjustment");
     test.expect_c4("adjustment entry increments C4 into the R7 match", 1);
     test.expect_ra("adjustment entry resets C9", 0);
-    test.expect_vsync_low("ordinary-row rearm does not fire on adjustment entry");
+    test.expect_vsync_high("C4 change rearms the match on adjustment entry");
 }
 
 void test_type0_r7_hcc0_blocked(TestBench& test) {
@@ -1210,6 +1209,100 @@ void test_type0_r7_c0_2_at_line_boundary(TestBench& test) {
     test.expect_vsync_low("C0=2/R0 count boundary consumes no partial-line skip");
 }
 
+// MODEL LIMIT [C0-VSYNC-PIN-DELAY] R0=0 written after h=0 lets C0
+// wrap once. That overflow is neither a seam nor a midpoint.
+void test_type0_vsync_no_zero_midpoint(TestBench& test) {
+    test.prepare_for_reset(0);
+    test.load_snapshot_registers({15, 8, 10, 0x21, 38, 0, 25, 1, 1, 7});
+    test.select_register(0);
+    test.reset();
+    test.run_characters(8 * 16 + 3);
+    test.expect_high("even pulse before midpoint", test.snapshot_vsync());
+    test.write_selected_register_at_nclken(0);
+    test.run_characters(253);
+    test.expect_byte("bare overflow reaches zero", 0, test.c0());
+    test.expect_vsync_low("bare overflow cannot publish the half-line tap");
+    test.run_characters(3);
+    test.expect_vsync_low("no midpoint during freeze");
+    test.write_selected_register_at_nclken(15);
+    test.run_characters(8);
+    test.expect_vsync_high("first midpoint after thaw");
+    test.expect_byte("no line tick during overflow or freeze", 0, test.vsync_width_elapsed());
+}
+
+// MODEL LIMIT [C0-R7-ROW-END, C0-VSYNC-PIN-DELAY] On the odd field
+// use the incoming odd R7 for both the match and the full-line delay.
+// The first seam changes row, the second stays on the same row.
+void test_type0_odd_r7_on_seam(TestBench& test) {
+    for (unsigned raster : {0u, 1u}) {
+        test.prepare_for_reset(0);
+        test.load_snapshot_registers({63, 40, 46, 0x2e, 9, 0, 1, 60, 3, 7});
+        test.reset();
+        // Same field and row as t29h, with a write on CLKEN itself.
+        test.run_characters((46 + 13 + raster) * 64 - 1);
+        test.expect_c4("outgoing row", raster ? 3 : 2);
+        test.write_selected_register_at_clken(3);
+        test.expect_c4("incoming row", 3);
+        test.expect_high("new R7 starts logical VS", test.snapshot_vsync());
+        test.run_characters(64);
+        test.expect_vsync_low("odd pin waits through the next seam");
+        test.run_clock_ticks(1);
+        test.expect_vsync_high("one-line delay uses odd DI");
+        test.expect_byte("first line counted", 1, test.vsync_width_elapsed());
+        test.run_characters(64);
+        test.expect_low("logical width is two lines", test.snapshot_vsync());
+        test.expect_vsync_high("pin still on its second line");
+        test.run_characters(64);
+        test.expect_vsync_low("both edges delayed equally");
+    }
+}
+
+// MODEL LIMIT [C1-MID-VSYNC-R8] Midpoint mode compares only at MID,
+// including while a previous pulse is high. In the direct case a write
+// entering h=33 spends half a line, leaving 31 ticks to the seam.
+void test_type1_mid_active_write(TestBench& test, bool direct) {
+    test.prepare_for_reset(1);
+    const std::uint8_t mode = direct ? 0 : 1;
+    const std::uint8_t target = direct ? 99 : 1;
+    test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, target, mode, 7});
+    test.reset();
+    const auto origin = test.total_characters();
+    if (direct) {
+        test.run_characters(9 * 64 + 32);
+        test.write_selected_register_at_clken(1);
+        test.expect_high("direct JIT at 1/1/33", test.snapshot_vsync());
+        test.write_register(8, 1);
+    }
+    test.select_register(7);
+    const unsigned write_at = 24 * 64 + (direct ? 40 : 10);
+    test.run_characters(write_at - (test.total_characters() - origin));
+    test.expect_byte("repeat at requested C0", direct ? 40 : 10, test.c0());
+    test.expect_c4("repeat in row 3", 3);
+    test.expect_line("repeat on first raster", 0);
+    test.expect_high("pulse active before W7", test.snapshot_vsync());
+    test.write_selected_register_now(3);
+    if (direct) {
+        test.run_to_c0(63);
+        test.expect_high("direct pulse before seam", test.snapshot_vsync());
+        test.run_to_c0(0);
+        test.expect_low("direct pulse expires at 3/1/0", test.snapshot_vsync());
+    }
+    test.run_to_c0(32);
+    test.expect_byte("old pulse before expiry MID", !direct, test.snapshot_vsync());
+    test.run_to_c0(33);
+    test.expect_high("new MID pulse", test.snapshot_vsync());
+    test.expect_byte("new pulse starts with AF zero", 0, test.vsync_width_elapsed());
+    test.run_characters(16 * 64 - 1);
+    test.expect_high("MID replacement lasts 16 lines", test.snapshot_vsync());
+    test.run_characters(1);
+    test.expect_low("replacement expired", test.snapshot_vsync());
+    TestBench restored("");
+    restored.prepare_for_reset(1);
+    restored.restore_v3_from(test);
+    restored.expect_low("restored pulse stays expired", restored.snapshot_vsync());
+    restored.expect_byte("inactive AF survives restore", 15, restored.vsync_width_elapsed());
+}
+
 // B18 SNA save, header offset AF: the observer that exports the VSYNC width
 // counter must read as C3h, the up-counter the Compendium defines. French ACCC
 // v1.11 section 6.1.2 p.34: VSYNC starts with C3h=0, C3h increments per line,
@@ -1303,10 +1396,11 @@ void configure_f3_interlace_fixture(TestBench& test) {
 // (C0-VSYNC-PIN-DELAY), also for a pulse that an R7=C4 write starts within a line.
 // The pulse skips that partial line (French 16.4.1.1 p.170) and lasts one more.
 void test_type0_interlace_count_boundaries(TestBench& test) {
-    // Characters from the end of the write, one character later, to the rise and
-    // the fall at C0=7.
+    // MODEL LIMIT [C0-VSYNC-PIN-DELAY] Derived from F112–123.
+    // The helper returns at E+1. Only the last write starts a whole
+    // line immediately. Both pin edges occur at C0=8 plus one clock.
     const struct { unsigned write, rise, fall; } cases[] = {
-        {5, 1, 33}, {6, 16, 32}, {7, 15, 31}, {15, 7, 23}};
+        {5, 18, 34}, {6, 17, 33}, {7, 16, 32}, {15, 8, 24}};
     for (const auto& c : cases) {
         configure_f3_interlace_fixture(test);
         write_r7_zero_at_hcc(test, c.write);
@@ -1506,20 +1600,14 @@ void test_type1_ai_short_line_vsync_samples(TestBench& test) {
         test.run_characters(4);
         test.expect_high("AI S4: original CRTC1 VSYNC sample is high", test.published_vsync());
 
-        // MODEL LIMIT (B26): the photo constrains the samples above, not
-        // continuous physical VSYNC or its counter clock. The candidate
-        // holds width only at R0=0, then resumes the fixed 16-line width
-        // (French sections 14.2 p.133 / 16.4.2 p.171). At R0=1 onset
-        // used the first of nine short lines, leaving eight normal counts;
-        // at R0=0 all sixteen remain. Pin expiry guards restoration and
-        // rejects a stuck pulse without asserting the internal hold gate.
-        const unsigned remaining_lines = short_r0 == 0 ? 16 : 8;
-        test.run_characters(18 + (remaining_lines - 1) * 46 - 66);
-        test.expect_high("candidate resumes VSYNC width before its last restored line",
-                         test.sync_level());
-        test.run_characters(46);
-        test.expect_low("candidate completes VSYNC after restored line progression",
-                        test.sync_level());
+        // MODEL LIMIT [C1-VSYNC-R0-ZERO] P059–061 exclude a hold.
+        // Both short totals spend one half tick per character. After
+        // widening, the last tick falls at MID (24) or at the seam.
+        const unsigned fall = short_r0 == 0 ? 364 : 386;
+        test.run_characters(fall - 66 - 1);
+        test.expect_high("AI logical pulse before the last half tick", test.sync_level());
+        test.run_characters(1);
+        test.expect_low("AI logical pulse expires after widening", test.sync_level());
     }
 }
 
@@ -1530,8 +1618,8 @@ void test_type1_r0_one_vsync_expires(TestBench& test) {
     test.expect_c4("R0=1 negative control reaches VSYNC row", 30);
     test.expect_high("R0=1 admits VSYNC at the row seam", test.sync_level());
     // French ACCC v1.11 sections 14.2 p.133 and 16.4.2 p.171:
-    // CRTC1 width is 16 lines, irrespective of R3h=8. Unlike R0=0,
-    // fixed R0=1 must keep counting its two-character lines.
+    // CRTC1 width is 16 lines, irrespective of R3h=8. At R0=1
+    // zero and MID are distinct, one tick per character.
     test.run_characters(31);
     test.expect_high("R0=1 negative control stays high before line 16 ends",
                      test.sync_level());
@@ -1622,8 +1710,10 @@ void test_type1_interlace_sync_even_parity_vsync(TestBench& test) {
     test.run_characters(16);
     test.expect_c4("type 1 even-parity fixture reaches C4=R7", 1);
     test.expect_vsync_low("type 1 even-parity VSYNC waits for the half-line tick");
-    test.run_characters(7);
-    test.expect_vsync_high("type 1 R8=1 even-parity VSYNC fires at the half-line tick");
+    test.run_to_c0(7);
+    test.expect_low("R0=15 is still quiet at 7", test.sync_level());
+    test.run_to_c0(9);
+    test.expect_high("R0=15 reaches MID at 9", test.sync_level());
 }
 
 // French ACCC v1.11 §§19.7.1/2 p219: live matching R7 observes MID.
@@ -1654,33 +1744,33 @@ void test_type1_live_r7_before_mid(TestBench& test, bool odd) {
         test.expect_high("oddPF live equal R7 starts immediately",test.sync_level());
         return;
     }
-    while(test.c0()<31) {
+    while(test.c0()<33) {
         test.expect_low("French19.7.1 even live R7 waits for midpoint (logical)",test.sync_level());
         test.expect_vsync_low("French19.7.1 even live R7 waits for midpoint (public)");
         test.run_clock_ticks(1);
     }
-    test.expect_byte("live MID starts at hcc_next halfline",31,test.c0());
+    test.expect_byte("live MID starts at the inferred slot",33,test.c0());
     test.expect_high("live MID logical onset",test.sync_level());
-    // Public transport may delay a pin edge but cannot change the16-line width.
+    // Public transport may delay a pin edge but cannot change the 16-line width.
     bool previous_pub=test.published_vsync();
     unsigned rise=0,fall=0;
     constexpr unsigned width=16*64*kClockTicksPerCharacter;
     for(unsigned tick=1;tick<=width+kClockTicksPerCharacter;++tick) {
         test.run_clock_ticks(1);
-        if(tick<width) test.expect_high("MID remains up before16countticks",test.sync_level());
-        if(tick==width) test.expect_low("MID ends at16thcounttick",test.sync_level());
+        if(tick<width) test.expect_high("MID remains up before the last half tick",test.sync_level());
+        if(tick==width) test.expect_low("MID ends after 16 lines",test.sync_level());
         const bool now=test.published_vsync();
         if(now&&!previous_pub) rise=tick;
         if(!now&&previous_pub) fall=tick;
         previous_pub=now;
     }
-    test.expect_high("public MID rose after logical",rise>0&&rise<kClockTicksPerCharacter);
-    test.expect_high("public MID preserves16physical lines (full unsigned width)",fall>rise && fall-rise==width);
+    test.expect_high("MID pin rises five clocks after logical VS", rise == 5);
+    test.expect_high("public MID preserves 16 physical lines",fall>rise && fall-rise==width);
 }
 
 
-// Setup-only helper for new ticket cancellation and the actual-midpoint edge.
-void prepare_type1_live_r7_pending(TestBench& test, unsigned c0) {
+// Enter an even IVM raster before the midpoint.
+void prepare_type1_live_r7(TestBench& test, unsigned c0) {
     test.prepare_for_reset(1);
     const std::array<std::pair<std::uint8_t,std::uint8_t>,10> regs = {{
         {0,63},{1,40},{2,46},{3,0x41},{4,31},{5,0},{6,25},
@@ -1695,28 +1785,32 @@ void prepare_type1_live_r7_pending(TestBench& test, unsigned c0) {
         if(origins>=3 && test.row_counter()==0 &&
            test.line_counter()==2 && test.c0()==c0) break;
     }
-    if(c==100000) throw TestFailure("pending lifecycle setup not reached");
-    test.expect_low("lifecycle no earlier pulse",test.sync_level());
+    if(c==100000) throw TestFailure("even MID setup not reached");
+    test.expect_low("no pulse before the write",test.sync_level());
 }
 void test_type1_live_r7_actual_midpoint(TestBench& test) {
-    prepare_type1_live_r7_pending(test,30);
-    // At the next CLKEN oldhcc=30,hcc_next=31: this IS the midpoint event.
+    prepare_type1_live_r7(test,30);
     test.write_selected_register_at_clken(0);
-    test.expect_byte("coincident livewrite advances to actual midpoint",31,test.c0());
-    test.expect_high("coincident livewrite is not stranded past actual midpoint",test.sync_level());
+    test.expect_byte("first write enters C0=31", 31, test.c0());
+    test.expect_low("C0=31 precedes MID", test.sync_level());
+    test.write_selected_register_now(127);
+    test.run_to_c0(32);
+    test.expect_low("withdrawn before MID", test.sync_level());
+    test.write_selected_register_at_clken(0);
+    test.expect_byte("coincident write enters MID", 33, test.c0());
+    test.expect_high("MID compares the incoming R7", test.sync_level());
 }
-void test_type1_live_ticket_context_cancel(TestBench& test,unsigned context) {
-    prepare_type1_live_r7_pending(test,8);
+void test_type1_mid_context_change(TestBench& test,unsigned context) {
+    prepare_type1_live_r7(test,8);
     test.write_selected_register_now(0);
-    test.expect_low("accepted ticket has no early pulse",test.sync_level());
-    // Move the live comparison away before context replacement; a subsequent
-    // pulse can therefore only be a leaked accepted ticket, not a new match.
+    test.expect_low("no early pulse before MID",test.sync_level());
+    // Withdraw equality before replacing the context so no fresh match is possible.
     test.write_selected_register_now(127);
     if(context==0) test.reset();
     else test.load_snapshot_registers({63,40,46,0x41,31,0,25,127,3,7});
     for(unsigned t=0;t<2*64*kClockTicksPerCharacter;++t) {
-        test.expect_low("context replacement discards old logical ticket",test.sync_level());
-        test.expect_vsync_low("context replacement discards old public ticket");
+        test.expect_low("no old logical pulse after context change",test.sync_level());
+        test.expect_vsync_low("no old pin pulse after context change");
         test.run_clock_ticks(1);
     }
 }
@@ -2440,7 +2534,7 @@ void test_r0_zero_freeze_after_reset_reselection(TestBench& test) {
 void test_type0_interlace_r0_zero_freezes_vsync_count(TestBench& test) {
     test.set_crtc_type(0);
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
-        {0, 15}, {1, 8}, {2, 10}, {3, 0x11}, {4, 0},
+        {0, 15}, {1, 8}, {2, 10}, {3, 0x21}, {4, 0},
         {5, 0},  {6, 1}, {7, 1},  {8, 3},    {9, 0},
     }};
     for (const auto& [address, value] : registers) {
@@ -2449,39 +2543,33 @@ void test_type0_interlace_r0_zero_freezes_vsync_count(TestBench& test) {
     test.select_register(7);
     test.reset();
 
-    // Start a one-count VSYNC in field=0 at C0=3.  Its partial-line guard is
-    // consumed by the genuine C0=15->0 line tick, which also enters field=1.
-    // Thus C3h=0 while VSYNC remains active at C0=0 in the half-line field.
+    // MODEL LIMIT [C0-VSYNC-PIN-DELAY] Skip the partial line, then
+    // freeze between the first and second whole lines with both levels up.
     write_r7_zero_at_hcc(test, 3);
     test.run_characters(12);
-    test.expect_vsync_high("interlaced VSYNC reaches the next line active");
-    test.expect_field_low("interlaced VSYNC remains in the half-line field");
-
-    // Land R0=0 at nCLKEN while C0 is already zero.  A frozen type-0 C0 must
-    // not masquerade as the field=1 half-line predicate on every CLKEN.
+    test.expect_high("logical VS on first whole line", test.snapshot_vsync());
+    test.expect_vsync_low("partial line did not reach the even tap");
+    test.expect_field_high("R6 > R4 keeps the even IVM field");
+    test.run_characters(7);
+    test.expect_vsync_low("before midpoint");
+    test.run_characters(1);
+    test.expect_vsync_high("pin rises at C0=8");
+    test.run_characters(8);
+    test.expect_byte("second whole line", 0, test.c0());
     test.select_register(0);
     test.write_selected_register_at_nclken(0);
-    test.run_characters(3);
-    test.expect_vsync_high(
-        "type 0 interlaced R0=0 freeze does not consume C3h character-wise");
-    // RA is the split C9.VMA now (F10, section 19.8.1): C9 frozen at 0 and
-    // ParityC9 seeded from ParityFrame, which this register set freezes at
-    // 0 because R6=1 > R4=0 (section 19.5.2 p.206: ParityR6 stops updating
-    // when C4 never reaches R6, so every frame stays even).  The pre-F10
-    // approximation OR'd the field toggle into bit 0 and expected 1; the
-    // documented value for this configuration is 0.  The assertion's intent
-    // -- the raster value holds constant through the freeze -- is unchanged.
-    test.expect_ra("type 0 interlaced R0=0 keeps the raster frozen", 0);
-
-    // Widening R0 restores the real half-line predicate.  With R0=7 it lands
-    // at C0=2->3: no earlier character may end VSYNC, and that count ends it.
+    for (int c = 0; c < 3; ++c) {
+        test.run_characters(1);
+        test.expect_high("frozen logical VS", test.snapshot_vsync());
+        test.expect_vsync_high("frozen even tap");
+        test.expect_ra("frozen raster", 0);
+    }
     test.write_selected_register_at_nclken(7);
-    test.run_characters(2);
-    test.expect_vsync_high("recovered interlaced VSYNC waits for R0/2");
-    test.run_characters(8);
-    test.expect_vsync_high("the counted line ends before the pin's half-line delay");
-    test.run_characters(1);
-    test.expect_vsync_low("recovered interlaced VSYNC ends at R0/2");
+    for (unsigned c = 1; c <= 12; ++c) {
+        test.run_characters(1);
+        test.expect_byte("logical fall at seam", c < 8, test.snapshot_vsync());
+        test.expect_byte("pin fall at C0=4", c < 12, test.published_vsync());
+    }
 }
 
 void test_type0_r0_zero_c9_equal_single_c4_increment_deferred(TestBench& test) {
@@ -8697,9 +8785,33 @@ void test_type0_r7_off_strobe_publication(TestBench& test) {
     test.expect_byte("R7 matches before the next character strobe", 12, test.c0());
     test.expect_vsync_low("R7 has not matched the departing raster");
     test.write_selected_register_now(0);
-    test.run_clock_ticks(1);
+    test.expect_high("logical rise on W7", test.snapshot_vsync());
     test.expect_ra("RA remains interlaced after the live mode write", 2);
-    test.expect_vsync_high("R7 publishes immediately on the departing interlaced raster");
+    do {
+        test.expect_vsync_low("direct pin waits for CLKEN");
+        test.run_clock_ticks(1);
+    } while (test.tick_in_character() != 1);
+    test.expect_vsync_low("direct pin low through CLKEN");
+    test.run_clock_ticks(1);
+    test.expect_vsync_high("direct pin published one clock after CLKEN");
+    test.run_characters(64 - 13 + 16 * 64 - 1);
+    test.expect_vsync_high("last character of the last full line");
+    test.run_characters(1);
+    test.expect_vsync_low("direct pin expires after sixteen full lines");
+
+    // R8 selects between the sampled sources on every master clock.
+    test.load_snapshot_registers({63, 40, 46, 0x2e, 38, 0, 25, 1, 1, 7});
+    test.select_register(8);
+    test.reset();
+    test.run_characters(8 * 64 + 12);
+    test.run_clock_ticks(4);
+    test.expect_high("logical pulse before midpoint", test.snapshot_vsync());
+    test.write_selected_register_now(0);
+    test.expect_vsync_low("pin register on W8");
+    test.run_clock_ticks(1);
+    test.expect_vsync_high("W8 exposes direct tap one clock later");
+    test.run_characters(2 * 64 - 12);
+    test.expect_vsync_low("W8 leaves the direct expiry unchanged");
 }
 
 
@@ -9170,7 +9282,7 @@ void test_type0_blocked_vsync_ivm_exit(TestBench& test) {
     test.run_to_c0(3);
     test.expect_c4("exit-line R9 match increments C4 into the R7 match", 2);
     test.expect_line("exit-line R9 match resets C9", 0);
-    test.expect_vsync_low("ordinary-row rearm does not fire on the IVM exit");
+    test.expect_vsync_high("C4 change rearms the match on IVM exit");
 }
 
 // ---------------------------------------------------------------------------
@@ -9500,9 +9612,9 @@ void test_vsync_frames(TestBench& test, unsigned type, unsigned r9,
         const bool now = test.sync_level();
         if (watching && now && !previous) {
             ++pulses;
-            // C0=R0/2 is 31; an odd frame starts at the origin seam.
+            // MODEL LIMIT [C0-VSYNC-PIN-DELAY, C1-MID-VSYNC-R8] Even slots differ.
             test.expect_byte("D1 incoming parity selects pulse phase",
-                             (frames & 1) ? 0 : 31, test.c0());
+                             (frames & 1) ? 0 : (type ? 33 : 32), test.c0());
             rise_at = c;
         }
         if (watching && !now && previous && rise_at) {
@@ -9544,7 +9656,7 @@ void test_vsync_r7_origin_write(TestBench& test, unsigned type, bool on_edge,
         test.expect_byte("D1 write reaches origin C0", 0, test.c0());
         test.expect_byte("D1 R7 origin seam",
                          !cancel && !(frame & 1), test.sync_level());
-        test.run_characters(31);
+        test.run_characters(type ? 33 : 32);
         test.expect_byte("D1 R7 origin after midpoint", !cancel, test.sync_level());
         test.run_characters(20 * 64); // complete pulse before next trial
     }
@@ -9576,7 +9688,8 @@ void test_vsync_overlap_phase(TestBench& test, unsigned type) {
     }
     while (!test.sync_level() && ++wait < 4000) test.run_characters(1);
     if (wait >= 4000) throw TestFailure("D1 overlap fixture did not start");
-    test.expect_byte("D1 overlap starts at midpoint", 31, test.c0());
+    const unsigned slot = type ? 33 : 32;
+    test.expect_byte("D1 overlap starts at midpoint", slot, test.c0());
     test.run_characters(64);
     test.write_register(7, 0);
     // French 16.2: R3v=0 means 16 lines (type 1 is always 16).
@@ -9584,11 +9697,11 @@ void test_vsync_overlap_phase(TestBench& test, unsigned type) {
     // Type 1: 10 even + 9 odd lines (§19.6.2 p.217), starts on even line 2.
     // In both cases the sixteenth count lands on the final odd-line MID.
     test.run_characters(15 * 64);
-    test.expect_byte("D1 overlap final count is still a midpoint", 31, test.c0());
+    test.expect_byte("D1 overlap final count is still a midpoint", slot, test.c0());
     test.expect_byte("D1 seam predicate cannot extend pulse at midpoint", 0, test.sync_level());
-    test.run_characters(33);
+    test.run_characters(64 - slot);
     test.expect_byte("D1 incoming even frame waits at seam", 0, test.sync_level());
-    test.run_characters(31);
+    test.run_characters(slot);
     test.expect_byte("D1 next pulse starts at its own midpoint", 1, test.sync_level());
 }
 
@@ -9630,7 +9743,8 @@ void test_type0_b1_progressive_origin_after_ivm(TestBench& test) {
     test.load_snapshot_registers({63, 40, 46, 0x4e, 38, 6, 127, 0, 3, 7});
     if (!test.run_to_frame_start(400)) throw TestFailure("B1 IVM origin missing");
     test.expect_byte("IVM starts with VSYNC quiet before midpoint", 0, test.sync_level());
-    test.run_to_c0(31);
+    test.run_to_c0(32);
+    test.expect_vsync_low("midpoint before publication");
     test.run_clock_ticks(1);
     test.expect_byte("IVM starts VSYNC at its midpoint", 1, test.sync_level());
     test.run_characters(5 * 64);
@@ -9659,11 +9773,17 @@ void test_type0_terminal_r7_keeps_preorigin_phase(TestBench& test) {
     test.expect_vsync_low("VSYNC quiet before R7 write");
     test.write_selected_register_at_nclken(0);
     test.expect_byte("R7 write completes before origin edge", 63, test.c0());
-    test.expect_byte("R7 equality starts immediate logical VSYNC", 1, test.snapshot_vsync());
-    unsigned pulse = 0;
-    while (test.snapshot_vsync() && ++pulse < 6*64) test.run_characters(1);
-    if (pulse == 6*64) throw TestFailure("R7 pulse failed to expire");
-    test.expect_byte("R8=0 selects the undelayed pulse", 0, test.c0());
+    // R8=0 exposes the direct pin. It cannot identify the latched field.
+    test.run_to_c0(0);
+    test.expect_vsync_low("terminal W7 stays low through origin CLKEN");
+    test.run_clock_ticks(1);
+    test.expect_high("logical pulse at the save sample", test.snapshot_vsync());
+    test.expect_vsync_high("origin CLKEN plus one clock");
+    test.run_clock_ticks(256 * kClockTicksPerCharacter - 1);
+    test.expect_byte("expiry seam", 0, test.c0());
+    test.expect_vsync_high("last clock of the four-line pulse");
+    test.run_clock_ticks(1);
+    test.expect_vsync_low("pulse ends exactly 256 characters after publication");
 }
 
 // Reduce B1's Even 0186 switch to a prospective terminal row. With
@@ -10649,10 +10769,10 @@ void t28_type1_addline_frame_duration(TestBench& test, unsigned r8, unsigned r5)
         const bool vsync = test.sync_level();
         if (origins && vsync && !previous_vsync) {
             const bool parity = origins & 1;
-            const unsigned phase = parity ? 0 : 31;
+            const unsigned phase = parity ? 0 : 33;
             test.expect_byte("t28 origin VSYNC phase", phase, test.c0());
             if (have_rise) {
-                const unsigned old_phase = last_rise_parity ? 0 : 31;
+                const unsigned old_phase = last_rise_parity ? 0 : 33;
                 const unsigned expected = (base_lines + !last_rise_parity) * 64
                                         + phase - old_phase;
                 if (c - last_rise != expected)
@@ -10718,7 +10838,7 @@ void t28_type1_addline_vsync_at_extra_row(TestBench& test) {
             rise_at = c;
             test.expect_byte("t28i only even frames add a line", 0, origins & 1);
             test.expect_c4("t28i VSYNC starts on added C4=R4+1 row", 4);
-            test.expect_byte("t28i added-line VSYNC starts at midpoint", 31, test.c0());
+            test.expect_byte("t28i added-line VSYNC starts at midpoint", 33, test.c0());
         }
         if (!vsync && previous_vsync) {
             ++falls;
@@ -10944,8 +11064,8 @@ void t29_type0_odd_r9_switch_line(TestBench& test) {
 }
 
 // t29h: an R7 write that starts VSYNC in the first line of C4=3. The odd frame
-// has C9.VMA=0 there and shows the pulse at C9.VMA=2, one line later (ACCC
-// §19.5.2 p.207). The R7 value before the write takes no part.
+// has C9.VMA=0 there. F112–123 place the edge two lines later, including
+// the partial line (C0-VSYNC-PIN-DELAY, French §19.5.2 p.207).
 void t29_type0_odd_r9_vsync_write(TestBench& test) {
     for (const std::uint8_t old_r7 : {60, 61}) {
         test.set_crtc_type(0);
@@ -10966,7 +11086,15 @@ void t29_type0_odd_r9_vsync_write(TestBench& test) {
         test.expect_vsync_low(tag + " line of the write");
         test.run_to_c0(10);
         test.expect_ra(tag + " next line", 2);
-        test.expect_vsync_high(tag + " next line");
+        test.expect_vsync_low(tag + " first whole line");
+        test.run_to_c0(0);
+        test.expect_ra(tag + " second whole line", 4);
+        test.run_clock_ticks(1);
+        test.expect_vsync_high(tag + " delayed rise");
+        test.run_clock_ticks(8 * 64 * kClockTicksPerCharacter - 1);
+        test.expect_vsync_high(tag + " last clock");
+        test.run_clock_ticks(1);
+        test.expect_vsync_low(tag + " eight-line pin width");
     }
 }
 
@@ -11036,7 +11164,7 @@ void t29_type0_odd_r9_ivm_entry_on_odd_row(TestBench& test) {
                                    " R7=" + std::to_string(r7);
                 test.expect_vsync_high(label + " first VSYNC");
                 test.expect_byte(label + " VSYNC line", vsync_lines[parity][r7 - 2], lines);
-                test.expect_byte(label + " VSYNC character", parity ? 0 : 31, test.c0());
+                test.expect_byte(label + " VSYNC character", parity ? 0 : 32, test.c0());
                 test.expect_c4(label + " VSYNC row", r7);
                 test.expect_ra(label + " VSYNC raster", parity && (r7 & 1) ? 2 : (parity ^ (r7 & 1)));
             }
@@ -11432,7 +11560,7 @@ int main(int argc, char** argv) {
          [](TestBench& t) { type0_vsync_permission(t, 38, 0, 3, 2); }},
         {"type0_vsync_permission_ivm_exit", "MODEL LIMIT [C0-VSYNC-ROW-REARM], ACCC FR p.221",
          [](TestBench& t) { type0_vsync_permission(t, 38, 0, 3, 2, true); }},
-        {"type0_blocked_vsync_adjustment_entry", "Preserve adjustment entry, French ACCC v1.11 §11.2.2 pp.82–83",
+        {"type0_blocked_vsync_adjustment_entry", "C0-VSYNC-ROW-REARM, adjustment entry, French ACCC v1.11 §11.2.2 pp.82–83",
          test_type0_blocked_vsync_adjustment_entry},
         {"t02b_type0_r7_hcc1_blocked", "ACCC v1.10 section 16.4.1; F3",
          test_type0_r7_hcc1_blocked},
@@ -11463,6 +11591,14 @@ int main(int argc, char** argv) {
         {"t36a_b18_vsw_elapsed_counter",
          "ACCC v1.11 FR sections 6.1.2 p.34, 14.2 p.133, 16.4.1 p.170; B18 AF",
          test_b18_vsw_elapsed_counter},
+        {"type0_vsync_no_zero_midpoint", "C0-VSYNC-PIN-DELAY, R0=0 after h=0",
+         test_type0_vsync_no_zero_midpoint},
+        {"type0_odd_r7_on_seam", "C0-R7-ROW-END, odd DI with R7 previously even",
+         test_type0_odd_r7_on_seam},
+        {"type1_mid_active_write", "C1-MID-VSYNC-R8, continuous replacement at expiry",
+         [](TestBench& t) { test_type1_mid_active_write(t, false); }},
+        {"type1_mid_after_direct", "C1-MID-VSYNC-R8, direct pulse ends before MID",
+         [](TestBench& t) { test_type1_mid_active_write(t, true); }},
         {"t02i_type0_interlace_count_boundaries", "ACCC v1.10 sections 16.4-16.5; F3",
          test_type0_interlace_count_boundaries},
         {"t02k_type0_pending_skip_snapshot_load", "CRTC snapshot-load contract; F3/F11d",
@@ -11477,7 +11613,7 @@ int main(int argc, char** argv) {
          "ACCC v1.11 English section 16.4.1.2 p.170 (FR §16.4.1.2 p.171); author-confirmed 2026-08-31",
          test_type0_vsync_qualified_r0_one_counts_two_characters},
         {"t02n1_type1_ai_short_line_vsync_samples",
-         "Original CRTC1 AI/008D photo; French ACCC 13.3 p115, 14.2 p133, 16.4.2 p171; B26 candidate",
+         "Original CRTC1 AI/008D photo; French ACCC 13.3 p115, 14.2 p133, 16.4.2 p171; C1-VSYNC-R0-ZERO",
          test_type1_ai_short_line_vsync_samples},
         {"t02n2_type1_r0_one_vsync_expires",
          "French ACCC v1.11 14.2 p133 and 16.4.2 p171; AI/008D negative control",
@@ -11502,10 +11638,10 @@ int main(int argc, char** argv) {
          test_type1_live_r7_actual_midpoint},
         {"t02v_type1_live_r7_pending_reset",
          "CRTC reset context; accepted live MID comparison lifecycle",
-         [](TestBench& t) { test_type1_live_ticket_context_cancel(t, 0); }},
+         [](TestBench& t) { test_type1_mid_context_change(t, 0); }},
         {"t02w_type1_live_r7_pending_snapshot",
          "CRTC SNA context replacement; accepted live MID comparison lifecycle",
-         [](TestBench& t) { test_type1_live_ticket_context_cancel(t, 1); }},
+         [](TestBench& t) { test_type1_mid_context_change(t, 1); }},
         {"type1_mid_late_r7_continuing_row", "C1-MID-VSYNC-R8, next MID still in row 3",
          [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 40, 3}}, 3); }},
         {"type1_mid_late_r7_departing_row", "C1-MID-VSYNC-R8, next MID in row 4",
@@ -12247,7 +12383,7 @@ int main(int argc, char** argv) {
         {"t30c_type0_ivm_exit_frozen_mismatch_resumes_frames",
          "Hardware SHAKER B1 00FB/00FC; ACCC v1.11 FR section 19.8.1 p.221",
          test_type0_ivm_exit_frozen_mismatch_resumes_frames},
-        {"type0_blocked_vsync_ivm_exit", "Preserve t30b IVM exit, French ACCC v1.11 §19.8.1 p.221",
+        {"type0_blocked_vsync_ivm_exit", "C0-VSYNC-ROW-REARM, t30b IVM exit, French ACCC v1.11 §19.8.1 p.221",
          test_type0_blocked_vsync_ivm_exit},
         // t31: F13 exact half-character border pulse.
         {"t31a_type0_half_character_border_no_skew",
