@@ -490,7 +490,8 @@ module crtc_type2_test;
 
 	// C2-START-DEADLINE. The old R1 still transfers VMA on entry to
 	// C0=R1 (FR §17.4.3 p.186). A later equality in border can transfer
-	// again. Moving R1 back onto the current C0 cannot create an entry.
+	// again. MODEL LIMIT [C2-R1-LIVE]: moving R1 onto the current C0
+	// after entry is too late for an address transfer.
 	task automatic verify_r1_transfer(input int x, input logic [7:0] new_r1,
 	                                  input logic [13:0] expected);
 		nreset = 0;
@@ -540,10 +541,10 @@ module crtc_type2_test;
 		find_origin();
 		repeat (32 + 2) step(1);
 		write_reg(6, 0);
-		if (!de || ra !== 1) $fatal(1, "expected display before the R6 byte edge");
-		nclken = 1;
+		if (!de || ra !== 1) $fatal(1, "expected display on the R6 write");
+		// MODEL LIMIT [C2-R6-LIVE]: stored equality closes before
+		// the 40010 takes its first byte on nCLKEN.
 		step(0);
-		nclken = 0;
 		if (de) $fatal(1, "R6=0 did not close the second raster");
 		repeat (4) step(1);
 		write_reg(6, 12);
