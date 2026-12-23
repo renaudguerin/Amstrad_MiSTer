@@ -1,6 +1,7 @@
 // Technical information sourced from the "Amstrad CPC CRTC Compendium"
 // by Longshot (CC BY-NC-ND).
 // Bounded production-T80 executed-instruction validation harness for B8-1.
+#include "classic_crtc_clock.h"
 #include "Vcrtc_t80_top.h"
 #include "verilated.h"
 #include <iostream>
@@ -238,6 +239,12 @@ void run_outi_r5_rfd(bool on_r0) {
     b.check(b.d.ma == 0x1234, "ma must be reloaded to 0x1234 on current engine");
   } else {
     b.check(b.d.ma == 0x123c, "early OUTI (RFD1) must keep the ordinary row address");
+  }
+  if (on_r0) {
+    // seam() consumed CLKEN. The OUTI strobe releases before the next
+    // GA byte fetch. Check the clock used by the stand-alone pin drivers.
+    b.run(kClassicNClkEnPhase - 1);
+    b.check(b.d.cclk_p && !b.d.write_active, "OUTI must release before nCLKEN at the fixture phase");
   }
   b.pos(2, 0, 0);
   b.check(b.d.ma == (on_r0 ? 0x1234 : 0x1244), "OUTI next-row address");

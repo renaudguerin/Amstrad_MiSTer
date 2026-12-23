@@ -29,16 +29,18 @@ output word. The default reference is the last revision before the test
 conversion. Only the comparison needs that history. Use a reference with
 the same CRTC ports and the original three RTL filenames.
 
-Each chip runs separately with its type fixed. Phase 0 is CLKEN and
-phase 32 is nCLKEN. The production T80 fixture shows OUT (C),r starting
+Each chip runs separately with its type fixed. In a 64-clock character,
+the classic Gate Array drives CLKEN at phase 0 (S=03) and nCLKEN at
+phase 44 (S=E0), eleven 16 MHz steps later. The production T80 fixture
+checks that OUTI releases before nCLKEN. It shows OUT (C),r starting
 at phase 9 and OUTI at 57, both ending at phase 33 of the following
 character. The latter presents WRITE_HELD through phase 0, then ENABLE.
 The soak drives these strobe shapes with fixed-seed data and idle times.
 Some phase-9 data writes repeat without a register select, with starts
 4–7 characters apart. In the T80 fixture, OUT (C),C followed by zero to
 three NOPs and OUT (C),D gives those four intervals. The soak itself
-does not execute instructions. The shorter direct-pin vectors isolate
-individual comparator edges.
+does not execute instructions. The synthetic direct-pin vectors isolate
+individual comparator edges with enables at ticks 0 and 8 of 16.
 
 Both legacy register-only loads and v3 restores follow owner reset and
 apply on CLKEN (rtl/sna_apply.v). For v3, take the reference chip’s

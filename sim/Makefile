@@ -109,7 +109,7 @@ hardware-loop-host-test:
 	python3 -m unittest discover -s ../scripts/hardware-loop -p 'test_*.py'
 
 # See soak-golden-history.md. An empty override prints a candidate hash.
-SOAK_EXPECT ?= c1dc7efa1f129865
+SOAK_EXPECT ?= fdafabc744129865
 
 soak: $(TEST_BIN)
 	$(TEST_BIN) --soak $(SOAK_EXPECT)
@@ -137,7 +137,7 @@ soak-compare:
 	$(SOAK_DIR)/dut/crtc_compare --soak-compare
 	@echo "All CRTC observations match $(SOAK_REF)"
 
-$(TEST_BIN): $(RTL) $(TEST_SRC) Makefile
+$(TEST_BIN): $(RTL) $(TEST_SRC) Makefile classic_crtc_clock.h
 	$(VERILATOR) $(VERILATOR_FLAGS) --Mdir $(OBJ_DIR) -CFLAGS "$(CXXFLAGS)" \
 		-o $(notdir $(TEST_BIN)) $(RTL) $(TEST_SRC)
 
@@ -340,7 +340,7 @@ CRTC_T80_BIN := $(OBJ_DIR)/crtc_t80/crtc_t80_tests
 crtc-t80-test: $(CRTC_T80_BIN)
 	$<
 
-$(CRTC_T80_BIN): $(CRTC_T80_RTL) crtc_t80_test.cpp Makefile
+$(CRTC_T80_BIN): $(CRTC_T80_RTL) crtc_t80_test.cpp Makefile classic_crtc_clock.h
 	mkdir -p $(OBJ_DIR)/crtc_t80
 	$(VERILATOR) --cc --exe --build --top-module crtc_t80_top -UVERILATOR \
 		--Mdir $(OBJ_DIR)/crtc_t80 -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
@@ -466,7 +466,7 @@ plus-production-t80-test: $(T80_NETLIST)
 plus-d5-cart-timing: $(T80_NETLIST)
 	"$(MAKE)" -C plus d5-cart-timing
 
-$(CRTC_T80_OLD_BIN): $(CRTC_T80_OLD_RTL) crtc_t80_test.cpp Makefile
+$(CRTC_T80_OLD_BIN): $(CRTC_T80_OLD_RTL) crtc_t80_test.cpp Makefile classic_crtc_clock.h
 	mkdir -p $(OBJ_DIR)/crtc_t80_old
 	$(VERILATOR) --cc --exe --build --top-module crtc_t80_top -UVERILATOR \
 		--Mdir $(OBJ_DIR)/crtc_t80_old -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
@@ -510,7 +510,7 @@ ascal-field-test: $(VIDEO_FIELD_BIN)
 		--recovery-trace $(VIDEO_FIELD_TRACES)/recovery.txt \
 		--recovery-trace $(VIDEO_FIELD_TRACES)/border-recovery.txt
 
-$(VIDEO_FIELD_BIN): $(VIDEO_FIELD_SRC) video_field_test.cpp Makefile
+$(VIDEO_FIELD_BIN): $(VIDEO_FIELD_SRC) video_field_test.cpp Makefile classic_crtc_clock.h
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --exe --build -j 4 --top-module video_field_test_top \
 		--Mdir $(OBJ_DIR)/video_field -Wno-fatal \
