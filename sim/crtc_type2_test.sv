@@ -530,6 +530,28 @@ module crtc_type2_test;
 		end
 	endtask
 
+	// C2-R6-LIVE. C4=0 is ordinary once C9 has left zero. R6 closes
+	// display without preventing the row transfer (FR §18.2.2 p.189).
+	task automatic verify_second_raster_r6;
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(3);
+		find_origin();
+		repeat (32 + 2) step(1);
+		write_reg(6, 0);
+		if (!de || ra !== 1) $fatal(1, "expected display before the R6 byte edge");
+		nclken = 1;
+		step(0);
+		nclken = 0;
+		if (de) $fatal(1, "R6=0 did not close the second raster");
+		repeat (4) step(1);
+		write_reg(6, 12);
+		repeat (26) step(1);
+		if (de || ma !== 14'h1288 || ra !== 0)
+			$fatal(1, "after R6 restore DE=%b MA=%04x RA=%0d", de, ma, ra);
+	endtask
+
 	task automatic verify_zero_r1_pointer;
 		nreset = 0;
 		step(0);
@@ -720,6 +742,7 @@ module crtc_type2_test;
 		verify_r1_transfer(9, 16, 14'h1290);
 		verify_r1_transfer(16, 16, 14'h1288);
 		verify_terminal_pointer();
+		verify_second_raster_r6();
 		verify_zero_r1_pointer();
 		verify_zero_r1_row_advance();
 		verify_hcc_overflow_address();

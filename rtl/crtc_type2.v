@@ -443,6 +443,13 @@ always @(posedge CLOCK) begin
 		// edge. Line entry reopens display without an R1 transfer.
 		if (nCLKEN && line_end) horizontal_display <= 0;
 
+		// HARDWARE VERIFIED [C2-R6-LIVE]: a brief R6 match outside
+		// C4=C9=0 closes display until frame entry (ACCC §18.2.2 p.189).
+		// MODEL LIMIT [C2-R6-LIVE]: sample on either CCLK edge, even
+		// behind horizontal border. Frame entry below takes priority.
+		if ((CLKEN || nCLKEN) && (row != 0 || raster != 0) && row == v_displayed)
+			vertical_display <= 0;
+
 		if (!CLKEN && frame_reload_open && write_selected) begin
 			case (selected)
 				5'd12: next_line_addr[13:8] <= DI[5:0];
