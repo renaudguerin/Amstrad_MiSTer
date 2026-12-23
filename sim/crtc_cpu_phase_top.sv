@@ -13,11 +13,11 @@ module crtc_cpu_phase_top(
  input [7:0] video_data,
  output [7:0] seq, c0,
  output [6:0] row,
- output [4:0] line, r5,
+ output [4:0] line,
  output [3:0] c3,
  output raw_hsync,
- output pending, in_adj, vde, vde_r, de_out,
- output ce16, phi_p, cclk_p, cclk_n, write_active, arm, vma_flag, parity_flag,
+ output in_adj, de_out,
+ output ce16, phi_p, cclk_p, cclk_n, write_active,
  output [13:0] ma,
  output [7:0] bus_data,
  output [5:0] dac_rgb
@@ -49,20 +49,13 @@ module crtc_cpu_phase_top(
  assign cclk_n=cn;
  assign write_active=selected_write;
  assign bus_data=selected_data;
- assign c0=crtc.hcc;
- assign c3=crtc.hsc;
+ assign c0=crtc.SNAP_HCC;
+ assign c3=crtc.SNAP_HSC;
  assign raw_hsync=hs;
- assign row=crtc.row;
- assign line=crtc.line;
- assign r5=crtc.R5_v_total_adj;
- assign pending=crtc.crtc_type1_engine.rfd_r0_pending;
- assign in_adj=crtc.in_adj;
+ assign row=crtc.SNAP_ROW;
+ assign line=crtc.SNAP_LINE;
+ assign in_adj=crtc.SNAP_IN_ADJ;
  assign de_out=de;
- assign vde=crtc.vde;
- assign vde_r=crtc.vde_r;
- assign arm=crtc.crtc_type1_engine.rfd_arm;
- assign vma_flag=crtc.crtc_type1_engine.rfd_vma_flag;
- assign parity_flag=crtc.crtc_type1_engine.rfd_parity_flag;
  ga40010 ga(
    .clk(clk), .cen_16(ce_16), .fast(1'b0), .RESET_N(~reset),
    .A(2'b10), .D(video_enable ? video_data : selected_data),

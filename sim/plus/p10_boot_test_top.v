@@ -957,8 +957,6 @@ module p10_boot_test_top #(
 			else if (b7_mutation_name == "plus_sprite_ram")         b7_mutation_id = 5'd8;
 			else if (b7_mutation_name == "plus_cartridge_memory")   b7_mutation_id = 5'd9;
 			else if (b7_mutation_name == "CRTC")                    b7_mutation_id = 5'd10;
-			else if (b7_mutation_name == "crtc_type0_engine")       b7_mutation_id = 5'd11;
-			else if (b7_mutation_name == "crtc_type1_engine")       b7_mutation_id = 5'd12;
 			else if (b7_mutation_name == "ga40010")                 b7_mutation_id = 5'd13;
 			else if (b7_mutation_name == "negative_control")        b7_mutation_id = 5'd14;
 			b7_mutation_enable = (b7_mutation_id != 5'd0);
@@ -983,14 +981,6 @@ module p10_boot_test_top #(
 		release mb.crtc.DE;
 		release mb.crtc.HSYNC;
 		release mb.crtc.VSYNC;
-		release mb.crtc.crtc_type0_engine.de_index;
-		release mb.crtc.crtc_type0_engine.line_new;
-		release mb.crtc.crtc_type0_engine.line_next;
-		release mb.crtc.crtc_type0_engine.vsync_line_fire;
-		release mb.crtc.crtc_type1_engine.de_index;
-		release mb.crtc.crtc_type1_engine.line_new;
-		release mb.crtc.crtc_type1_engine.line_next;
-		release mb.crtc.crtc_type1_engine.vsync_line_fire;
 		release mb.GateArray.HSYNC_O;
 		release mb.GateArray.VSYNC_O;
 		release mb.GateArray.RED_OE_N;
@@ -1036,18 +1026,6 @@ module p10_boot_test_top #(
 					force mb.crtc.DE = 1'b1;
 					force mb.crtc.HSYNC = 1'b1;
 					force mb.crtc.VSYNC = 1'b1;
-				end
-				5'd11: begin // crtc_type0_engine
-					force mb.crtc.crtc_type0_engine.de_index = 2'b11;
-					force mb.crtc.crtc_type0_engine.line_new = 1'b1;
-					force mb.crtc.crtc_type0_engine.line_next = 5'h1f;
-					force mb.crtc.crtc_type0_engine.vsync_line_fire = 1'b1;
-				end
-				5'd12: begin // crtc_type1_engine
-					force mb.crtc.crtc_type1_engine.de_index = 2'b11;
-					force mb.crtc.crtc_type1_engine.line_new = 1'b1;
-					force mb.crtc.crtc_type1_engine.line_next = 5'h1f;
-					force mb.crtc.crtc_type1_engine.vsync_line_fire = 1'b1;
 				end
 				5'd13: begin // classic ga40010
 					force mb.GateArray.HSYNC_O = 1'b1;

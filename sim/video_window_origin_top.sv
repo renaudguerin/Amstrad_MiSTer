@@ -39,13 +39,13 @@ module video_window_origin_top (
  assign owner_type = machine.motherboard.crtc_type;
  assign c0 = integrated ? machine.motherboard.crtc4_vid.hcc : machine.classic_hcc;
  assign c4 = integrated ? machine.motherboard.crtc4_vid.charline :
-             type2 ? machine.motherboard.crtc2.row : machine.motherboard.crtc.row;
+             type2 ? machine.motherboard.crtc2.row : machine.motherboard.crtc.SNAP_ROW;
  assign c9 = integrated ? machine.motherboard.crtc4_vid.raster :
-             type2 ? machine.motherboard.crtc2.raster : machine.motherboard.crtc.line;
+             type2 ? machine.motherboard.crtc2.raster : machine.motherboard.crtc.SNAP_LINE;
  assign r1 = integrated ? machine.motherboard.crtc4_vid.R1_h_displayed :
-             type2 ? machine.motherboard.crtc2.h_displayed : machine.motherboard.crtc.R1_h_displayed;
+             type2 ? machine.motherboard.crtc2.h_displayed : machine.motherboard.crtc.SNAP_REGS[15:8];
  assign r2 = integrated ? machine.motherboard.crtc4_vid.R2_h_sync_pos :
-             type2 ? machine.motherboard.crtc2.h_sync_pos : machine.motherboard.crtc.R2_h_sync_pos;
+             type2 ? machine.motherboard.crtc2.h_sync_pos : machine.motherboard.crtc.SNAP_REGS[23:16];
  assign ce16 = machine.ce_16;
  assign selected_hb = machine.motherboard.hblank;
  assign selected_vb = machine.motherboard.vblank;

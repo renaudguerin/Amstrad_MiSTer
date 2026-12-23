@@ -25,13 +25,7 @@ module crtc_t80_top(
   output [4:0] r5,
   output [7:0] r0,
   output [13:0] ma,
-  output pending,
   output in_adj,
-  output vde,
-  output vde_r,
-  output arm,
-  output vma_flag,
-  output parity_flag,
   output [4:0] crtc_addr,
 
   // GA & clock observability
@@ -236,19 +230,13 @@ module crtc_t80_top(
   );
 
   // Assignments
-  assign c0 = crtc.hcc;
-  assign row = crtc.row;
-  assign line = crtc.line;
-  assign r5 = crtc.R5_v_total_adj;
-  assign r0 = crtc.R0_h_total;
-  assign pending = crtc_type ? crtc.crtc_type1_engine.rfd_r0_pending : crtc.crtc_type0_engine.type0_r0_widen_pending;
-  assign in_adj = crtc.in_adj;
-  assign vde = crtc.vde;
-  assign vde_r = crtc.vde_r;
-  assign arm = crtc.crtc_type1_engine.rfd_arm;
-  assign vma_flag = crtc.crtc_type1_engine.rfd_vma_flag;
-  assign parity_flag = crtc.crtc_type1_engine.rfd_parity_flag;
-  assign crtc_addr = crtc.addr;
+  assign c0 = crtc.SNAP_HCC;
+  assign row = crtc.SNAP_ROW;
+  assign line = crtc.SNAP_LINE;
+  assign r5 = crtc.SNAP_REGS[44:40];
+  assign r0 = crtc.SNAP_REGS[7:0];
+  assign in_adj = crtc.SNAP_IN_ADJ;
+  assign crtc_addr = crtc.SNAP_ADDR;
 
   assign seq = ga.S;
   assign ce16 = ce_16;
