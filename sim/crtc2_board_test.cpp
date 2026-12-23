@@ -125,7 +125,7 @@ constexpr Registers timing = {63, 40, 46, 10, 75, 0, 25, 56, 0, 0, 0, 0, 0x10, 0
 constexpr int line = clocks_per_line;
 constexpr int origin = 20 * line;
 
-std::vector<uint8_t> raster_loop(Registers regs, int reg, uint8_t value, int x, bool outi) {
+std::vector<uint8_t> setup(Registers regs) {
     std::vector<uint8_t> code;
     auto emit = [&](std::initializer_list<uint8_t> op) { code.insert(code.end(), op); };
     auto out = [&](uint8_t port, uint8_t data) {
@@ -137,8 +137,18 @@ std::vector<uint8_t> raster_loop(Registers regs, int reg, uint8_t value, int x, 
         out(0xbc, r);
         out(0xbd, regs[r]);
     }
-    out(0xbc, reg);
-    emit({0x01, 0, 0xbd});
+    // Uniform white ink and grey border, one line including padding.
+    out(0x7f, 0x00); out(0x7f, 0x41);
+    out(0x7f, 0x01); out(0x7f, 0x41);
+    out(0x7f, 0x10); out(0x7f, 0x40);
+    code.insert(code.end(), 10, 0);
+    return code;
+}
+
+std::vector<uint8_t> raster_loop(Registers regs, int reg, uint8_t value, int x, bool outi) {
+    auto code = setup(regs);
+    auto emit = [&](std::initializer_list<uint8_t> op) { code.insert(code.end(), op); };
+    emit({0x01, 0, 0xbc, 0x3e, uint8_t(reg), 0xed, 0x79, 0x01, 0, 0xbd});
     if (outi) emit({0x21, 0, 0x40}); // HL points at a run of identical bytes.
     // NOP padding relative to the end of the reset program. Check the
     // actual /WR phase in every case, including OUTI in the preceding C0.
@@ -252,6 +262,72 @@ bool check_hsync_release() {
     return pass;
 }
 
+// C2-TERMINAL-BYTE. Longshot FR §17.6.2 p.188, SHAKER A2 and A3.
+// Shorten the line during active display. MA marks the next real line
+// boundary. For R0=0 every character starts a line, even with MA stuck.
+bool check_terminal(int last, int displayed) {
+    auto regs = timing;
+    regs[1] = displayed;
+    regs[6] = 127;
+    auto code = setup(regs);
+    code.insert(code.end(), 32 * 64, 0); // NOPs through VS and frame start
+    // Keep HS out of the RGB samples. On short lines leave R2 at
+    // 46, so a missed R0 cannot start HS at the raw 255 wrap.
+    if (last == 63)
+        code.insert(code.end(), {1, 2, 0xbc, 0xed, 0x49, 0x04, 0x3e, 255, 0xed, 0x79});
+    code.insert(code.end(), {1, 9, 0xbc, 0xed, 0x49, 0x04, 0x3e, 7, 0xed, 0x79});
+    code.insert(code.end(), {1, 0, 0xbc, 0xed, 0x49, 0x04, 0x3e, uint8_t(last), 0xed, 0x79, 0x76});
+    Board b(code);
+    auto& d = b.d;
+    int vs = -1, halted = -1, start = -1, prev = -1;
+    int bad_de = 0, bad_rgb = 0;
+    const int period = (last + 1) * 64;
+    for (int t = 0; t < 64 * line; ++t) {
+        b.tick();
+        if (vs < 0 && d.video_vs) vs = t;
+        if (halted < 0 && !d.cpu_halt_n) halted = t;
+        if (vs < 0) continue;
+        int ma = (d.obs_crtc >> 24) & 0x3fff;
+        if (start < 0 && halted >= 0 && t > halted + 2 * line &&
+            (t - vs) % 64 == 0 && ma <= prev) start = t;
+        prev = ma;
+        if (start < 0) continue;
+        const int age = t - start;
+        // Raw DE follows the two board CCLK edges (model). The 40010
+        // shifts two equal bytes. Its RGB pins lag the source by 60 clocks.
+        if (age < 3 * period) {
+            int x = age % period;
+            bool ink = x < last * 64 || (displayed > last && x < last * 64 + 44);
+            if (d.video_de != ink) ++bad_de;
+        }
+        if (age >= 60) {
+            int x = (age - 60) % period;
+            bool ink = x < last * 64 + (displayed > last ? 32 : 0);
+            if (d.video_rgb != (ink ? 0x3f : 0x15)) ++bad_rgb;
+        }
+        if (age == 3 * period + 59) {
+            std::cout << "R0=" << last << " R1=" << displayed << " wrong clocks DE="
+                      << bad_de << " RGB=" << bad_rgb << '\n';
+            return !bad_de && !bad_rgb;
+        }
+    }
+    throw std::runtime_error("terminal line not found");
+}
+
+// FR §17.6.2 describes reaching R0 without an R1 match. Move R1
+// behind C0 at 36, then restore at 3 on the next line, before C0=5.
+bool check_missed_r1() {
+    auto regs = timing;
+    regs[1] = 64;
+    int bad = 0;
+    observe(regs, 1, 5, 36, false, origin + line, [&](auto& d, int age) {
+        if (age >= origin && d.video_de != (age < origin + line - 20 || age == origin + line))
+            ++bad;
+    });
+    if (bad) std::cerr << "R1 moved behind C0, wrong DE clocks=" << bad << '\n';
+    return !bad;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -355,6 +431,11 @@ int main(int argc, char** argv) {
         pass = false;
     }
 
+    for (int last : {63, 3, 1, 0}) {
+        pass &= check_terminal(last, last);
+        pass &= check_terminal(last, last + 1);
+    }
+    pass &= check_missed_r1();
     pass &= check_start_address();
     pass &= check_hsync_release();
     if (pass) std::cout << "CRTC2 board PASS: CPU I/O reads, GA HSYNC/VSYNC, blackout and VRAM display\n";

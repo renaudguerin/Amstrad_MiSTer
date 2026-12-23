@@ -903,6 +903,24 @@ is never evidence of what the chip does.
 
 ## CRTC type 2
 
+### C2-TERMINAL-BYTE
+
+- Longshot, French ACCC v1.11 §17.6.2 p.188. If C0 reaches R0
+  with horizontal display still open, the last byte is border. This
+  includes R0=0. A missed R1 leaves the pending line address alone.
+- HARDWARE VERIFIED [C2-TERMINAL-BYTE] for the visible seam. Logon
+  System original CPC Type 2 SHAKER A2 `0009_C` shows the full yellow
+  stripe at R1=63, `000A_D` a half stripe at 64. A3 `000D_B1` and
+  `0013_E1`–`0016_F2` show the short-line seams. The E and F files
+  repeat a photo pair. See the private 2026-12-23 Type 2 replay record.
+- `crtc2-board-test` checks every DE and GA RGB clock across three
+  lines at R0=0,1,3,63 with R1 equal and one higher. It also moves R1
+  behind C0 while display is open. MODEL LIMIT [C2-TERMINAL-BYTE]
+  puts the DE transition at the other CCLK edge (+44 of 64). The
+  [40010](../ga40010.md) shifts two equal eight-dot bytes. The R1=R0
+  controls locate the first output dot at +60 on this board model.
+  Measure DE, CCLK and RGB together on a Type 2 to test the pin phase.
+
 ### C2-START-DEADLINE
 
 - Longshot, French ACCC v1.11 §20.3.3 p.243 shows an OUT changing R12
