@@ -114,15 +114,14 @@ module b18_snapshot_top #(
     wire save_cart_req, save_cart_ack;
     wire [1:0] save_cart_bank;
     wire [22:0] save_cart_addr;
-    wire plus_unlocked, plus_aspage_on, plus_cart_stall;
+    wire plus_unlocked, plus_aspage_on, plus_aspage_sel, plus_cart_stall;
     wire asic_iorq, romen;
     wire plus_asic_rd, plus_vec_valid;
     wire [7:0] plus_asic_dout, plus_vec_byte, plus_io_bus_byte, plus_cart_dout;
     wire mb_mem_rd, mb_mem_wr;
     wire [11:0] board_rgb;
     assign mem_rd = !owner_reset && mb_mem_rd;
-    assign mem_wr = !owner_reset && mb_mem_wr &&
-                    !(PLUS_SAVE && plus_aspage_on && cpu_addr[15:14] == 2'b01);
+    assign mem_wr = !owner_reset && mb_mem_wr && !plus_aspage_sel;
     wire [7:0] ram_din = mem_rd ? mem_din : 8'hff;
     wire [7:0] cpu_din = !PLUS_SAVE ? ram_din :
                          plus_vec_valid ? plus_vec_byte :
@@ -388,6 +387,7 @@ sna_cpu_header sna_cpu_header
         .plus_has_tape(plus_has_tape),
         .plus_mem_wait(plus_cart_stall),
         .plus_aspage_on(plus_aspage_on),
+        .plus_aspage_sel(plus_aspage_sel),
         .plus_asic_dout(plus_asic_dout),
         .plus_asic_rd(plus_asic_rd),
         .plus_vec_byte(plus_vec_byte),

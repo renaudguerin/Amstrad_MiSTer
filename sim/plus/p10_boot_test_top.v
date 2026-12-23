@@ -355,6 +355,7 @@ module p10_boot_test_top #(
 	wire [22:0] ram_a;
 	wire  [7:0] ram_dout;
 	wire        plus_aspage_on;
+	wire        plus_aspage_sel;
 	wire  [7:0] plus_vec_byte;
 	wire        plus_vec_valid;
 	wire  [7:0] plus_asic_dout;
@@ -414,9 +415,6 @@ module p10_boot_test_top #(
 
 	assign sdram_dq = memory_dq_oe ? memory_dq : 16'hzzzz;
 	assign observed_dq = sdram_dq;
-
-	wire plus_aspage_sel = plus_mode & plus_aspage_on &
-	                       (mem_rd | mem_wr) & (cpu_addr[15:14] == 2'b01);
 
 	sdram sdram_inst (
 		.SDRAM_DQ(sdram_dq),
@@ -512,6 +510,7 @@ module p10_boot_test_top #(
 		.plus_has_tape(plus_has_tape),
 		.plus_mem_wait(plus_cart_stall),
 		.plus_aspage_on(plus_aspage_on),
+		.plus_aspage_sel(plus_aspage_sel),
 		.plus_asic_dout(plus_asic_dout),
 		.plus_asic_rd(plus_asic_rd),
 		.plus_vec_byte(plus_vec_byte),
