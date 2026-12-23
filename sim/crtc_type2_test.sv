@@ -540,7 +540,6 @@ module crtc_type2_test;
 		nreset = 1;
 		set_timing(3);
 		write_reg(9, 0);
-		write_reg(1, wide ? 32 : 8);
 		write_reg(6, 0);
 		repeat (2 * 23 * 32) begin
 			step(1);
@@ -548,6 +547,8 @@ module crtc_type2_test;
 		end
 		if (ma !== 14'h1280) $fatal(1, "no R6=0 origin");
 		for (int x = 0; x < 32; x++) begin
+			// Widen after the frame pointer has loaded at the old R1.
+			if (wide && x == 4) write_reg(1, 32);
 			if (de || ma !== 14'h1280 + 14'(x))
 				$fatal(1, "R6=0 first byte C0=%0d DE=%b MA=%04x", x, de, ma);
 			nclken = 1;
