@@ -14,10 +14,6 @@
 //
 // Type-1 CRTC engine (UM6845R behaviour), active while CRTC_TYPE is high.
 //
-// It handles C5 adjustment, C4/C9 line ends, address reloads on rows 0 and 1,
-// the fixed 16-line VSYNC, zero-width HSYNC, R6 display writes and status bit
-// 5. The wrapper decodes the CPU bus and owns the shared counters.
-
 module crtc_type1_engine
 (
 	input            CLOCK,
@@ -49,15 +45,24 @@ module crtc_type1_engine
 	input      [1:0] R8_interlace,
 	input      [4:0] R9_v_max_line,
 
-	input      [7:0] hcc,
-	input      [7:0] hcc_next,
-	input            hcc_last,
-	input            hcc_end,
-	input      [4:0] line,
-	input      [6:0] row,
-	input      [4:0] c5,
-	input            in_adj,
-	input            crtc1_adj_from_row0,
+	input            b0,
+	input            b5,
+	input            sna_ivm,
+	input            sna_r9_odd,
+	input      [6:0] SNA_ROW,
+	input      [4:0] SNA_LINE,
+	input      [4:0] SNA_VTA,
+	input            SNA_ADJ,
+	output reg [7:0] hcc,
+	output     [7:0] hcc_next,
+	output     [4:0] line,
+	output reg [6:0] row,
+	output reg [4:0] c5,
+	output reg       in_adj,
+	output           row_r6_landing,
+	output           frame_new_w,
+	output           row_new,
+	output           line_new,
 
 	input            SNA_VS,
 	input            SNA_VS_PIN,
@@ -70,20 +75,6 @@ module crtc_type1_engine
 	input      [7:0] SNA_R0,
 	input      [7:0] SNA_HCC,
 	input            vde_r,
-
-	// Wrapper-owned interlace parity state (ACCC §19.5.3).
-	input            parity_frame,
-	input            parity_c9,
-
-	// Counter next-state contributions.
-	output           line_new,
-	output     [4:0] line_next,
-	output     [4:0] c5_next,
-	output           row_frame_last,
-	output     [6:0] row_next,
-	output           row_new,
-	output           frame_adj,
-	output           adj_from_row0,
 
 	// Video pointer reload / save decisions.
 	output           reload,
@@ -101,280 +92,135 @@ module crtc_type1_engine
 	output           r6_vde_value,
 	output           r6_write_match,
 
-	// A write that widens R0 on C0=R0 asks the wrapper, which owns C0, to
-	// defer this line end (§13.7.1.2). The deferred line end returns as
-	// hcc_end.
-	output           rfd_r0_extend,
-
-	// Interlace parity updates (ACCC v1.10 §19.5.3, §19.8.2). pf_write and
-	// pc9_write store a value in the shared flops on this edge. line_poke
-	// rewrites C9 bit 0 at the 3rd and 4th microseconds after an R8 toggle.
-	output           pf_write,
-	output           pf_value,
-	output           pc9_write,
-	output           pc9_value,
-	output           line_poke,
-	output           line_poke_bit,
-
 	// Type-1 status register view (readback multiplexed by the wrapper).
 	output           status_bit5
 );
 
 
-// IVM mode flag and the two-stage R8 toggle (ACCC §19.5.3 pp.209-210, panels
-// pp.211-212, §19.8.2 p.226).
-//
-// An R8 write that changes the mode arms tog_stage. Stage A (3rd us) runs on
-// the next CLKEN and stage B (4th us) on the one after. ivm keeps the old
-// mode until stage A. A second toggle during these stages is ignored. The
-// ACCC shows only one OUT at a time.
-reg [1:0] tog_stage;   // 0 idle, 1 stage A pending, 2 stage B pending
-reg       tog_enter;
-reg       ivm;
+// UM6845R, French ACCC §§13.3,13.6.2,13.7.1 pp.115,124,126.
+// HARDWARE VERIFIED [C1-HELD-ROLLOVER] B0 can extend h without
+// postponing the vertical step. B5 can arm RFD but only W5 changes C5.
+// An enabled W0 feeds both comparisons, including the direct pin
+// case coincident with CLKEN. Only B0 bypasses one of them.
+wire [7:0] total = r0_write ? DI : R0_h_total;
+wire step = hcc == total;
+wire wrap = hcc == (b0 ? DI : total);
+assign hcc_next = wrap ? 8'd0 : hcc + 8'd1;
+assign line_new = wrap;
+wire [6:0] r4_now = r4_write ? DI[6:0] : R4_v_total;
+wire [4:0] adjust = r5_write ? DI[4:0] : R5_v_total_adj;
+wire [4:0] limit = r9_write ? DI[4:0] : R9_v_max_line;
+wire [1:0] mode = r8_write ? DI[1:0] : R8_interlace;
 
-wire r8_write_hit = CRTC_TYPE & r8_write;
-wire r8_toggle_write = r8_write_hit & ((DI[1:0] == 2'b11) != ivm);
+// French ACCC §§19.5.3,19.8.2 pp.209–212,226. Store the raster before
+// the odd-row inversion. AC, RA and the cursor see the same live decode.
+// HARDWARE VERIFIED [C1-PROBE-2] Changing R9 parity removes the inversion.
+// HARDWARE VERIFIED [C1-IVM-STAGE-A-LINE-END] The first edge counts in the new mode.
+// MODEL LIMIT [C1-IVM-STAGE-A-LINE-END] On entry settle F and b.0
+// together one character later, before any increment on that edge.
+reg [4:0] base_raster;
+reg parity_frame, ivm, settle;
+assign line = {base_raster[4:1], base_raster[0] ^ (ivm && row[0] && !R9_v_max_line[0])};
+wire count_ivm = &mode;
+wire stage_a = ivm != count_ivm;
+wire odd = parity_frame && (!settle || base_raster[0]);
+wire [4:0] base = {base_raster[4:1], settle ? odd : base_raster[0]};
+wire [4:0] decoded = {base[4:1], base[0] ^ (count_ivm && row[0] && !limit[0])};
+wire [4:0] compared = decoded + {4'd0, !limit[0]};
+wire ordinary_row_last = count_ivm ? compared[4:1] == limit[4:1] : base == limit;
+wire row_last_w = row == r4_now;
+wire pair_match = row_last_w && ordinary_row_last;
 
-wire stage_a_edge = CLKEN && tog_stage == 2'd1;
-wire stage_b_edge = CLKEN && tog_stage == 2'd2;
+// MODEL LIMIT [C1-START-COMPARE] Sample on the first clock after CLKEN.
+// Forward a newly enabled store, including R0 after a held split. A
+// nonterminal character must forget both results (FR §11.2.4 p.85).
+reg char_start, frame_was_matched, r5_was_zero;
+reg type1_add_line_active;
+always @(posedge CLOCK) begin
+	char_start <= CLKEN;
+	if (!nRESET || SNA_LOAD) begin
+		frame_was_matched <= 0;
+		r5_was_zero <= 0;
+	end else if (char_start) begin
+		frame_was_matched <= step && !in_adj && !type1_add_line_active && pair_match;
+		r5_was_zero <= step && adjust == 0;
+	end
+end
 
-// MODEL LIMIT [C1-IVM-STAGE-A-LINE-END]: when stage A falls on a line end,
-// the counters already use the new mode on that edge. The ACCC does not order
-// the two events (§19.5.3 p.210, §19.8.2 p.226). A measured frame length
-// supports this order.
-wire count_ivm = stage_a_edge ? tog_enter : ivm;
-
-// Stage A (3rd us, §19.5.3 p.210): the parity of the new C9 is C9.0, xor C4.0
-// when R9 is even, and C9.0 takes that value at once. This applies both on
-// entry and on exit, as the four X=1 panels 4(D), 2(B), 12(L) and 1(A) show.
-// Each stage reads C4 and R9 on its own edge.
-wire ivm_row_parity = row[0] & ~R9_v_max_line[0];
-wire stage_a_pc9 = line[0] ^ ivm_row_parity;
-
-// Stage B (4th us, §19.5.3 p.210). On entry, an even ParityFrame sets
-// ParityC9 to C4.0 for even R9 and to 0 for odd R9. ParityFrame then becomes
-// ParityFrame and (ParityC9 xor X). It changes to even, except when
-// ParityFrame and ParityC9 were both odd. On exit, ParityFrame and C9.0 both
-// take ParityC9.
-wire stage_b_pc9_value = parity_frame ? parity_c9 : ivm_row_parity;
-wire stage_b_pf_value = parity_frame & (stage_b_pc9_value ^ ivm_row_parity);
+// French ACCC §§11.2.4,11.3.2,11.8,19.6.2 pp.85,87,93,217.
+// HARDWARE VERIFIED [C1-R5-ZERO-MATCH] R5=0 completes on a frame pair
+// even during adjustment. A positive rematch cannot restart C5.
+// HARDWARE VERIFIED [C1-ADDED-LINE-COUNT] One extra line follows even
+// interlace completion. Only its end changes the frame parity.
+wire [4:0] next_c5 = c5 + 5'd1;
+wire done = type1_add_line_active || (adjust == 0 ? pair_match : in_adj && next_c5 == adjust);
+wire add_line = step && done && !type1_add_line_active && mode[0] && !odd;
+assign frame_new_w = step && done && !add_line;
+wire frame_adj_CRTC1 = step && !done && !in_adj && adjust != 0 &&
+                       (pair_match || (frame_was_matched && !stage_a));
+assign row_new = step && (ordinary_row_last || frame_new_w);
+wire [6:0] row_next = frame_new_w ? 7'd0 : row + 7'd1;
+assign row_r6_landing = row_new && row_next == R6_v_displayed;
+wire [4:0] next_base = ordinary_row_last ? {4'd0, count_ivm && base[0]} :
+                       base + (count_ivm ? 5'd2 : 5'd1);
+wire incoming_odd = frame_new_w ? !odd : odd;
+reg crtc1_adj_from_row0;
 
 always @(posedge CLOCK) begin
-	if(~nRESET | SNA_LOAD) begin
-		tog_stage <= 2'd0;
-		tog_enter <= 0;
-		ivm <= 0;
-	end
-	else if(CRTC_TYPE) begin
-		if(r8_toggle_write && tog_stage == 2'd0) begin
-			tog_stage <= 2'd1;
-			tog_enter <= (DI[1:0] == 2'b11);
+	if (!nRESET) begin
+		hcc <= 0;
+		row <= 0;
+		base_raster <= 0;
+		in_adj <= 0;
+		c5 <= 0;
+		parity_frame <= 0;
+	end else if (SNA_LOAD && SNA_V3) begin
+		hcc <= SNA_HCC;
+		row <= SNA_ROW;
+		base_raster <= {SNA_LINE[4:1], SNA_LINE[0] ^ (sna_ivm && SNA_ROW[0] && !sna_r9_odd)};
+		in_adj <= SNA_ADJ;
+		c5 <= SNA_VTA;
+		parity_frame <= 0;
+	end else if (CLKEN) begin
+		hcc <= hcc_next;
+		parity_frame <= incoming_odd;
+		if (row_new) row <= row_next;
+		if (frame_new_w) base_raster <= {4'd0, count_ivm && incoming_odd};
+		else if (step) base_raster <= next_base;
+		else base_raster <= base;
+		if (step) begin
+			in_adj <= !done && (in_adj || frame_adj_CRTC1);
+			c5 <= in_adj && !done ? next_c5 : 5'd0;
 		end
-		if(CLKEN) begin
-			if(stage_a_edge) begin
-				tog_stage <= 2'd2;
-				ivm <= tog_enter;
-			end
-			else if(stage_b_edge) begin
-				tog_stage <= 2'd0;
-			end
-			else if(tog_stage == 2'd0) begin
-				// No toggle in progress: follow the register. IVM starts this
-				// way when a snapshot load supplies R8=3 without a write.
-				ivm <= (R8_interlace == 2'b11);
-			end
-		end
 	end
-	else begin
-		// Type 0 is selected: do not keep toggle state for a later switch
-		// back.
-		tog_stage <= 2'd0;
-		tog_enter <= 0;
-		ivm <= 0;
+
+	// A register-only load supplies a mode, not an R8 transition.
+	if (!nRESET || SNA_LOAD) begin
+		ivm <= nRESET && sna_ivm;
+		settle <= 0;
+		type1_add_line_active <= 0;
+		crtc1_adj_from_row0 <= 0;
+	end else if (CLKEN) begin
+		ivm <= count_ivm;
+		settle <= stage_a && count_ivm;
+		if (step) type1_add_line_active <= add_line;
+		if (frame_adj_CRTC1) crtc1_adj_from_row0 <= crtc1_adj_entry_from_row0;
+		else if (row_new && row_next != 1) crtc1_adj_from_row0 <= 0;
 	end
 end
 
+// RFD uses the direct raster comparison and a separate held R5 bypass.
+wire line_last_w = decoded == limit;
+wire line_row_structure_last = ordinary_row_last || type1_add_line_active;
+wire rfd_arm = CRTC_TYPE && CLKEN && step && r5_was_zero &&
+               (adjust != 0 || (b5 && DI[4:0] != 0));
 
-// IVM counting (ACCC §19.8.2 p.226): with even R9, increment C9 first. Then
-// compare without bit 0. On a match, restart C9 from the toggled ParityC9.
-// Otherwise advance by two, whatever the parity of R9. C9 carries the parity
-// itself. Type 1 has no separate C9.VMA.
-wire [4:0] c9_pre = line + {4'd0, ~R9_v_max_line[0]};
-wire ivm_row_end = (c9_pre[4:1] == R9_v_max_line[4:1]);
-wire [4:0] c9_ivm_step = R9_v_max_line[0] ? (c9_pre + 5'd2)
-                                          : (c9_pre + 5'd1);
-// The concatenation keeps the inversion one bit wide. A bare ~parity_c9 would
-// be extended to 5 bits first and give 5'b11111.
-wire [4:0] pc9_toggled = {4'b0000, R9_v_max_line[0] ? parity_c9
-                                                    : ~parity_c9};
-
-wire [4:0] crtc1_line_max = R9_v_max_line;
-
-wire r5_write_hit = CRTC_TYPE & r5_write;
-wire [4:0] crtc1_rollover_r5 = (CLKEN && r5_write_hit) ? DI[4:0] : R5_v_total_adj;
-
-// Adjustment ends when C5+1 equals R5 at a line end. R5=0 never matches (ACCC
-// v1.10 §11.3.2).
-// HARDWARE VERIFIED [C1-ADDED-LINE-COUNT]: every even interlace frame gains one
-// physical line after its R5 lines, if any. C4 does not advance once more on it
-// when R9+1 is a multiple of R5 (ACCC §19.6.2 p.217).
-// MODEL LIMIT [C1-ADDED-LINE-COUNT]: C9 is taken to continue its ordinary count
-// on that line. Only C4 was observed, with R8=1 and R9=7.
-wire       type1_add_armed = R8_interlace[0] && !parity_frame;
-wire       rollover_r5_positive = |crtc1_rollover_r5;
-wire       crtc1_adj_end = CRTC_TYPE & in_adj & ({1'b0, c5} + 6'd1 == {1'b0, crtc1_rollover_r5}) & rollover_r5_positive;
-
-// Outside adjustment C4 is also compared by equality (ACCC v1.10 §12).
-wire       row_last_w = (row == R4_v_total);
-
-// C9 is compared by equality only (ACCC v1.10 §10.3). If R9 becomes 0 while
-// C9>0, C9 runs to 31 and wraps, so there is no shortcut for a zero limit.
-wire       line_last_w = (line == crtc1_line_max);
-
-// R5 adjustment keeps the IVM C9/C4 counting (ACCC §11.8 p.93, §19.8.2
-// p.226). With R9=7 an IVM row has four physical lines, also while C5 counts.
-// The counters, address and VSYNC all use this row end. The end of C5 and the
-// added line force their own row and frame ends.
-wire       ordinary_row_last = count_ivm ? ivm_row_end : line_last_w;
-// A live comparison, whether or not a row advances. The terminal write below
-// can keep an earlier match.
-wire       ordinary_frame_match = row_last_w && ordinary_row_last;
-
-// HARDWARE VERIFIED [C1-R5-ZERO-MATCH]: when a line ends with C4=R4, C9=R9
-// and R5=0, the frame ends, also during adjustment (ACCC §11.3.2 p.87). It
-// does not matter when R5 became 0.
-// MODEL LIMIT [C1-R5-ZERO-MATCH]: only frames with R8=0 were measured.
-wire       zero_r5_frame_end = ordinary_frame_match && !rollover_r5_positive;
-
-// The added line follows the end of adjustment, or the frame end with R5=0. It
-// always ends the frame itself.
-reg        type1_add_line_active;
-wire       type1_add_intercept = line_new && type1_add_armed &&
-                                 !type1_add_line_active &&
-                                 (crtc1_adj_end || zero_r5_frame_end);
-wire       crtc1_adj_end_eff = crtc1_adj_end || (in_adj && zero_r5_frame_end) ||
-                               (type1_add_line_active && line_new);
-
-// MODEL LIMIT [C1-START-COMPARE]: CRTC 1 is taken to compare at the start of a
-// character. A write during C0=R0 comes later and cannot take the result
-// back: an R4 or R9 write does not cancel adjustment (ACCC §11.2.4 p.85), an
-// R5 write from zero arms RFD (§11.6 pp.89-90), and an R0 write that widens
-// the frame's last line extends it (§13.7.1.2 p.126). The new values still
-// control what follows.
-reg char_start, line_was_last, frame_was_matched, r5_was_zero;
-always @(posedge CLOCK) begin
-    char_start <= CLKEN;
-    if(!nRESET || SNA_LOAD || !CRTC_TYPE) begin
-        line_was_last     <= 0;
-        frame_was_matched <= 0;
-        r5_was_zero       <= 0;
-    end
-    else if(char_start) begin
-        line_was_last     <= hcc_last;
-        frame_was_matched <= ordinary_frame_match && !in_adj && !type1_add_line_active;
-        r5_was_zero       <= R5_v_total_adj == 0;
-    end
-end
-
-// RFD ("Rupture For Dummies"): R5 goes from zero to nonzero on C0=R0.
-wire rfd_arm = CRTC_TYPE && CLKEN && hcc_last && r5_was_zero && rollover_r5_positive;
-
-wire       type1_adj_counter_end = crtc1_adj_end_eff && !type1_add_intercept;
-wire       line_row_event = type1_add_line_active ? 1'b1 :
-                           in_adj ? (ordinary_row_last | type1_adj_counter_end) :
-                                    ordinary_row_last;
-wire       line_row_structure_last = ordinary_row_last || (type1_add_line_active && !in_adj);
-assign     line_new = hcc_end;
-
-// Second RFD trigger on CRTC 1 (ACCC §13.7.1.2 p.126). An OUT(C),reg8 that
-// widens R0 on C0=R0 of the frame's last line (C9=R9, C4=R4, R5=0, no
-// adjustment) does not end that line, because the new total already applies
-// to this line end (§13.6.2 p.124). The line runs on. Where it really ends,
-// RFD arms if C9 differs from R9. If only C4 differs from R4, it arms on an
-// even ParityFrame only.
-// MODEL LIMIT [C1-RFD-R0-WIDEN]: the extension is limited to the frame's last
-// line, the only case described. Whether R0 widening on C0=R0 extends other
-// lines is unknown.
-wire [7:0] r0_now = r0_write ? DI : R0_h_total;
-wire rfd_r0_widen_at_last_line = CRTC_TYPE && CLKEN && line_was_last && (r0_now > hcc) &&
-                                 (line == crtc1_line_max) && row_last_w &&
-                                 (R5_v_total_adj == 0) && !in_adj;
-assign rfd_r0_extend = rfd_r0_widen_at_last_line;
-
-// If C9 differs from R9 at the end of the extended line, RFD always arms. If
-// only C4 differs from R4, R12/R13 are taken one frame in two, when
-// ParityFrame is even (ACCC §13.7.1.2 p.126).
-wire rfd_r0_cancelled = (line != crtc1_line_max) |
-                        ((row != R4_v_total) & ~parity_frame);
-// Decide only at the real end of the extended line. Another accepted
-// extension postpones the decision.
-wire rfd_r0_arm = rfd_r0_pending & CLKEN & hcc_end & rfd_r0_cancelled;
-
-// CRTC 1 counts adjustment lines in a separate C5 (ACCC v1.10 §11.1),
-// whatever the C9/C4 row shape is (§11.8 p.93, §19.8.2 p.226).
-// MODEL LIMIT [C1-ADJ-MATCH]: a C4=R4, C9=R9 match with R5>0 does not affect
-// the count, because C4 advances "sans tenir compte de R4" (§11.2.4 p.85).
-assign c5_next = !line_new                      ? c5 :
-                 (!in_adj || crtc1_adj_end_eff) ? 5'd0 : c5 + 5'd1;
-
-// The added line always ends the frame. Exclude adjustment entry there, even
-// if live R4/R5 writes now match, or the wrapper would give adjustment
-// priority over frame_new_w.
-wire       frame_adj_CRTC1 = !in_adj && !type1_add_line_active &&
-                             rollover_r5_positive &&
-                             (ordinary_frame_match || (frame_was_matched && !stage_a_edge));
-assign     frame_adj = frame_adj_CRTC1;
-wire       crtc1_row_frame_last = type1_add_line_active ||
-                                 (!type1_add_intercept &&
-                                  (in_adj ? crtc1_adj_end_eff :
-                                   (row_last_w & ~frame_adj_CRTC1)));
-assign     row_frame_last = crtc1_row_frame_last;
-assign     row_next = row_frame_last ? 7'd0 : row + 1'd1;
-assign     row_new = line_new & line_row_event;
-
-wire       frame_new_w = row_new & row_frame_last;
-
-// At the origin, ParityC9 equals the new ParityFrame and an odd IVM frame
-// starts at C9=1 (ACCC §19.5.3 p.209). C9 must restart from the newly toggled
-// parity, not from the ordinary row-end value.
-assign line_next = frame_new_w ? (count_ivm ? {4'b0000, ~parity_frame} : 5'd0)
-                 : count_ivm  ? (ordinary_row_last ? pc9_toggled : c9_ivm_step)
-                 :              (ordinary_row_last ? 5'd0 : line + 5'd1);
-
-// Additional-line state: set at the intercepted end and cleared by the true
-// origin that ends the line. The set term has priority on a shared edge. Both
-// terms stay high for a whole character, so the flop is gated with CLKEN.
-always @(posedge CLOCK) begin
-	if(~nRESET | SNA_LOAD | !CRTC_TYPE) type1_add_line_active <= 0;
-	else if(CLKEN && type1_add_intercept) type1_add_line_active <= 1;
-	else if(CLKEN && frame_new_w) type1_add_line_active <= 0;
-end
-
-// Parity updates for the wrapper's shared flops. ParityFrame toggles at every
-// C4=C9=C0=0, whatever R8 holds (ACCC §19.5.3 p.209). ParityC9 toggles at
-// each row end when R9 is even (§19.8.2 p.226), and C9 restarts from the
-// toggled value.
-// At the frame origin ParityC9 takes the new ParityFrame instead (§19.5.3),
-// which has priority over the row-end toggle. Stage A and an entering stage B
-// write ParityC9 explicitly and come first. A leaving stage B writes only
-// ParityFrame.
-wire c4_increment_toggle = row_new && !R9_v_max_line[0];
-assign pc9_write = stage_a_edge || (stage_b_edge && tog_enter) ||
-                   frame_new_w || c4_increment_toggle;
-assign pc9_value = stage_a_edge ? stage_a_pc9 :
-                   (stage_b_edge && tog_enter) ? stage_b_pc9_value :
-                   frame_new_w ? ~parity_frame : ~parity_c9;
-assign pf_write = stage_b_edge || frame_new_w;
-assign pf_value = stage_b_edge ? (tog_enter ? stage_b_pf_value : parity_c9)
-                                : ~parity_frame;
-assign line_poke = stage_a_edge || stage_b_edge;
-assign line_poke_bit = stage_a_edge ? stage_a_pc9 :
-                       tog_enter    ? stage_b_pc9_value : parity_c9;
-
-// RFD (ACCC §11.6-11.6.3 pp.89-92) uses the stored R5 together with the write
-// data on the C0=R0 line end. rfd_arm feeds the reload and save terms below
-// directly, so the armed state acts on that same line end. crtc1_rollover_r5
-// does the same for adjustment (§11.4 p.88).
+// French ACCC §13.7.1.2 p.126. Only W0 can postpone the vertical
+// deadline. Remember an extension until the actual vertical step.
+wire rfd_r0_widen_at_last_line = r0_write && hcc == R0_h_total && DI > hcc && line_last_w &&
+                                 row_last_w && adjust == 0 && !in_adj && !type1_add_line_active;
+wire rfd_r0_cancelled = !line_last_w || (!row_last_w && !parity_frame);
+wire rfd_r0_arm = rfd_r0_pending && CLKEN && step && rfd_r0_cancelled;
 
 reg rfd_vma_flag;
 reg rfd_parity_flag;
@@ -384,8 +230,8 @@ reg rfd_r0_pending;
 // R12/R13 (vma_flag) but keeps parity management armed (ACCC §11.6.1 p.90).
 // The R0-widening route is different: when R4 changes while C9=R9 still
 // holds, R12/R13 is used (§13.7.1.2 p.126).
-wire rfd_vma_disarm_hit = rfd_arm & (line == crtc1_line_max);
-wire rfd_vma_arm = (rfd_arm & (line != crtc1_line_max)) | rfd_r0_arm;
+wire rfd_vma_disarm_hit = rfd_arm & line_last_w;
+wire rfd_vma_arm = (rfd_arm & !line_last_w) | rfd_r0_arm;
 // HARDWARE VERIFIED [C1-RFD-PARITY]: the frame parity when RFD arms decides
 // whether VMA' is saved. An IVM toggle later in the frame does not change it
 // (ACCC §11.6.2 p.91).
@@ -406,9 +252,7 @@ wire rfd_r1_gt_r0_disarm = rfd_vma_flag &
 // If C4 was 0 just before adjustment began, VMA loads from R12/R13 while C4=1
 // in adjustment (ACCC §11.2.4 p.85). A positive R4 write on the C0=R0 entry
 // edge suppresses this reload. An R9 write there does not.
-wire [6:0] r4_now = r4_write ? DI[6:0] : R4_v_total;
-wire crtc1_adj_entry_from_row0 = CRTC_TYPE & frame_adj_CRTC1 & (row == 0) & (r4_now == 0);
-assign adj_from_row0 = crtc1_adj_entry_from_row0;
+wire crtc1_adj_entry_from_row0 = frame_adj_CRTC1 && row == 0 && row_last_w;
 // The reload applies on the line end that enters C4=1 as well as within that
 // row (ACCC §11.2.4 p.85). A terminal R9 write can delay that line end until
 // after entry.
@@ -417,9 +261,10 @@ wire crtc1_adj_row1_reload = CRTC_TYPE &
      (in_adj & crtc1_adj_from_row0 &
       (((row == 1) & ~line_row_structure_last) |
        (row_new & (row == 0) & (row_next == 7'd1))))) & (hcc_next == 0);
-wire crtc1_row0_reload = CRTC_TYPE &
-							 (frame_new_w |
-							  (~line_row_structure_last & (row == 0) & (hcc_next == 0)));
+// A held R0 split may already have reached origin while MA still increments.
+// Give the additional line the same reload request at horizontal wrap.
+wire crtc1_row0_reload = CRTC_TYPE && hcc_next == 0 &&
+                         (frame_new_w || add_line || (!line_row_structure_last && row == 0));
 wire crtc1_rfd_reload = CRTC_TYPE & rfd_vma_active & (hcc_next == 0);
 assign reload = crtc1_row0_reload | crtc1_adj_row1_reload | crtc1_rfd_reload;
 assign row0_reload = crtc1_row0_reload;
@@ -445,7 +290,7 @@ always @(posedge CLOCK) begin
 		// when RFD is triggered on C9=R9 (ACCC §11.6.1 p.90). A trigger on
 		// another line of the row sets the flag.
 		if((CLKEN && row_addr_save) | rfd_r1_gt_r0_disarm |
-		   (rfd_arm & (line == crtc1_line_max)))
+		   (rfd_arm & line_last_w))
 			rfd_vma_flag <= 0;
 		else if(rfd_vma_arm) begin
 			rfd_vma_flag <= 1;
@@ -461,12 +306,8 @@ always @(posedge CLOCK) begin
 		// Window for the R0-widening route (§13.7.1.2): opened by the
 		// accepted write and closed at the real end of the extended line,
 		// whether or not RFD arms there.
-		if(CLKEN) begin
-			if(rfd_r0_widen_at_last_line)
-				rfd_r0_pending <= 1;
-			else if(hcc_end)
-				rfd_r0_pending <= 0;
-		end
+		if (rfd_r0_widen_at_last_line) rfd_r0_pending <= 1;
+		else if (CLKEN && step) rfd_r0_pending <= 0;
 		// The optional chip variant "1-B" (RFD#10, §11.6.2 p.90) is not
 		// modelled. Every nonzero R5 value behaves as on an ordinary CRTC 1.
 	end
@@ -481,7 +322,6 @@ end
 // MODEL LIMIT [CRTC-FIELD] FIELD follows IVM immediately. ASCAL needs
 // the even-high tag of the incoming frame to survive mode writes and the
 // additional line (FR §19.7 p.219 for sync parity, ascal-field-test for polarity).
-wire incoming_odd = (CLKEN && pf_write) ? pf_value : parity_frame;
 assign FIELD = (&R8_interlace) && !parity_frame;
 always @(posedge CLOCK) begin
 	if (!nRESET || (SNA_LOAD && SNA_V3)) FRAME_FIELD <= 0;
@@ -641,7 +481,7 @@ always @(posedge CLOCK) begin
 
 		if(r6_latch_write && r6_write_match) r6_border_condition <= 1;
 
-		if(CLKEN && hcc_end) begin
+		if(CLKEN && step) begin
 			// A row change on this edge can set or clear the condition, so
 			// sample its new state.
 			if(frame_new_w) status_bit5_r <= 0;
