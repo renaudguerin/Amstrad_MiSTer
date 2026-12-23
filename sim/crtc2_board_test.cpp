@@ -327,9 +327,9 @@ bool check_terminal(int last, int displayed) {
 
 // C2-R1-LIVE. French ACCC §17.5.1 p.187 and SHAKER AO 0098.
 // Write R1=0 either side of line entry, then restore 40 before C0=40.
-// A live display match cannot replace the address comparison on entry
-// (§§17.3, 17.4.3 pp.181,186). With R1=8 restored after C0=8, only
-// a match on entry to 4 or 8 can advance the next row's MA.
+// Moving R1 away preserves the old address save (§17.4.3 p.186).
+// MODEL LIMIT [C2-R1-LIVE]: moving R1 onto C0 closes display but
+// misses that save. Restore 8 after C0=8 to isolate any MA advance.
 bool check_live_r1() {
     bool pass = true;
     auto check = [&](bool outi, int value, int x, int visible, int advance) {

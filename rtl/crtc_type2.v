@@ -214,16 +214,17 @@ wire [3:0] next_ivm_raster = ivm_raster_reset ? 4'd0 : ivm_raster + 4'd1;
 wire address_raster_end = ivm_mode ? ivm_raster == ivm_limit : raster_end;
 wire next_address_raster_end = ivm_mode ? next_ivm_raster == ivm_limit :
                               next_raster == max_raster;
-// Only the entry comparison captures VMA' (ACCC §17.4.3 p.186).
+// Moving R1 away on entry still captures VMA' (ACCC §17.4.3 p.186).
+// MODEL LIMIT [C2-R1-LIVE]: moving it onto C0 after entry does not.
 // Either comparison can end display (§17.3 p.181, §17.5.1 p.187).
 wire r1_on_entry = next_hcc == h_displayed;
-wire r1_on_write = write_selected && selected == 5'd1 && DI == hcc;
+wire at_r1 = hcc == h_displayed;
 // HARDWARE VERIFIED [C2-START-DEADLINE]: on the last line an R12 OUT
 // at C0=R1 still replaces the start byte (ACCC §20.3.3 p.243).
 // MODEL LIMIT [C2-START-DEADLINE]: use the same deadline for R13 and
 // the first enabled character of a held write. A later R1 write
 // cannot trigger another transfer here.
-wire frame_reload_open = frame_end && hcc == h_displayed && hcc != 0;
+wire frame_reload_open = frame_end && at_r1 && hcc != 0;
 // R1=0 compares before the last line is evaluated (ACCC §17.4.3 p.186). On
 // entry to a frame, only the AND half of the pointer reload runs.
 wire [13:0] line_addr_on_wrap =
@@ -441,15 +442,15 @@ always @(posedge CLOCK) begin
 		end
 
 		// HARDWARE VERIFIED [C2-R1-LIVE]: OUT R1,0 at C0=0 gives a
-		// border line. MODEL LIMIT [C2-R1-LIVE]: any live match
-		// closes on write acceptance, before the first GA byte sample.
+		// border line. MODEL LIMIT [C2-R1-LIVE]: compare stored R1
+		// between entries, before the first GA byte sample.
 		// HARDWARE VERIFIED [C2-TERMINAL-BYTE]: if R1 has not closed
 		// display, the last byte at R0 is border (ACCC §17.6.2 p.188).
 		// MODEL LIMIT [C2-TERMINAL-BYTE]: close on the opposite CCLK
 		// edge. Line entry reopens display without an R1 transfer.
 		if (CLKEN && line_end)
 			horizontal_display <= h_displayed != 0 && !hsync_next;
-		else if ((CLKEN && r1_on_entry) || r1_on_write || (nCLKEN && line_end))
+		else if ((CLKEN ? r1_on_entry : at_r1) || (nCLKEN && line_end))
 			horizontal_display <= 0;
 
 		// HARDWARE VERIFIED [C2-R6-LIVE]: outside C4=C9=0 a matching

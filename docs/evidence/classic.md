@@ -908,19 +908,26 @@ is never evidence of what the chip does.
 - Longshot, French ACCC v1.11 §17.3 p.181. The first live C0=R1
   match ends display for the line. §17.5.1 p.187 shows OUT R1,0
   still giving border at C0=0 and missing at C0=1. The address
-  transfer has its own deadline. Type 2 uses the R1 value on entry
-  (§17.4.3 p.186), even when a later write changes display.
+  transfer has its own deadline. Moving R1 away at C0=R1 still saves
+  the pointer using the old R1 (§17.4.3 p.186).
+- MODEL LIMIT [C2-R1-LIVE] treats moving R1 onto the current C0 after
+  entry as too late for the address save. Page 186 shows only the
+  opposite direction. Page 181 allows repeated matches on one line
+  without specifying this deadline.
 - HARDWARE VERIFIED [C2-R1-LIVE] for the visible bands. Logon System's
   original Type 2 CPC SHAKER photo `AO_0098_G.webp` shows solid red,
   green and red bands followed by the checker strip. The private
   2026-12-23 replay runs the SHAKE27A loop at &52FF. The four groups
   write zero at C0=62, 63, 0 and 1. The third must hide the text
-  underneath, while the fourth must allow ink.
-- MODEL LIMIT [C2-R1-LIVE] closes on the enabled write, including
-  nonzero matches and deferred OUTI. The board accepts these before
-  the 40010 samples the first byte at +44. The still cannot locate
-  the DE edge. Probe /WR, CCLK, DE and RGB for OUT and OUTI moving
-  R1 from 8 to 4 at C0=3, 4 and 5. Record MA at the next line too.
+  from the first byte, while the fourth must allow ink.
+- MODEL LIMIT [C2-R1-LIVE] compares stored R1 one clock after loading
+  it, including nonzero matches and deferred OUTI. This moves a live
+  DE fall one 64 MHz clock later than comparing the incoming data.
+  On the board OUT and OUTI now close at +10 and +2. Even the latest
+  Fast match at +42 precedes the 40010's first byte sample at +44.
+  The still cannot locate the DE edge. Probe /WR, CCLK, DE and RGB
+  for OUT and OUTI moving R1 from 8 to 4 at C0=3, 4 and 5 on C9=R9.
+  Record MA at the next line too.
   `crtc2-board-test` checks both byte samples, RGB and next-row MA
   for zero, nonzero and a write away from the old match.
 

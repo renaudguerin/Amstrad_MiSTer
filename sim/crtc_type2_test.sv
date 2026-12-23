@@ -490,7 +490,8 @@ module crtc_type2_test;
 
 	// C2-START-DEADLINE. The old R1 still transfers VMA on entry to
 	// C0=R1 (FR §17.4.3 p.186). A later equality in border can transfer
-	// again. Moving R1 back onto the current C0 cannot create an entry.
+	// again. MODEL LIMIT [C2-R1-LIVE]: moving R1 onto the current C0
+	// after entry is too late for an address transfer.
 	task automatic verify_r1_transfer(input int x, input logic [7:0] new_r1,
 	                                  input logic [13:0] expected);
 		nreset = 0;
