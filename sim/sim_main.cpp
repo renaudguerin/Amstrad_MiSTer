@@ -6891,25 +6891,19 @@ void test_type1_rfd_r0_widen_off_last_line_never_arms(TestBench& test) {
     test.select_register(0);
     test.reset();
 
-    // ACCC v1.11 sections 13.3 p.114 and 13.7.1.2 p.125: any-R0 acceptance
-    // is generic type-1 behaviour, but the RFD window requires the exact
-    // last-line precondition (C4==R4, C9==R9, R5==0).  run_characters(15)
-    // lands on C0=7==R0 of line 1, where the line half of the precondition
-    // holds (C9=1==R9) but the row half fails (C4=0!=R4): widening R0
-    // there accepts the new total without opening a window, so a
-    // subsequent R4 rewrite cannot arm anything.  Paper: the write edge is
-    // an ordinary line end for line 1 -- C9==R9 holds, so C4 advances to 1
-    // and C9 wraps to 0 while R0 becomes 9, making line 2 ten characters
-    // long; its end then defers any further boundary (C9=0 != live R9).
+    // C1-PROBE-2 L028, French §13.6.2 p.124. W0 extends even an
+    // ordinary row. C9=R9 alone cannot open the RFD window.
     test.run_characters(15);
     test.expect_c4("off-last-line fixture sits in row 0", 0);
     test.expect_ra("off-last-line fixture sits in line 1", 1);
     test.write_selected_register_at_clken(9);
-    test.expect_c4("line-1 wrap advances C4 at the write edge", 1);
-    test.expect_ra("line-1 wrap resets C9", 0);
+    test.expect_byte("extension reaches C0=8", 8, test.c0());
+    test.expect_c4("extension keeps C4", 0);
+    test.expect_ra("extension keeps C9", 1);
     test.write_register(4, 2);
-    test.run_characters(10);
-    test.expect_c4("deferred boundary leaves the advanced C4", 1);
+    test.run_characters(2);
+    test.expect_ra("extended row end resets C9", 0);
+    test.expect_c4("extended row end advances C4", 1);
     test.expect_ma("ordinary row address still includes the R1 save", 4);
 }
 
@@ -6919,21 +6913,18 @@ void test_type1_rfd_r0_widen_line_gate_never_arms(TestBench& test) {
     test.select_register(0);
     test.reset();
 
-    // Companion to t13j exercising the other half of the section
-    // 13.7.1.2 p.125 last-line precondition.  Paper: run_characters(23)
-    // lands on C0=7==R0 of line 2, where the row half holds (C4=1==R4)
-    // but the line half fails (C9=0!=R9).  Widening there opens no
-    // window; the write edge wraps ordinarily (C9=0 does not match R9, so
-    // no row boundary -- C4 keeps its value while C9 advances to 1), R0
-    // becomes 9, and a later cancellation-flavoured R9 rewrite still has
-    // nothing to act in.  The extended line ends with C9 advancing to 2.
+    // L028 with C4=R4 and C9!=R9. The extension still applies,
+    // but the later R9 write cannot arm RFD (§13.7.1.2 p.126).
     test.run_characters(23);
     test.expect_c4("line-gate fixture sits in row 1", 1);
     test.expect_ra("line-gate fixture sits in line 2", 0);
     test.write_selected_register_at_clken(9);
-    test.expect_c4("ordinary wrap leaves the row untouched", 1);
-    test.expect_ra("ordinary wrap advances C9", 1);
+    test.expect_byte("ordinary line reaches C0=8", 8, test.c0());
+    test.expect_c4("extended line retains its row", 1);
+    test.expect_ra("extended line retains its raster", 0);
     test.write_register(9, 3);
+    test.run_characters(2);
+    test.expect_ra("first wrap uses the new deadline", 1);
     test.run_characters(10);
     test.expect_c4("no row boundary occurred anywhere", 1);
     test.expect_ra("extended line end advances C9", 2);
@@ -10046,6 +10037,41 @@ void test_type1_live_r9(TestBench& test) {
     test.expect_ra("first progressive increment repeats RA=3", 3);
 }
 
+// MODEL LIMIT [C1-START-COMPARE] A terminal R5=0 sample from the
+// preceding line must not arm RFD when a later W0 shortens this one.
+void test_type1_shortened_line(TestBench& test) {
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x4e, 38, 0, 25, 30, 0, 7});
+    test.write_register(12, 0x30);
+    test.reset();
+    test.run_characters((3 * 8 + 1) * 64 + 10);
+    test.expect_c4("shortening row", 3);
+    test.expect_ra("shortening raster", 1);
+    test.write_register(5, 2);
+    test.run_to_c0(20);
+    test.write_register(0, 20);
+    test.run_characters(1);
+    test.expect_byte("shortened line wraps", 0, test.c0());
+    test.expect_ra("shortened line steps", 2);
+    test.expect_ma("three 40-character rows remain saved", 0x3078);
+}
+
+// A register-only load is not an entry strobe. Start on raw raster 31
+// so an unintended parity settle is visible before the five-bit wrap.
+void test_type1_legacy_odd_wrap(TestBench& test) {
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x4e, 38, 0, 25, 30, 0, 31});
+    test.reset();
+    test.run_characters(31 * 64 + 8);
+    test.expect_ra("before legacy load", 31);
+    test.load_snapshot_registers({63, 40, 46, 0x4e, 38, 0, 25, 30, 3, 7});
+    test.run_characters(3);
+    test.expect_ra("load preserves the outgoing odd raster", 31);
+    test.run_to_c0(0);
+    test.expect_ra("31 plus two wraps to one", 1);
+    test.expect_c4("no false match at wrap", 0);
+}
+
 // Direct pins exercise an R8 write on the actual rollover and context
 // replacement while an address for the first C0 has already been selected.
 void test_type0_ivm_first_address_context(TestBench& test) {
@@ -10930,8 +10956,8 @@ void t28_type1_addline_vsync_at_extra_row(TestBench& test) {
 //     alternates the row parity within a frame and re-anchors it to the
 //     frame parity at each origin (the table's frame-start rows: even
 //     frame C4=0 opens at C9.VMA 0, odd frame at C9.VMA 1).
-//   - Switch line: raw C9 against R9 plus one when ParityC9 differs from
-//     R9.0, as on the following lines (t29d).
+//   - On a switch after C0=0 the line still presents raw C9. Only a
+//     match at the lower even address can defer a row end (t29d).
 //   - VSYNC delay: with R7 odd the pulse starts one line later on the
 //     ParityFrame-odd frame -- at the second line of C4=R7, where
 //     C9.VMA=2 (p.206-207 prose and the table's VSYNC boxes; the physical
@@ -11096,8 +11122,8 @@ void t29_type0_odd_r9_vsync_delay(TestBench& test) {
 }
 
 // t29d: the odd-R9 switch line. CPC 664 (C0-IVM-ODD-R9-ENTRY): on even C4 the
-// even frame needs C9=R9+1 on the line of the R8=3 write, so C9=7=R9 runs on,
-// and the odd frame ends the row at C9=R9.
+// even frame compares 7 with 6 and runs on. No earlier match at 6
+// occurred in IVM. The odd frame compares 7 with 7 and ends the row.
 void t29_type0_odd_r9_switch_line(TestBench& test) {
     for (const bool odd : {false, true}) {
         test.set_crtc_type(0);
@@ -11987,7 +12013,7 @@ int main(int argc, char** argv) {
          "ACCC v1.11 sections 11.4 p.87 and 11.6 p.88; F7 rollover race",
          test_type1_rfd_final_line_write_enters_adjustment},
         {"t13e_type1_rfd_r0_widen_without_cancel_ends_normally",
-         "ACCC v1.11 sections 13.3 p.114 and 13.7.1.2 p.125; F7 residual",
+         "French §§13.6.2,13.7.1.2 pp.124,126",
          test_type1_rfd_r0_widen_without_cancel_ends_normally},
         {"t13f_type1_rfd_r0_widen_r9_cancel_arms_at_extended_end",
          "ACCC v1.11 section 13.7.1.2 p.125 (digest-01 section 8.6); F7 residual",
@@ -12002,10 +12028,10 @@ int main(int argc, char** argv) {
          "ACCC v1.11 section 13.7.1.2 p.125 widened-only gate; F7 residual",
          test_type1_rfd_equal_r0_write_opens_no_window},
         {"t13j_type1_rfd_r0_widen_off_last_line_never_arms",
-         "ACCC v1.11 sections 13.3 p.114 and 13.7.1.2 p.125; F7 residual",
+         "C1-PROBE-2 L028, French §§13.6.2,13.7.1.2 pp.124,126",
          test_type1_rfd_r0_widen_off_last_line_never_arms},
         {"t13l_type1_rfd_r0_widen_line_gate_never_arms",
-         "ACCC v1.11 sections 13.3 p.114 and 13.7.1.2 p.125; F7/F-2",
+         "C1-PROBE-2 L028, French §§13.6.2,13.7.1.2 pp.124,126",
          test_type1_rfd_r0_widen_line_gate_never_arms},
         {"t13m_type1_rfd_r0_extend_blanks_from_c0_r1",
          "ACCC v1.11 sections 6.1.3 p.34 and 13.7.1.2 p.125; F-1",
@@ -12235,6 +12261,8 @@ int main(int argc, char** argv) {
         {"b1_type0_r8_at_next_raster", "French §19.8.1 p.220; CPC 664 Q6 EVEN C0=0",
          test_type0_b1_r8_at_next_raster},
         {"type0_live_first_word", "C0-PROBE-2 V2/V3", test_type0_live_first_word},
+        {"type1_shortened_line", "C1-START-COMPARE, French §11.6 p.89", test_type1_shortened_line},
+        {"type1_legacy_odd_wrap", "French §19.8.2 p.226, CRTC-SNA-LATCHES", test_type1_legacy_odd_wrap},
         {"type1_live_r9", "C1-PROBE-2 V1/V3/V4", test_type1_live_r9},
         {"b1_type0_ivm_first_address_context", "French §19.8.1, same-edge R8 admission and reset/SNA address context",
          test_type0_ivm_first_address_context},
