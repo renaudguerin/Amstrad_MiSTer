@@ -8,10 +8,7 @@
 //  Serge Querne (Longshot / Logon System), https://shaker.logonsystem.eu
 //  CC BY-NC-ND 4.0. Section and page references use the French edition.
 
-module asic_video #(
-	parameter ASIC_40226 = 1'b0
-)
-(
+module asic_video (
 	input            CLOCK,
 	input            CLKEN,      // 1 µs character-clock enable
 	input            nRESET,
@@ -61,20 +58,20 @@ module asic_video #(
 	input      [4:0]    BORDER_I,  // border hardware colour number
 	input      [79:0]   INKR_I,    // 16 x 5-bit ink hardware colours; entry
 	                               // k occupies INKR_I[k*5 +: 5]
-	output     [3:0]    RGB_R,     // 4-bit levels per channel ([KT]: 0/6/15)
+	output     [3:0]    RGB_R,     // 4-bit levels per channel (legacy levels 0/6/15)
 	output     [3:0]    RGB_G,
 	output     [3:0]    RGB_B,
-	output     [4:0]    PEN,       // for tests:
+	output     [4:0]    PEN,       //
 	                               // {showing_border, decoded ink nibble}
 
 	// Sprite plane. HWRAP marks the line seam for the sprite engine. SPR_* is
 	// the selected sprite pixel. Priority is border > sprites > screen
-	// ([ARNOLD §2.1]), and HSYNC blanks everything.
+	// ([Arnold V §2.1]), and HSYNC blanks everything.
 	output           HWRAP,
 	input            SPR_EN,
 	input     [11:0] SPR_RGB,
 
-	// ---- 12-bit palette port ([ARNOLD §2.2]) ----
+	// ---- 12-bit palette port ([Arnold V §2.2]) ----
 	//
 	// PAL_ADDR names the entry for this dot (pens 0-15 inside DE, 16 for the
 	// border) and PAL_RGB returns it as {G,R,B}. asic_regs registers the read.
@@ -82,8 +79,7 @@ module asic_video #(
 	//
 	// PAL_EN high selects this port; legacy PENR/INKR writes still reach the
 	// screen because asic_regs copies them into entries 0-16. PAL_EN low
-	// selects the internal colour table, for the 40226 variant and for unit
-	// tests without asic_regs.
+	// selects the internal colour table, for unit tests without asic_regs.
 	input            PAL_EN,
 	output     [4:0] PAL_ADDR,
 	input     [11:0] PAL_RGB,
@@ -122,7 +118,7 @@ module asic_video #(
 
 wire de_pixel;
 
-crtc_type34 #(.ASIC_40226(ASIC_40226)) crtc (
+crtc_type34 #(.ASIC_40226(1'b0)) crtc (
 	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET),
 	.ENABLE(ENABLE), .nCS(nCS), .R_nW(R_nW), .RS(RS), .DI(DI), .DO(DO),
 	.HSYNC(HSYNC), .HSYNC_WRAP_REARM(HSYNC_WRAP_REARM), .VSYNC(VSYNC),
@@ -138,20 +134,6 @@ crtc_type34 #(.ASIC_40226(ASIC_40226)) crtc (
 	.SNAP_HSC(SNAP_HSC), .SNAP_VSC(SNAP_VSC)
 );
 
-generate
-if (ASIC_40226) begin : type4
-pixels_40226 pixels (
-	.CLOCK(CLOCK), .CLKEN(CLKEN), .PIXEN(PIXEN), .nRESET(nRESET),
-	.HSYNC(HSYNC), .HWRAP(HWRAP), .DE(DE),
-	.SCROLL_X(SSCR[3:0]), .BORDER_EXT(SSCR[7]),
-	.VIDEOD(VIDEOD), .MODE_UPDATE_EN(MODE_UPDATE_EN), .GAMODE(GAMODE),
-	.BORDER_I(BORDER_I), .INKR_I(INKR_I),
-	.SPR_EN(SPR_EN), .SPR_RGB(SPR_RGB),
-	.PAL_EN(PAL_EN), .PAL_ADDR(PAL_ADDR), .PAL_RGB(PAL_RGB),
-	.RGB_R(RGB_R), .RGB_G(RGB_G), .RGB_B(RGB_B), .PEN(PEN),
-	.SNA_LOAD(SNA_LOAD), .SNA_HS(SNA_HS), .SNA_MODE(SNA_MODE)
-);
-end else begin : type3
 pixels_40489 pixels (
 	.CLOCK(CLOCK), .CLKEN(CLKEN), .PIXEN(PIXEN), .nRESET(nRESET),
 	.HSYNC(HSYNC), .HWRAP(HWRAP), .DE_PIXEL(de_pixel),
@@ -163,7 +145,5 @@ pixels_40489 pixels (
 	.RGB_R(RGB_R), .RGB_G(RGB_G), .RGB_B(RGB_B), .PEN(PEN),
 	.SNA_LOAD(SNA_LOAD), .SNA_HS(SNA_HS), .SNA_MODE(SNA_MODE)
 );
-end
-endgenerate
 
 endmodule

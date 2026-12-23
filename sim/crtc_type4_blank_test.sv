@@ -40,26 +40,48 @@ module crtc_type4_blank_test;
 		.SNAP_INTCNT(), .SNAP_HCNT()
 	);
 
-	for (genvar profile = 0; profile < 2; profile++) begin : video
-		asic_video #(.ASIC_40226(profile != 0)) dut (
-			.CLOCK(clock), .CLKEN(use_ga_mode ? ga_char : clken), .nRESET(nreset),
-			.ENABLE(crtc_write), .nCS(1'b0), .R_nW(1'b0),
-			.RS(crtc_data_port), .DI(crtc_data), .DO(),
-			.HSYNC(hs[profile]), .PROGRESSIVE(), .VSYNC(vs[profile]), .DE(), .FIELD(), .FRAME_FIELD(),
-			.MA(), .RA(), .HCC(), .LINE(), .ROW(), .ADJ(),
-			.SPLT(8'd0), .SSA(14'd0), .SSCR(8'd0),
-			.PIXEN(pixen), .VIDEOD(video_word), .HSYNC_WRAP_REARM(), .MODE_UPDATE_EN(use_ga_mode && ga_mode_update),
-			.GAMODE(ga_mode),
-			.BORDER_I(border), .INKR_I(inks),
-			.RGB_R(red[profile]), .RGB_G(green[profile]), .RGB_B(blue[profile]),
-			.PEN(), .HWRAP(), .SPR_EN(1'b0), .SPR_RGB(12'd0),
-			.PAL_EN(1'b0), .PAL_ADDR(), .PAL_RGB(12'd0),
-			.SNA_LOAD(sna_load), .SNA_ADDR(5'd0), .SNA_REGS(regs), .SNA_HCC(sna_hcc),
-			.SNA_LINE(7'd0), .SNA_RASTER(5'd0), .SNA_VTA(5'd0),
-			.SNA_HSW(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(sna_hs),
-			.SNA_ADJ(1'b0), .SNA_MODE(snapshot_mode),
-			.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC());
-	end
+	asic_video plus_video (
+		.CLOCK(clock), .CLKEN(use_ga_mode ? ga_char : clken), .nRESET(nreset),
+		.ENABLE(crtc_write), .nCS(1'b0), .R_nW(1'b0),
+		.RS(crtc_data_port), .DI(crtc_data), .DO(),
+		.HSYNC(hs[0]), .PROGRESSIVE(), .VSYNC(vs[0]), .DE(), .FIELD(), .FRAME_FIELD(),
+		.MA(), .RA(), .HCC(), .LINE(), .ROW(), .ADJ(),
+		.SPLT(8'd0), .SSA(14'd0), .SSCR(8'd0),
+		.PIXEN(pixen), .VIDEOD(video_word), .HSYNC_WRAP_REARM(), .MODE_UPDATE_EN(use_ga_mode && ga_mode_update),
+		.GAMODE(ga_mode),
+		.BORDER_I(border), .INKR_I(inks),
+		.RGB_R(red[0]), .RGB_G(green[0]), .RGB_B(blue[0]),
+		.PEN(), .HWRAP(), .SPR_EN(1'b0), .SPR_RGB(12'd0),
+		.PAL_EN(1'b0), .PAL_ADDR(), .PAL_RGB(12'd0),
+		.SNA_LOAD(sna_load), .SNA_ADDR(5'd0), .SNA_REGS(regs), .SNA_HCC(sna_hcc),
+		.SNA_LINE(7'd0), .SNA_RASTER(5'd0), .SNA_VTA(5'd0),
+		.SNA_HSW(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(sna_hs),
+		.SNA_ADJ(1'b0), .SNA_MODE(snapshot_mode),
+		.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC());
+
+	wire de4;
+	crtc_type34 #(.ASIC_40226(1'b1)) crtc4 (
+		.CLOCK(clock), .CLKEN(use_ga_mode ? ga_char : clken), .nRESET(nreset),
+		.ENABLE(crtc_write), .nCS(1'b0), .R_nW(1'b0),
+		.RS(crtc_data_port), .DI(crtc_data), .DO(),
+		.HSYNC(hs[1]), .VSYNC(vs[1]), .DE(de4), .DE_PIXEL(), .HWRAP(),
+		.HSYNC_WRAP_REARM(), .PROGRESSIVE(), .FIELD(), .FRAME_FIELD(),
+		.MA(), .RA(), .HCC(), .LINE(), .ROW(), .ADJ(),
+		.SPLT(8'd0), .SSA(14'd0), .SCROLL_Y(3'd0),
+		.SNA_LOAD(sna_load), .SNA_ADDR(5'd0), .SNA_REGS(regs), .SNA_HCC(sna_hcc),
+		.SNA_LINE(7'd0), .SNA_RASTER(5'd0), .SNA_VTA(5'd0),
+		.SNA_HSW(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_HS(sna_hs),
+		.SNA_ADJ(1'b0),
+		.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC());
+
+	pixels_40226 pixels4 (
+		.CLOCK(clock), .CLKEN(use_ga_mode ? ga_char : clken), .nRESET(nreset),
+		.HSYNC(hs[1]), .DE(de4), .PIXEN(pixen), .VIDEOD(video_word),
+		.MODE_UPDATE_EN(use_ga_mode && ga_mode_update), .GAMODE(ga_mode),
+		.BORDER_I(border), .INKR_I(inks),
+		.RGB_R(red[1]), .RGB_G(green[1]), .RGB_B(blue[1]),
+		.SNA_LOAD(sna_load), .SNA_HS(sna_hs), .SNA_MODE(snapshot_mode));
+
 
 	task automatic step(input bit pixel, character);
 		pixen = pixel;

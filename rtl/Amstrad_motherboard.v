@@ -780,6 +780,8 @@ wire sna_ga_int_pending = sna_int_pending & ~(plus_mode && plus_dma_int_req);
 // Type 3 CRTC and pixel pipeline of the ASIC, on the same sparse decode as
 // the classic CRTC. On a Plus, an IN on either write port performs the write
 // with the live bus byte, so DI stays connected during reads.
+// This instance also runs on discrete CRTC profiles. Its syncs feed
+// asic_ga, whose interrupt counter survives a machine reset.
 asic_video asic_vid
 (
 	.CLOCK(clk),
@@ -854,9 +856,10 @@ asic_video asic_vid
 	.SNAP_VSC(plus_snap_crtc_vsc)
 );
 
-// The cost-reduced 40226 uses the integrated GA timing and the classic
-// palette.
-asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
+// The 40226 has no split, soft scroll or sprites. Its pixels take the
+// live R8 skew and both field outputs use FIELD. Only the Plus supplies
+// a wrap hint and the progressive flag to the monitor path.
+crtc_type34 #(.ASIC_40226(1'b1)) crtc4 (
 	.CLOCK(clk),
 	.CLKEN(plus_cclk_en_n && classic_crtc4),
 	.nRESET(~reset && classic_crtc4),
@@ -869,7 +872,7 @@ asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 	.HSYNC(type4_crtc_hs),
 	.HSYNC_WRAP_REARM(),
 	.VSYNC(type4_crtc_vs),
-	.DE(type4_crtc_de),
+	.DE(type4_crtc_de), .DE_PIXEL(), .HWRAP(),
 	.FIELD(type4_field),
 	.FRAME_FIELD(),
 	.PROGRESSIVE(),
@@ -879,18 +882,7 @@ asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 	.LINE(type4_vc),
 	.ROW(type4_rc),
 	.ADJ(type4_adj),
-	.SPLT(8'd0), .SSA(14'd0), .SSCR(8'd0),
-	.PIXEN(ce_16 && classic_crtc4),
-	.VIDEOD(plus_vidword),
-	.MODE_UPDATE_EN(plus_mode_update_en),
-	.GAMODE(plus_gamode),
-	.BORDER_I(asic_border),
-	.INKR_I(asic_inkr),
-	.RGB_R(type4_rgb_r),
-	.RGB_G(type4_rgb_g),
-	.RGB_B(type4_rgb_b),
-	.PEN(), .HWRAP(), .SPR_EN(1'b0), .SPR_RGB(12'd0),
-	.PAL_EN(1'b0), .PAL_ADDR(), .PAL_RGB(12'd0),
+	.SPLT(8'd0), .SSA(14'd0), .SCROLL_Y(3'd0),
 	.SNA_LOAD(sna_load && classic_crtc4),
 	.SNA_ADDR(sna_crtc_addr),
 	.SNA_REGS(sna_crtc_regs),
@@ -903,11 +895,30 @@ asic_video #(.ASIC_40226(1'b1)) crtc4_vid (
 	.SNA_VS(sna_crtc_vs),
 	.SNA_HS(sna_hsync),
 	.SNA_ADJ(sna_crtc_adj),
-	.SNA_MODE(sna_ga_config[1:0]),
 	.SNAP_ADDR(type4_snap_crtc_addr),
 	.SNAP_REGS(type4_snap_crtc_regs),
 	.SNAP_HSC(type4_snap_crtc_hsc),
 	.SNAP_VSC(type4_snap_crtc_vsc)
+);
+
+pixels_40226 pixels4 (
+	.CLOCK(clk),
+	.CLKEN(plus_cclk_en_n && classic_crtc4),
+	.nRESET(~reset && classic_crtc4),
+	.HSYNC(type4_crtc_hs),
+	.DE(type4_crtc_de),
+	.PIXEN(ce_16 && classic_crtc4),
+	.VIDEOD(plus_vidword),
+	.MODE_UPDATE_EN(plus_mode_update_en),
+	.GAMODE(plus_gamode),
+	.BORDER_I(asic_border),
+	.INKR_I(asic_inkr),
+	.RGB_R(type4_rgb_r),
+	.RGB_G(type4_rgb_g),
+	.RGB_B(type4_rgb_b),
+	.SNA_LOAD(sna_load && classic_crtc4),
+	.SNA_HS(sna_hsync),
+	.SNA_MODE(sna_ga_config[1:0])
 );
 
 // ASIC register page. asic_ga_timing sends each accepted classic palette

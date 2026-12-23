@@ -7,8 +7,6 @@
 //  Serge Querne (Longshot / Logon System), https://shaker.logonsystem.eu
 //  CC BY-NC-ND 4.0. Section and page references use the French edition.
 //
-// Plus references cited below:
-// - [ARNOLD] Arnold V specification
 // - [KT] Kevin Thacker, "Extra CPC Plus Hardware Information",
 //   cpctech.cpc-live.com/docs/cpcplus.html
 // - Grimware Gate Array page,
@@ -19,9 +17,6 @@ module pixels_40226 (
 	input            CLKEN,      // 1 µs character-clock enable
 	input            nRESET,
 	input            HSYNC,
-	input            HWRAP,
-	input      [3:0] SCROLL_X,
-	input            BORDER_EXT,
 	input            DE,
 	input               PIXEN,     // 16 MHz dot enable; 16 dots per character
 	input      [15:0]   VIDEOD,    // VRAM word for the current MA address:
@@ -34,14 +29,6 @@ module pixels_40226 (
 	output reg [3:0]    RGB_R,     // 4-bit levels per channel ([KT]: 0/6/15)
 	output reg [3:0]    RGB_G,
 	output reg [3:0]    RGB_B,
-	output reg [4:0]    PEN,       // for tests:
-	                               // {showing_border, decoded ink nibble}
-	input            SPR_EN,
-	input     [11:0] SPR_RGB,
-	input            PAL_EN,
-	output     [4:0] PAL_ADDR,
-	input     [11:0] PAL_RGB,
-
 	input            SNA_LOAD,
 	input            SNA_HS,
 	input      [1:0] SNA_MODE
@@ -60,7 +47,6 @@ module pixels_40226 (
 // Outside DE the border colour is shown. RGB is black during the delayed
 // HSYNC. Vertical blanking comes from asic_ga_timing and is applied by the
 // motherboard.
-//
 //----------------------------------------------------------------------
 
 reg  [3:0] pix_cnt;    // dot index within the character (0..15)
@@ -199,42 +185,10 @@ function [11:0] legacy_colour(input [4:0] hw);
 	end
 endfunction
 
-// Horizontal soft scroll delay line (SCROLL_X) and border mask (BORDER_EXT).
-reg [3:0] pen_delay [0:14];
-integer p_idx;
-always @(posedge CLOCK) begin
-	if (!nRESET) begin
-		for (p_idx = 0; p_idx < 15; p_idx = p_idx + 1)
-			pen_delay[p_idx] <= 4'd0;
-	end
-	else if (SNA_LOAD) begin
-		// MODEL LIMIT [ASIC-SNA-SCROLL-LINE]: SNA v3 omits the delay line, so
-		// with SCROLL_X != 0 up to 15 pixels after a restore show pen 0.
-		for (p_idx = 0; p_idx < 15; p_idx = p_idx + 1)
-			pen_delay[p_idx] <= 4'd0;
-	end
-	else if (PIXEN) begin
-		pen_delay[0] <= pen_nib;
-		for (p_idx = 1; p_idx < 15; p_idx = p_idx + 1)
-			pen_delay[p_idx] <= pen_delay[p_idx - 1];
-	end
-end
-
-wire [3:0] pen_delayed = (SCROLL_X == 4'd0) ? pen_nib : pen_delay[SCROLL_X - 4'd1];
-
-// First displayed character of each line, for the BORDER_EXT border mask.
-reg de_first_char;
-always @(posedge CLOCK) begin
-	if (!nRESET || SNA_LOAD) de_first_char <= 1'b0;
-	else if (PIXEN && CLKEN) begin
-		de_first_char <= DE && (!de_hold || HWRAP);
-	end
-end
-
 // At the character edge the early Mode 2 dot of the 40226 belongs to the new
 // byte, and to its display enable.
 wire mode2_display_seam = mode_q == 2'b10 && CLKEN;
-wire eff_de   = (mode2_display_seam ? DE : de_hold) & ~(BORDER_EXT & de_first_char);
+wire eff_de   = mode2_display_seam ? DE : de_hold;
 
 // The 40226 shows a new colour from the second video byte, and Mode 2 shows
 // that byte one dot earlier (ACCC FR v1.11 §9.2.2 pp.49-50). Sample the
@@ -256,19 +210,12 @@ always @(posedge CLOCK) begin
 		if (!SNA_LOAD && ink_commit) palette <= legacy_palette;
 	end
 end
-wire [84:0] displayed_palette = !ink_commit ?
-                                palette : legacy_palette;
-wire [4:0] hw_sel = eff_de ? displayed_palette[pen_delayed*5 +: 5] :
+wire [84:0] displayed_palette = ink_commit ? legacy_palette : palette;
+wire [4:0] hw_sel = eff_de ? displayed_palette[pen_nib*5 +: 5] :
                              displayed_palette[80 +: 5];
 
-// Palette entry for this dot: the pen inside the display area, 16 (border)
-// outside it ([ARNOLD §2.2]).
-assign PAL_ADDR = eff_de ? {1'b0, pen_delayed} : 5'd16;
+wire [11:0] rgb = legacy_colour(hw_sel);
 
-// asic_regs stores the word as {G,R,B}; this pipeline carries {R,G,B}.
-wire [11:0] asic_rgb = {PAL_RGB[7:4], PAL_RGB[11:8], PAL_RGB[3:0]};
-
-wire [11:0] rgb_mux = PAL_EN ? asic_rgb : legacy_colour(hw_sel);
 // Delay only the RGB blank. Raw HSYNC and the mode and interrupt logic keep
 // their own timing.
 // Blank starts at Mode 2 pixel 19 (ACCC FR v1.11 §14.7.2
@@ -286,27 +233,9 @@ always @(posedge CLOCK) begin
 end
 wire        blank = horizontal_blank_history[HORIZONTAL_BLANK_DOTS-1];
 
-// Priority: HSYNC blank, then border, then sprites, then screen ([ARNOLD
-// §2.1]). The border includes the first character when BORDER_EXT extends it
-// ([ARNOLD §2.5]), so it covers sprites there too. SPR_RGB is {R,G,B}.
-wire show_spr = eff_de & SPR_EN;
-
 always @(posedge CLOCK) begin
-	if (!nRESET || SNA_LOAD) begin
-		RGB_R <= 4'h0;
-		RGB_G <= 4'h0;
-		RGB_B <= 4'h0;
-		PEN   <= 5'd0;
-	end
-	else if (PIXEN) begin
-		PEN   <= {~eff_de, pen_delayed};
-		RGB_R <= blank    ? 4'h0 :
-		         show_spr ? SPR_RGB[11:8] : rgb_mux[11:8];
-		RGB_G <= blank    ? 4'h0 :
-		         show_spr ? SPR_RGB[7:4]  : rgb_mux[7:4];
-		RGB_B <= blank    ? 4'h0 :
-		         show_spr ? SPR_RGB[3:0]  : rgb_mux[3:0];
-	end
+	if (!nRESET || SNA_LOAD) {RGB_R, RGB_G, RGB_B} <= 12'd0;
+	else if (PIXEN) {RGB_R, RGB_G, RGB_B} <= blank ? 12'd0 : rgb;
 end
 
 endmodule

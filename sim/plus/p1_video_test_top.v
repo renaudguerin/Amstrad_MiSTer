@@ -215,8 +215,8 @@ module p1_video_test_top (
 	assign dbg_ep = cclk_en_p;
 	assign dbg_vaddr = vram_addr_r;
 	assign dbg_ra = ra;
-	assign dbg_pixcnt = vid.type3.pixels.pix_cnt;
-	assign dbg_shift = vid.type3.pixels.shift_q;
+	assign dbg_pixcnt = vid.pixels.pix_cnt;
+	assign dbg_shift = vid.pixels.shift_q;
 
 	// ---- [functional model — see header] VRAM fetch block (cf. Amstrad_motherboard.v) ----
 	wire [14:0] crtc_vram_addr = {ma[13:12], ra[2:0], ma[9:0]};

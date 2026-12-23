@@ -52,7 +52,7 @@ module asic_r3_position_top (
  assign raw_vs = machine.motherboard.plus_crtc_vs;
  assign raw_de = machine.motherboard.plus_crtc_de;
  assign eff_de = ~palette_addr[4]; // Entry 16 is the border before the RGB latch.
- assign blank = machine.motherboard.asic_vid.type3.pixels.blank;
+ assign blank = machine.motherboard.asic_vid.pixels.blank;
  assign pen = machine.motherboard.asic_vid.PEN;
  assign video_byte = machine.motherboard.vram_d;
  assign palette_addr = machine.motherboard.plus_pal_raddr;
@@ -61,7 +61,7 @@ module asic_r3_position_top (
  assign pixel_vblank = machine.motherboard.pixel_vblank;
  assign ready = machine.motherboard.ready;
  assign mode_requested = machine.motherboard.plus_gamode;
- assign mode_effective = machine.motherboard.asic_vid.type3.pixels.mode_q;
+ assign mode_effective = machine.motherboard.asic_vid.pixels.mode_q;
  assign selected_hs = machine.motherboard.hsync;
  assign selected_hb = machine.motherboard.hblank;
  assign selected_vb = machine.motherboard.vblank;
