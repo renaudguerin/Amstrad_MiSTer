@@ -183,20 +183,21 @@ end
 // One character is 64 system clocks. Keep the full rise interval until the
 // fall, so that an overlong pulse cannot alias a short one.
 localparam [12:0] CHAR_CLOCKS = 13'd64;
-localparam [12:0] WIDTH_LIMIT = 5 * CHAR_CLOCKS + 16;
+localparam [5:0] QUARTER_CHAR = 6'd16;
+wire phase_width_in_range = phase_raw_age <= {7'd5, QUARTER_CHAR};
 wire [1:0] phase_measured_period =
     phase_raw_age == 64 * CHAR_CLOCKS ? PHASE_PERIOD_NOMINAL :
     phase_raw_age == 63 * CHAR_CLOCKS ? PHASE_PERIOD_EARLY :
     phase_raw_age == 65 * CHAR_CLOCKS ? PHASE_PERIOD_LATE : PHASE_PERIOD_OTHER;
 
-// Accept widths up to 15 clocks above four or five characters. A stable width
-// must repeat exactly, including the fraction of a character.
+// Include the full 0.25 us R3.JIT extension (French ACCC §14.4 p.135).
+// A stable width must repeat exactly, including the fraction of a character.
 function ordinary_width(input [8:0] width);
-    ordinary_width = (width[8:6] == 4 || width[8:6] == 5) && width[5:4] == 0;
+    ordinary_width = (width[8:6] == 4 || width[8:6] == 5) && width[5:0] <= QUARTER_CHAR;
 endfunction
 wire [8:0] phase_width = phase_raw_age[8:0];
 wire phase_mixed_width = phase_width[8:6] != phase_previous_width[8:6];
-wire phase_ordinary_pair = phase_raw_age < WIDTH_LIMIT &&
+wire phase_ordinary_pair = phase_width_in_range &&
                            ordinary_width(phase_width) && ordinary_width(phase_previous_width) &&
                            phase_width == phase_older_width && phase_previous_width == phase_oldest_width &&
                            (phase_mixed_width || phase_width == phase_previous_width);
@@ -250,7 +251,7 @@ always @(posedge clk) begin
         if (rgb_raw_fall) begin
             phase_oldest_width <= phase_older_width;
             phase_older_width <= phase_previous_width;
-            phase_previous_width <= phase_raw_age < WIDTH_LIMIT ? phase_width : 9'd0;
+            phase_previous_width <= phase_width_in_range ? phase_width : 9'd0;
             if (profile_hblank) begin
                 phase_pending_valid <= phase_matching_pair && ((|phase_recent_mix) || phase_mixed_width);
                 phase_pending_delay <= phase_tap;

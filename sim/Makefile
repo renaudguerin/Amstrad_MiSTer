@@ -57,7 +57,7 @@ crt-filter-blank-test: $(CRTF_TEST_BIN)
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 PARALLEL := -j$(JOBS) $(if $(filter 3.%,$(MAKE_VERSION)),,-Otarget)
 SIM_TESTS := crtc-test crtc-type2-test crtc-type4-blank-test \
-	crt-filter-blank-test crtc-cpu-phase-test video-color-test \
+	crt-filter-blank-test full-phase-test crtc-cpu-phase-test video-color-test \
 	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test sna-mem-drain-test emu-cdc-test hps-loader-test \
 	ga40010-test u765-test b18-save-admission-test hardware-loop-host-test crt-response-test crt-vertical-test
 
@@ -471,6 +471,14 @@ $(CRTC_T80_OLD_BIN): $(CRTC_T80_OLD_RTL) crtc_t80_test.cpp Makefile classic_crtc
 	$(VERILATOR) --cc --exe --build --top-module crtc_t80_top -UVERILATOR \
 		--Mdir $(OBJ_DIR)/crtc_t80_old -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o crtc_t80_old_tests $(CRTC_T80_OLD_RTL) crtc_t80_test.cpp
+
+.PHONY: full-phase-test
+full-phase-test: $(OBJ_DIR)/full_phase/Vfull_phase_test
+	$<
+
+$(OBJ_DIR)/full_phase/Vfull_phase_test: full_phase_test.sv ../rtl/crt_filter.v ../rtl/full_video_transport.v
+	mkdir -p $(dir $@)
+	$(VERILATOR) --binary --timing --top-module full_phase_test --Mdir $(dir $@) $^
 
 .PHONY: video-output-test video-presentation-test
 video-presentation-test: $(VIDEO_PRESENTATION_BIN)
