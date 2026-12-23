@@ -12,9 +12,10 @@
 // - [KT] Kevin Thacker, "Extra CPC Plus Hardware Information"
 // - [QUASAR] Quasar, "L'ASIC"
 //
-// Bus contract: the caller asserts asic_cs for memory accesses inside the
-// enabled page. D_out is FF when no register answers. read_driven separates
-// that case from a register that really reads FF.
+// asic_cs selects the enabled &4000-&7FFF window by address alone.
+// mem_rd and mem_wr qualify CPU reads and writes separately.
+// D_out is FF when no register answers. read_driven separates that case
+// from a register that really reads FF.
 // HARDWARE VERIFIED [ASIC-OPEN-BUS]: unclaimed page reads return the last
 // memory byte on the bus; the motherboard supplies it.
 //
@@ -40,7 +41,7 @@ module asic_regs
 	input        reset,
 
 	// CPU-side memory bus into the enabled page
-	input        asic_cs,      // A[15:14]==01, plus_mode & asic_page_on & mem access
+	input        asic_cs,      // Plus ASIC window select, independent of mem_rd and mem_wr
 	input        mem_wr,
 	input        mem_rd,
 	input [13:0] A,            // page offset (&0000 = &4000)

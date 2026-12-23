@@ -925,9 +925,8 @@ wire [6:0] snap_dcsr;
 wire [15:0] snap_dma_sar0, snap_dma_sar1, snap_dma_sar2;
 wire [143:0] snap_dma_phase;
 wire       asic_int_last_raster;
-// plus_mmu captures RMR2 without checking the mode, so gate the page here. A
-// classic program that emits the unlock sequence must not take over
-// &4000-&7FFF.
+// plus_mmu checks plus_mode on live RMR2 writes but restores RMR2 in any
+// mode. Ignore the restored ASIC page enable on a classic CPC.
 assign plus_aspage_sel = plus_mode & plus_aspage_on & (A[15:14] == 2'b01);
 assign plus_asic_rd = plus_aspage_sel & mem_rd;
 
