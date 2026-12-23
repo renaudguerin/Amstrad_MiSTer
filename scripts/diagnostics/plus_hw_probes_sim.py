@@ -15,12 +15,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PORTS = {
-    'g_hcc': (8, 'mb.asic_vid.hcc'),
+    'g_hcc': (8, 'mb.asic_vid.HCC'),
     'g_vc': (7, 'mb.plus_vc'),
     'g_rc': (5, 'mb.plus_rc'),
     'g_fire': (1, 'mb.asic_ga.raster_fire'),
     'g_int_n': (1, 'mb.INT_n'),
-    'g_adj': (1, 'mb.asic_vid.in_adj'),
+    'g_adj': (1, 'mb.asic_vid.ADJ'),
     'g_split': (1, 'mb.asic_vid.split_latch_event'),
     'g_store': (14, 'mb.asic_vid.vma_latch'),
     'g_ssa': (14, 'mb.asic_vid.SSA'),

@@ -41,20 +41,17 @@ module asic_r3_position_top (
  );
  assign public_rgb = {machine.motherboard.red,machine.motherboard.green,machine.motherboard.blue};
  assign source_rgb = {machine.motherboard.plus_rgb_r,machine.motherboard.plus_rgb_g,machine.motherboard.plus_rgb_b};
- assign c0 = machine.motherboard.asic_vid.hcc;
- assign c4 = machine.motherboard.asic_vid.charline;
- assign c9 = machine.motherboard.asic_vid.raster;
- assign r0 = machine.motherboard.asic_vid.R0_h_total;
- assign r1 = machine.motherboard.asic_vid.R1_h_displayed;
- assign r2 = machine.motherboard.asic_vid.R2_h_sync_pos;
- assign r3 = {machine.motherboard.asic_vid.R3_v_sync_width,machine.motherboard.asic_vid.R3_h_sync_width};
- assign crtc_addr = machine.motherboard.asic_vid.addr;
+ assign c0 = machine.motherboard.asic_vid.HCC;
+ assign c4 = machine.motherboard.asic_vid.LINE;
+ assign c9 = machine.motherboard.asic_vid.ROW;
+ assign {r3, r2, r1, r0} = machine.motherboard.asic_vid.SNAP_REGS[31:0];
+ assign crtc_addr = machine.motherboard.asic_vid.SNAP_ADDR;
  assign crtc_write = machine.motherboard.asic_vid.ENABLE & ~machine.motherboard.asic_vid.nCS & ~machine.motherboard.asic_vid.R_nW & machine.motherboard.asic_vid.RS;
  assign bus_data = machine.motherboard.asic_vid.DI;
  assign raw_hs = machine.motherboard.plus_crtc_hs;
  assign raw_vs = machine.motherboard.plus_crtc_vs;
  assign raw_de = machine.motherboard.plus_crtc_de;
- assign eff_de = machine.motherboard.asic_vid.eff_de;
+ assign eff_de = ~palette_addr[4]; // Entry 16 is the border before the RGB latch.
  assign blank = machine.motherboard.asic_vid.blank;
  assign pen = machine.motherboard.asic_vid.PEN;
  assign video_byte = machine.motherboard.vram_d;

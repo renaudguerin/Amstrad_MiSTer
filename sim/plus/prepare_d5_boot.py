@@ -15,7 +15,40 @@ if s.count(".no_wait(d5_fast)") != 1:
     raise SystemExit('P10 no_wait fixture wiring changed; update adapter')
 s = s.replace('mb.CPU.cen_n', 'mb.CPU.CEN_n').replace('mb.CPU.cen_p;', 'mb.CPU.CEN_p;').replace('mb.CPU.wait_n', 'mb.CPU.WAIT_n')
 s = s.replace('mb.CPU.u0.tstate', 'mb.CPU.tstate').replace('mb.CPU.u0.mc_max', 'mb.CPU.u0.mcycles')
-s = s.replace('endmodule', 'assign d5_v_hcc = mb.asic_vid.hcc;\nassign d5_v_charline = mb.asic_vid.charline;\nassign d5_v_raster = mb.asic_vid.raster;\nassign d5_v_raeff = mb.asic_vid.ra_eff;\nassign d5_v_vma = mb.asic_vid.vma;\nassign d5_v_vmal = mb.asic_vid.vma_latch;\nassign d5_v_clken = mb.asic_vid.CLKEN;\nassign d5_v_hcc_last = mb.asic_vid.hcc_last;\nassign d5_v_r1 = mb.asic_vid.R1_h_displayed;\nassign d5_v_split_ev = mb.asic_vid.split_latch_event;\nassign d5_v_row_ev = mb.asic_vid.row_latch_event;\nassign d5_v_splt = mb.asic_vid.SPLT;\nassign d5_v_ssa = mb.asic_vid.SSA;\nassign d5_v_sscr = mb.asic_vid.SSCR;\nassign d5_a_intack = mb.asic_page.intack;\nassign d5_a_intack_m1 = mb.asic_page.intack_m1;\nassign d5_a_vec = mb.asic_page.vec_byte;\nassign d5_a_src = mb.asic_page.ack_src;\nassign d5_a_seen = mb.asic_page.ack_seen;\nassign d5_a_flags = mb.asic_page.dcsr_flags;\nassign d5_a_int = mb.asic_page.int_pending;\nassign d5_a_dcsr = mb.asic_page.dcsr;\nassign d5_w_cs = (mb.asic_page.eff_cs & ~mb.asic_page.sna_wr);\nassign d5_w_addr = mb.asic_page.eff_addr;\nassign d5_w_data = mb.asic_page.eff_data;\nassign d5_s_tick = (mb.CPU.CEN_n && mb.CPU.cen_pol);\nassign d5_s_stall = (mb.CPU.CEN_n && mb.CPU.cen_pol && mb.CPU.tstate == 3\'b010 && !mb.CPU.WAIT_n);\nassign d5_s_rdy = (!(mb.ready | (mb.IORQ_n & mb.MREQ_n) | mb.fast_ready));\nassign d5_s_cart = mb.plus_mem_wait;\nassign d5_s_ppi = mb.dma_ppi_wait;\nassign d5_s_dmaown = mb.dma_load_owner;\nassign d5_s_sprq = mb.plus_spr_fq_req;\nendmodule', 1)
+s = s.replace('endmodule', """\
+assign d5_v_hcc = mb.asic_vid.HCC;
+assign d5_v_charline = mb.asic_vid.LINE;
+assign d5_v_raster = mb.asic_vid.ROW;
+assign d5_v_raeff = mb.asic_vid.RA;
+assign d5_v_vma = mb.asic_vid.MA;
+assign d5_v_vmal = mb.asic_vid.vma_latch;
+assign d5_v_clken = mb.asic_vid.CLKEN;
+assign d5_v_hcc_last = mb.asic_vid.hcc_last;
+assign d5_v_r1 = mb.asic_vid.SNAP_REGS[15:8];
+assign d5_v_split_ev = mb.asic_vid.split_latch_event;
+assign d5_v_row_ev = mb.asic_vid.row_latch_event;
+assign d5_v_splt = mb.asic_vid.SPLT;
+assign d5_v_ssa = mb.asic_vid.SSA;
+assign d5_v_sscr = mb.asic_vid.SSCR;
+assign d5_a_intack = mb.asic_page.intack;
+assign d5_a_intack_m1 = mb.asic_page.intack_m1;
+assign d5_a_vec = mb.asic_page.vec_byte;
+assign d5_a_src = mb.asic_page.ack_src;
+assign d5_a_seen = mb.asic_page.ack_seen;
+assign d5_a_flags = mb.asic_page.dcsr_flags;
+assign d5_a_int = mb.asic_page.int_pending;
+assign d5_a_dcsr = mb.asic_page.dcsr;
+assign d5_w_cs = (mb.asic_page.eff_cs & ~mb.asic_page.sna_wr);
+assign d5_w_addr = mb.asic_page.eff_addr;
+assign d5_w_data = mb.asic_page.eff_data;
+assign d5_s_tick = (mb.CPU.CEN_n && mb.CPU.cen_pol);
+assign d5_s_stall = (mb.CPU.CEN_n && mb.CPU.cen_pol && mb.CPU.tstate == 3'b010 && !mb.CPU.WAIT_n);
+assign d5_s_rdy = (!(mb.ready | (mb.IORQ_n & mb.MREQ_n) | mb.fast_ready));
+assign d5_s_cart = mb.plus_mem_wait;
+assign d5_s_ppi = mb.dma_ppi_wait;
+assign d5_s_dmaown = mb.dma_load_owner;
+assign d5_s_sprq = mb.plus_spr_fq_req;
+endmodule""", 1)
 s = s.replace('endmodule', 'assign d5_romsel = mmu.romsel;\nassign d5_a = mb.CPU.REG[7:0];\nendmodule', 1)
 # T80.vhd consumes DInst as the IM2 vector at the enabled M1/T2 edge.
 s = s.replace('endmodule', "assign d5_ack_sample = mb.CPU.CEN_p && !mb.CPU.cen_pol && (mb.CPU.tstate == 3'b010) && (mb.CPU.mcycle == 3'b001) && !mb.CPU.intcycle_n;\nendmodule", 1)

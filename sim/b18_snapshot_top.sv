@@ -605,7 +605,7 @@ sna_hw_header save_hw_header
     assign video_vs = observe_crtc4 ? motherboard.vs_sel :
                       !PLUS_MODE ? motherboard.GateArray.VSYNC_I : motherboard.plus_crtc_vs;
     assign video_de = observe_crtc4 ? motherboard.de_sel :
-                      !PLUS_MODE ? motherboard.GateArray.DISPEN : motherboard.asic_vid.eff_de;
+                      !PLUS_MODE ? motherboard.GateArray.DISPEN : ~motherboard.asic_vid.PAL_ADDR[4];
 
     assign classic_hcc = active_crtc == 2'd2 ? motherboard.crtc2.hcc : motherboard.crtc.SNAP_HCC;
 
@@ -615,16 +615,16 @@ sna_hw_header save_hw_header
     assign obs_cpu = {24'd0, motherboard.cpu_data_bus, motherboard.INT_n, cpu_halt_n, motherboard.RFSH_n,
                       motherboard.M1_n, motherboard.MREQ_n, motherboard.IORQ_n,
                       motherboard.RD_n, motherboard.WR_n, motherboard.D, motherboard.A};
-    // Sample the live owner independently of the save taps under test.
+    // Read the owner ports before the motherboard snapshot mux.
     wire [7:0] obs_hcc;
     wire [6:0] obs_row;
     wire [4:0] obs_line;
     wire obs_adj;
     assign {obs_adj, obs_line, obs_row, obs_hcc} =
-        PLUS_MODE ? {motherboard.asic_vid.in_adj, motherboard.asic_vid.raster,
-                     motherboard.asic_vid.charline, motherboard.asic_vid.hcc} :
-        obs_asic4 ? {motherboard.crtc4_vid.in_adj, motherboard.crtc4_vid.raster,
-                     motherboard.crtc4_vid.charline, motherboard.crtc4_vid.hcc} :
+        PLUS_MODE ? {motherboard.asic_vid.ADJ, motherboard.asic_vid.ROW,
+                     motherboard.asic_vid.LINE, motherboard.asic_vid.HCC} :
+        obs_asic4 ? {motherboard.crtc4_vid.ADJ, motherboard.crtc4_vid.ROW,
+                     motherboard.crtc4_vid.LINE, motherboard.crtc4_vid.HCC} :
         active_crtc == 2'd2 ? {motherboard.crtc2.in_adjustment, motherboard.crtc2.raster,
                                motherboard.crtc2.row, motherboard.crtc2.hcc} :
                     {motherboard.crtc.SNAP_IN_ADJ, motherboard.crtc.SNAP_LINE,

@@ -141,7 +141,7 @@ public:
 		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_page__DOT__sscr_r;
 	}
 	auto* asic_hcc() {
-		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__hcc;
+		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__HCC;
 	}
 	auto* asic_pix_cnt() {
 		return &dut.rootp->p1_mobo_bench_top__DOT__mb__DOT__asic_vid__DOT__pix_cnt;

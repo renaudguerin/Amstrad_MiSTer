@@ -60,15 +60,29 @@ constexpr Case cases[] = {
     // The ROM-select alias extends at 3D and misses one slot later.
     {"OUT(C) 3D ROM alias", Kind::out, 61, 64, 127, 0x9d},
     {"OUT(C) 3E ROM alias misses", Kind::out, 62, 0, 127, 0x9d},
-    // Original Plus R0REST.CPR, 22 November 2026: both 3D restores read
-    // PPI VSYNC 0/1 (after the nominal wrap / later), with all controls OK.
-    // Widen to 127 first, then restore 63. C0 advances at the nominal seam.
+    // First edge only, on the VSYNC line. R0REST below checks the delay
+    // on the preceding line through the guest's own PPI reads.
     {"late R0=63 restore misses the C0=63 wrap", Kind::late_restore, 61, 64, 63},
     // Software-reference control, NOT a French/hardware lowering golden:
     // authentic DSC4 first E2B has oldR0=63/currentC0=63, writes59 and
     // wraps, as observed in AmSpirit.
     {"lower59 on old terminal (software reference)", Kind::lower_terminal, 61, 0, 59},
 };
+
+// HARDWARE VERIFIED [ASIC-R0-TERMINAL], 6128 Plus, 22 November 2026.
+// Both columns of R0REST.CPR show these near/later PPI B0 pairs.
+// Phase is the nominal OUT start (C0vs), not the write strobe.
+struct RestoreCase {
+    const char* name;
+    uint8_t phase, first, second, near_bit, later_bit;
+};
+constexpr RestoreCase restore_cases[] = {
+    {"R0REST widen 3C",   0x3c,  63, 127, 0, 1},
+    {"R0REST widen 3D",   0x3d,  63, 127, 1, 1},
+    {"R0REST restore 3C", 0x3c, 127,  63, 1, 1},
+    {"R0REST restore 3D", 0x3d, 127,  63, 0, 1},
+};
+
 struct Program {
     std::vector<uint8_t> bytes{0xf3,0x31,0xf0,0xbf,0x01,0,0xbc,0xed,0x49,0xcd,0,0x90};
     unsigned critical;
@@ -88,6 +102,28 @@ struct Program {
         }
         critical=0x8000+bytes.size();
         emit({0xed,uint8_t(c.kind==Kind::outi ? 0xa3 : 0x49),0x76});
+    }
+    explicit Program(const RestoreCase& c) {
+        // SNA already supplies DI and SP. Set IY to the guest result
+        // buffer instead, retaining the common CALL and return address.
+        bytes[0]=0xfd; bytes[1]=0x21; bytes[2]=0; bytes[3]=0x81;
+        // R0REST post_sync through the final restore, with wait_usec
+        // relocated to 9037. Target the last raster before the next VSYNC.
+        // Allow 8 us for LD DE / CALL, 3 for LD BC and 6 between OUTs.
+        const unsigned delay = 311*64 + c.phase - 8 - 3 - 6;
+        bytes.insert(bytes.end(), {
+            0x11,uint8_t(delay),uint8_t(delay >> 8),0xcd,0x37,0x90,
+            0x01,c.first,0xbd,0xed,0x49,0x0e,c.second,
+        });
+        critical = 0x8000 + bytes.size();
+        bytes.insert(bytes.end(), {
+            0xed,0x49,0x06,0xf5,                       // OUT (C),C / LD B,F5
+            0xed,0x78,0xe6,1,0xfd,0x77,0,0xfd,0x23,  // IN / AND 1 / store / INC IY
+            0x11,0x54,1,0xcd,0x37,0x90,               // LD DE,340 / CALL wait_usec
+            0x01,0x3f,0xf5,                           // LD BC,F53F
+            0xed,0x78,0xe6,1,0xfd,0x77,0,0xfd,0x23,
+            0x01,0x3f,0xbd,0xed,0x49,0x76,           // restore R0=63 / HALT
+        });
     }
     std::vector<uint8_t> snapshot() const {
         std::vector<uint8_t> s(0x20100,0);
@@ -216,6 +252,31 @@ bool exercise(const Case& c) {
     return pass;
 }
 
+bool r0rest(Checkpoint& checkpoint, const RestoreCase& c) {
+    Bench bench;
+    const Program program(c);
+    checkpoint.prepare(bench, program, 46, 0x8e); // Eight-line VSYNC as in R0REST.
+    auto& dut = bench.d;
+    constexpr unsigned results = 0x20000 + 0x8100;
+    bench.memory[results] = bench.memory[results+1] = 0xff;
+    bool issued = false;
+    for (unsigned n = 0; n < 2 * 312 * 64 * 64 && dut.cpu_halt_n; ++n) {
+        if (dut.cpu_insn_start && dut.cpu_addr == program.critical) {
+            require(dut.plus_row == 29 && dut.plus_raster == 7 && dut.plus_r0 == c.first,
+                    "target OUT missed the pre-VSYNC raster or initial R0");
+            issued = true;
+        }
+        bench.tick();
+    }
+    require(issued && !dut.cpu_halt_n, "R0REST trial did not complete");
+    const unsigned near_bit = bench.memory[results], later_bit = bench.memory[results+1];
+    const bool pass = near_bit == c.near_bit && later_bit == c.later_bit;
+    std::cout << (pass ? "PASS " : "FAIL ") << c.name << ": PPI VSYNC "
+              << near_bit << '/' << later_bit << " expected "
+              << unsigned(c.near_bit) << '/' << unsigned(c.later_bit) << '\n';
+    return pass;
+}
+
 bool zero_exit_transport() {
     // FR §13.6.3 p125 includes old R0=0 ->10. This exact synthetic SNA
     // was independently run in AmSpirit.
@@ -324,6 +385,14 @@ int main(int argc,char** argv) {
     Verilated::commandArgs(argc,argv);unsigned passed=0,failed=0;
     for(const auto& c:cases)try {exercise(c)?++passed:++failed;}
         catch(const std::exception& e){++failed;std::cerr<<"FAIL "<<c.name<<": "<<e.what()<<'\n';}
+    Checkpoint restore_checkpoint;
+    for (const auto& c : restore_cases) {
+        try { r0rest(restore_checkpoint, c) ? ++passed : ++failed; }
+        catch (const std::exception& e) {
+            ++failed;
+            std::cerr << "FAIL " << c.name << ": " << e.what() << '\n';
+        }
+    }
     try {zero_exit_transport()?++passed:++failed;}
         catch(const std::exception& e){++failed;std::cerr<<"FAIL zero exit: "<<e.what()<<'\n';}
     const HsyncCase hsync_cases[] = {
