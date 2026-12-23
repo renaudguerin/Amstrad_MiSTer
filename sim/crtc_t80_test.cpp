@@ -425,12 +425,17 @@ void p124_r0_publication(bool outi, bool earlier, bool type1 = false) {
           "p124 release/program did not qualify target character");
   b.check(b.d.seq==(outi?0x01:0x1f),"p124 production GA write class changed");
   if (type1) {
-    // FR §13.6.2 p124 (CRTC1 OUTI versus CRTC0, previous R0=#3F):
-    // the fifth-us write can revoke the pending C0/R0 equality. This
-    // ordinary row must continue to #40 without incrementing its raster.
+    // M031, C1-HELD-ROLLOVER. French §13.6.2 p.124 gives the
+    // horizontal extension. The two vertical steps are inferred.
     b.seam();
-    b.check(b.d.c0==64 && b.d.line==0 && b.d.row==1,
-            "p124 Type 1 terminal OUTI must extend the current raster");
+    b.check(b.d.c0==64 && b.d.line==1 && b.d.row==1 && b.d.r0==63,
+            "terminal B0 must extend C0 while the old R0 advances C9");
+    b.tick();
+    b.check(b.d.r0==127, "terminal W0 must publish at E+1");
+    b.until([&]{return b.d.c0==127;});
+    b.seam();
+    b.check(b.d.c0==0 && b.d.line==2 && b.d.row==1,
+            "the new total must advance C9 again");
     return;
   }
   b.check(b.d.r0==63,"p124 R0 changed before first store");
@@ -464,8 +469,11 @@ void p124_zero_outi(bool type1) {
     // FR §13.6.2 p124: with old R0=0 the Type 1 OUTI departure
     // increments C0 at this decision, one character before Type 0.
     b.seam();
-    b.check(b.d.c0==1 && b.d.line==previous_line && b.d.row==previous_row,
-            "p124 Type 1 zero-total OUTI must extend the current raster");
+    const unsigned next = (previous_row * 8 + previous_line + 1) % 312;
+    b.check(b.d.c0==1 && b.d.line==next%8 && b.d.row==next/8 && b.d.r0==0,
+            "zero-total B0 must keep the old vertical step");
+    b.tick();
+    b.check(b.d.r0==16, "zero-total W0 must publish at E+1");
     return;
   }
   // Type 0 keeps the consumed zero-total freeze through the straddled edge.

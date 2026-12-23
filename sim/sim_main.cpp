@@ -5397,7 +5397,8 @@ void check_type1_ivm_adjustment_r4_boundary(TestBench& test, bool zero_r5) {
     test.expect_ra("IVM row end restarts C9", 0);
     test.expect_c5("R5=0 ends the count, R5>0 does not (§11.2.4 p.85)",
                    zero_r5 ? 0 : 4);
-    test.expect_adjustment_active("IVM R4 match is still inside the frame");
+    if (zero_r5) test.expect_adjustment_inactive("the extra line follows the C5 count");
+    else test.expect_adjustment_active("a positive rematch continues the C5 count");
     if (zero_r5) {
         // R5=0 ends the frame at the match. The frame is even, so this line is
         // its additional interlace line (§19.6.2 p.217).

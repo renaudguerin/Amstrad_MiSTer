@@ -8,6 +8,17 @@
 #include <string>
 #include <utility>
 
+// T80pa + Amstrad_motherboard, in 64 MHz clocks. Stock OUT (C),r
+// stretches at +9. Fast has a shorter +9 as well as +25 and +41.
+// OUTI/D and Fast +57 span eight held samples and 32 enabled ones.
+// French ACCC v1.11 §4.4.3 p.26 and §4.4.4 pp.30–31 give the I/O slots.
+struct Strobe {
+  unsigned seq, clocks;
+  bool held() const { return seq == 0; }
+};
+constexpr Strobe stock{0x0f, 88}, fast9{0x0f, 40}, fast25{0xff, 40},
+    fast41{0xf0, 40}, late{0x00, 40};
+
 struct Bench {
   Vcrtc_cpu_phase_top d;
   unsigned ticks = 0;
@@ -47,6 +58,7 @@ struct Bench {
     d.release_bus = 0;
     d.direct_write = 0;
     d.launch_s = 0;
+    d.launch_clocks = 0;
     d.crtc_type = type;
     d.bus_rs = 1;
     d.sna_addr = reg;
@@ -88,17 +100,23 @@ struct Bench {
   void pos(unsigned row, unsigned line, unsigned c0) {
     until([&] { return d.row == row && d.line == line && d.c0 == c0; });
   }
-  void write(unsigned phase, unsigned value, bool rs = true) {
+  void write(Strobe phase, unsigned value, bool rs = true) {
     d.write_data = value;
     d.bus_rs = rs;
-    d.launch_s = phase;
+    d.launch_s = phase.seq;
+    d.launch_clocks = phase.clocks;
     d.launch = 1;
-    until([&] { return d.phi_p && d.seq == phase; });
+    until([&] { return d.phi_p && d.seq == phase.seq; });
     tick();
     d.launch = 0;
     check(d.ce16 == 0 && !d.cclk_n,
           "CPU outputs must launch after enable, before register capture");
-    tick(); // first capture is a system edge, without CRTC enable
+    tick(); // first strobe sample, held or enabled
+  }
+  // Existing direct pin controls keep ENABLE asserted until release().
+  // In particular S=00 here is synthetic, not an OUTI.
+  void write(unsigned phase, unsigned value, bool rs = true) {
+    write(Strobe{phase, 0}, value, rs);
   }
   void write_pin(unsigned value, bool rs = true) {
     d.bus_rs = rs;
@@ -107,6 +125,7 @@ struct Bench {
     tick();
     d.direct_write = 0;
   }
+  void wait_release() { until([&] { return !d.write_active; }); }
   void release() {
     d.release_bus = 1;
     tick();
@@ -119,7 +138,7 @@ struct Bench {
   }
 };
 
-void r5(unsigned phase, bool direct = false, bool off = false) {
+void r5(Strobe phase, bool direct = false, bool off = false) {
   Bench b;
   b.pos(1, 0, off ? 14 : 15);
   if (direct) {
@@ -140,45 +159,63 @@ void r5(unsigned phase, bool direct = false, bool off = false) {
           "ordinary counters must survive RFD");
   b.check(b.d.ma == (off ? 0x123c : 0x1234),
           "RFD must replace saved MA with R12/R13");
-  b.run(64);
-  b.release();
   b.pos(2, 0, 0);
   b.check(b.d.ma == (off ? 0x1244 : 0x1234),
           "only the terminal R5 write suppresses the next row save");
 }
-void r0_type1(unsigned phase, bool cancel) {
+void r0_type1(Strobe phase, bool cancel) {
   Bench b(true, 0);
   b.pos(3, 3, 15);
   b.write(phase, 63);
   b.seam();
   // French §13.7.1.2 p126: widening true last line retains a window;
   // only a cancelled R9/R4 equality at the actual extended end arms RFD.
-  b.check(b.d.c0 == 16 && b.d.row == 3 && b.d.line == 3,
-          "R0 must extend the last line");
-  b.release();
+  // MODEL LIMIT [C1-HELD-ROLLOVER] M031 separates the deadlines.
+  // B0 extends C0 but the old total still clocks the vertical counters.
+  b.check(b.d.c0 == 16 && b.d.row == (phase.held() ? 0 : 3) &&
+              b.d.line == (phase.held() ? 0 : 3),
+          "R0 extension missed the vertical deadline");
+  if (phase.held())
+    b.check(b.d.ma == 0x125c, "MA must continue up to horizontal wrap");
+  b.wait_release();
   if (cancel) {
     b.write(phase, 9, false);
-    b.release();
+    b.wait_release();
     b.write(phase, 5);
-    b.release();
+    b.wait_release();
   }
-  b.pos(3, 3, 63);
+  b.pos(phase.held() ? 0 : 3, phase.held() ? 0 : 3, 63);
   b.seam();
-  b.check(b.d.row == (cancel ? 3 : 0) && b.d.line == (cancel ? 4 : 0),
+  b.check(b.d.row == (!phase.held() && cancel ? 3 : 0) &&
+              b.d.line == (phase.held() ? 1 : cancel ? 4 : 0),
           "R0 cancellation counter semantics");
   b.check(b.d.ma == 0x1234, "R0 route must reload start address");
 }
-void r0_type0(unsigned phase, bool safe) {
+void r0_type0(Strobe phase, unsigned launch_char) {
   Bench b(false, 0, 1);
-  b.pos(3, 3, safe ? 0 : 1);
+  b.pos(3, 3, launch_char);
   b.write(phase, 15);
   b.seam();
-  // French §13.7.2 pp126-128: unsafe C0=1 old equality survives widening;
-  // by C0=2 C4=R4+1, C9 retained, and R5=0 still counts adjustment to 31.
-  // Phase0 preserves existing behavior pending the OUTI chart-cell versus
-  // physical-onset question; p127's OUT example does not establish this
-  // phase's expectation.
-  if (!safe) {
+  // MODEL LIMIT [C0-R0-LATE-WRITE]: apply the held timing of French
+  // §13.6.1 p.124 to R0=1. The example on p.127 uses OUT, not OUTI.
+  // At 1 the short line has already ended. R5=0 gives one additional
+  // line (§13.2.1 p.106, §13.2.5 p.109), now widened from its start.
+  if (phase.held() && launch_char == 1) {
+    b.check(b.d.c0 == 0 && b.d.row == 4 && b.d.line == 0 && b.d.in_adj,
+            "late R0 must let the short line enter adjustment");
+    b.run(15 * 64);
+    b.check(b.d.c0 == 15 && b.d.row == 4 && b.d.line == 0 && b.d.in_adj,
+            "R0 must widen the additional line");
+    b.seam();
+    b.check(b.d.c0 == 0 && b.d.row == 0 && b.d.line == 0 && !b.d.in_adj,
+            "the widened additional line must end the frame");
+    return;
+  }
+  // French §13.7.2 pp.126–128. A held launch at 0 enables at 1,
+  // the same unsafe widening as a direct launch at 1.
+  if (launch_char == 1 || phase.held()) {
+    if (phase.held())
+      b.seam();
     b.check(b.d.c0 == 2,
             "type0 widening must not insert a duplicate C0=1 character");
     b.check(b.d.row == 4 && b.d.line == 3 && b.d.in_adj,
@@ -206,7 +243,7 @@ void r6_sticky(unsigned phase) {
 }
 // F17 / French §11.6.1 p90: an RFD on C9=R9 arms parity while
 // disabling the start-address source; ordinary row advance/save still wins.
-void r5_last_line(unsigned phase) {
+void r5_last_line(Strobe phase) {
   Bench b;
   b.pos(1, 3, 15);
   b.write(phase, 1);
@@ -214,7 +251,7 @@ void r5_last_line(unsigned phase) {
   b.check(b.d.row == 2 && b.d.line == 0, "terminal-C9 row advance");
   b.check(b.d.ma == 0x1244,
           "terminal-C9 RFD must use normally saved next-row MA");
-  b.release();
+  b.wait_release();
   b.pos(3, 0, 0);
   b.check(b.d.ma == 0x1244, "terminal-C9 RFD suppresses the following row save");
 }
@@ -474,21 +511,26 @@ int main() {
       std::cerr << "FAIL " << name << ": " << e.what() << "\n";
     }
   };
-  test("R5 direct-CLKEN control", [] { r5(0, true); });
+  test("R5 direct-CLKEN control", [] { r5(stock, true); });
   for (unsigned route = 0; route < 3; route++)
     for (bool reset : {true, false})
       if (reset || route != 2)
         test("event lifecycle route=" + std::to_string(route) +
                  (reset ? " reset" : " snapshot"),
              [&] { lifecycle(route, reset); });
-  for (unsigned phase : {0x0f, 0xff, 0xf0, 0x00}) {
-    std::string s = " phase=" + std::to_string(phase);
+  for (Strobe phase : {stock, fast9, fast25, fast41, late}) {
+    std::string s = " phase=" + std::to_string(phase.seq) +
+                    " clocks=" + std::to_string(phase.clocks);
     test("R5 RFD" + s, [&] { r5(phase); });
     test("R5 off-terminal held control" + s, [&] { r5(phase, false, true); });
     test("R0 type1 cancellation" + s, [&] { r0_type1(phase, true); });
     test("R0 type1 no-cancel" + s, [&] { r0_type1(phase, false); });
-    test("R0 type0 unsafe" + s, [&] { r0_type0(phase, false); });
-    test("R0 type0 safe" + s, [&] { r0_type0(phase, true); });
+    test("R0 type0 launch C0=1" + s, [&] { r0_type0(phase, 1); });
+    test("R0 type0 launch C0=0" + s, [&] { r0_type0(phase, 0); });
+    test("R5 terminal C9" + s, [&] { r5_last_line(phase); });
+  }
+  for (unsigned phase : {0x0f, 0xff, 0xf0, 0x00}) {
+    std::string s = " direct phase=" + std::to_string(phase);
     test("R6 sticky border" + s, [&] { r6_sticky(phase); });
     test("R6 temporary border" + s, [&] { r6_temporary(phase); });
     for (unsigned write_char : {62u, 63u}) {
@@ -498,7 +540,6 @@ int main() {
       test("R6 zero with no preceding equality" + aperture,
            [&] { r6_zero_across_frame(phase, write_char, false); });
     }
-    test("R5 terminal C9" + s, [&] { r5_last_line(phase); });
   }
   test("R6 zero equality at adjustment frame boundary", r6_zero_across_adjustment);
   test("frozen R6 write completes the open Mode 2 byte", [] { r6_frozen_video(true); });

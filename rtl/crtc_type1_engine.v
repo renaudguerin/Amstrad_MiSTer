@@ -100,8 +100,11 @@ module crtc_type1_engine
 // UM6845R, French ACCC §§13.3,13.6.2,13.7.1 pp.115,124,126.
 // HARDWARE VERIFIED [C1-HELD-ROLLOVER] B0 can extend h without
 // postponing the vertical step. B5 can arm RFD but only W5 changes C5.
-wire step = hcc == R0_h_total;
-wire wrap = hcc == (b0 ? DI : R0_h_total);
+// An enabled W0 feeds both comparisons, including the direct pin
+// case coincident with CLKEN. Only B0 bypasses one of them.
+wire [7:0] total = r0_write ? DI : R0_h_total;
+wire step = hcc == total;
+wire wrap = hcc == (b0 ? DI : total);
 assign hcc_next = wrap ? 8'd0 : hcc + 8'd1;
 assign line_new = wrap;
 wire [6:0] r4_now = r4_write ? DI[6:0] : R4_v_total;
@@ -133,15 +136,14 @@ wire pair_match = row_last_w && ordinary_row_last;
 // nonterminal character must forget both results (FR §11.2.4 p.85).
 reg char_start, frame_was_matched, r5_was_zero;
 reg type1_add_line_active;
-wire opens_terminal = hcc == (r0_write ? DI : R0_h_total);
 always @(posedge CLOCK) begin
 	char_start <= CLKEN;
 	if (!nRESET || SNA_LOAD) begin
 		frame_was_matched <= 0;
 		r5_was_zero <= 0;
 	end else if (char_start) begin
-		frame_was_matched <= opens_terminal && !in_adj && !type1_add_line_active && pair_match;
-		r5_was_zero <= opens_terminal && adjust == 0;
+		frame_was_matched <= step && !in_adj && !type1_add_line_active && pair_match;
+		r5_was_zero <= step && adjust == 0;
 	end
 end
 
@@ -215,7 +217,7 @@ wire rfd_arm = CRTC_TYPE && CLKEN && step && r5_was_zero &&
 
 // French ACCC §13.7.1.2 p.126. Only W0 can postpone the vertical
 // deadline. Remember an extension until the actual vertical step.
-wire rfd_r0_widen_at_last_line = r0_write && step && DI > hcc && line_last_w &&
+wire rfd_r0_widen_at_last_line = r0_write && hcc == R0_h_total && DI > hcc && line_last_w &&
                                  row_last_w && adjust == 0 && !in_adj && !type1_add_line_active;
 wire rfd_r0_cancelled = !line_last_w || (!row_last_w && !parity_frame);
 wire rfd_r0_arm = rfd_r0_pending && CLKEN && step && rfd_r0_cancelled;

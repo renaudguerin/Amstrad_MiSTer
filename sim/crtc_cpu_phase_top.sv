@@ -9,6 +9,7 @@ module crtc_cpu_phase_top(
  input [143:0] sna_regs,
  input launch, release_bus, direct_write,
  input [7:0] launch_s,
+ input [6:0] launch_clocks,
  input video_enable,
  input [7:0] video_data,
  output [7:0] seq, c0,
@@ -28,18 +29,30 @@ module crtc_cpu_phase_top(
    div <= div + 1'b1;
    ce_16 <= (div[1:0] == 0); // identical to Amstrad.sv
  end
- reg iorq_n=1, wr_n=1;
+ wire cn, cp, hs, vs, de;
+ // BOARD-CRTC-WRITE-PHASE: of the four PHI_EN_P slots, only S=00
+ // launches after nCLKEN. Hold that strobe through CLKEN. A strobe
+ // already active at nCLKEN stays enabled. Direct pin controls bypass it.
+ reg [6:0] clocks_left=0;
+ reg held=0, manual=0;
  reg [7:0] data=0;
  always @(posedge clk) begin
-   if(reset || release_bus) begin iorq_n<=1; wr_n<=1; end
-   else if(launch && phi_p && seq==launch_s) begin
-     // Same launch edge as T80pa's TState=1 I/O branch. No CPU execution.
-     iorq_n<=0; wr_n<=0; data<=write_data;
+   if(reset || release_bus) begin
+     clocks_left <= 0;
+     manual <= 0;
+     held <= 0;
+   end else if(launch && phi_p && seq==launch_s) begin
+     clocks_left <= launch_clocks;
+     manual <= launch_clocks==0; // direct strobe until release_bus
+     held <= launch_clocks!=0 && seq==8'h00;
+     data <= write_data;
+   end else if(clocks_left!=0) begin
+     clocks_left <= clocks_left - 1'b1;
+     if(cn) held <= 0;
    end
  end
  wire [7:0] selected_data = direct_write ? write_data : data;
- wire selected_write = direct_write || !(iorq_n | wr_n);
- wire cn, cp, hs, vs, de;
+ wire selected_write = direct_write || manual || clocks_left!=0;
  wire hs_restart;
  wire red, green, blue, red_oe_n, green_oe_n, blue_oe_n;
  assign dac_rgb = {red, red_oe_n, green, green_oe_n, blue, blue_oe_n};
@@ -74,7 +87,7 @@ module crtc_cpu_phase_top(
  );
  CRTC crtc(
    .CLOCK(clk), .CLKEN(cn), .nCLKEN(cp), .nRESET(~reset), .CRTC_TYPE(crtc_type),
-   .ENABLE(selected_write), .WRITE_HELD(1'b0), .nCS(1'b0), .R_nW(1'b0), .RS(bus_rs),
+   .ENABLE(selected_write && !held), .WRITE_HELD(held), .nCS(1'b0), .R_nW(1'b0), .RS(bus_rs),
    .DI(selected_data), .DO(),
    .SNA_LOAD(sna_load), .SNA_ADDR(sna_addr), .SNA_REGS(sna_regs),
    .SNA_HCC(8'd0), .SNA_ROW(7'd0), .SNA_LINE(5'd0), .SNA_VTA(5'd0), .SNA_HSC(4'd0), .SNA_VSW(4'd0), .SNA_VS(1'b0), .SNA_VS_PIN(1'b0), .SNA_HS(1'b0), .SNA_ADJ(1'b0), .SNA_V3(1'b0),
