@@ -138,8 +138,10 @@ is never evidence of what the chip does.
   deadline and a later write of the same R7 on that row cannot restart
   it. This extends the rule on repeated equality in the French ACCC
   §16.3 p.169. In an even interlaced frame Type 1 compares in the middle of
-  the line and on a W7 after it ([C1-MID-VSYNC-R8](#c1-mid-vsync-r8)). Either
-  uses up the match in the same way. A comparison on the tick that ends the
+  the line and when R7 changes after it ([C1-MID-VSYNC-R8](#c1-mid-vsync-r8)).
+  Either uses up the match in the same way. In both Type 1 modes we assume
+  that rewriting the same R7 value does not trigger a comparison, even
+  with an unused match. A comparison on the tick that ends the
   pulse extends it instead. [C1-PROBE-5](#c1-probe-5) trials 09–13
   constrain this case on Type 1 when R0=0.
 - **Derived controls.** `type0_active_vsync_landing` and
@@ -1415,7 +1417,7 @@ timing, independently of that display policy.
 
 ### C1-R7-IMMEDIATE
 
-- **Rule:** In direct mode an R7 write matching C4 starts VSYNC at once, also on a line
+- **Rule:** In direct mode changing R7 to match C4 starts VSYNC at once, also on a line
   change within the row (ACCC §16.4.2 p.171).
 - **Measured:** CPC 6128, CRTC 1, program B6C1, 2026-12-21. C9=3 gives
   `11100011` and C9=7 gives `11011001`, on both passes A and B.
