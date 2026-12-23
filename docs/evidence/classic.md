@@ -923,6 +923,11 @@ is never evidence of what the chip does.
   (72 dots). This fits the step, but the photographs alone cannot rule
   out eight bytes. Measure CCLK, /WR, DE and RGB together, especially
   for OUTI. The R6=0 conflict at C4=C9=0 is separate (§18.3.2 p.191).
+- A second sample of the outgoing row at character entry is redundant.
+  The board defers writes starting after +44 until after entry. The row
+  and raster also stay fixed through that interval. Line entry compares
+  the incoming row independently. Snapshot apply coincides with entry,
+  where v3 seeds display and older formats load registers for later use.
 
 ### C2-TERMINAL-BYTE
 

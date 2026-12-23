@@ -445,9 +445,10 @@ always @(posedge CLOCK) begin
 
 		// HARDWARE VERIFIED [C2-R6-LIVE]: a brief R6 match outside
 		// C4=C9=0 closes display until frame entry (ACCC §18.2.2 p.189).
-		// MODEL LIMIT [C2-R6-LIVE]: sample on either CCLK edge, even
-		// behind horizontal border. Frame entry below takes priority.
-		if ((CLKEN || nCLKEN) && (row != 0 || raster != 0) && row == v_displayed)
+		// MODEL LIMIT [C2-R6-LIVE]: sample at +44 even in border.
+		// Later writes wait for the next character. Line entry below
+		// compares the incoming row separately.
+		if (nCLKEN && (row != 0 || raster != 0) && row == v_displayed)
 			vertical_display <= 0;
 
 		if (!CLKEN && frame_reload_open && write_selected) begin
