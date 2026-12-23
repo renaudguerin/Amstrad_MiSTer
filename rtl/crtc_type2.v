@@ -207,6 +207,12 @@ wire address_raster_end = ivm_mode ? ivm_raster == ivm_limit : raster_end;
 wire next_address_raster_end = ivm_mode ? next_ivm_raster == ivm_limit :
                               next_raster == max_raster;
 wire display_end = next_hcc == h_displayed;
+// HARDWARE VERIFIED [C2-START-DEADLINE]: on the last line an R12 OUT
+// at C0=R1 still replaces the start byte (ACCC §20.3.3 p.243).
+// MODEL LIMIT [C2-START-DEADLINE]: use the same deadline for R13 and
+// the first enabled character of a held write. R1 itself is compared
+// on entry. A later R1 write cannot trigger another transfer here.
+wire frame_reload_open = frame_end && hcc == h_displayed && hcc != 0;
 // R1=0 compares before the last line is evaluated (ACCC §17.4.3 p.186). On
 // entry to a frame, only the AND half of the pointer reload runs.
 wire [13:0] line_addr_on_wrap =
@@ -429,6 +435,14 @@ always @(posedge CLOCK) begin
 				hsync_state <= 1;
 				r2_jit_pending <= 0;
 			end else r2_jit_count <= r2_jit_count - 3'd1;
+		end
+
+		if (!CLKEN && frame_reload_open && write_selected) begin
+			case (selected)
+				5'd12: next_line_addr[13:8] <= DI[5:0];
+				5'd13: next_line_addr[7:0] <= DI;
+				default: ;
+			endcase
 		end
 
 		if (CLKEN) begin
