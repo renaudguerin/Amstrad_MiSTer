@@ -191,7 +191,7 @@ reg  [111:0] sx_cnt;   // 7 bits per sprite: dots consumed (up to 64)
 reg  [159:0] xs_q;      // X shadows (rewrite detection)
 reg  [15:0]  xs_hit;   // positive start comparison of hp against xs_q
 
-reg [3:0] blank_cnt [0:15];
+reg [1:0] blank_cnt [0:15];
 
 localparam [9:0] HP_SEAM = 10'd0 - H_ORIGIN_DOTS;
 wire seam = CLKEN && HWRAP;
@@ -270,14 +270,14 @@ end
 
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
-		for (i = 0; i < 16; i = i + 1) blank_cnt[i] <= 4'd0;
+		for (i = 0; i < 16; i = i + 1) blank_cnt[i] <= 2'd0;
 	end
 	else begin
 		for (i = 0; i < 16; i = i + 1) begin
 			if (ACC_EN && (ACC_IDX == i[3:0]))
-				blank_cnt[i] <= 4'd2;
-			else if (PIXEN && blank_cnt[i] != 4'd0)
-				blank_cnt[i] <= blank_cnt[i] - 4'd1;
+				blank_cnt[i] <= 2'd2;
+			else if (PIXEN && blank_cnt[i] != 2'd0)
+				blank_cnt[i] <= blank_cnt[i] - 2'd1;
 		end
 	end
 end
@@ -367,9 +367,11 @@ wire [3:0] wk_row  = wk_spec ? srowtag[{wk_s[3:0], ~abit[wk_s]}*4 +: 4]
 
 // The walker issues straight into the request registers, with no queue. It
 // stalls while a request is outstanding, which gives about one byte every
-// three clocks.
-reg  [7:0]  fq_tag;            // word of the request currently on the port
-reg  [3:0]  fq_row;            // source row the request was issued for
+// three clocks. FQ_ADDR holds the sprite, row and byte. Hold the destination
+// bank alongside it because the active bank can change before ACK.
+reg         fq_bank;
+wire [7:0]  fq_tag = {FQ_ADDR[10:7], fq_bank, FQ_ADDR[2:0]};
+wire [3:0]  fq_row = FQ_ADDR[6:3];
 reg         fq_acc;            // target sprite accessed during this request
 wire        do_pop  = FQ_REQ && FQ_ACK;
 // A response is stale if its bank was retagged since the request, or if the
@@ -457,8 +459,7 @@ always @(posedge CLOCK) begin
 		walk_act<= 1'b0;
 		FQ_REQ  <= 1'b0;
 		FQ_ADDR <= 11'd0;
-		fq_tag  <= 8'd0;
-		fq_row  <= 4'd0;
+		fq_bank <= 1'b0;
 		fq_acc  <= 1'b0;
 	end
 	else begin
@@ -568,8 +569,7 @@ always @(posedge CLOCK) begin
 		else if (!FQ_REQ) begin
 			if (pb_fresh) begin
 				FQ_ADDR <= {wk_s, wk_row, wk_byte};
-				fq_tag  <= pb_word;
-				fq_row  <= wk_row;
+				fq_bank <= wk_bank;
 				fq_acc  <= ACC_EN && (ACC_IDX == pb_word[7:4]);
 				FQ_REQ  <= 1'b1;
 			end
@@ -611,7 +611,7 @@ always @(*) begin
 		            (srowtag[c_meta[i]*4 +: 4] == c_srow[i]) &&
 		            sdone[c_wsel[i]] &&
 		            (c_nibv[i] != 4'd0) &&
-		            (blank_cnt[i] == 4'd0);
+		            (blank_cnt[i] == 2'd0);
 	end
 end
 
