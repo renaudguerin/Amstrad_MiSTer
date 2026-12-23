@@ -29,7 +29,8 @@ is never evidence of what the chip does.
   (ACCC §19.5.2 p.207 table). ParityFrame is then C4.0, and ParityR6 its inverse
   once C4 has reached R6. Every other raster fits both fields, and both parities
   restart even. Infer a deferred match only outside adjustment on that
-  later raster.
+  later raster. With R8 cleared, v3 cannot distinguish a doubled exit
+  line from a progressive one. Restore a progressive line.
 - **Type 1 in IVM:** AC contains the displayed raster. Undo the odd-row
   inversion using the saved R9 to recover the base raster. The unknown
   frame parity starts even. Neither a legacy nor a v3 load is an R8
@@ -458,14 +459,17 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   `t29a`, `t29b` and `t29g_type0_even_r9_fields_alternate` check the rasters of
   both fields against the ACCC.
 - **Open:** Vertical adjustment and the additional line are measured with R9=7 only.
-  In `t30a` writing R9=7 on an odd row of an odd frame moves RA from 7
-  to 6, so the recovery recipe of §19.8.1 p.221 misses. A picture marking
-  both sides of the write would test that timing.
 
 ### C0-IVM-ODD-R9-EXIT
 
 - **Rule:** After C0=0, leaving IVM keeps the doubled address until the
-  next line but immediately restores the plain R9 limit. An already
+  next line but immediately restores the plain R9 limit. French ACCC
+  §19.8.1 p.221 gives R9=6, C9=3 in an odd frame. C9.VMA=7 still
+  compares equal when R9 becomes 7 after exit, so the next row starts.
+- **MODEL LIMIT [C0-IVM-ODD-R9-EXIT]** Hold the low address bit at exit
+  on either row parity. On an odd row the same W9 before exit changes
+  that bit. A later W9 overwrites the register, so the counters and
+  current R9 alone cannot distinguish those histories. An already
   deferred match survives exit (C0-IVM-ODD-R9-ENTRY). In D062 changing
   R9 to 5 at RA=6 cannot substitute for an earlier match at RA=4.
 - **Measured:** CPC 664, CRTC 0. Q7 and Q13 of C0-PROBE-BATCH are in even frames.
@@ -481,7 +485,7 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
     for both pairs of R9. The preceding-line writes 050, 056, 062, 068
     and the continued IVM controls 055, 061, 067, 073 are separate cases.
 - **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`,
-  `type0_b1_odd_r9_ivm_exit`, from SHAKER 0138 and 013A with the 03ED
+  `t30a`, `t30b` and `type0_b1_odd_r9_ivm_exit`, from SHAKER 0138 and 013A with the 03ED
   calibration.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
 - **Open:** The late R9 rewrite in the pin test is a model prediction.

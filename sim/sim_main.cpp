@@ -9205,8 +9205,8 @@ void t22_exit_odd_c9_1(TestBench& test) {
 
 void t30_type0_post_ivm_exit_recovery_recipe_odd(TestBench& test) {
     // French19.8.1 p221: program R9=C9.VMA BEFORE the exit line ends.
-    // MODEL LIMIT [C0-IVM-PARITY-SEED] On an odd row the R9 write
-    // itself can move C9.VMA. Check the resulting miss and recovery.
+    // Exit at rawC9=3/VMA7; matching VMA7 must end that same row.
+    // This distinguishes the exit-line VMA comparison from premature plainC9.
     t22_configure(test, true);
     test.run_to_c0(TestBench::kF10TargetC0);
     test.select_register(8);
@@ -9220,15 +9220,15 @@ void t30_type0_post_ivm_exit_recovery_recipe_odd(TestBench& test) {
     test.select_register(8);
     test.write_selected_register_now(0);  // exit IVM at C9=3 (C9.VMA=7)
 
-
     test.expect_ra("t30 odd exit line retains its IVM VMA", 7);
     test.select_register(9);
     test.write_selected_register_now(7);
-    test.expect_ra("odd R9 changes the address before comparison", 6);
+    test.expect_ra("t30 R9 changes the limit and leaves the exit address intact", 7);
     test.run_characters(64);
 
+    // The exit-line match reset C9 and advanced C4; subsequent rows use
+    // ordinary raw C9 counting against the newly programmed R9.
     const std::vector<T22Step> recovered_steps = {
-        {1, 4, 4}, {1, 5, 5}, {1, 6, 6}, {1, 7, 7},
         {2, 0, 0}, {2, 1, 1}, {2, 2, 2}, {2, 3, 3},
         {2, 4, 4}, {2, 5, 5}, {2, 6, 6}, {2, 7, 7},  // row 2 completes at C9=7
         {3, 0, 0}, {3, 1, 1}

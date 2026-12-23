@@ -104,7 +104,16 @@ reg parity_frame, parity_r6, line_ivm, stretch;
 wire [1:0] mode = r8_write ? DI[1:0] : R8_interlace;
 wire [4:0] limit = r9_write ? DI[4:0] : R9_v_max_line;
 wire ivm = &mode;
-wire raster_parity = parity_frame ^ (row[0] && limit[0]);
+// MODEL LIMIT [C0-IVM-ODD-R9-EXIT] On exit retain the last doubled
+// address until the next line. A later W9 replaces the only copy of
+// the old R9 parity (French §19.8.1 p.221), so keep that address bit.
+reg exit_parity;
+wire live_parity = parity_frame ^ (row[0] && R9_v_max_line[0]);
+always @(posedge CLOCK) begin
+	if (&R8_interlace && r8_write) exit_parity <= live_parity;
+end
+wire pin_parity = &R8_interlace ? live_parity : exit_parity;
+wire raster_parity = ivm ? parity_frame ^ (row[0] && limit[0]) : pin_parity;
 wire doubled = hcc == 0 ? ivm : line_ivm;
 wire [4:0] raster = doubled ? {line[3:0], raster_parity} : line;
 wire exact = raster == (ivm ? {limit[4:1], raster_parity} : limit);
@@ -114,7 +123,7 @@ wire defer = ivm && limit[0] && !raster_parity;
 // registers between clocks, without exposing unclocked bus data.
 wire raster_match = stretch || (exact && !defer);
 assign address_ra = (hcc == 0 ? &R8_interlace : line_ivm) ?
-                    {line[3:0], parity_frame ^ (row[0] && R9_v_max_line[0])} : line;
+                    {line[3:0], pin_parity} : line;
 
 // French ACCC §§10.3.1.2,11.2.2,11.3.1,12.2 pp.76–77,82–83,87,94–95.
 // HARDWARE VERIFIED [C0-LAST-LINE-R4] Either opening character can arm adjustment.
