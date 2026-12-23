@@ -94,7 +94,15 @@ assign DO = !read_data ? 8'hff :
 
 wire [13:0] sna_start_addr = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
 wire sna_seed = SNA_LOAD && SNA_V3;
-wire write_selected = ENABLE && !nCS && !R_nW && RS;
+wire data_port_write = !nCS && !R_nW && RS;
+wire write_selected = ENABLE && data_port_write;
+// A strobe may span a character edge. WRITE_HELD feeds comparisons
+// at that edge but does not consume the first enabled clock of R4/R9.
+reg write_seen;
+wire first_write = write_selected && !write_seen;
+always @(posedge CLOCK)
+	write_seen <= nRESET && !SNA_LOAD && write_selected;
+
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
 		selected <= 0;
@@ -223,54 +231,41 @@ wire [13:0] line_addr_on_wrap =
 // overflow without starting a new line (ACCC §17.1 p.178).
 wire [13:0] next_video_addr = video_addr + 14'd1;
 
-// An OUTI that makes R2 equal to C0 in its 5th us acts as if R2 had been
-// written before C0=R2 (ACCC §14.7.1 p.143, timeline §14.9 p.146). Its strobe
-// begins before CLKEN and is held to the next clock (§4.4.4 Diagram B p.31),
-// so its data takes part in the comparison on this edge. The started pulse
-// then excludes the R2.JIT path below.
-// MODEL LIMIT [CRTC-R2-HELD-WRITE]: every write whose strobe starts before
-// CLKEN is treated like OUTI. A held write that moves R2 away from the
-// incoming C0 cancels the pulse.
-wire held_r2_write = WRITE_HELD && !nCS && !R_nW && RS && selected == 5'd2;
-wire [7:0] r2_compare = held_r2_write ? DI : h_sync_pos;
-// The C3 width counter wraps to zero after 16 characters (ACCC §14.6 p.143).
-// The running comparison also sees later R3 writes.
-wire hsync_start = next_hcc == r2_compare;
-// An R2 match on the end edge keeps the same pulse active while the width
-// counter wraps (ACCC §15.3.1-15.3.2 p.150).
-wire hsync_end = hsync_state && hsc + 4'd1 == h_sync_width && !hsync_start;
-wire hsync_next = hsync_end ? 1'b0 : hsync_state || hsync_start;
+// OUTI presents data before the character edge (ACCC §4.4.4 p.31).
+// Both HS comparisons see it there (§14.5.4.2 p.141, §14.7.1 p.143).
+// MODEL LIMIT [CRTC-R2-HELD-WRITE]: moving R2 away cancels the start.
+// MODEL LIMIT [C2-R3-JIT]: moving R3 away can likewise extend a pulse.
+wire held_write = WRITE_HELD && data_port_write;
+wire [7:0] r2_compare = held_write && selected == 5'd2 ? DI : h_sync_pos;
+wire [3:0] r3_compare = held_write && selected == 5'd3 ? DI[3:0] : h_sync_width;
+wire r2_match = next_hcc == r2_compare;
+// C3 wraps to zero at 16. A simultaneous R2 match keeps HS active
+// and counting (ACCC §14.6 p.143, §15.3.1–2 p.150).
+wire r3_match = hsc + 4'd1 == r3_compare && !r2_match;
 
-// R2.JIT (ACCC §14.7.1 pp.143-144, §9.3.4.1 p.54): an OUT(C),r8 that makes R2
-// equal to the current C0 still starts HSYNC, 4 Pixel-M2 later than if R2 had
-// been written before C0 reached it. R3 is counted from C0=R2 as usual, so
-// the release character is unchanged. The strobe is a level: only its first
-// clock compares, and the chance expires with that C0. An OUTI write to R2 on
-// C0=R2 never gets here, because its held strobe starts HSYNC at the edge.
-// MODEL LIMIT [C2-R2-JIT]: the OUT(C),r strobe begins 9 of 64 clocks into the
-// character. Seven more clocks place the pin 16 clocks (4 Pixel-M2) after the
-// ordinary onset. Neither onset has been measured on a CRTC 2.
-reg r2_write_held;
-wire r2_write_level = write_selected && selected == 5'd2;
-wire r2_jit_write = r2_write_level && !r2_write_held && !CLKEN && !hsync_state &&
-                    DI == hcc && DI != h_sync_pos;
-reg r2_jit_pending;
-reg [2:0] r2_jit_count;
-always @(posedge CLOCK)
-	r2_write_held <= nRESET && !SNA_LOAD && r2_write_level;
+// A later OUT can start HS by moving R2 onto C0, or end it by
+// lowering R3 onto the live count (§14.5.4 pp.140–141, §14.7.1
+// pp.143–144). C3 continues from the original start even if R2 moves.
+// HARDWARE VERIFIED [C2-R3-JIT]: AY 00C8 ends near four characters.
+// MODEL LIMIT [C2-R3-JIT]: R2 retains priority on a live shrink.
+wire r2_jit = selected == 5'd2 && DI == hcc && hcc != h_sync_pos;
+wire r3_jit = selected == 5'd3 && DI[3:0] == hsc && hsc != 0 &&
+              (h_sync_width == 0 || hsc < h_sync_width) && hcc != h_sync_pos;
+
+// MODEL LIMIT [C2-R2-JIT]: OUT samples at +9. Seven clocks later
+// the internal transition gives a +17 pin edge, four Pixel-M2 late.
+// The current HS level determines direction until the next character.
+reg [2:0] jit_delay;
+wire jit_due = jit_delay == 1;
+wire hsync_end = hsync_state && (CLKEN ? r3_match : jit_due);
+wire hsync_next = hsync_state ? !hsync_end : (CLKEN ? r2_match : jit_due);
 
 // Both vertical matches arm the current last line (ACCC §12.4.1 pp.97-99).
 // The last HSYNC character stores the previous match.
 wire [6:0] compare_r4 = write_selected && selected == 5'd4 ? DI[6:0] : v_total;
 wire [4:0] compare_r9 = write_selected && selected == 5'd9 ? DI[4:0] : max_raster;
 wire last_line_match = row == compare_r4 && raster == compare_r9;
-// A CPU data strobe can stay active into the next character. The rule for the
-// first character applies to one write, at its first enabled clock.
-reg timing_write_held;
-wire timing_write_level = write_selected && (selected == 5'd4 || selected == 5'd9);
-wire timing_write = timing_write_level && !timing_write_held;
-always @(posedge CLOCK)
-	timing_write_held <= nRESET && !SNA_LOAD && timing_write_level;
+wire timing_write = first_write && (selected == 5'd4 || selected == 5'd9);
 
 // A match during HSYNC uses up the same 16-line interval as a visible VSYNC
 // (ACCC §16.4.3 p.171). Remember it until C4 leaves R7.
@@ -353,8 +348,7 @@ always @(posedge CLOCK) begin
 		hsc <= 0;
 		vsc <= 0;
 		hsync_released <= 0;
-		r2_jit_pending <= 0;
-		r2_jit_count <= 0;
+		jit_delay <= 0;
 		hsync_state <= 0;
 		VSYNC <= 0;
 		vsync_counting <= 0;
@@ -392,9 +386,8 @@ always @(posedge CLOCK) begin
 		next_line_addr <= sna_start_addr;
 		line_addr <= sna_start_addr;
 		video_addr <= sna_start_addr + {6'd0, SNA_HCC};
-		// CLKEN cancels R2.JIT, and M1 is not a data strobe.
-		r2_jit_pending <= 0;
-		r2_jit_count <= 0;
+		// A snapshot starts on a character edge with no delayed transition.
+		jit_delay <= 0;
 	end else begin
 		if (vsync_line_tick) odd_origin_ivm <= 0;
 		else if (enter_odd_origin_ivm) odd_origin_ivm <= 1;
@@ -426,15 +419,22 @@ always @(posedge CLOCK) begin
 			end
 		end
 
-		if (CLKEN) r2_jit_pending <= 0;
-		else if (r2_jit_write) begin
-			r2_jit_pending <= 1;
-			r2_jit_count <= 3'd6;
-		end else if (r2_jit_pending) begin
-			if (r2_jit_count == 0) begin
-				hsync_state <= 1;
-				r2_jit_pending <= 0;
-			end else r2_jit_count <= r2_jit_count - 3'd1;
+		if (CLKEN) jit_delay <= 0;
+		else if (first_write && (hsync_state ? r3_jit : r2_jit))
+			jit_delay <= 3'd7;
+		else if (jit_delay != 0) jit_delay <= jit_delay - 3'd1;
+
+		// Both releases clear C3 for a restart in the same character
+		// and sample the vertical match (ACCC §12.4.1 pp.97–98).
+		hsync_state <= hsync_next;
+		if (hsync_end) begin
+			hsc <= 0;
+			hsync_released <= 1;
+			previous_last_line <= last_line_match;
+			if (!last_line_match) last_line_enabled <= 1;
+		end else if (CLKEN) begin
+			hsc <= hsync_state ? hsc + 4'd1 : 4'd0;
+			hsync_released <= 0;
 		end
 
 		if (!CLKEN && frame_reload_open && write_selected) begin
@@ -449,16 +449,6 @@ always @(posedge CLOCK) begin
 			hcc <= next_hcc;
 			at_line_opening <= line_end;
 			video_addr <= line_end ? line_addr_on_wrap : next_video_addr;
-			hsync_state <= hsync_next;
-			// Clear C3 on the release edge too, so that an R2.JIT start
-			// inside the release character counts R3 from zero (ACCC §14.7.1
-			// pp.143-144). hsync_end excludes the wrap of §15.3.1-15.3.2
-			// p.150, which keeps counting.
-			hsc <= hsync_state && !hsync_end ? hsc + 4'd1 : 4'd0;
-			hsync_released <= hsync_end;
-			if (hsync_end && !last_line_match) last_line_enabled <= 1;
-			if (hsync_end) previous_last_line <= last_line_match;
-
 			// R12/R13 enter the pending pointer at R1 during the last line
 			// (ACCC §17.4.3 pp.185-186). R1=0 is handled at the line end.
 			if (display_end && !line_end) begin

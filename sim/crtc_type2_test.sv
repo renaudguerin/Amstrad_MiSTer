@@ -3,6 +3,7 @@
 // by Longshot (CC BY-NC-ND 4.0), French v1.11.
 module crtc_type2_test;
 	reg clock = 0, clken = 0, nreset = 0;
+	reg write_held = 0;
 	reg enable = 0, cs_n = 1, read_port = 0, rs = 0;
 	reg [7:0] di = 0;
 	wire [7:0] dout;
@@ -11,7 +12,7 @@ module crtc_type2_test;
 	wire [4:0] ra;
 
 	crtc_type2 dut (
-		.CLOCK(clock), .CLKEN(clken), .nRESET(nreset), .ENABLE(enable), .WRITE_HELD(1'b0),
+		.CLOCK(clock), .CLKEN(clken), .nRESET(nreset), .ENABLE(enable), .WRITE_HELD(write_held),
 		.nCS(cs_n), .R_nW(read_port), .RS(rs), .DI(di), .DO(dout),
 		.SNA_LOAD(1'b0), .SNA_V3(1'b0),
 		.SNA_ADDR('0), .SNA_REGS('0), .SNA_HCC('0), .SNA_ROW('0),
@@ -22,17 +23,18 @@ module crtc_type2_test;
 		.SNAP_HSYNC(), .SNAP_VSYNC_R(),
 		.HSYNC(hs), .VSYNC(vs), .DE(de), .MA(ma), .RA(ra));
 
-	// The HSYNC pin follows the character edge by one master clock, so a
-	// character step also clocks once more before callers sample outputs.
-	task automatic step(input bit character);
+	task automatic clock_edge(input bit character);
 		clken = character;
 		#5 clock = 1;
 		#5 clock = 0;
-		if (character) begin
-			clken = 0;
-			#5 clock = 1;
-			#5 clock = 0;
-		end
+		clken = 0;
+	endtask
+
+	// The HSYNC pin follows the character edge by one master clock, so a
+	// character step also clocks once more before callers sample outputs.
+	task automatic step(input bit character);
+		clock_edge(character);
+		if (character) clock_edge(0);
 	endtask
 
 	task automatic bus_write(input bit data_port, input logic [7:0] value);
@@ -373,7 +375,8 @@ module crtc_type2_test;
 			       previous_match, vs, de, ma);
 	endtask
 
-	task automatic verify_last_line_opening(input bit r9_write, opening, input bit held_strobe = 0);
+	task automatic verify_last_line_opening(input bit r9_write, opening, input bit held_strobe = 0,
+	                                        input bit deferred_r4 = 0);
 		nreset = 0;
 		step(0);
 		nreset = 1;
@@ -383,7 +386,17 @@ module crtc_type2_test;
 		find_origin();
 		repeat (38 * 32 + 2) step(1);
 		if (r9_write) write_reg(9, 2);
-		repeat (30) step(1);
+		if (deferred_r4) bus_write(0, 4);
+		repeat (29) step(1);
+		if (deferred_r4) begin
+			// OUTI presents data before the edge. R4 must still be
+			// evaluated on its first enabled clock in C0=0.
+			rs = 1;
+			di = 21;
+			write_held = 1;
+			clock_edge(1);
+			write_held = 0;
+		end else step(1);
 		if (!opening) step(1);
 		if (hs || ra !== 1 || vs)
 			$fatal(1, "expected the opening of the second raster of C4=19");
@@ -404,7 +417,8 @@ module crtc_type2_test;
 			step(0);
 			enable = 0;
 			step(0);
-		end else if (r9_write) write_reg(9, 1);
+		end else if (deferred_r4) bus_write(1, 21);
+		else if (r9_write) write_reg(9, 1);
 		else write_reg(4, 21);
 		repeat ((opening ? 32 : 31) - int'(held_strobe)) step(1);
 		if (opening ? (!vs || de) : (vs || !de || ma !== 14'h1280))
@@ -667,6 +681,7 @@ module crtc_type2_test;
 		verify_last_line_opening(1, 0);
 		verify_last_line_opening(1, 1);
 		verify_last_line_opening(0, 1);
+		verify_last_line_opening(0, 1, 0, 1);
 		verify_last_line_opening(1, 0, 1);
 		verify_last_line_opening(1, 1, 1);
 		verify_line_start_sync(0, 6, 1, 1, 0);
