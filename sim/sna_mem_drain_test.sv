@@ -345,6 +345,17 @@ module sna_mem_drain_test;
         expect_idle("reset at EOF with MEM1 copies outstanding", 0);
         status[0] = 0;
 
+        // With no RAM payload, EOF and one drain clock arm a 6128+
+        // selection. Reset on the consuming edge must keep Plus Off.
+        upload_begin(3, 4);
+        ioctl_download = 0;
+        repeat (2) @(negedge clk_sys);
+        check(dut.sna_prepare && dut.plus_model == 0, "Plus selection pending");
+        status[0] = 1;
+        expect_idle("reset on snapshot model selection", 0);
+        check(dut.plus_model == 0, "cancelled snapshot selected Plus");
+        status[0] = 0;
+
         // Interrupt a complete image after preparation, before publication.
         upload_begin(3, 2);
         ioctl_download = 0;

@@ -15,7 +15,6 @@ module plus_load_model (
  input fn_toggle,
  input cpr_apply,
  input cpr_image_valid,
- input sna_download,
  input [7:0] sna_version,     // plus_sna_header, header byte 10
  input [1:0] sna_plus_model,  // sna_cpu_header, header byte 6D; 0 = not a Plus
  input sna_prepare,
@@ -38,7 +37,7 @@ module plus_load_model (
  reg old_reset_apply = 1'b0;
  reg booted = 1'b0;
  wire fn_edge = fn_toggle && !old_fn;
- wire select_sna = sna_prepare && !sna_download && (sna_version >= 8'd3) &&
+ wire select_sna = sna_prepare && (sna_version >= 8'd3) &&
                    (sna_plus_model != 2'd0) && (plus_model == 2'd0);
  wire select_cpr = cpr_apply && cpr_image_valid && (plus_model == 2'd0);
  // The menu value, or a load selection that Main has not yet echoed.
