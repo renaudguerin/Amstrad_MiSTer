@@ -137,23 +137,19 @@ always @(posedge clk) begin
     end
 end
 
-// Only Mode 2 needs early release. Remember the closed latch because MODE
-// may already contain a later write. Either PHI consumes a pending fall.
-// A new fall on that clock stays pending for the next PHI.
-reg last_closed_is_2 = 0, mode_pending = 0;
+// Either PHI consumes a pending fall. A new fall on that clock stays
+// pending for the next PHI.
+reg mode_pending = 0;
 always @(posedge clk) begin
-    if (MODEL_RESET || SNA_SEED) begin
-        mode_pending <= 0;
-        last_closed_is_2 <= !MODEL_RESET && SNA_MODE == 2;
-    end else if (MODE_SYNC_EN) begin
-        last_closed_is_2 <= mode_hold == 2;
-        mode_pending <= 1;
-    end else if (PHASE_P || PHASE_N) mode_pending <= 0;
+    if (MODEL_RESET || SNA_SEED) mode_pending <= 0;
+    else if (MODE_SYNC_EN) mode_pending <= 1;
+    else if (PHASE_P || PHASE_N) mode_pending <= 0;
 end
 
-// After reset or restore the first fresh LOAD is followed by positive PHI.
-// Mode 2 can use that dot if no fall is pending. All modes are ready on
-// the next dot.
+// Only Mode 2 can use the dot after the first fresh LOAD. The reset or
+// restored mode still holds then. Shaped HS needs two character edges
+// to open. V3 clears the divider and sna_apply loads older snapshots
+// on the first edge after CRTC reset.
 reg byte_valid = 0, previous_byte_valid = 0;
 reg blank_stage1 = 1, blank_stage2 = 1;
 
@@ -162,8 +158,7 @@ reg blank_stage1 = 1, blank_stage2 = 1;
 // Fast OUT and stock INI can reach this phase in the core. Before a
 // fresh byte arrives both stages are already blank.
 wire flush = PHASE_N && mode_pending;
-wire grant = byte_valid && !flush &&
-             (previous_byte_valid || (last_closed_is_2 && !mode_pending));
+wire grant = byte_valid && !flush && (previous_byte_valid || mode_is_2);
 
 always @(posedge clk) begin
     if (MODEL_RESET || SNA_SEED) begin

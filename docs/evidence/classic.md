@@ -1238,9 +1238,21 @@ timing, independently of that display policy.
 The model keeps both blanking stages black when negative PHI accepts a
 shaped HS fall. This can delay the first visible colour by two dots. The
 CPC 664 SHAKER BI 01E0, 01E4 and 01E5 replays do not exercise this case.
-The first fresh LOAD after a snapshot is a separate core timing contract.
-With no pending fall, colour reaches the pins three dots after LOAD in
-Mode 2 and four dots after LOAD in the other modes.
+
+The first fresh LOAD after a snapshot is a core timing contract. Outside
+blanking, colour reaches the pins three dots after LOAD in Mode 2 and
+four dots after LOAD in the other modes. The restored mode still holds
+when the Gate Array decides whether to release that first dot. Counting
+64 MHz clocks from apply, the first fetch is at +44, LOAD at +52 and
+the decision at +56.
+
+CRTC reset drives raw HS low. The Gate Array then needs two character
+edges with HS high to open shaped HS. V3 clears the divider even when
+restoring inside HS, so the earliest rise is +128. V1 and V2 leave the
+divider running, but [sna_apply](../../rtl/sna_apply.v) loads them on
+the first character edge after reset. Even if that edge counts, the
+earliest rise is +64. A legacy load into a running pulse could break
+this timing. `sna-mem-drain-test` checks the first-edge requirement.
 
 In the production T80 simulation (2026-12-23), both Fast `OUT` and stock
 `INI` can cause a late fall. For the stock case use CRTC 0 or 1, solid
@@ -1250,6 +1262,12 @@ BD03h. The core also writes FFh to R3 on this read. Counting 64 MHz
 clocks from the CCLK falling enable, raw and shaped HS fall at +26.
 White returns at +44. Omitting the flush exposes white at +36.
 Replacing `INI` with `IN A,(C)` gives a +17 fall and white at +28 either way.
+
+French ACCC v1.11 §4.4.2 p.25 explains why a CPU read of a CRTC write
+port sends data to the CRTC. It describes bus data for `IN A,(C)` and
+the accumulator for `IN A,(n)`. The motherboard model drives FFh into
+the CRTC independently of the byte the CPU reads. The value seen by
+the CRTC during `INI` on an original machine remains unverified.
 
 `ga40010-test` checks the six colour pins after restore and uses direct
 R3 writes to reproduce the +17, +26, +42 and +58 falls on both CRTC types.

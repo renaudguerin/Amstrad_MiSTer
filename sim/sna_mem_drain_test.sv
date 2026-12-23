@@ -21,6 +21,7 @@ module sna_mem_drain_test;
     end
 
     bit [1:0] start_bank;
+    bit character_since_reset;
     int failures, loads, prepares;
     int plus_bytes;
     typedef struct packed {
@@ -39,6 +40,9 @@ module sna_mem_drain_test;
     endtask
 
     always @(posedge clk_sys) begin
+        if (dut.reset) character_since_reset <= 0;
+        else if (dut.cclk_en_n) character_since_reset <= 1;
+
         if (dut.ce_ref && dut.boot_wr && dut.romdl_wait) begin
             check(dut.sna_owner_reset_hold && dut.sdram.we,
                   "snapshot lost the boot write port before retire");
@@ -50,6 +54,11 @@ module sna_mem_drain_test;
         end
         if (dut.sna_prepare) prepares++;
         if (dut.sna_load) begin
+            // GA-BLANK-RELEASE. Legacy snapshots leave the HS divider
+            // running. It must not advance a character before apply.
+            if (!dut.sna_v3)
+                check(!dut.reset && dut.cclk_en_n && !character_since_reset,
+                      "legacy snapshot missed the first character edge after reset");
             loads++;
             start_bank = dut.mem_bank;
         end
