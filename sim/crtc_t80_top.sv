@@ -30,6 +30,7 @@ module crtc_t80_top(
 
   // GA & clock observability
   output [7:0] seq,
+  output [5:0] ga_intcnt,
   output ce16,
   output phi_p,
   output phi_n,
@@ -189,6 +190,7 @@ module crtc_t80_top(
     .VSYNC_O(),
     .SYNC_N(),
     .INT_N(),
+    .SNAP_INTCNT(ga_intcnt),
     .VBLANK(),
     .BLUE_OE_N(),
     .BLUE(),

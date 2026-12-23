@@ -473,14 +473,14 @@ void p124_zero_outi(bool type1) {
   b.check(b.d.line==previous_line&&b.d.row==previous_row,
           "p124 zero departure must preserve C9/C4");
 }
-// French ACCC v1.11 §14.5.4 p.140 and §14.5.4.3 p.142, Type 1.
-// HARDWARE VERIFIED: stock CRTC 1, SHAKER BI 01E2 has continuous paper.
+// French ACCC v1.11 §14.5.4 pp.140–142: OUTI zero prevents HSYNC
+// starting on both types. Even a sub-dot pulse can clock the GA's R52.
+// HARDWARE VERIFIED [C1-R3-ZERO]: only the continuous paper on Type 1,
+// SHAKER BI 01E2. The pin and counter checks follow from the documented rule.
 // https://shaker.logonsystem.eu/images/cpc/CPC/BI_CRTC1_E.webp
-// The pin timing is inferred from the caller. Its
 // 5AFA OUTI writes zero on C0=R2. 5AFC restores 14 with OUT (C),H.
-// Watch through the restore: even a delayed start would black out paper.
-void test_type1_outi_zero() {
-  Bench b(true, 3, 63, 25, 38, 30, 7, 14, 14);
+void test_outi_zero(bool type1) {
+  Bench b(type1, 3, 63, 25, 38, 30, 7, 14, 14);
   // Select R3, set BC=BE03 and HL=0E2E (RAM aliases on the low byte).
   b.load_prog(0, {0x01,0x03,0xbc,0xed,0x49,0x01,0x03,0xbe,0x21,0x2e,0x0e,
                   0xed,0xa3,0xed,0x61,0x76});
@@ -488,18 +488,33 @@ void test_type1_outi_zero() {
   b.pos(1, 0, 60);
   b.d.cpu_reset = 0;
   b.until([&] { return b.d.write_active && b.d.t80_a == 0xbd03; });
-  b.check(b.d.crtc_addr == 3 && b.d.c0 == 13 && !b.d.t80_dout,
-          "OUTI did not straddle entry to C0=14");
+  b.check(b.d.crtc_addr == 3 && b.d.row == 1 && b.d.line == 1 && b.d.c0 == 13 &&
+          !b.d.t80_dout && b.d.seq == 1,
+          "expected late OUTI R3=0 at C0=13");
+  const unsigned start = b.ticks, before = b.d.ga_intcnt;
+  unsigned high_ticks = 0;
   bool restored = false;
-  for (unsigned i = 0; i < 32 * 64; ++i) {
-    if (b.d.write_active && b.d.crtc_addr == 3 && b.d.t80_dout == 14)
+  // Sample every master clock through the restore up to the next R2.
+  b.until([&] {
+    if (b.ticks == start + 8)
+      b.check(b.d.c0 == 14 && b.d.write_active && b.d.t80_a == 0xbd03 && !b.d.t80_dout,
+              "OUTI zero not held across entry to C0=R2");
+    if (b.d.write_active && b.d.t80_a == 0xbd03 && b.d.crtc_addr == 3 && b.d.t80_dout == 14)
       restored = true;
-    b.check(!b.d.raw_hs, restored ? "stale HSYNC after R3 restore" : "OUTI failed to suppress HSYNC");
-    b.tick();
-  }
+    high_ticks += b.d.raw_hs;
+    return b.d.line == 2 && b.d.c0 == 13 && b.d.cclk_n;
+  });
   b.check(restored, "missing R3 restore");
+  const unsigned after = b.d.ga_intcnt;
   b.pos(1, 2, 15);
   b.check(b.d.raw_hs, "next ordinary pulse missing");
+  b.pos(1, 2, 27);
+  b.check(b.d.raw_hs, "restored width 14 pulse ended early");
+  b.pos(1, 2, 29);
+  b.check(!b.d.raw_hs && b.d.ga_intcnt == after + 1, "ordinary pulse must clock R52 once");
+  std::cout << "[raw high clocks=" << high_ticks << ", R52=" << before << "->" << after
+            << ", next pulse ->" << unsigned(b.d.ga_intcnt) << "] ";
+  b.check(!high_ticks && after == before, "OUTI must suppress HSYNC and its R52 count");
 }
 
 int main(int argc, char **argv) {
@@ -522,7 +537,8 @@ int main(int argc, char **argv) {
     }
   };
 
-  run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", test_type1_outi_zero);
+  run_case("Type 0 OUTI R3=0 at R2", [] { test_outi_zero(false); });
+  run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", [] { test_outi_zero(true); });
   run_case("Type 1 OUT (C), C for R5 RFD", test_out_r5_rfd);
   run_case("Type 1 OUTI for R5 RFD", test_outi_r5_rfd);
   run_case("Type 1 OUTI for R5 RFD early miss (RFD1)", test_outi_r5_rfd_early_miss);
