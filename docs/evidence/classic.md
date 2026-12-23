@@ -1042,8 +1042,10 @@ timing, independently of that display policy.
 
 - Longshot, French ACCC v1.11 §18.3.2 p.191. On the first raster,
   R6=0 alternates border and ink while horizontal display is open.
-  Restoring a positive R6 cancels the effect. Zero at C0=R1 closes
-  vertical display until frame restart. The DE sentence and the two
+  The horizontal display condition qualifies the alternation. The
+  text separately says that restoring a positive R6 on this raster
+  cancels the border unless R6 was zero at C0=R1. It gives no
+  earlier deadline for the restore. The DE sentence and the two
   BORDER steps on this page suggest opposite byte orders.
 - HARDWARE VERIFIED [C2-R6-ZERO-BYTES] for the visible byte pattern.
   Logon System's original Type 2 CPC SHAKER photo `AP_009C_A2.webp`
@@ -1059,16 +1061,25 @@ timing, independently of that display policy.
   the countdown rollover for 009C. It checks both byte samples, MA,
   RA and unblanked RGB on both rasters. `crtc-type2-test` checks
   the address transfer and the terminal mask. `crtc2-board-test`
-  covers short pulses and pulses spanning R1 with OUT and OUTI.
+  covers OUT and OUTI before, across, at and after R1.
 - MODEL LIMIT [C2-R6-ZERO-BYTES] uses the two CCLK edges for the
   DE waveform. The 40010 samples low then high and shifts equal
   eight-dot bytes. The photos do not resolve pin phase or OUTI.
-  Only an actual R1 equality locks a pulse on this raster. A later
-  pulse restored before line end can escape the lock. A repeated
-  odd IVM origin uses the ordinary rule. V3 lacks write history and
-  assumes no previous R1 hit when restored before R1. Measure CCLK,
-  /WR, DE and RGB across R1, with a missed R1 and on a repeated
-  origin to settle these cases.
+  The model locks if stored R6 is zero at any point during C0=R1.
+  With R1=40, writing zero at 44 and restoring 25 at 48 lets the
+  next raster open. Locking throughout horizontal border instead
+  suppresses that raster and changes 20 of 64 Fast trials. These
+  timing distinctions have no direct hardware measurement.
+- MODEL LIMIT [C2-R6-ZERO-BYTES] when R1 is missed and zero stays
+  set. Page 191's missed-R1 example restores a positive R6. With
+  R0=63, R1=64, R4=30 and R6=R9=0, the model enables 63 bytes on
+  the first line and 127 on each of the next 30. Before the origin
+  change all 31 lines were border. This possible regression needs
+  a CPC measurement. The wide pin test does not assert next-row DE.
+  A repeated odd IVM origin or C4 wrap uses the ordinary rule.
+  V3 lacks write history and assumes no previous R1 hit before R1.
+  Measure CCLK, /WR, DE and RGB across R1, after it and with zero
+  held across the line end.
 
 ### C2-TERMINAL-BYTE
 
