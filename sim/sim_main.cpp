@@ -42,6 +42,8 @@ namespace {
 
 // Synthetic direct-pin vectors use two evenly spaced enables in 16 ticks.
 // Only the 64-clock fixtures below reproduce the board's enable positions.
+// Type 1 VSYNC tests that depend on the middle of a line need them, because
+// that point lies inside the character (C1-MID-VSYNC-R8).
 constexpr unsigned kClockTicksPerCharacter = 16;
 constexpr unsigned kClkEnPhase = 0;
 constexpr unsigned kNClkEnPhase = 8;
@@ -115,6 +117,8 @@ public:
         character_clocks_ = kClassicCharacterClocks;
         nclken_phase_ = kClassicNClkEnPhase;
     }
+
+    unsigned character_clocks() const { return character_clocks_; }
 
     void set_crtc_type(unsigned type) {
         if (type > 1) {
@@ -1051,6 +1055,7 @@ void test_type1_r7_early_hcc_immediate(TestBench& test) {
 }
 
 void test_type1_r7_midline_partial_counts(TestBench& test) {
+    test.use_board_clock();
     configure_f3_midline_fixture(test, 1);
     // Same R7 write edge as write_r7_zero_at_hcc(), but observe publication
     // before that helper's old one-clock pin assumption. No bus retiming.
@@ -1064,18 +1069,18 @@ void test_type1_r7_midline_partial_counts(TestBench& test) {
     // published pulse width124chars. The observed pin rise binds its phase;
     // no exact logical-to-pin masterclock latency is a hardware golden.
     unsigned rise_wait = 0;
-    while (!test.published_vsync() && rise_wait < kClockTicksPerCharacter) {
+    while (!test.published_vsync() && rise_wait < test.character_clocks()) {
         test.run_clock_ticks(1);
         ++rise_wait;
     }
     test.expect_high("published partial VSYNC rises within one character",
-                     test.published_vsync() && rise_wait < kClockTicksPerCharacter);
+                     test.published_vsync() && rise_wait < test.character_clocks());
     constexpr unsigned remaining = (kF3LineCharacters - 1) - kF3MidlineHcc;
-    constexpr unsigned width_ticks =
-        (remaining + (kVsyncLines - 1) * kF3LineCharacters) * kClockTicksPerCharacter;
+    const unsigned width_ticks =
+        (remaining + (kVsyncLines - 1) * kF3LineCharacters) * test.character_clocks();
     unsigned published_elapsed = 0;
     auto advance_from_published_rise = [&](unsigned characters) {
-        for (unsigned tick = 0; tick < characters * kClockTicksPerCharacter; ++tick) {
+        for (unsigned tick = 0; tick < characters * test.character_clocks(); ++tick) {
             test.run_clock_ticks(1);
             ++published_elapsed;
             // The logical count still ends on its original source boundary,
@@ -1102,6 +1107,7 @@ void configure_vsync_reentrancy_fixture(TestBench& test,
                                         unsigned max_scanline);
 
 void test_r7_level_write_and_active_rearm(TestBench& test) {
+    test.use_board_clock();
     constexpr unsigned line_characters = 4;
     constexpr unsigned held_characters = 2;
 
@@ -1111,7 +1117,7 @@ void test_r7_level_write_and_active_rearm(TestBench& test) {
         test.expect_vsync_high("initial VSYNC before held equal R7 write");
 
         test.hold_selected_register_at_clken(
-            0, held_characters * kClockTicksPerCharacter);
+            0, held_characters * test.character_clocks());
         test.expect_vsync_high("held equal R7 write does not disturb active VSYNC");
         test.run_characters(kVsyncLines * line_characters - held_characters);
         test.expect_vsync_low("held equal R7 write remains consumed at VSYNC end");
@@ -1122,7 +1128,7 @@ void test_r7_level_write_and_active_rearm(TestBench& test) {
         test.run_characters(2 * line_characters);
         test.expect_vsync_high("initial VSYNC before different R7 write");
         test.hold_selected_register_at_clken(
-            1, held_characters * kClockTicksPerCharacter);
+            1, held_characters * test.character_clocks());
         test.expect_vsync_high("different R7 write does not cancel active VSYNC");
         test.run_characters(kVsyncLines * line_characters - held_characters);
         test.expect_vsync_low("active VSYNC completes after different R7 write");
@@ -1135,6 +1141,7 @@ void test_r7_level_write_and_active_rearm(TestBench& test) {
 // Ten rasters per row place the second landing six lines before expiry.
 // If that row did not match at entry, the later write can still start VS.
 void test_active_vsync_landing(TestBench& test, unsigned type) {
+    if (type) test.use_board_clock();
     for (bool match : {false, true}) {
         test.prepare_for_reset(type);
         test.load_snapshot_registers({63, 40, 46, 0x0e, 38, 0, 25, 1, 0, 9});
@@ -1159,6 +1166,7 @@ void test_active_vsync_landing(TestBench& test, unsigned type) {
 // MODEL LIMIT [CRTC-SNA-LATCHES] Direct pulse, stable R0, saved past
 // MID in the last line. AF alone cannot distinguish the two halves.
 void test_type1_v3_active_half_line(TestBench& test) {
+    test.use_board_clock();
     test.prepare_for_reset(1);
     test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, 1, 0, 7});
     test.reset();
@@ -1167,9 +1175,10 @@ void test_type1_v3_active_half_line(TestBench& test) {
     test.expect_byte("15 complete lines", 15, test.vsync_width_elapsed());
     test.expect_vsync_high("active at capture");
     TestBench restored("");
+    restored.use_board_clock();
     restored.prepare_for_reset(1);
     restored.restore_v3_from(test);
-    for (unsigned clock = 0; clock < 25 * kClockTicksPerCharacter; ++clock) {
+    for (unsigned clock = 0; clock < 25 * test.character_clocks(); ++clock) {
         test.expect_byte("restored logical VS through expiry",
                          test.snapshot_vsync(), restored.snapshot_vsync());
         test.expect_byte("restored pin through expiry",
@@ -1202,7 +1211,8 @@ void test_type0_dynamic_vsync_width_extremes(TestBench& test) {
 // to 8 on line eight ends an ordinary pulse at eight lines. Line nine
 // has passed that comparison, so the four-bit counter wraps to 24 lines.
 void test_live_vsync_width(TestBench& test) {
-    constexpr unsigned line_ticks = 64 * kClockTicksPerCharacter;
+    test.use_board_clock();
+    const unsigned line_ticks = 64 * test.character_clocks();
     struct Case {
         unsigned type, initial_width, write_line, new_width, expected_lines;
     };
@@ -1225,7 +1235,7 @@ void test_live_vsync_width(TestBench& test) {
 
         unsigned width = 0;
         const unsigned write_tick = ((c.write_line ? c.write_line - 1 : 0) * 64 + 16)
-                                    * kClockTicksPerCharacter;
+                                    * test.character_clocks();
         while (test.published_vsync() && width < 25 * line_ticks) {
             // Put the write one quarter into the indicated active line, well
             // away from either the horizontal sync or the line boundary.
@@ -1313,6 +1323,7 @@ void test_type0_odd_r7_on_seam(TestBench& test) {
 // including while a previous pulse is high. In the direct case a write
 // entering h=33 spends half a line, leaving 31 ticks to the seam.
 void test_type1_mid_active_write(TestBench& test, bool direct) {
+    test.use_board_clock();
     test.prepare_for_reset(1);
     const std::uint8_t mode = direct ? 0 : 1;
     const std::uint8_t target = direct ? 99 : 1;
@@ -1349,6 +1360,7 @@ void test_type1_mid_active_write(TestBench& test, bool direct) {
     test.run_characters(1);
     test.expect_low("replacement expired", test.snapshot_vsync());
     TestBench restored("");
+    restored.use_board_clock();
     restored.prepare_for_reset(1);
     restored.restore_v3_from(test);
     restored.expect_low("restored pulse stays expired", restored.snapshot_vsync());
@@ -1371,6 +1383,7 @@ void expect_vsw_elapsed(TestBench& test, const std::string& expectation,
 }
 
 void test_b18_vsw_elapsed_counter(TestBench& test) {
+    test.use_board_clock();
     constexpr unsigned half_line = kF3LineCharacters / 2;
     const unsigned to_boundary = (kF3LineCharacters - 1) - kF3MidlineHcc;
 
@@ -1604,6 +1617,7 @@ void test_type0_midpoint_vsync_keeps_row_entry_decision(TestBench& test) {
 // about 18 us, and samples near 5/23/62/66 us. These are representative
 // character-aligned pin samples, not a production-CPU phase replay.
 void configure_type1_ai_vsync(TestBench& test) {
+    test.use_board_clock();
     test.set_crtc_type(1);
     const std::array<std::uint8_t, 10> registers = {{
         63, 40, 46, 0x8e, 38, 0, 25, 30, 0, 7,
@@ -1737,6 +1751,7 @@ void test_type0_vsync_blocked_addline_origin(TestBench& test) {
 }
 
 void test_type1_interlace_sync_even_parity_vsync(TestBench& test) {
+    test.use_board_clock();
     test.set_crtc_type(1);
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
         {0, 15}, {1, 8},  {2, 10}, {3, 0x11}, {4, 16},
@@ -1770,6 +1785,7 @@ void test_type1_interlace_sync_even_parity_vsync(TestBench& test) {
 
 // French ACCC v1.11 §§19.7.1/2 p219: live matching R7 observes MID.
 void test_type1_live_r7_before_mid(TestBench& test, bool odd) {
+    test.use_board_clock();
     test.prepare_for_reset(1);
     const std::array<std::pair<std::uint8_t,std::uint8_t>,10> regs = {{
         {0,63},{1,40},{2,46},{3,0x41},{4,31},{5,0},{6,25},
@@ -1806,8 +1822,8 @@ void test_type1_live_r7_before_mid(TestBench& test, bool odd) {
     // Public transport may delay a pin edge but cannot change the 16-line width.
     bool previous_pub=test.published_vsync();
     unsigned rise=0,fall=0;
-    constexpr unsigned width=16*64*kClockTicksPerCharacter;
-    for(unsigned tick=1;tick<=width+kClockTicksPerCharacter;++tick) {
+    const unsigned width=16*64*test.character_clocks();
+    for(unsigned tick=1;tick<=width+test.character_clocks();++tick) {
         test.run_clock_ticks(1);
         if(tick<width) test.expect_high("MID remains up before the last half tick",test.sync_level());
         if(tick==width) test.expect_low("MID ends after 16 lines",test.sync_level());
@@ -1823,6 +1839,7 @@ void test_type1_live_r7_before_mid(TestBench& test, bool odd) {
 
 // Enter an even IVM raster before the midpoint.
 void prepare_type1_live_r7(TestBench& test, unsigned c0) {
+    test.use_board_clock();
     test.prepare_for_reset(1);
     const std::array<std::pair<std::uint8_t,std::uint8_t>,10> regs = {{
         {0,63},{1,40},{2,46},{3,0x41},{4,31},{5,0},{6,25},
@@ -1860,7 +1877,7 @@ void test_type1_mid_context_change(TestBench& test,unsigned context) {
     test.write_selected_register_now(127);
     if(context==0) test.reset();
     else test.load_snapshot_registers({63,40,46,0x41,31,0,25,127,3,7});
-    for(unsigned t=0;t<2*64*kClockTicksPerCharacter;++t) {
+    for(unsigned t=0;t<2*64*test.character_clocks();++t) {
         test.expect_low("no old logical pulse after context change",test.sync_level());
         test.expect_vsync_low("no old pin pulse after context change");
         test.run_clock_ticks(1);
@@ -1968,6 +1985,7 @@ void configure_vsync_reentrancy_fixture(TestBench& test,
 }
 
 void test_vsync_compare_lock_and_rearm(TestBench& test) {
+    test.use_board_clock();
     constexpr unsigned line_characters = 4;
 
     for (unsigned type = 0; type <= 1; ++type) {
@@ -2017,6 +2035,7 @@ void test_vsync_compare_lock_and_rearm(TestBench& test) {
 }
 
 void test_vsync_reentrancy_bypass(TestBench& test) {
+    test.use_board_clock();
     constexpr unsigned line_characters = 4;
     constexpr unsigned frame_lines = 16;  // (R4+1) * (R9+1) = 2 * 8.
 
@@ -5458,6 +5477,7 @@ void check_type1_ivm_adjustment_r4_boundary(TestBench& test, bool zero_r5) {
 }
 
 void test_type1_adjustment_c4_c9_c5_worked_example(TestBench& test) {
+    test.use_board_clock();
     check_type1_ivm_adjustment_rows(test, 0);
     check_type1_ivm_adjustment_rows(test, 1);
     test.set_crtc_type(1);
@@ -5598,6 +5618,7 @@ void test_type1_r5_zero_counts_until_q20_rematch(TestBench& test) {
 }
 
 void test_type1_q20_positive_r5_completes_before_rematch(TestBench& test) {
+    test.use_board_clock();
     start_type1_q20_adjustment(test);
     test.run_characters(2 * 64);
     test.run_to_c0(20);
@@ -6010,6 +6031,7 @@ void check_type1_r5_zero_arming_case(TestBench& test, unsigned clear_c9,
 }
 
 void test_type1_r5_zero_arming_c9_3_and_changed_r4(TestBench& test) {
+    test.use_board_clock();
     check_type1_r5_zero_arming_case(test, 3, 8, false);
     check_type1_r5_zero_arming_case(test, 1, 2, true);
 }
@@ -10124,6 +10146,7 @@ void test_interlace_sync_leaves_ra_plain(TestBench& test) {
 void test_vsync_frames(TestBench& test, unsigned type, unsigned r9,
                        unsigned r8 = 3, unsigned r7 = 0, unsigned r4 = 31,
                        unsigned width = 4, bool bus_entry = false) {
+    if (type) test.use_board_clock();
     test.prepare_for_reset(type);
     test.load_snapshot_registers({63, 40, 46,
         static_cast<std::uint8_t>(((width & 15) << 4) | 1),
@@ -10177,6 +10200,9 @@ void test_vsync_frames(TestBench& test, unsigned type, unsigned r9,
 // away from zero, with both incoming parities.
 void test_vsync_r7_origin_write(TestBench& test, unsigned type, bool on_edge,
                                 bool cancel) {
+    if (type) test.use_board_clock();
+    // Two IVM frames of at most 130 lines.
+    const unsigned limit = 2 * 130 * 64 * test.character_clocks();
     test.prepare_for_reset(type);
     test.load_snapshot_registers({63, 40, 46, 0x41, 31, 0, 25, 127, 3, 7});
     test.reset();
@@ -10189,8 +10215,8 @@ void test_vsync_r7_origin_write(TestBench& test, unsigned type, bool on_edge,
         const unsigned row = frame & 1 ? 31 : 32;
         const unsigned line = frame & 1 ? (type ? 7 : 4) : 0;
         while ((test.c0() != 63 || test.c4() != row || test.line_counter() != line)
-               && ++wait < 400000) test.run_clock_ticks(1);
-        if (wait == 400000) throw TestFailure("D1 R7 fixture missed frame end");
+               && ++wait < limit) test.run_clock_ticks(1);
+        if (wait == limit) throw TestFailure("D1 R7 fixture missed frame end");
         const unsigned value = cancel ? 127 : 0;
         if (on_edge) test.write_selected_register_at_clken(value);
         else {
@@ -10212,6 +10238,7 @@ void test_vsync_r7_origin_write(TestBench& test, unsigned type, bool on_edge,
 // an odd frame's final-line midpoint while the next seam predicate is true.
 // That predicate must not start a pulse on the old pulse's midpoint tick.
 void test_vsync_overlap_phase(TestBench& test, unsigned type) {
+    if (type) test.use_board_clock();
     test.set_crtc_type(type);
     RegisterProgram registers = {{
         {0, 63}, {1, 40}, {2, 46}, {3, 0x01},
@@ -10255,6 +10282,7 @@ void test_vsync_overlap_phase(TestBench& test, unsigned type) {
 // which selected its phase. R3v=4 on type 0, fixed 16 lines on type 1
 // (French sections 16.1-16.2); neither an R8 write nor an origin restarts C3h.
 void test_vsync_active_r8_transitions(TestBench& test, unsigned type) {
+    if (type) test.use_board_clock();
     test.prepare_for_reset(type);
     test.load_snapshot_registers({63, 40, 46, 0x41, 31, 0, 25, 0, 3, 7});
     test.run_clock_ticks(1);
@@ -10776,6 +10804,7 @@ void test_type0_b1_r9_ivm_entry(TestBench& test, unsigned initial_c9,
 // VSYNC gap.
 
 void test_type1_ivm_vsync_gap_r7_odd_c4(TestBench& test) {
+    test.use_board_clock();
     test.set_crtc_type(1);
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
         {0, 63}, {1, 40}, {2, 46}, {3, 0x11}, {4, 6},
@@ -10842,6 +10871,7 @@ void test_type1_ivm_vsync_gap_r7_odd_c4(TestBench& test) {
 }
 
 void test_type1_ivm_vsync_no_gap_r7_even_c4(TestBench& test) {
+    test.use_board_clock();
     test.set_crtc_type(1);
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
         {0, 63}, {1, 40}, {2, 46}, {3, 0x11}, {4, 6},
@@ -10914,6 +10944,7 @@ void test_type1_ivm_vsync_no_gap_r7_even_c4(TestBench& test) {
 // low/low on line 25).
 
 void test_type1_ivm_mid_vsync_half_line_phase(TestBench& test) {
+    test.use_board_clock();
     test.set_crtc_type(1);
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
         {0, 63}, {1, 40}, {2, 46}, {3, 0x11}, {4, 6},
@@ -11370,6 +11401,7 @@ void t28_type1_addline_even_r9(TestBench& test) {
 // Q10 on the CPC 6128 ends an even R8=1 frame and then writes R8=0. The next
 // VSYNC starts on a line boundary, in this frame and in the one after it.
 void t28_type1_vsync_after_interlace_off(TestBench& test) {
+    test.use_board_clock();
     test.prepare_for_reset(1);
     test.load_snapshot_registers({63, 40, 46, 0x11, 7, 4, 6, 4, 1, 7});
     test.reset();
@@ -11396,6 +11428,7 @@ void t28_type1_vsync_after_interlace_off(TestBench& test) {
 // spacing across the origin/parity boundary (§19.7.2 p.219). R4=7 gives
 // 32 IVM or 64 plain lines, safely longer than type 1's 16-line pulse.
 void t28_type1_addline_frame_duration(TestBench& test, unsigned r8, unsigned r5) {
+    test.use_board_clock();
     test.prepare_for_reset(1);
     test.load_snapshot_registers({63, 40, 46, 0x11, 7,
         static_cast<std::uint8_t>(r5), 6, 0,
@@ -11478,6 +11511,7 @@ void t28_type1_addline_origin_excludes_adjustment(TestBench& test) {
 // Odd frames never visit C4=4; the previous pulse may finish there, but no
 // new pulse may start. Observe raw edges, including width across the origin.
 void t28_type1_addline_vsync_at_extra_row(TestBench& test) {
+    test.use_board_clock();
     test.prepare_for_reset(1);
     test.load_snapshot_registers({63, 40, 46, 0x11, 3, 0, 3, 4, 1, 7});
     test.reset();
