@@ -1060,7 +1060,9 @@ int main(int argc, char** argv) {
         if(argc==2 && std::string(argv[1])=="--palette-only") return 0;
         check_type0_r6_origin_display();
         source_byte_windows();
-        for(bool type:{false,true}) for(bool snapshot:{false,true}) for(unsigned delay:{0u,7u}) {
+        // Capture at +9 and clock through +10. Six more clocks put
+        // reset or SNA on +17, the first late comparator sample.
+        for(bool type:{false,true}) for(bool snapshot:{false,true}) for(unsigned delay:{0u,6u}) {
             Bench cancel(type);cancel.check_jit_cancellation(snapshot,delay);
         }
         const Measurement normal = measure(true, false, 46, 0, 0);

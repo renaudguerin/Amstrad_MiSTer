@@ -30,6 +30,7 @@ module crtc_t80_top(
 
   // GA & clock observability
   output [7:0] seq,
+  output [5:0] ga_intcnt,
   output ce16,
   output phi_p,
   output phi_n,
@@ -48,6 +49,8 @@ module crtc_t80_top(
   output t80_m1_n,
   output t80_halt_n,
   output write_active,
+  output [3:0] c3,
+  output monitor_hs,
   output raw_hs,
   output vsync
 );
@@ -185,10 +188,11 @@ module crtc_t80_top(
     .RAMRD_N(),
     .ROM(),
     .MODE(),
-    .HSYNC_O(),
+    .HSYNC_O(monitor_hs),
     .VSYNC_O(),
     .SYNC_N(),
     .INT_N(),
+    .SNAP_INTCNT(ga_intcnt),
     .VBLANK(),
     .BLUE_OE_N(),
     .BLUE(),
@@ -230,6 +234,7 @@ module crtc_t80_top(
   );
 
   // Assignments
+  assign c3 = crtc.SNAP_HSC;
   assign c0 = crtc.SNAP_HCC;
   assign row = crtc.SNAP_ROW;
   assign line = crtc.SNAP_LINE;

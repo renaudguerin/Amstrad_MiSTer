@@ -480,14 +480,14 @@ void p124_zero_outi(bool type1) {
   b.check(b.d.line==previous_line&&b.d.row==previous_row,
           "p124 zero departure must preserve C9/C4");
 }
-// French ACCC v1.11 §14.5.4 p.140 and §14.5.4.3 p.142, Type 1.
-// HARDWARE VERIFIED: stock CRTC 1, SHAKER BI 01E2 has continuous paper.
+// French ACCC v1.11 §14.5.4 pp.140–142: OUTI zero prevents HSYNC
+// starting on both types. Even a sub-dot pulse can clock the GA's R52.
+// HARDWARE VERIFIED [C1-R3-ZERO]: only the continuous paper on Type 1,
+// SHAKER BI 01E2. The pin and counter checks follow from the documented rule.
 // https://shaker.logonsystem.eu/images/cpc/CPC/BI_CRTC1_E.webp
-// The pin timing is inferred from the caller. Its
 // 5AFA OUTI writes zero on C0=R2. 5AFC restores 14 with OUT (C),H.
-// Watch through the restore: even a delayed start would black out paper.
-void test_type1_outi_zero() {
-  Bench b(true, 3, 63, 25, 38, 30, 7, 14, 14);
+void test_outi_zero(bool type1) {
+  Bench b(type1, 3, 63, 25, 38, 30, 7, 14, 14);
   // Select R3, set BC=BE03 and HL=0E2E (RAM aliases on the low byte).
   b.load_prog(0, {0x01,0x03,0xbc,0xed,0x49,0x01,0x03,0xbe,0x21,0x2e,0x0e,
                   0xed,0xa3,0xed,0x61,0x76});
@@ -495,18 +495,86 @@ void test_type1_outi_zero() {
   b.pos(1, 0, 60);
   b.d.cpu_reset = 0;
   b.until([&] { return b.d.write_active && b.d.t80_a == 0xbd03; });
-  b.check(b.d.crtc_addr == 3 && b.d.c0 == 13 && !b.d.t80_dout,
-          "OUTI did not straddle entry to C0=14");
+  b.check(b.d.crtc_addr == 3 && b.d.row == 1 && b.d.line == 1 && b.d.c0 == 13 &&
+          !b.d.t80_dout && b.d.seq == 1,
+          "expected late OUTI R3=0 at C0=13");
+  const unsigned start = b.ticks, before = b.d.ga_intcnt;
+  unsigned high_ticks = 0;
   bool restored = false;
-  for (unsigned i = 0; i < 32 * 64; ++i) {
-    if (b.d.write_active && b.d.crtc_addr == 3 && b.d.t80_dout == 14)
+  // Sample every master clock through the restore up to the next R2.
+  b.until([&] {
+    if (b.ticks == start + 8)
+      b.check(b.d.c0 == 14 && b.d.write_active && b.d.t80_a == 0xbd03 && !b.d.t80_dout,
+              "OUTI zero not held across entry to C0=R2");
+    if (b.d.write_active && b.d.t80_a == 0xbd03 && b.d.crtc_addr == 3 && b.d.t80_dout == 14)
       restored = true;
-    b.check(!b.d.raw_hs, restored ? "stale HSYNC after R3 restore" : "OUTI failed to suppress HSYNC");
-    b.tick();
-  }
+    high_ticks += b.d.raw_hs;
+    return b.d.line == 2 && b.d.c0 == 13 && b.d.cclk_n;
+  });
   b.check(restored, "missing R3 restore");
+  const unsigned after = b.d.ga_intcnt;
   b.pos(1, 2, 15);
   b.check(b.d.raw_hs, "next ordinary pulse missing");
+  b.pos(1, 2, 27);
+  b.check(b.d.raw_hs, "restored width 14 pulse ended early");
+  b.pos(1, 2, 29);
+  b.check(!b.d.raw_hs && b.d.ga_intcnt == after + 1, "ordinary pulse must clock R52 once");
+  std::cout << "[raw high clocks=" << high_ticks << ", R52=" << before << "->" << after
+            << ", next pulse ->" << unsigned(b.d.ga_intcnt) << "] ";
+  b.check(!high_ticks && after == before, "OUTI must suppress HSYNC and its R52 count");
+}
+
+// R0=7 brings C0 back to R2 while C3=8. A held extension to 11
+// precedes the terminal comparison. A direct Type 1 cut to 8 instead
+// creates a collision after it. French ACCC §15.3 pp.150–152 describes
+// the collision, not this write phase. MODEL LIMIT [C1-HSYNC-RESTART]
+// and [CRTC-HS-WINDOW]. Count the GA pulse independently of raw falls.
+void test_r3_collision(bool type1, bool held) {
+  Bench b(type1, 3, 7, 25, 38, 30, 7, 6, held ? 8 : 14);
+  auto &d = b.d;
+  if (held) {
+    // LD BC,BE00h / LD HL,0040h / OUTI / HALT
+    b.load_prog(0, {0x01,0,0xbe,0x21,0x40,0,0xed,0xa3,0x76});
+    b.prog_byte(0x40,11);
+  } else {
+    // LD BC,BD08h / OUT (C),C / HALT
+    b.load_prog(0, {0x01,8,0xbd,0xed,0x49,0x76});
+  }
+  b.until([&] { return d.c0 == 6 && !d.c3 && d.raw_hs; });
+  unsigned first_monitor = 0;
+  if (held) {
+    b.run(12 * 64);
+    b.until([&] { return d.c0 == 3; });
+  } else {
+    b.until([&] { return d.monitor_hs; });
+    b.check(d.c0 == 0 && d.c3 == 2, "first monitor pulse missed C3=2");
+    first_monitor = b.ticks;
+  }
+  d.cpu_reset = 0;
+  b.until([&] { return d.write_active; });
+  b.check(d.crtc_addr == 3 && d.t80_a == (held ? 0xbd00 : 0xbd08) &&
+          d.t80_dout == (held ? 11 : 8) && d.seq == (held ? 1 : 0x1f) &&
+          d.c0 == (held ? 5 : 6) && d.c3 == (held ? 7 : 8) && d.raw_hs && !d.monitor_hs,
+          "wrong R3 collision phase");
+  const unsigned before = d.ga_intcnt;
+  unsigned monitor_clocks = 0;
+  b.until([&] {
+    b.check(d.raw_hs && d.ga_intcnt == before, "collision counted a spurious fall");
+    // Both matches are on C0=6, eight characters apart. The GA
+    // should start both monitor pulses at the same point in the line.
+    if (!held && d.monitor_hs)
+      b.check(b.ticks == first_monitor + 8 * 64 + monitor_clocks,
+              "second monitor pulse late, early or interrupted");
+    monitor_clocks += d.monitor_hs;
+    return d.c0 == (held ? 1 : 5) && d.c3 == (held ? 11 : 15);
+  });
+  if (held) {
+    b.check(!monitor_clocks, "held extension restarted monitor sync");
+    b.run(16);
+    b.check(!d.raw_hs && d.ga_intcnt == before + 1, "extended pulse must end once at C3=11");
+  } else {
+    b.check(monitor_clocks == 4 * 64, "late match must restart one full monitor pulse");
+  }
 }
 
 int main(int argc, char **argv) {
@@ -529,7 +597,11 @@ int main(int argc, char **argv) {
     }
   };
 
-  run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", test_type1_outi_zero);
+  run_case("Type 1 direct R3 14 to 8 monitor restart", [] { test_r3_collision(true, false); });
+  run_case("Type 0 held R3 8 to 11", [] { test_r3_collision(false, true); });
+  run_case("Type 1 held R3 8 to 11", [] { test_r3_collision(true, true); });
+  run_case("Type 0 OUTI R3=0 at R2", [] { test_outi_zero(false); });
+  run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", [] { test_outi_zero(true); });
   run_case("Type 1 OUT (C), C for R5 RFD", test_out_r5_rfd);
   run_case("Type 1 OUTI for R5 RFD", test_outi_r5_rfd);
   run_case("Type 1 OUTI for R5 RFD early miss (RFD1)", test_outi_r5_rfd_early_miss);
