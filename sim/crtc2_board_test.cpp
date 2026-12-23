@@ -384,9 +384,9 @@ bool check_missed_r1() {
 }
 
 // C2-R6-ZERO-BYTES. FR §18.3.2 p.191, SHAKER AP 009D/009F.
-// An origin pulse leaves the second byte visible. Only a pulse
-// spanning R1 closes the next raster. R1=64 misses the match.
-bool check_origin_r6(bool outi, int x, int width) {
+// An origin pulse leaves the second byte visible while display is
+// open. Check the next raster after restoring 25 on the first one.
+bool check_origin_r6(bool outi, int x, int width, bool next_visible) {
     auto regs = timing;
     regs[1] = width;
     regs[4] = 47;
@@ -394,9 +394,8 @@ bool check_origin_r6(bool outi, int x, int width) {
     regs[9] = 1;
     constexpr int start = 40 * line; // (48 - 28) rows of two rasters
     const int end = x + (outi ? 3 : 4);
-    const bool locked = x < width && end > width;
     auto ink = [&](int byte) {
-        if (byte >= 128) return !locked;
+        if (byte >= 128) return next_visible;
         if (byte >= 2*width || byte == 127) return false;
         return byte < 2*x || byte >= 2*end || byte % 2;
     };
@@ -404,7 +403,10 @@ bool check_origin_r6(bool outi, int x, int width) {
     observe(regs, 6, 0, x, outi, start + line + 123, [&](auto& d, int age) {
         const int pos = age - start;
         if (pos < 0) return;
-        if (pos%64 == 43 || pos%64 == 63)
+        if (pos == end*64 + 8 &&
+            !(d.cpu_iorq && d.cpu_wr && d.cpu_addr == 0xbd00 && d.mem_dout == regs[6]))
+            throw std::runtime_error("missing origin R6 restore");
+        if (pos < line + 64 && (pos%64 == 43 || pos%64 == 63))
             de += d.video_de != ink(2*(pos/64) + (pos%64 == 63));
         if (pos >= 60) {
             const int byte = (pos-60)/32;
@@ -577,9 +579,17 @@ int main(int argc, char** argv) {
         pass &= check_r6(outi, true, 4);
         pass &= check_r6(outi, true, 44);
         pass &= check_r6(outi, true, 4, true);
-        pass &= check_origin_r6(outi, 4, 40);
-        pass &= check_origin_r6(outi, 38, 40);
-        pass &= check_origin_r6(outi, 38, 64);
+        pass &= check_origin_r6(outi, 4, 40, true);
+        pass &= check_origin_r6(outi, 38, 40, false);
+        pass &= check_origin_r6(outi, 38, 64, true);
+        // MODEL LIMIT [C2-R6-ZERO-BYTES]. Restore at C0=39 or
+        // 40, then move the zero write onto and beyond R1 itself.
+        // Zero present at any point in C0=40 locks the border.
+        pass &= check_origin_r6(outi, outi ? 36 : 35, 40, true);
+        pass &= check_origin_r6(outi, outi ? 37 : 36, 40, false);
+        pass &= check_origin_r6(outi, 40, 40, false);
+        pass &= check_origin_r6(outi, 44, 40, true);
+        pass &= check_origin_r6(outi, 44, 64, true);
     }
     pass &= check_live_r1();
     pass &= check_missed_r1();

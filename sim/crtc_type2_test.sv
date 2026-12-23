@@ -558,7 +558,9 @@ module crtc_type2_test;
 				$fatal(1, "R6=0 second byte C0=%0d DE=%b", x, de);
 			step(1);
 		end
-		if (de !== wide || ma !== (wide ? 14'h1280 : 14'h1288))
+		// Page 191 describes a missed R1 with R6 restored. With zero
+		// held here only the missing address transfer is established.
+		if ((!wide && de !== 0) || ma !== (wide ? 14'h1280 : 14'h1288))
 			$fatal(1, "R6=0 next row wide=%b DE=%b MA=%04x", wide, de, ma);
 	endtask
 
