@@ -78,9 +78,10 @@ reg        image_slot;
 reg        load_slot;
 reg        load_cro;
 reg        image_cro;
-reg  [3:0] image_group_count;
-reg [255:0] image_group_numbers;
+reg  [7:0] image_selectable;
+reg [63:0] image_group_ids;
 reg [151:0] image_group_masks;
+integer group_index;
 
 // Physical bank and 512 KiB region number. Group 0 shares the legacy CPR
 // slot. Bank 3 follows tape; alternate slots follow the RAM address space.
@@ -149,8 +150,8 @@ always @(*) begin
 	group_found = 1'b0;
 	group_match = 3'd0;
 	for (entry = 0; entry < 8; entry = entry + 1)
-		if (entry < image_group_count &&
-		    image_group_numbers[32*entry +: 32] == {24'd0, cpu_offset[7:0]}) begin
+		if (image_selectable[entry] &&
+		    image_group_ids[8*entry +: 8] == cpu_offset[7:0]) begin
 			group_found = 1'b1;
 			group_match = entry[2:0];
 		end
@@ -200,8 +201,8 @@ initial begin
 	detach_consumed = 1'b0;
 	load_cro            = 1'b0;
 	image_cro           = 1'b0;
-	image_group_count   = 4'd0;
-	image_group_numbers = 256'd0;
+	image_selectable    = 8'd0;
+	image_group_ids     = 64'd0;
 	image_group_masks   = 152'd0;
 	cro_state           = CRO_IDLE;
 	cro_unknown_id      = 1'b0;
@@ -384,8 +385,14 @@ always @(posedge clk) begin
 				image_valid    <= 1'b1;
 				image_slot     <= load_slot;
 				image_cro           <= load_cro;
-				image_group_count   <= load_group_count;
-				image_group_numbers <= load_group_numbers;
+				// The parser validates full GNUMs. Only byte-sized IDs
+				// are selectable, but GROUPQUERY still returns the low
+				// byte of a larger boot GNUM.
+				for (group_index = 0; group_index < 8; group_index = group_index + 1) begin
+					image_selectable[group_index] <= group_index < load_group_count &&
+						load_group_numbers[32*group_index + 8 +: 24] == 24'd0;
+					image_group_ids[8*group_index +: 8] <= load_group_numbers[32*group_index +: 8];
+				end
 				image_group_masks   <= load_group_masks;
 				cro_state           <= CRO_IDLE;
 				cro_unknown_id      <= 1'b0;
