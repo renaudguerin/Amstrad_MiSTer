@@ -16,9 +16,7 @@
 //
 // It handles C5 adjustment, C4/C9 line ends, address reloads on rows 0 and 1,
 // the fixed 16-line VSYNC, zero-width HSYNC, R6 display writes and status bit
-// 5. The wrapper decodes the CPU bus and owns the shared counters, so a live
-// type change preserves them. The engine qualifies writes for its own timing
-// and keeps its private state here.
+// 5. The wrapper decodes the CPU bus and owns the shared counters.
 
 module crtc_type1_engine
 (
@@ -61,18 +59,21 @@ module crtc_type1_engine
 	input            in_adj,
 	input            crtc1_adj_from_row0,
 
-	// Wrapper-owned VSYNC/display state read by type-1 rules.
-	input            VSYNC_r,
-	input            vsync_allow,
+	input            SNA_VS,
+	input            SNA_VS_PIN,
+	input      [3:0] SNA_VSW,
+	output reg       VSYNC,
+	output reg       vs_active,
+	output           FIELD,
+	output reg       FRAME_FIELD,
+	output     [3:0] vs_elapsed,
+	input      [7:0] SNA_R0,
+	input      [7:0] SNA_HCC,
 	input            vde_r,
 
-	// Wrapper-owned interlace parity state (ACCC v1.10 ch.19), shared so that
-	// a live CRTC_TYPE change preserves it. The engine returns the type-1
-	// updates.
+	// Wrapper-owned interlace parity state (ACCC §19.5.3).
 	input            parity_frame,
 	input            parity_c9,
-	// Shared mid-line VSYNC phase, including a parity change on this edge.
-	input            vsync_mid,
 
 	// Counter next-state contributions.
 	output           line_new,
@@ -93,15 +94,10 @@ module crtc_type1_engine
 	output           row_addr_save,
 
 	// Output-stage terms.
-	output           field_count_tick,
 	output reg [3:0] hsc,
 	output reg       HSYNC,
 	output reg       HSYNC_RESTART,
 	output     [1:0] de_index,
-	output           vsync_line_fire,
-	output           r7_write_fire,
-	output           r7_write_defer,
-	output           r7_mid_fire,
 	output           r6_vde_value,
 	output           r6_write_match,
 
@@ -482,43 +478,96 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// On an extended line the stored R0 still holds the old total for this edge.
-// The real midpoint tick comes later in the line.
-assign field_count_tick = (hcc_next == {1'b0, R0_h_total[7:1]});
-
-// While adjustment continues, C4 reaches row+1 at a C9 wrap and may start
-// VSYNC (ACCC v1.10 §16.1, §16.4.2). On the last adjustment line C4 returns
-// to 0 instead and never reaches row+1. VSYNC starts on entry to C4=R7, and
-// the IVM row end is used because C9 can differ from R9 on the last line of a
-// row (§19.5.3 p.209).
-assign vsync_line_fire = row_next == R7_v_sync_pos && line_row_structure_last;
-
-// HARDWARE VERIFIED [C1-R7-IMMEDIATE]: an R7 write that matches C4 starts
-// VSYNC at once, also when the write falls on a line change within the row
-// (ACCC §16.4.2 p.171).
-
-// In interlace, an R7 write accepted before the midpoint starts VSYNC at the
-// midpoint (ACCC §19.7.1, §19.7.2 p.219). The write uses up vsync_allow now,
-// and this flag carries the match to the midpoint tick.
-reg type1_r7_mid_pending;
-wire type1_r7_mid_now = CLKEN && field_count_tick;
-assign r7_write_defer = CRTC_TYPE && R8_interlace[0] && vsync_mid &&
-    (hcc < {1'b0, R0_h_total[7:1]}) && !type1_r7_mid_now;
-assign r7_write_fire = !VSYNC_r && vsync_allow;
+// FIELD follows IVM immediately. ASCAL needs the even-high tag of the
+// incoming frame to survive mode writes and the additional line (FR §19.7
+// p.219 for sync parity, host polarity checked by ascal-field-test).
+wire incoming_odd = (CLKEN && pf_write) ? pf_value : parity_frame;
+assign FIELD = (&R8_interlace) && !parity_frame;
 always @(posedge CLOCK) begin
-    if (!nRESET || SNA_LOAD || !CRTC_TYPE) type1_r7_mid_pending <= 0;
-    else begin
-        // The flag lasts for the current line. A later unequal R7 write
-        // re-arms the comparison but does not cancel an accepted match.
-        if (CLKEN && (line_new || (vsync_mid && field_count_tick)))
-            type1_r7_mid_pending <= 0;
-        if (r7_write && row == DI[6:0] && r7_write_fire &&
-            r7_write_defer) type1_r7_mid_pending <= 1;
-    end
+	if (!nRESET || (SNA_LOAD && SNA_V3)) FRAME_FIELD <= 0;
+	else if (CLKEN && frame_new_w) FRAME_FIELD <= (&R8_interlace) && !incoming_odd;
 end
-assign r7_mid_fire = CRTC_TYPE && R8_interlace[0] && vsync_mid &&
-    type1_r7_mid_pending && !VSYNC_r;
 
+// UM6845R, French ACCC §§13.3,14.2,16.4.2,19.7 pp.115,133,171,219.
+// HARDWARE VERIFIED [C1-VSYNC-R0-ZERO]: R0=0 shortens an active pulse.
+// MODEL LIMIT [C1-VSYNC-R0-ZERO]: count 32 half lines, coalescing zero
+// and MID when they coincide. Even bare C0 overflow reaches zero.
+function [7:0] mid_slot;
+	input [7:0] total;
+	reg [8:0] length;
+	begin
+		length = {1'b0, total} + 9'd1;
+		mid_slot = total < 3 ? total : length[8:1] + 8'd1;
+	end
+endfunction
+
+wire [7:0] slot = mid_slot(R0_h_total);
+wire at_mid = hcc_next == slot;
+wire tick = CLKEN && (hcc_next == 0 || at_mid);
+reg [4:0] vs_age;
+assign vs_elapsed = vs_age[4:1];
+wire expires = tick && (&vs_age);
+
+// HARDWARE VERIFIED [C1-R7-IMMEDIATE, C1-HELD-ROLLOVER]: an enabled
+// direct write can still match the departing row. A held write waits.
+// MODEL LIMIT [C1-MID-VSYNC-R8]: unequal writes rearm immediately.
+// Only the incoming comparison can replace a pulse on its expiry tick.
+reg vs_allow;
+wire [6:0] vs_target = r7_write ? DI[6:0] : R7_v_sync_pos;
+wire write_match = r7_write && row == vs_target && !(R8_interlace[0] && !parity_frame);
+wire jit = write_match && vs_allow && !vs_active;
+wire [7:0] jit_h = CLKEN ? hcc_next : hcc;
+wire spent = slot != 0 && jit_h >= slot;
+
+// HARDWARE VERIFIED [C1-MID-VSYNC-R8]: clearing interlace through MID
+// cancels an even-field onset. MODEL LIMIT [C1-MID-VSYNC-R8]: compare
+// live at MID (33 for R0=63), with no pending match from entry or W7.
+wire [6:0] incoming_row = row_new ? row_next : row;
+wire mid_mode = R8_interlace[0] && !incoming_odd;
+wire compare = CLKEN && (mid_mode ? at_mid : row_new) && incoming_row == vs_target;
+wire rearm = (CLKEN && incoming_row != row) || (r7_write && row != vs_target);
+wire permitted = rearm || (vs_allow && !write_match);
+wire launch = compare && permitted && (!vs_active || expires);
+
+// MODEL LIMIT [CRTC-SNA-LATCHES]: AF omits the half tick. Recover it
+// for active, direct pulses. A saved equality can still await MID.
+wire [7:0] saved_slot = mid_slot(SNA_R0);
+always @(posedge CLOCK) begin
+	if (!nRESET) begin
+		vs_allow <= 1;
+		vs_active <= 0;
+		vs_age <= 0;
+	end else if (SNA_LOAD && SNA_V3) begin
+		vs_allow <= !SNA_VS;
+		vs_active <= SNA_VS;
+		vs_age <= {SNA_VSW, SNA_VS && saved_slot != 0 && SNA_HCC >= saved_slot};
+	end else begin
+		vs_allow <= permitted && !compare;
+		if (jit || launch) begin
+			vs_active <= 1;
+			vs_age <= {4'd0, jit && spent};
+		end else if (vs_active && tick) begin
+			if (expires) vs_active <= 0;
+			else vs_age <= vs_age + 5'd1;
+		end
+	end
+end
+
+// MODEL LIMIT [C1-VSYNC-DELAY]: transport both edges four clocks
+// beyond ordinary Type 0 publication (one Pixel-M2, FR §16.2.1 pp.161–162).
+reg [3:0] vs_pipe;
+always @(posedge CLOCK) begin
+	if (!nRESET) begin
+		vs_pipe <= 0;
+		VSYNC <= 0;
+	end else if (SNA_LOAD) begin
+		vs_pipe <= {4{SNA_V3 ? SNA_VS : vs_active}};
+		VSYNC <= SNA_V3 ? SNA_VS_PIN : vs_active;
+	end else begin
+		vs_pipe <= {vs_pipe[2:0], vs_active};
+		VSYNC <= vs_pipe[3];
+	end
+end
 
 // UM6845R, French ACCC §§14.5–7 pp.136–143 and §15.3 pp.150,152.
 // Start wins a simultaneous end. Zero stops the pin even after C3 passed it.
