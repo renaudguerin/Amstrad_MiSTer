@@ -12,12 +12,13 @@
 //   0:page     whole original run, 46 trials in two passes
 //   1:page     whole original run, 37 trials in two passes (IMG_5197)
 //   1:rerun    the same from another start, then R and a second run (IMG_5208)
-//   0:12-15    these trials only, two passes. 0:12 for one of them
+//   0:12-15    these trials only, two passes. 0:12 for one of them. On 1:32-36
+//              either 6128 page is right. 1:0 is refused: see range()
 //   1:V8       one picture
 //   quick      every trial in short ranges and every picture
 //   (none)     0:page 1:page 1:rerun and every picture
 // --delay moves the start of the program in the frame, --press the R key.
-// --once makes one pass, so it cannot check D.
+// --once makes one pass of a range and ignores D. Whole pages always make two.
 #include "classic_disk_machine.h"
 #include <array>
 #include <cstdarg>
@@ -38,9 +39,9 @@ constexpr int kNone = -1;  // The page prints no mask for this trial.
 // VSYNC or status bits, the line of the next VSYNC, and D: whether the second
 // pass differed from the first, whose values the page shows.
 struct Reading { int mask, line, changed; };
-bool same(const Reading& want, const Reading& got) {
+bool same(const Reading& want, const Reading& got, bool with_d) {
     return (want.mask == kNone || want.mask == got.mask) && want.line == got.line &&
-           want.changed == got.changed;
+           (!with_d || want.changed == got.changed);
 }
 
 // CPC 664, CRTC 0, 2026-12-23, IMG_5194.
@@ -175,7 +176,7 @@ struct Options {
 struct Report {
     bool ok = true;
     std::string text;
-    int right = 0, recorded = 0, wrong = 0;
+    int right = 0, recorded = 0, wrong = 0, skipped = 0;
     __attribute__((format(printf, 2, 3))) void print(const char* format, ...) {
         char buffer[4096];
         va_list args;
@@ -244,34 +245,28 @@ struct Guest : ClassicDiskMachine {
 
 constexpr long kTrialLimit = 3'000'000;  // us, more than two passes of one trial.
 
-// `either`: the range starts elsewhere than the original run, so both 6128 pages
-// are right for the trials on which they differ.
-void compare(const Guest& m, const Options& o, Report& r, int chip, Photo photo, int first,
-             int last, bool either) {
-    const auto text = [](const Reading& v) {
+// Judge one trial against each of the photographs it may agree with. `with_d` is
+// false after a single pass, which has no D.
+void compare(const Guest& m, const Options& o, Report& r, int chip, int trial,
+             std::initializer_list<Photo> photos, const Known* k, bool with_d) {
+    const auto text = [with_d](const Reading& v) {
         char s[16];
-        if (v.mask == kNone) std::snprintf(s, sizeof s, "---- %04X %d", v.line, v.changed);
-        else std::snprintf(s, sizeof s, "%04X %04X %d", v.mask, v.line, v.changed);
+        int n = v.mask == kNone ? std::snprintf(s, sizeof s, "---- %04X", v.line)
+                                : std::snprintf(s, sizeof s, "%04X %04X", v.mask, v.line);
+        if (with_d) std::snprintf(s + n, sizeof s - n, " %d", v.changed);
         return std::string(s);
     };
-    for (int i = first; i <= last; ++i) {
-        const Reading got = m.reading(i);
-        if (either && !i) {
-            r.print("CRTC 1 000 %s not compared: it starts in either field, use 1:page or 1:rerun\n",
-                    text(got).c_str());
-            continue;
-        }
-        Photo against = photo;
-        if (either && !same(measured(photo, i), got) && same(measured(IMG_5197, i), got))
-            against = IMG_5197;
-        const Reading& want = measured(against, i);
-        const Known* k = known(against, i);
-        const char* verdict = r.judge(o.strict, same(want, got), k, k && same(k->rtl, got));
-        Reading shown = got;
-        if (want.mask == kNone) shown.mask = kNone;
-        r.print("CRTC %d %03d %s measured %s %s%s\n", chip, i, text(shown).c_str(),
-                text(want).c_str(), name(against), verdict);
+    Reading got = m.reading(trial);
+    bool match = false;
+    std::string wanted;
+    for (Photo photo : photos) {
+        const Reading& want = measured(photo, trial);
+        match |= same(want, got, with_d);
+        if (want.mask == kNone) got.mask = kNone;
+        wanted += (wanted.empty() ? "" : " or ") + text(want) + " " + name(photo);
     }
+    const char* verdict = r.judge(o.strict, match, k, k && same(k->rtl, got, with_d));
+    r.print("CRTC %d %03d %s measured %s%s\n", chip, trial, text(got).c_str(), wanted.c_str(), verdict);
 }
 
 // The program as the disk runs it: identification, two passes of every trial, the
@@ -316,12 +311,15 @@ Report whole_page(const Options& o, int chip, bool rerun) {
         if (!taken) r.fail("R was not taken WRONG\n");
         if (!r.ok || !page("second page")) return r;
     }
-    compare(m, o, r, chip, photo, 0, kTrials[chip] - 1, false);
+    for (int i = 0; i < kTrials[chip]; ++i) compare(m, o, r, chip, i, {photo}, known(photo, i), true);
     return r;
 }
 
 // Some trials with the range bytes at the start of the program. Everything else
-// runs as in the original, up to the page.
+// runs as in the original, up to the page. A range does not start where a whole
+// run does. So on 032 to 036 of CRTC 1 either photographed page is right, and the
+// records against IMG_5197 alone do not apply. Trial 000 of CRTC 1 takes the field
+// it starts in, so only a whole page can compare it.
 Report range(const Options& o, int chip, int first, int last) {
     Report r;
     Guest m(o, chip, o.delay == kNone ? 0 : o.delay);
@@ -334,7 +332,17 @@ Report range(const Options& o, int chip, int first, int last) {
     if (!m.run_to(end, kTrialLimit * (exits ? 10 : last - first + 3)))
         r.fail("The trials did not end WRONG\n");
     else
-        compare(m, o, r, chip, chip ? IMG_5208 : IMG_5194, first, last, chip);
+        for (int i = first; i <= last; ++i) {
+            if (chip && !i) {
+                ++r.skipped;
+                r.print("CRTC 1 000 NOT COMPARED in a range. Use 1:page or 1:rerun\n");
+            } else if (!chip)
+                compare(m, o, r, 0, i, {IMG_5194}, find(kKnown664, i), !o.once);
+            else if (i < 32)
+                compare(m, o, r, 1, i, {IMG_5208}, find(kKnown6128, i), !o.once);
+            else
+                compare(m, o, r, 1, i, {IMG_5208, IMG_5197}, find(kKnown6128, i), !o.once);
+        }
     return r;
 }
 
@@ -478,6 +486,8 @@ struct Picture {
 // row have to be the same.
 Report picture(const Options& o, Page page) {
     constexpr int kFirst = 72, kLines = 200;
+    // In us. A field lasts 20 ms, so VSYNC changes well within three of them.
+    constexpr long kStart = 1'000'000, kVsync = 60'000;
     Report r;
     Guest m(o, page.chip, o.delay == kNone ? 0 : o.delay);
     unsigned item = m.at(page.chip ? "views10" : "views0");
@@ -495,7 +505,13 @@ Report picture(const Options& o, Page page) {
     const auto want = parse(page.measured);
     if (want.size() != kLines) throw std::runtime_error(page.measured);
     // Two fields after the picture loop starts to repeat, then take two more.
-    if (!m.run_to(m.at("poll_space"), 1'000'000)) r.fail("The picture did not start WRONG\n");
+    const auto broken = [&](const char* what) {
+        r.ok = false;
+        ++r.wrong;
+        r.print("CRTC %d V%d %s %s WRONG\n", page.chip, page.number, page.photo, what);
+        return r;
+    };
+    if (!m.run_to(m.at("poll_space"), kStart)) return broken("the guest did not reach its picture loop");
     std::vector<Dots> field[2];
     long zero = 0;  // Start of the current line.
     int c0 = m.d.c0;
@@ -504,9 +520,14 @@ Report picture(const Options& o, Page page) {
         if (!m.d.c0 && c0) zero = m.tick;
         c0 = m.d.c0;
     };
-    for (int n = -1; n < 2 && r.ok; ++n) {
-        while (m.d.raw_vs) step();
-        while (!m.d.raw_vs) step();
+    const auto vsync = [&](bool level) {
+        for (const long end = m.tick + kVsync * kMicrosecond; m.d.raw_vs != level; step())
+            if (m.tick >= end) return false;
+        return true;
+    };
+    for (int n = -1; n < 2; ++n) {
+        if (!vsync(false)) return broken("VSYNC stayed high for 60 ms");
+        if (!vsync(true)) return broken("VSYNC stayed low for 60 ms");
         if (n < 0) continue;
         // The first dot follows C0=0 by 60 clocks. Sample the middle of each
         // 4-clock dot.
@@ -522,7 +543,6 @@ Report picture(const Options& o, Page page) {
             step();
         }
     }
-    if (!r.ok) return r;
     const bool stable = field[0] == field[1];
     const Picture shown{m, field[1], page.cut};
     const bool right = shown.is(want);
@@ -606,6 +626,11 @@ int main(int argc, char** argv) {
         } else {
             const int n = std::sscanf(job.c_str(), "%d:%d-%d", &chip, &first, &last);
             if (n == 2) last = first;
+            if (n >= 2 && chip == 1 && !first && !last) {
+                std::printf("%s: trial 000 depends on the field it starts in. Only 1:page and "
+                            "1:rerun can compare it\n", job.c_str());
+                return 2;
+            }
             if (n >= 2 && (chip == 0 || chip == 1) && first >= 0 && first <= last && last < kTrials[chip])
                 ranges(chip, first, last);
         }
@@ -615,7 +640,7 @@ int main(int argc, char** argv) {
         }
     }
     bool ok = all_pictures(o);
-    int right = 0, recorded = 0, wrong = 0;
+    int right = 0, recorded = 0, wrong = 0, skipped = 0;
     std::mutex lock;
     size_t next = 0;
     std::vector<std::thread> workers(std::min<size_t>(runs.size(), std::max(1u, std::thread::hardware_concurrency())));
@@ -632,10 +657,12 @@ int main(int argc, char** argv) {
                 right += r.right;
                 recorded += r.recorded;
                 wrong += r.wrong;
+                skipped += r.skipped;
             }
         });
     for (std::thread& worker : workers) worker.join();
-    std::printf("%d as measured, %d known mismatches, %d wrong\n%s\n", right, recorded, wrong,
-                ok ? "PASS" : "FAIL");
+    std::printf("%d as measured, %d known mismatches, %d wrong", right, recorded, wrong);
+    if (skipped) std::printf(", %d NOT COMPARED (CRTC 1 trial 000)", skipped);
+    std::printf("\n%s\n", ok ? "PASS" : "FAIL");
     return !ok;
 }

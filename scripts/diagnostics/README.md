@@ -219,12 +219,25 @@ thread, so more cores do not help. The quick run takes about 45 minutes of proce
 time in 33 jobs. On an idle core one picture takes 20 seconds, four trials 90 seconds
 and trials 038 to 045 of CRTC 0, which run together, three minutes.
 
+A range starts elsewhere in the frame than the whole run, which sets three limits:
+
+- Trial 000 of CRTC 1 depends on the field it starts in. A longer range and the quick
+  run execute it, print `NOT COMPARED` and count it at the end. `1:0` alone is
+  refused. Only `1:page` and `1:rerun` compare it.
+- On 032 to 036 of CRTC 1 the two photographs differ, and a range accepts either.
+  Only `1:page` holds the RTL to `IMG_5197`, and `1:rerun` to `IMG_5208`.
+- With `--once` a range has no second pass. D is neither printed nor compared.
+  Whole pages always make both passes.
+
+A picture fails if the guest does not reach its loop within a second of machine time,
+or if VSYNC then stays at one level for 60 ms.
+
 Without `--strict` a value passes if it is the measured one, or if it is the
 recorded value of a known mismatch. A recorded value that is no longer needed
 fails: delete it from `kKnown664`, `kKnown6128`, `kKnownFirst6128` or `Page::rtl`.
 With `--strict` only the measured values pass, so it fails until the RTL is right.
 `--delay US` moves the start of the program within the frame, and `--press US` the
-R key of `1:rerun`. `--once` makes one pass and cannot check D.
+R key of `1:rerun`.
 
 ### CPC 664, CRTC 0
 
