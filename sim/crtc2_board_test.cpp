@@ -385,7 +385,8 @@ bool check_missed_r1() {
 
 // C2-R6-LIVE. Longshot FR §§18.1–18.2.2 p.189. Match C4 for just
 // one I/O interval, then restore R6 before R1 or the end of the line.
-// The AP step is nine bytes at C0=4. The +44 pin phase is inferred.
+// The AP photos give eight visible bytes at C0=4. The exact pin phase
+// is inferred: compare the stored R6 one clock after it loads.
 bool check_r6(bool outi, bool hit, int x, bool adjustment = false) {
     auto regs = timing;
     if (adjustment) {
@@ -409,11 +410,11 @@ bool check_r6(bool outi, bool hit, int x, bool adjustment = false) {
         if (restore < 0 && pos > x * 64 && d.cpu_iorq && d.cpu_wr &&
             d.cpu_addr == 0xbd00 && d.mem_dout == regs[6]) restore = pos;
         if (pos < line) {
-            const bool display = pos < 40 * 64 && (!hit || pos < x * 64 + 44);
+            const bool display = pos < 40 * 64 && (!hit || pos < x * 64 + (outi ? 2 : 10));
             if (d.video_de != display) ++de_errors;
         }
         if (pos >= 60 && pos < 40 * 64 + 60) {
-            const bool ink = !hit || pos < x * 64 + 32 + 60;
+            const bool ink = !hit || pos < x * 64 + 60;
             if (d.video_rgb != (ink ? 0x3f : 0x15)) ++rgb_errors;
         }
         // A hidden match must persist too. In the miss control the

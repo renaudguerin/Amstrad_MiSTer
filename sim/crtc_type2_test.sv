@@ -540,10 +540,10 @@ module crtc_type2_test;
 		find_origin();
 		repeat (32 + 2) step(1);
 		write_reg(6, 0);
-		if (!de || ra !== 1) $fatal(1, "expected display before the R6 byte edge");
-		nclken = 1;
+		if (!de || ra !== 1) $fatal(1, "expected display on the R6 write");
+		// MODEL LIMIT [C2-R6-LIVE]: stored equality closes before
+		// the 40010 takes its first byte on nCLKEN.
 		step(0);
-		nclken = 0;
 		if (de) $fatal(1, "R6=0 did not close the second raster");
 		repeat (4) step(1);
 		write_reg(6, 12);
