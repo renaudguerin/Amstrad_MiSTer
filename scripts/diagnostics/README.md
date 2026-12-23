@@ -22,9 +22,11 @@ and RFD1 (`ARM_DELAY=5505`) from
 [classic_rfd_aperture.asm](classic_rfd_aperture.asm) with sjasmplus and checks
 both binaries against the programs extracted from PACK.DSK (`V2`/`V1`). The
 production T80 runs both `CASE=0` (green control) and `CASE=1` (red even-raster
-`R8=3->0` toggle before the first save) on CRTC1, asserting that RFDTEST arms
-at `C0=63` (`MA=3000 -> 3028` for both cases) while RFD1 misses at `C0=62`
-(`MA=30a0 -> 30c8`).
+`R8=3->0` toggle before the first save) on CRTC1. RFDTEST arms at `C0=63`.
+The bench checks a blank 4/1 (`MA=30a0`), the left bar on 4/2–7 (`3000`)
+and both bars on 5/0 (`3028`). RFD1 misses at `C0=62`, so both windows
+stay black (`30a0` then `30c8`). See [C1-RFD-PARITY](../../docs/evidence/classic.md#c1-rfd-parity)
+for the film measurement and the inferred reload timing.
 
 ## CRTC 0 and CRTC 1 open questions on one disk
 

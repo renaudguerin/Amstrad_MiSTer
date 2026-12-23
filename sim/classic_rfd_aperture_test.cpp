@@ -1,9 +1,9 @@
-// HARDWARE VERIFIED: original CPC 6128 with CRTC1 (UM6845R) running
+// HARDWARE VERIFIED [C1-RFD-PARITY] original CPC 6128 with CRTC1 (UM6845R) running
 // PACK.DSK V2 (rfdtest.dsk, ARM_DELAY=5506) and V1 (RFD1.DSK, ARM_DELAY=5505).
 // Evidence: local/captures/crtc1-ctm644-20261221/IMG_4592.MOV (24/24 trial
-// frames arm RFD; MA=3000 on row 4 rasters 1..7 and VMA'=3028 on row 5 for
+// frames arm RFD, six extra rasters of the left bar best fit the film for
 // both CASE=0 green control and CASE=1 red test) and IMG_4591.MOV (0/162
-// frames arm RFD).
+// frames arm RFD). MODEL LIMIT [C1-RFD-PARITY] Infer MA=3000 on 4/2..7.
 // Replay the exact photographed binaries through the production T80, GA40010,
 // Amstrad_motherboard and CRTC1, asserting both R5 OUTI landing and MA outcomes.
 // French ACCC v1.11 §11.6 pp.89-91.
@@ -22,17 +22,17 @@ bool replay_case(const char* path, bool expect_arm) {
     long trial_tick = -999999;
     int trials = 0;
     int trial_case = -1;
-    bool saw_4_1 = false;
-    bool saw_5_0 = false;
+    unsigned raster = 1; // seven rasters in row 4, then 5/0
+    unsigned bars = 0;
 
     const unsigned expect_c0 = expect_arm ? 63u : 62u;
-    const unsigned expect_ma_4_1 = expect_arm ? 0x3000u : 0x30a0u;
+    const unsigned expect_reloaded = expect_arm ? 0x3000u : 0x30a0u;
     const unsigned expect_ma_5_0 = expect_arm ? 0x3028u : 0x30c8u;
 
-    while (m.tick < 60'000'000 && (trials < 2 || !saw_5_0)) {
+    while (m.tick < 60'000'000 && (trials < 2 || raster <= 8)) {
         m.step();
         if (m.d.crtc_data_write && !prev_wr && m.d.crtc_reg == 5 && m.d.crtc_data == 1) {
-            if (trials > 0 && (!saw_4_1 || !saw_5_0)) {
+            if (trials > 0 && raster <= 8) {
                 std::cerr << path << " missed MA samples on trial " << (trials - 1) << '\n';
                 return false;
             }
@@ -50,42 +50,49 @@ bool replay_case(const char* path, bool expect_arm) {
                 return false;
             }
             trial_tick = m.tick;
-            saw_4_1 = false;
-            saw_5_0 = false;
+            raster = 1;
             ++trials;
         }
         if (m.d.c0 == 0 && prev_c0 != 0) line_start_tick = m.tick;
-        if (trials > 0 && m.tick > trial_tick && m.tick - trial_tick < 45'000 &&
-            m.d.c0 == 0 && m.tick - line_start_tick == 36) {
-            const unsigned crtc_ma = ((m.d.video_addr & 0x6000u) >> 1) |
+        if (trials && raster <= 8 && m.tick > trial_tick && m.tick - trial_tick < 45'000) {
+            const unsigned h = m.d.c0;
+            const bool pair = raster == 8;
+            if (h == 0 && m.tick - line_start_tick == 36) {
+                const unsigned ma = ((m.d.video_addr & 0x6000u) >> 1) |
                                      (m.d.video_addr & 0x03ffu);
-            if (m.d.c4 == 4 && m.d.c9 == 1 && !saw_4_1) {
-                saw_4_1 = true;
-                if (crtc_ma != expect_ma_4_1) {
-                    std::cerr << path << " CASE=" << trial_case
-                              << " MA 4/1=" << std::hex << crtc_ma
-                              << " expected " << expect_ma_4_1 << std::dec << '\n';
+                const unsigned expected = pair ? expect_ma_5_0 :
+                                          raster == 1 ? 0x30a0u : expect_reloaded;
+                if (m.d.c4 != (pair ? 5 : 4) || m.d.c9 != (raster & 7) || ma != expected) {
+                    std::cerr << path << " CASE=" << trial_case << " raster +" << raster
+                              << " at " << +m.d.c4 << "/" << +m.d.c9 << " MA=" << std::hex
+                              << ma << " expected " << expected << std::dec << '\n';
                     return false;
                 }
-            } else if (m.d.c4 == 5 && m.d.c9 == 0 && !saw_5_0) {
-                saw_5_0 = true;
-                if (crtc_ma != expect_ma_5_0) {
-                    std::cerr << path << " CASE=" << trial_case
-                              << " MA 5/0=" << std::hex << crtc_ma
-                              << " expected " << expect_ma_5_0 << std::dec << '\n';
+                bars = 0;
+            }
+            // draw_bars puts white pixels at columns 8–9 and 16–17.
+            // Allow the GA pipeline to shift them within each black gap.
+            if (m.d.public_rgb && h >= 7 && h <= 12) bars |= 1;
+            if (m.d.public_rgb && h >= 15 && h <= 20) bars |= 2;
+            if (h == 21 && prev_c0 != 21) {
+                const unsigned expected = !expect_arm || raster == 1 ? 0 : pair ? 3 : 1;
+                if (bars != expected) {
+                    std::cerr << path << " CASE=" << trial_case << " raster +" << raster
+                              << " bar mask " << bars << " expected " << expected << '\n';
                     return false;
                 }
-                std::cout << path << " CASE=" << trial_case
-                          << " R5=1@C0=" << expect_c0
-                          << " MA4/1=" << std::hex << crtc_ma - (expect_ma_5_0 - expect_ma_4_1)
-                          << " MA5/0=" << crtc_ma << std::dec << " OK\n";
+                if (pair)
+                    std::cout << path << " CASE=" << trial_case << " R5=1@C0=" << expect_c0
+                              << " MA4/1=30a0 MA4/2..7=" << std::hex << expect_reloaded
+                              << " MA5/0=" << expect_ma_5_0 << std::dec << " RGB OK\n";
+                ++raster;
             }
         }
         prev_wr = m.d.crtc_data_write;
         prev_c0 = m.d.c0;
     }
 
-    if (trials < 2 || !saw_4_1 || !saw_5_0) {
+    if (trials < 2 || raster <= 8) {
         std::cerr << path << " timed out before completing both CASE=0 and CASE=1 trials\n";
         return false;
     }

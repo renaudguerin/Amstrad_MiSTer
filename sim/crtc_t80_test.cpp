@@ -60,7 +60,7 @@ struct Bench {
 
   Bench(bool type = 1, unsigned reg = 5, unsigned r0 = 15, unsigned r6 = 3,
         unsigned r4 = 3, unsigned r7 = 2, unsigned r9 = 3,
-        unsigned r2 = 10, unsigned r3 = 0x22, uint8_t r1 = 8) {
+        unsigned r2 = 10, unsigned r3 = 0x22, uint8_t r1 = 8, uint16_t base = 0x1234) {
     d.reset = 1;
     d.cpu_reset = 1;
     d.sna_load = 1;
@@ -73,7 +73,7 @@ struct Bench {
       static_cast<unsigned char>(r0),
       r1, static_cast<unsigned char>(r2), static_cast<unsigned char>(r3), static_cast<unsigned char>(r4), 0,
       static_cast<unsigned char>(r6), static_cast<unsigned char>(r7),
-      0, static_cast<unsigned char>(r9), 0, 0, 0x12, 0x34, 0, 0, 0, 0
+      0, static_cast<unsigned char>(r9), 0, 0, uint8_t(base >> 8), uint8_t(base), 0, 0, 0, 0
     };
     for (unsigned i = 0; i < 18; i++)
       d.sna_regs[i / 4] |= unsigned(r[i]) << (8 * (i % 4));
@@ -164,14 +164,7 @@ void test_out_r5_rfd() {
   b.check(b.d.ma == 0x1234, "even-frame RFD suppresses the next row save");
 }
 
-// Case 2: Type 1 OUTI for R5 RFD (French ACCC v1.11 §11.6 pp.89-92)
-// HARDWARE VERIFIED: original CPC 6128 with CRTC1 running RFDTEST (5506) vs
-// RFD1 (5505) (local/captures/crtc1-ctm644-20261221/IMG_4592.MOV and
-// IMG_4591.MOV): the fifth-us OUTI strobe starting 7 clocks before the C0=R0
-// rollover CLKEN (5506) arms RFD on 24/24 trial frames, whereas starting one
-// character earlier (5505, before C0=R0-1->R0) arms on 0/162 frames.
-void run_outi_r5_rfd(bool on_r0) {
-  Bench b(true, 5, 15, 3);
+void load_outi_r5(Bench &b) {
   // Program:
   // 0: LD BC, 0xBC05 (3 bytes: 01 05 BC) - select R5
   // 3: OUT (C), C    (2 bytes: ED 49)
@@ -182,6 +175,17 @@ void run_outi_r5_rfd(bool on_r0) {
   // RAM[0x40] = 0x01
   b.load_prog(0, {0x01, 0x05, 0xBC, 0xED, 0x49, 0x01, 0x02, 0xBE, 0x21, 0x40, 0x00, 0xED, 0xA3, 0x76});
   b.prog_byte(0x40, 0x01);
+}
+
+// Case 2: Type 1 OUTI for R5 RFD (French ACCC v1.11 §11.6 pp.89-92)
+// HARDWARE VERIFIED: original CPC 6128 with CRTC1 running RFDTEST (5506) vs
+// RFD1 (5505) (local/captures/crtc1-ctm644-20261221/IMG_4592.MOV and
+// IMG_4591.MOV): the fifth-us OUTI strobe starting 7 clocks before the C0=R0
+// rollover CLKEN (5506) arms RFD on 24/24 trial frames, whereas starting one
+// character earlier (5505, before C0=R0-1->R0) arms on 0/162 frames.
+void run_outi_r5_rfd(bool on_r0) {
+  Bench b(true, 5, 15, 3);
+  load_outi_r5(b);
 
   // Advance to an even frame (Bench ends its startup wait at odd frame 1) so
   // both VMA-source and even-frame parity suppression arm on the RFD edge.
@@ -235,19 +239,57 @@ void run_outi_r5_rfd(bool on_r0) {
   }
   std::cout << "[obs: interval=" << outi_interval << "t, margin=" << margin << "t] " << std::flush;
 
-  if (on_r0) {
-    b.check(b.d.ma == 0x1234, "ma must be reloaded to 0x1234 on current engine");
-  } else {
-    b.check(b.d.ma == 0x123c, "early OUTI (RFD1) must keep the ordinary row address");
-  }
+  // MODEL LIMIT [C1-RFD-PARITY] The late strobe arms the source
+  // after the first reload. The earlier strobe never arms it.
+  b.check(b.d.ma == 0x123c, "OUTI must keep the ordinary address at 1/1");
   if (on_r0) {
     // seam() consumed CLKEN. The OUTI strobe releases before the next
     // GA byte fetch. Check the clock used by the stand-alone pin drivers.
     b.run(kClassicNClkEnPhase - 2); // already sampled E+1
     b.check(b.d.cclk_p && !b.d.write_active, "OUTI must release before nCLKEN at the fixture phase");
   }
+  b.pos(1, 2, 0);
+  b.check(b.d.ma == (on_r0 ? 0x1234 : 0x123c), "OUTI second reload at 1/2");
   b.pos(2, 0, 0);
   b.check(b.d.ma == (on_r0 ? 0x1234 : 0x1244), "OUTI next-row address");
+}
+
+// MODEL LIMIT [C1-RFD-PARITY] A held OUTI can arm RFD at an
+// ordinary frame origin. The outgoing even parity inhibits saves
+// through the following frame. An odd arm leaves them enabled.
+void test_outi_r5_origin(bool even) {
+  Bench b(true, 5, 63, 6, 5, 4, 1, 46, 0x8e, 40, 0x3000);
+  auto &d = b.d;
+  load_outi_r5(b);
+  // Bench starts in the first odd frame. No interlace or adjustment.
+  if (even) {
+    b.pos(5, 1, 0);
+    b.pos(0, 0, 0);
+  }
+  b.pos(5, 1, 46);
+  d.cpu_reset = 0;
+  b.until([&] { return d.write_active && d.t80_a == 0xbd02; });
+  b.check(d.crtc_addr == 5 && d.t80_dout == 1 && d.row == 5 &&
+          d.line == 1 && d.c0 == 63, "wrong R5 write or position");
+  b.check(b.seam() == 7 && d.write_active && d.r5 == 0,
+          "OUTI must straddle CLKEN with the old R5");
+  b.check(d.row == 0 && d.line == 0 && d.c0 == 0 && !d.in_adj && d.ma == 0x3000,
+          "held R5 postponed origin");
+  b.tick();
+  b.check(d.r5 == 1, "R5 missing after origin");
+
+  bool match = true;
+  std::cout << "[next frame MA" << std::hex;
+  for (unsigned row = 1; row <= 5; ++row) {
+    b.pos(row, 0, 0);
+    std::cout << " " << d.ma;
+    match &= d.ma == (even ? 0x3000 : 0x3000 + 40 * row);
+  }
+  std::cout << "] " << std::dec;
+  b.check(match, "wrong row addresses after an RFD arm at origin");
+  b.pos(0, 0, 0);
+  b.pos(1, 0, 0);
+  b.check(d.ma == 0x3028, "ordinary saves must resume after the next origin");
 }
 
 void test_outi_r5_rfd() { run_outi_r5_rfd(true); }
@@ -646,6 +688,58 @@ void test_r3_collision(bool type1, bool held) {
   }
 }
 
+
+// French ACCC v1.11 §11.6 pp.89–90, §17.4.2 pp.184–185. Moving R1
+// behind C0 on the last raster misses the save while R1 remains in range.
+// Infer that the live R12/R13 source survives until the next row's save.
+// R1>R0 or RFD on that last raster instead leaves the previous frame's
+// final save in use (3000h + 39 * 40 = 3618h).
+// The bench starts its program in the first odd frame after reset.
+// RFD armed then permits the row 1 save, giving 3640h at 2/0
+// (C1-RFD-PARITY, French §11.6.1 p.90).
+void test_row0_save(uint8_t r1, bool rfd, unsigned first, unsigned changed) {
+  Bench b(true, 5, 63, 25, 38, 30, 7, 46, 0x8e, 40, 0x3000);
+  auto &d = b.d;
+  // LD BC,port / OUT (C),C. Start 13 characters before the data strobe.
+  std::vector<uint8_t> prog = {0x01,1,0xbc,0xed,0x49, 0x01,r1,0xbd,0xed,0x49};
+  if (rfd) {
+    // LD B,4 / DJNZ $ takes 17 chars. Selecting R5 and writing 1
+    // with OUT (C),A adds 16, putting the strobe at C0=30+33=63.
+    prog.insert(prog.end(), {0x06,4,0x10,0xfe, 0x01,5,0xbc,0xed,0x49,
+                             0x3e,1,0x01,0,0xbd,0xed,0x79});
+  } else {
+    prog.insert(prog.end(), {0x06,8,0x10,0xfe}); // Same 33 chars via DJNZ.
+  }
+  prog.insert(prog.end(), {
+      0x01,1,0xbc,0xed,0x49, 0x01,40,0xbd,0xed,0x49, // restore R1 on raster 0
+      0x06,28,0x10,0xfe,                             // 113 chars + 14 for R12 = 127
+      0x01,12,0xbc,0xed,0x49, 0x01,0x10,0xbd,0xed,0x49,0x76}); // R12 on raster 2
+  b.load_prog(0, prog);
+  b.pos(0, 7, 0);
+  b.check(d.ma == 0x3000, "wrong row zero base before R1 write");
+  b.pos(0, 7, 17);
+  d.cpu_reset = 0;
+  auto expect_out = [&](unsigned reg, unsigned value, unsigned row, unsigned line, unsigned c0) {
+    b.until([&] { return !d.write_active; });
+    b.until([&] { return d.write_active && (d.t80_a >> 8) == 0xbd; });
+    b.check(d.crtc_addr == reg && d.t80_dout == value && d.row == row &&
+            d.line == line && d.c0 == c0, "unexpected OUT data or position");
+  };
+  expect_out(1, r1, 0, 7, 30);
+  if (rfd) expect_out(5, 1, 0, 7, 63);
+  b.pos(1, 0, 0);
+  const unsigned start = d.ma;
+  expect_out(1, 40, 1, 0, 13);
+  expect_out(12, 0x10, 1, 2, 12);
+  b.pos(1, 3, 0);
+  const unsigned moved = d.ma;
+  b.pos(2, 0, 0);
+  std::cout << "[MA 1/0,1/3,2/0=" << std::hex << start << "," << moved << ","
+            << d.ma << std::dec << "] ";
+  b.check(start == first && moved == changed && d.ma == changed + 40,
+          "wrong MA source after row zero or next R1 save");
+}
+
 int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
@@ -671,7 +765,13 @@ int main(int argc, char **argv) {
   run_case("Type 1 held R3 8 to 11", [] { test_r3_collision(true, true); });
   run_case("Type 0 OUTI R3=0 at R2", [] { test_outi_zero(false); });
   run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", [] { test_outi_zero(true); });
+  run_case("Type 1 R1 ahead of C0", [] { test_row0_save(36, false, 0x3024, 0x3024); });
+  run_case("Type 1 R1 behind C0", [] { test_row0_save(20, false, 0x3000, 0x1000); });
+  run_case("Type 1 R1 beyond R0", [] { test_row0_save(64, false, 0x3618, 0x3618); });
+  run_case("Type 1 R1 behind C0, last-line RFD", [] { test_row0_save(20, true, 0x3618, 0x3618); });
   run_case("Type 1 OUT (C), C for R5 RFD", test_out_r5_rfd);
+  run_case("Type 1 OUTI R5 at even frame end", [] { test_outi_r5_origin(true); });
+  run_case("Type 1 OUTI R5 at odd frame end", [] { test_outi_r5_origin(false); });
   run_case("Type 1 OUTI for R5 RFD", test_outi_r5_rfd);
   run_case("Type 1 OUTI for R5 RFD early miss (RFD1)", test_outi_r5_rfd_early_miss);
   run_case("Type 0 OUT (C), C for R0 widening", test_out_r0_type0_widen);

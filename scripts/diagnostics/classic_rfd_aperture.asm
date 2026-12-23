@@ -1,7 +1,7 @@
-; HARDWARE VERIFIED: original CPC 6128 with CRTC1 (UM6845R) running
+; HARDWARE VERIFIED [C1-RFD-PARITY] original CPC 6128 with CRTC1 (UM6845R) running
 ; PACK.DSK V2 (rfdtest.dsk, ARM_DELAY=5506) and V1 (RFD1.DSK, ARM_DELAY=5505).
 ; Evidence: local/captures/crtc1-ctm644-20261221/IMG_4592.MOV (24/24 trial
-; frames arm RFD; MA=3000 on row 4 rasters 1..7 and VMA'=3028 on row 5 for
+; frames arm RFD, about six extra rasters of the left bar in row 4 for
 ; both CASE=0 green control and CASE=1 red test) and IMG_4591.MOV (0/162
 ; frames arm RFD).
 ; Technical information sourced from the Amstrad CPC CRTC Compendium
@@ -75,8 +75,8 @@ mid_off:
         ld a,(CASE) : xor 1 : ld (CASE),a
         jp repeat
 
-; Row 0 has a single bar, row 1 has two. They can corroborate the
-; decision in a field-aligned capture. The physical oracle is the MA bus.
+; Row 0 has a single bar, row 1 has two. Count the extra rasters of
+; the left bar to distinguish the first reload from the later save.
 draw_bars:
         ld bc,0x7F00 : out (c),c : ld a,0x54 : out (c),a
         inc c : out (c),c : ld a,0x4B : out (c),a

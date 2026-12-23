@@ -32,7 +32,8 @@
 //============================================================================
 //
 //  The board selects a chip under reset and holds that selection across
-//  snapshot restore. Each chip qualifies display from its own counters.
+//  snapshot restore. The shared bank keeps its contents on soft reset.
+//  Each chip owns its timing, address generation and read responses.
 //  HSYNC_RESTART carries a Type 1 restart to the Gate Array even when the
 //  HSYNC pin stays asserted.
 
@@ -53,7 +54,7 @@ module CRTC
 	input            R_nW,
 	input            RS,
 	input      [7:0] DI,
-	output reg [7:0] DO,
+	output     [7:0] DO,
 
 	// Restore contract (rtl/sna_apply.v): SNA_LOAD applies the register file.
 	// With SNA_V3 it falls on the saved character edge (CLKEN). The counters
@@ -99,10 +100,6 @@ module CRTC
 	output     [3:0] SNAP_VSW_ELAPSED
 );
 
-assign MA = row_addr_r;
-
-assign RA = CRTC_TYPE ? line : e0_address_ra;
-
 reg [7:0] R0_h_total;
 reg [7:0] R1_h_displayed;
 reg [7:0] R2_h_sync_pos;
@@ -122,14 +119,7 @@ reg [5:0] R12_start_addr_h;
 reg [7:0] R13_start_addr_l;
 reg [5:0] R14_cursor_h;
 reg [7:0] R15_cursor_l;
-wire      status_bit5;
-
 reg [4:0] addr;
-
-// Counter seeding edge (v3 restore). Every SNA load also clears pending
-// events and write qualifications, so no event from before the restore can
-// take effect after it.
-wire sna_seed = SNA_LOAD & SNA_V3;
 
 // SNA v3 has no address history. Restart both pointers at R12/R13.
 // MODEL LIMIT [CRTC-SNA-LATCHES]: the type 0 line-end comparisons are made again
@@ -138,73 +128,26 @@ wire sna_seed = SNA_LOAD & SNA_V3;
 wire [13:0] sna_r12r13 = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
 wire        sna_hde    = SNA_HCC < SNA_REGS[8 +: 8];
 wire        sna_vde    = !SNA_ADJ && (SNA_ROW < SNA_REGS[48 +: 7]);
-// A type 0 line restored with R8=3 is already doubled (ACCC §19.8.1 p.220). V3
-// does not hold the field. With odd R9 a row whose ParityC9 is 1 ends at
-// C9=R9/2 (§19.5.2 p.207 table), so a later raster has ParityC9=0. ParityFrame
-// is then C4.0, and ParityR6 its inverse once C4 has reached R6. Any other
-// raster fits both fields, and both parities restart even.
 wire        sna_ivm    = (SNA_REGS[64 +: 2] == 2'b11);
-wire        sna_field  = sna_ivm && SNA_REGS[72] && !SNA_ADJ && (SNA_LINE > {1'b0, SNA_REGS[73 +: 4]});
-wire        sna_pf     = sna_field && SNA_ROW[0];
-wire        sna_pr6    = sna_field && (SNA_ROW[0] == sna_vde);
 
-always @(*) begin
-	DO = 8'hFF;
-	if (ENABLE & ~nCS) begin
-		if (RS) begin
-			case (addr)
-				// R10/R11 are not readable on types 0 and 1 (ACCC v1.10
-				// §21.2). They remain writable and still drive CURSOR.
-				// R12/R13: readable on type 0 only, 0 on type 1 (§21.2.2,
-				// §28.1.9).
-				// R14/R15: readable on both types (§21.2.2).
-				// R16/R17: light-pen registers, 0 without LPSTB attached
-				// (default).
-				// R31: undefined register, FF on type 1 and 00 on type 0
-				// (§21.2.2, §28.1.9).
-				12: DO = CRTC_TYPE ? 8'h00 : {2'b00, R12_start_addr_h};
-				13: DO = CRTC_TYPE ? 8'h00 : R13_start_addr_l;
-				14: DO = {2'b00, R14_cursor_h};
-				15: DO = R15_cursor_l;
-				31: DO = CRTC_TYPE ? 8'hFF : 8'h00;
-			 default: DO = 0;
-			endcase
-		end
-		else if(CRTC_TYPE) begin
-			DO = {2'b00, status_bit5, 5'b00000}; // type 1 status register
-		end
-	end
-end
+wire [7:0] e0_do, e1_do;
+assign DO = ENABLE && !nCS ? (CRTC_TYPE ? e1_do : e0_do) : 8'hff;
 
 // Decode CPU writes once for both types. Each engine decides when a write
 // affects its counters and comparators.
 wire       write_selected = ~nCS & ~R_nW;
 
-// HARDWARE VERIFIED [C0-R4-STORE]: on CRTC 0 the counts of SHAKER 03FB change
-// one character earlier than if R4 were stored when the strobe starts.
-// MODEL LIMIT [C0-R4-STORE]: the write is stored once, at the end of the
-// strobe. The last-line comparison can also sample the data before that, once
-// the board no longer holds the write (ACCC §12.2 pp.94-95). The adjustment
-// comparison keeps its inclusive window (§11.2.2 pp.82-83).
-wire       r4_strobe = !CRTC_TYPE && (ENABLE | WRITE_HELD) && write_selected &&
-                       RS && (addr == 5'd4);
-reg        r4_strobe_d;
-reg  [6:0] r4_data;
-always @(posedge CLOCK) begin
-	r4_strobe_d <= r4_strobe && !SNA_LOAD;
-	if (r4_strobe) r4_data <= DI[6:0];
-end
-wire       r4_store = r4_strobe_d && !r4_strobe;
-wire       r4_data_pending = r4_strobe_d && ENABLE && r4_strobe;
-wire [6:0] r4_operand = r4_store ? r4_data : DI[6:0];
+wire       r4_access = write_selected && RS && addr == 5'd4;
+wire       e0_r4_store;
+wire [6:0] e0_r4_data;
 
-wire       bus_write = ENABLE & write_selected & ~r4_strobe;
+wire       bus_write = ENABLE & write_selected;
 // Held R0/R5 feed separate Type 1 comparisons at CLKEN. The bank
 // waits for ENABLE so neither write changes the outgoing vertical step.
 wire       reg_data_write = !SNA_LOAD && bus_write && RS;
 wire       r0_write = reg_data_write && (addr == 5'd0);
 wire       r1_write = reg_data_write && (addr == 5'd1);
-wire       r4_write = r4_store || (reg_data_write && (addr == 5'd4));
+wire       r4_write = reg_data_write && (addr == 5'd4);
 wire       r5_write = reg_data_write && (addr == 5'd5);
 wire       r6_write = reg_data_write && (addr == 5'd6);
 wire       r7_write = reg_data_write && (addr == 5'd7);
@@ -246,7 +189,7 @@ always @(posedge CLOCK) begin
 				01: R1_h_displayed <= DI;
 				02: R2_h_sync_pos <= DI;
 				03: {R3_v_sync_width,R3_h_sync_width} <= DI;
-				04: R4_v_total <= DI[6:0];
+				04: if (CRTC_TYPE) R4_v_total <= DI[6:0];
 				05: R5_v_total_adj <= DI[4:0];
 				06: R6_v_displayed <= DI[6:0];
 				07: R7_v_sync_pos <= DI[6:0];
@@ -271,18 +214,18 @@ always @(posedge CLOCK) begin
 		if (addr == 5'd2) R2_h_sync_pos <= DI;
 		if (addr == 5'd3) {R3_v_sync_width,R3_h_sync_width} <= DI;
 	end
-	if (r4_store && !SNA_LOAD) R4_v_total <= r4_data[6:0];
+	if (!CRTC_TYPE && e0_r4_store && !SNA_LOAD) R4_v_total <= e0_r4_data;
 end
 
 wire [7:0] e0_hcc;
 wire [4:0] e0_line;
 wire [6:0] e0_row;
-wire e0_in_adj, e0_line_new;
-wire e0_r0_frozen;
-wire       e0_reload, e0_row_addr_save;
+wire e0_in_adj;
+wire [13:0] e0_ma;
+wire e0_cursor;
 wire e0_vsync, e0_vs_active, e0_field, e0_frame_field;
 wire [3:0] e0_vs_elapsed;
-wire       e0_de, e0_cursor_enable;
+wire e0_de;
 wire [4:0] e0_address_ra;
 wire [3:0] e0_hsc, e1_hsc;
 wire e0_hsync, e1_hsync, e1_hsync_restart;
@@ -292,11 +235,12 @@ crtc_type0_engine crtc_type0_engine
 	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .nCLKEN(nCLKEN),
 	.sna_hde(sna_hde), .sna_vde(sna_vde), .r1_write(r1_write), .r6_write(r6_write),
 	.SNA_LOAD(SNA_LOAD),
-	.sna_ivm(sna_ivm), .sna_stretch(sna_field), .sna_pr6(sna_pr6),
-	.SNA_HCC(SNA_HCC), .SNA_LINE(SNA_LINE), .SNA_ADJ(SNA_ADJ), .r4_data(r4_operand),
-	.DI(DI), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
+	.sna_ivm(sna_ivm), .SNA_R9(SNA_REGS[72 +: 5]),
+	.SNA_HCC(SNA_HCC), .SNA_LINE(SNA_LINE), .SNA_ADJ(SNA_ADJ),
+	.DI(DI), .r0_write(r0_write), .r5_write(r5_write),
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
-	.r4_data_pending(r4_data_pending),
+	.r4_strobe(r4_access && (ENABLE || WRITE_HELD)), .r4_enabled(r4_write),
+	.r4_data(e0_r4_data), .r4_store(e0_r4_store),
 	.R0_h_total(R0_h_total), .R1_h_displayed(R1_h_displayed),
 	.SNA_V3(SNA_V3), .SNA_HSC(SNA_HSC), .SNA_HS(SNA_HS),
 	.R2_h_sync_pos(R2_h_sync_pos), .R3_h_sync_width(R3_h_sync_width),
@@ -308,27 +252,29 @@ crtc_type0_engine crtc_type0_engine
 	.SNA_VS(SNA_VS), .SNA_VS_PIN(SNA_VS_PIN), .SNA_VSW(SNA_VSW),
 	.VSYNC(e0_vsync), .vs_active(e0_vs_active), .vs_elapsed(e0_vs_elapsed),
 	.FIELD(e0_field), .FRAME_FIELD(e0_frame_field),
-	.SNA_ROW(SNA_ROW), .SNA_R7(SNA_REGS[56 +: 7]), .sna_pf(sna_pf),
+	.SNA_ROW(SNA_ROW), .SNA_R7(SNA_REGS[56 +: 7]),
 	.R3_v_sync_width(R3_v_sync_width),
-	.r0_frozen(e0_r0_frozen), .line_new(e0_line_new),
-	.reload(e0_reload), .row_addr_save(e0_row_addr_save),
-	.DE(e0_de), .cursor_enable(e0_cursor_enable),
+	.start_addr({R12_start_addr_h, R13_start_addr_l}), .sna_start(sna_r12r13),
+	.cursor_start(R10_cursor_start), .cursor_end(R11_cursor_end),
+	.cursor_addr({R14_cursor_h, R15_cursor_l}),
+	.DE(e0_de), .CURSOR(e0_cursor), .MA(e0_ma),
 	.HSYNC(e0_hsync), .hsc(e0_hsc),
-	.address_ra(e0_address_ra)
+	.addr(addr), .RS(RS), .DO(e0_do), .address_ra(e0_address_ra)
 );
 
 wire [7:0] e1_hcc;
-wire [4:0] e1_line, c5;
+wire [4:0] e1_line, e1_c5;
 wire [6:0] e1_row;
-wire e1_in_adj, e1_wrap;
-wire       e1_reload, e1_row0_reload, e1_row_addr_save;
+wire e1_in_adj;
+wire [13:0] e1_ma;
+wire e1_cursor;
 wire e1_vsync, e1_vs_active, e1_field, e1_frame_field;
 wire [3:0] e1_vs_elapsed;
 wire e1_de;
 
 crtc_type1_engine crtc_type1_engine
 (
-	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE), .SNA_LOAD(SNA_LOAD),
+	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .SNA_LOAD(SNA_LOAD),
 	.DI(DI), .r0_write(r0_write), .r4_write(r4_write), .r5_write(r5_write),
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
 	.nCLKEN(nCLKEN), .r1_write(r1_write), .r6_write(r6_write),
@@ -343,61 +289,25 @@ crtc_type1_engine crtc_type1_engine
 	.sna_ivm(sna_ivm), .sna_r9_odd(SNA_REGS[72]), .SNA_ROW(SNA_ROW),
 	.SNA_LINE(SNA_LINE), .SNA_ADJ(SNA_ADJ), .SNA_VTA(SNA_VTA),
 	.hcc(e1_hcc), .line(e1_line),
-	.row(e1_row), .c5(c5), .in_adj(e1_in_adj),
+	.row(e1_row), .c5(e1_c5), .in_adj(e1_in_adj),
 	.SNA_VS(SNA_VS), .SNA_VS_PIN(SNA_VS_PIN), .SNA_VSW(SNA_VSW),
 	.VSYNC(e1_vsync), .vs_active(e1_vs_active), .vs_elapsed(e1_vs_elapsed),
 	.FIELD(e1_field), .FRAME_FIELD(e1_frame_field),
 	.SNA_R0(SNA_REGS[7:0]), .SNA_HCC(SNA_HCC),
 	.sna_hde(sna_hde), .sna_vde(sna_vde), .SNA_R6(SNA_REGS[48 +: 7]),
-	.line_new(e1_wrap),
-	.reload(e1_reload), .row0_reload(e1_row0_reload), .row_addr_save(e1_row_addr_save),
+	.start_addr({R12_start_addr_h, R13_start_addr_l}), .sna_start(sna_r12r13),
+	.r12_write(r12_write), .r13_write(r13_write),
+	.cursor_start(R10_cursor_start), .cursor_end(R11_cursor_end),
+	.cursor_addr({R14_cursor_h, R15_cursor_l}),
+	.CURSOR(e1_cursor), .MA(e1_ma),
 	.DE(e1_de),
 	.HSYNC(e1_hsync), .hsc(e1_hsc), .HSYNC_RESTART(e1_hsync_restart),
-	.status_bit5(status_bit5)
+	.addr(addr), .RS(RS), .DO(e1_do)
 );
 
-wire [7:0] hcc = CRTC_TYPE ? e1_hcc : e0_hcc;
-wire [6:0] row = CRTC_TYPE ? e1_row : e0_row;
-wire [4:0] line = CRTC_TYPE ? e1_line : e0_line;
-wire in_adj = CRTC_TYPE ? e1_in_adj : e0_in_adj;
-wire line_new = CRTC_TYPE ? e1_wrap : e0_line_new;
-wire hcc_end = line_new || (!CRTC_TYPE && e0_r0_frozen);
-wire row_addr_save = CRTC_TYPE ? e1_row_addr_save : e0_row_addr_save;
-
-// address
-reg  [13:0] row_addr;   // saved pointer
-reg  [13:0] row_addr_r; // current pointer
-// The type-1 row-0 reload uses R12/R13 as they stand after this edge, so an
-// R12 write on the reload edge itself is taken. Type 0 keeps the old offset
-// there (ACCC §20.3.1-20.3.2 p.242, second diagram of each). Follow the
-// register file's priority between a snapshot load and a CPU write.
-wire [5:0] r12_effective = SNA_LOAD ? SNA_REGS[96 +: 6] :
-                           r12_write ? DI[5:0] : R12_start_addr_h;
-wire [7:0] r13_effective = SNA_LOAD ? SNA_REGS[104 +: 8] :
-                           r13_write ? DI : R13_start_addr_l;
-always @(posedge CLOCK) begin
-	if(CLKEN) begin
-		if(row_addr_save) row_addr <= row_addr_r; // save current pointer
-
-		if(line_new & !row_addr_save) row_addr_r <= row_addr; // restore the pointer; a simultaneous save wins
-		if(!hcc_end)                  row_addr_r <= row_addr_r + 1'd1;
-
-		if(!CRTC_TYPE && e0_reload) begin
-			row_addr <= {R12_start_addr_h, R13_start_addr_l};
-			row_addr_r <= {R12_start_addr_h, R13_start_addr_l};
-		end
-		if(CRTC_TYPE && e1_reload) begin
-			row_addr_r <= {R12_start_addr_h, R13_start_addr_l};
-		end
-		if(CRTC_TYPE && e1_row0_reload) begin
-			row_addr_r <= {r12_effective, r13_effective};
-		end
-		if(sna_seed) begin
-			row_addr   <= sna_r12r13;
-			row_addr_r <= sna_r12r13;
-		end
-	end
-end
+assign MA = CRTC_TYPE ? e1_ma : e0_ma;
+assign RA = CRTC_TYPE ? e1_line : e0_address_ra;
+assign CURSOR = CRTC_TYPE ? e1_cursor : e0_cursor;
 
 // Each chip owns its pin, width counter and Gate Array restart rule.
 assign HSYNC = CRTC_TYPE ? e1_hsync : e0_hsync;
@@ -409,27 +319,6 @@ assign FIELD = CRTC_TYPE ? e1_field : e0_field;
 assign FRAME_FIELD = CRTC_TYPE ? e1_frame_field : e0_frame_field;
 
 assign DE = CRTC_TYPE ? e1_de : e0_de;
-// MODEL LIMIT [C0-R6-ROW-DISPLAY] On Type 1 the temporary R6=0
-// mask suppresses CURSOR along with DE.
-wire cursor_enable = CRTC_TYPE ? e1_de : e0_cursor_enable;
-
-// Cursor control
-reg cursor_line;
-assign CURSOR = cursor_enable && cursor_line && MA == {R14_cursor_h, R15_cursor_l};
-
-always @(posedge CLOCK) begin
-
-	if(~nRESET) begin
-		cursor_line <= 0;
-	end
-	else if (sna_seed) cursor_line <= 1'b0;
-	else if (CLKEN) begin
-		if (line == R10_cursor_start)
-			cursor_line <= 1;
-		else if (line == R11_cursor_end)
-			cursor_line <= 0;
-		end
-	end
 
 assign SNAP_ADDR = addr;
 assign SNAP_REGS = {
@@ -450,11 +339,11 @@ assign SNAP_REGS = {
 	R1_h_displayed,
 	R0_h_total
 };
-assign SNAP_HCC = hcc;
-assign SNAP_ROW = row;
-assign SNAP_LINE = line;
-assign SNAP_C5 = CRTC_TYPE ? c5 : 5'd0;
-assign SNAP_IN_ADJ = in_adj;
+assign SNAP_HCC = CRTC_TYPE ? e1_hcc : e0_hcc;
+assign SNAP_ROW = CRTC_TYPE ? e1_row : e0_row;
+assign SNAP_LINE = CRTC_TYPE ? e1_line : e0_line;
+assign SNAP_C5 = CRTC_TYPE ? e1_c5 : 5'd0;
+assign SNAP_IN_ADJ = CRTC_TYPE ? e1_in_adj : e0_in_adj;
 assign SNAP_HSYNC = HSYNC;
 assign SNAP_VSYNC_R = CRTC_TYPE ? e1_vs_active : e0_vs_active;
 assign SNAP_VSW_ELAPSED = CRTC_TYPE ? e1_vs_elapsed : e0_vs_elapsed;

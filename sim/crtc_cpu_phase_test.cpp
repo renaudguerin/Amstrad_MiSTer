@@ -157,8 +157,12 @@ void r5(Strobe phase, bool direct = false, bool off = false) {
   }
   b.check(b.d.c0 == 0 && b.d.row == 1 && b.d.line == 1,
           "ordinary counters must survive RFD");
-  b.check(b.d.ma == (off ? 0x123c : 0x1234),
-          "RFD must replace saved MA with R12/R13");
+  // MODEL LIMIT [C1-RFD-PARITY] Only an enabled terminal write
+  // reaches the first reload. A held one reaches the second.
+  b.check(b.d.ma == (off || (!direct && phase.held()) ? 0x123c : 0x1234),
+          "RFD first reload at 1/1");
+  b.pos(1, 2, 0);
+  b.check(b.d.ma == (off ? 0x123c : 0x1234), "RFD second reload at 1/2");
   b.pos(2, 0, 0);
   b.check(b.d.ma == (off ? 0x1244 : 0x1234),
           "only the terminal R5 write suppresses the next row save");

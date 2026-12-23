@@ -1,7 +1,7 @@
 // Replay scripts/diagnostics/crtc_probe2.asm on the production T80, CRTC, PPI
 // and Gate Array. The text pages must print the values that a CPC 664 (CRTC 0)
 // and a CPC 6128 (CRTC 1) printed, and the picture pages must show the bars that
-// their screens showed. Where the RTL still differs, the test records the value
+// their screens showed. For text trial 040 on Type 0, the test records the value
 // it gives instead: any other value fails, and so does a record that is no
 // longer needed. See C0-PROBE-2 and C1-PROBE-2 in docs/evidence/classic.md.
 // Usage: classic_crtc_probe2_tests PROGRAM SYMBOLS
@@ -108,51 +108,38 @@ struct Chip {
 // gives the memory row that the right bar marks. Each character after it is one
 // line, the RA that the left bar marks, or '?' if the 80 bytes are not one such pair
 // of bars. '*' before it means that the first word is lit: the line starts with RA
-// 2. '+' after it means that ink also shows after the 40th character. `rtl` is what
-// the RTL shows where it differs.
-struct Page { int chip, number, first, last; const char *measured, *rtl; };
+// 2. '+' after it means that ink also shows after the 40th character.
+struct Page { int chip, number, first, last; const char *measured; };
 constexpr Page kPages[] = {
     // CPC 664, IMG_5168 to IMG_5177.
     {0, 1, 136, 158,
-     "8:01*23456 0:701*234567 1:01*23456",
-     nullptr},
+     "8:01*23456 0:701*234567 1:01*23456"},
     {0, 2, 104, 159,
      "4:01534567 5:01*234567 6:0357 7:1357 8:1357 9:1357 10:1357 11:1357 12:1357 "
-     "13:1357 14:11*234567",
-     nullptr},
+     "13:1357 14:11*234567"},
     {0, 3, 104, 159,
      "4:01434567 5:01*234567 6:0*246 7:0*246 8:0*246 9:0*246 10:0*246 11:0*246 "
-     "12:0*246 13:0*246 14:01*234567",
-     nullptr},
+     "12:0*246 13:0*246 14:01*234567"},
     {0, 4, 136, 165,
-     "8:0357 9:0*2460 10:*2460*2 0:13534567 1:01*234567",
-     nullptr},
+     "8:0357 9:0*2460 10:*2460*2 0:13534567 1:01*234567"},
     {0, 5, 136, 165,
-     "8:0*2460 9:1357 10:135713 0:0*2*234567 1:01*23456",
-     nullptr},
+     "8:0*2460 9:1357 10:135713 0:0*2*234567 1:01*23456"},
     // CPC 6128, IMG_5137 to IMG_5150.
     {1, 1, 112, 143,
-     "5:01*334567 6:01*234567 7:01*234567 8:01*234567",
-     nullptr},
+     "5:01*334567 6:01*234567 7:01*234567 8:01*234567"},
     {1, 2, 112, 143,
-     "5:01 0:*23456701*23456701*23456701*234567",
-     "5:0 0:1*23456701*23456701*23456701*234567"},
+     "5:01 0:*23456701*23456701*23456701*234567"},
     {1, 3, 112, 143,
-     "5:01 0:*33456701*23456701*23456701*234567",
-     "5:0 0:1*33456701*23456701*23456701*234567"},
+     "5:01 0:*33456701*23456701*23456701*234567"},
     {1, 4, 112, 126,
-     "5:01*3345 0:6701*23456",
-     "5:01*334 0:56701*23456"},
+     "5:01*3345 0:6701*23456"},
     {1, 5, 112, 175,
      "5:01*234567+01*234567 6:01*234567 7:01*234567 8:01*234567 9:01*234567 "
-     "10:01*234567 11:01*234567",
-     nullptr},
+     "10:01*234567 11:01*234567"},
     {1, 6, 136, 156,
-     "8:0*24 9:0*2 0:41*234567 1:01*234567",
-     nullptr},
+     "8:0*24 9:0*2 0:41*234567 1:01*234567"},
     {1, 7, 136, 162,
-     "8:0*246 9:135 10:0*246 0:11*234567 1:01*234567",
-     nullptr},
+     "8:0*246 9:135 10:0*246 0:11*234567 1:01*234567"},
 };
 
 // `recorded` says that an RTL value is on file, `as_recorded` that this is it.
@@ -260,11 +247,12 @@ bool picture(const char* path, const Symbols& sym, const Page& page) {
             const std::string now = describe(lines, page.first, page.last);
             if (frames == 2) {
                 const bool stable = now == shown;
-                const Verdict v = judge(now == page.measured, page.rtl, page.rtl && now == page.rtl);
+                const bool correct = now == page.measured;
                 std::printf("CRTC %d V%d lines %d..%d%s%s\n  shows    %s\n  measured %s\n",
                             page.chip, page.number, page.first, page.last,
-                            stable ? "" : " NOT REPEATED", v.text, now.c_str(), page.measured);
-                return stable && v.ok;
+                            stable ? "" : " NOT REPEATED", correct ? "" : " WRONG",
+                            now.c_str(), page.measured);
+                return stable && correct;
             }
             shown = now;
             frames += polling;

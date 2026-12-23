@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0xe00d8e67d9567aa9` | 2026-12-23 | [Type 1 MA source](../docs/evidence/classic.md#c1-ma-source) and [held RFD reload](../docs/evidence/classic.md#c1-rfd-parity). Native and common-image hashes agree. |
 | `0xd8f55a05e2bc8149` | 2026-12-23 | [Type 0 byte masks and close](../docs/evidence/classic.md#c0-r6-write-aperture), [Type 1 held R1, R6 and status](../docs/evidence/classic.md#c1-held-rollover). Native and common-image hashes agree. |
 | `0xaf94b107e8fc8149` | 2026-12-23 | [Type 0 address parity after IVM exit](../docs/evidence/classic.md#c0-ivm-odd-r9-exit), French §19.8.1 p.221. Against `cecfc26e` only RA bit 0 differs, on 40,704 clocks counted on either side of the edge. All 17 intervals begin with W9 on an odd row after exit, ten at +1 and seven at +9. The first starts at clock 1,220,353 with C4/C9/C0=1/1/199. R9=24 now leaves RA at 3 instead of moving it to 2. All 29,890 reads and snapshot ports agree. Reference and native saves give the same hash. Simplifying the line history matched `41a12f5c` before and after all 309,180,418 clocks. |
 | `0xbf25e5ec9d150149` | 2026-12-23 | [Type 0 opening and stop](../docs/evidence/classic.md#c0-line-end-compare), [odd-R9 match](../docs/evidence/classic.md#c0-ivm-odd-r9-entry), [Type 1 rollover](../docs/evidence/classic.md#c1-held-rollover) and [live parity](../docs/evidence/classic.md#c1-ivm-stage-a-line-end). Counts below use common inputs. |
@@ -62,6 +63,45 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 | `0x974e5c048eb7f877` | 2026-11-06 | Current type 0 and type 1 behaviour |
 
 Run `make -C sim soak SOAK_EXPECT=<hash in the top row>` to compare a change. If a behaviour preserving refactor changes the hash, investigate the difference. For an intentional behaviour change, add a new top row with the source or hardware basis and affected behaviour.
+
+## Address and cursor comparison, 23 December 2026
+
+Compared against `c1cc3f7d` before and after every rising CLOCK
+using the reference's v3 images. All Type 0 samples matched
+(154,579,297 clocks). Across 154,601,121 Type 1 clocks only MA and
+CURSOR differed. All 29,890 CPU reads and both DE bytes matched.
+Each post-edge difference reappeared at the next pre-edge sample.
+
+Each Type 1 MA difference began at CLKEN with incoming C0=0.
+The table groups consecutive clocks with unequal MA by the first
+load. Later loads can change the difference within an interval.
+
+| First load | Intervals | Clocks |
+|---|---:|---:|
+| Live base retained outside row zero | 632 | 1,460,032 |
+| Incoming row zero on horizontal wrap | 166 | 67,648 |
+| Row zero at bare 255→0 | 96 | 937,152 |
+| Restoring previously different VMA' | 87 | 360,960 |
+| Held R5 misses the current reload | 37 | 105,920 |
+| Legacy load supplies the base on row-one adjustment entry | 3 | 31,296 |
+| Simultaneous save releases the source on this wrap | 2 | 11,712 |
+| Total | 1,023 | 2,974,720 |
+
+A diagnostic replay compared the reload operands and save enables.
+Type 1 save timing matched throughout. Of the 632 retained-source
+starts, 622 were IVM row matches without direct raster equality.
+Four matched both comparisons and six matched neither. None saved
+MA or released the source on that edge. The row-zero wrap count
+includes two starts under reset. The three register-only loads
+forwarded the loaded base just as a row-zero reload already did.
+V3 still seeds both pointers.
+
+All 38 CURSOR intervals (5,760 clocks) fell within MA differences
+that began with the live base retained outside row zero. The new
+version asserted CURSOR at 37 interval starts and the reference
+at one. On every differing sample, only the version asserting
+CURSOR had MA equal to R14/R15. The first difference followed
+clock 13,376 when Type 1 entered row 1 at MA=0003h instead of 0000h.
 
 ## Display, cursor and status, 23 December 2026
 

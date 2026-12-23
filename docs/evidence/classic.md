@@ -12,12 +12,35 @@ is never evidence of what the chip does.
 
 ## CRTC shared
 
+### CRTC-CURSOR
+
+- **Model limit.** At each character edge the outgoing AC raster
+  opens the cursor window at R10 and closes it at R11. A tie opens
+  it. AC is raw C9 on Type 0 and the displayed raster on Type 1.
+  While the window and both display gates are open, compare live
+  MA with R14/R15. Type 0 skew and byte masks affect DE alone.
+  Neither chip models blink. French ACCC §22 p.250 describes the
+  connector. It does not establish the window timing.
+- **Checks.** `type0_display_cursor` and `type1_display_cursor`
+  check the pulse and both neighbours at MA=3041h with different
+  R6 writes. With R10=R11=1, both checks require a pulse on rasters
+  1 and 2, ending when R11 moves to 3. PlayCity samples CURSOR on its
+  CTC channel 1 input between CPU enables. An extra edge can trigger
+  an NMI.
+- **Open.** Trace CURSOR on the expansion connector alongside MA
+  with equal R10 and R11, then distinct limits, including IVM.
+
 ### CRTC-SNA-LATCHES
 
 - **Rule:** After a snapshot load, pending register writes start idle.
   The engines infer missing latches from the saved registers and counters
   where possible. SNA v3 has no address history, so both
-  address pointers restart at R12/R13.
+  address pointers restart at R12/R13. The cursor window starts closed.
+  Type 1 clears its live source, save inhibition and widening history.
+  Row zero still selects R12/R13 independently. A missed save or active
+  RFD can therefore give a different address after restore. Origin
+  selects the live base but does not replace VMA'. With R1 held above
+  R0 no save occurs, so a difference in VMA' can persist across frames.
 - **Display:** Use C0<R1 and C4<R6 outside adjustment for the initial
   display gates. Both Type 0 skew taps start at their combined level.
   Type 1 takes previous equality from C4=R6 and clears status. The file
@@ -811,15 +834,15 @@ common test and the limits of the timing evidence.
   passes of every row agree, and so do both photographs of each page.
 - **Replayed by:** `classic-crtc-probe2-test`, which holds all 66 values and the
   lines of the seven pages.
-- **Known mismatches** on three picture lines. V2 and V3 change address
-  a line early at 113, as does V4 at 117. All 66 text rows match.
+  All 66 text rows and all seven pictures must match, including the
+  intervening line on V2, V3 and V4 (C1-RFD-PARITY).
 - **Measurement guide** for the held writes and pictures.
 
   | Where | What the machine does | Entry |
   |---|---|---|
   | 031, 043, 046, 049, 050 | OUTI at the line end | C1-HELD-ROLLOVER |
   | V1, V3, V4: line 115 | RA 3 is shown twice after IVM is left on an odd raster | C1-RFD-PARITY |
-  | V2, V3: line 113. V4: line 117 | RFD shows the new address one line later | C1-RFD-PARITY |
+  | V2, V3: line 113. V4: line 117 | RFD retains the old address for one more line | C1-RFD-PARITY |
   | V4: from line 120 | The new address is kept for the following rows | C1-RFD-PARITY |
   | V5: line 119 | R1=70 by OUTI at C0=39 leaves the display open after C0=40. The same write at C0=40 or 41 does not | C1-HELD-ROLLOVER |
   | V6: line 141. V7: line 147 | The additional line already shows the first memory row | C1-ADDED-LINE-COUNT |
@@ -1144,14 +1167,51 @@ timing, independently of that display policy.
   bring adjustment back either (`0140`).
 - **Also replayed by:** `classic-crtc-probe2-test`.
 
+### C1-MA-SOURCE
+
+- **Rule.** At C0=0 the incoming row zero can load R12/R13 independently
+  of the source selected at origin. A save at C0=R1 on the last raster
+  copies MA into VMA' and releases the live source. Missing an in-range
+  R1 leaves it selected. With R1 above R0, C9=R9 alone suffices for release
+  (French ACCC §§11.6,17.4.2,20.3.2 pp.89,184–185,242).
+- **Model limit.** Sample R1 above R0 at the vertical step. Bare
+  255→0 can load the base even after a save on row zero, but only
+  a true horizontal wrap restores VMA' or opens horizontal display.
+  Forward enabled R12/R13 writes on all base loads. A base load alone
+  never changes VMA'. Keep the separate row-one adjustment rule of
+  §11.2.4 p.85.
+- **Checks.** In `crtc-t80-test`, move R1 from 40 to 20 at 0/7/30,
+  restore 40 at 1/0/13 and write R12=10h at 1/2/12. The predicted MA
+  at 1/0, 1/3 and 2/0 is 3000h, 1000h and 1028h. R1=36 saves 3024h.
+  R1=64 or an RFD arm at 0/7/63 instead uses the previous frame's
+  3618h. `type1_transient_r1` briefly raises R1 above R0 before
+  missing it. `type1_row_zero_overflow` distinguishes the two wraps.
+- **Open.** Repeat the R1 variants on a 6128 with distinct patterns at
+  each base and at the previous frame's final save. Move the base
+  between reloads to distinguish live selection from a copied pointer.
+
 ### C1-RFD-PARITY
 
 - **Rule:** The frame parity at the moment RFD arms decides whether VMA' is
   saved. An IVM toggle later in the frame does not change it
   (ACCC §11.6.2 p.91).
-- **Measured:** CPC 6128, CRTC 1, program RFDTEST, 2026-12-21. Arming in an odd
-  frame reloads MA=3000 at once and still saves VMA'=3028 at C0=R1, even when
-  R8=3 then 0 on row 4 line 2 makes ParityFrame even before the save.
+- **Measured on 2026-12-21.** CPC 6128, CRTC 1, RFDTEST. After an odd
+  arm, row 5 shows both bars even with the R8=3 then 0 toggle on 4/2.
+  This fits a save of 3028h on 4/7 in both trials.
+- **Film recount on 2026-12-23.** On 12 usable frames, the excess
+  height of the lower left bar relative to the right gives a median
+  of 5.79 rasters for green and 5.85 for red. Measure the rising edges
+  relative to the common bottom and use the 32-line separation of
+  corresponding upper and lower bars for pitch. Six extra rasters
+  favour 4/2 as the first reload. A 4/1 reload would give seven.
+  The film cannot identify the addresses directly.
+- **Model limit.** A held R5 arms at the step but misses that reload.
+  Enabled R5 retains the immediate reload (§11.6.3 p.92). At 5506
+  both cases predict 30A0h on 4/1, 3000h on 4/2–7, 3028h on 5/0.
+  At 5505 they retain 30A0h through 4/7 and give 30C8h on 5/0.
+  On an odd frame a held arm at 3/6 can lose the new base to the
+  3/7 save before the first reload. Compare enabled and held writes
+  at 3/6 and 3/7 with individual raster tags on the machine.
 - **Replayed by:** `classic-crtc-probe2-test`,
   `t13r_type1_rfd_arm_parity_survives_mid_frame_ivm_toggle`,
   `classic-rfd-aperture-test`.
@@ -1163,8 +1223,7 @@ timing, independently of that display policy.
   - RA 3 appears again on the next line, with or without RFD. The model
     removes the inversion on W9, exposing 2 before the ordinary increment.
   - R5=1 at C0=63 of line 112 (V2, V3) or 116 (V4) shows the first memory row from line
-    114 or 118 on. The line in between still shows the old one. The RTL shows the
-    first memory row on that line.
+    114 or 118 on. The intervening line still shows the old one.
   - All following rows show the first memory row on V2, V3 and V4, so also when RFD is
     armed after the exit (V4).
 - **Open:** Whether that exit makes the frame odd at all. If it does not, V4 is an even
@@ -1172,9 +1231,21 @@ timing, independently of that display policy.
   suppressed is one explanation of the constant memory row, a repeated reload is
   another. Three more points are inferred. Arming in an even frame keeps the save
   suppressed if the parity later turns odd. The same rule applies when an R0
-  widening arms RFD. The parity taken at arming has priority over a frame
-  origin on the same edge, which can happen only in stuck adjustment or on the
-  interlace extra line.
+  widening arms RFD. An even arm inhibits saves through the following
+  frame if it coincides with origin.
+- **Model limit at ordinary origin.** A held OUTI writing R5=1 can
+  arm RFD while the old R5=0 still ends the frame. In `crtc-t80-test`
+  the strobe starts seven clocks before CLKEN at C4/C9/C0=5/1/63
+  with R0=63, R1=40, R4=5, R8=0, R9=1 and base 3000h. After an even
+  frame the model predicts 3000h at the start of rows 1–5. After an
+  odd frame it predicts 3028h, 3050h, 3078h, 30A0h and 30C8h.
+  In both cases row 1 starts at 3028h after the next origin.
+- **Next CPC 6128 session.** Repeat the terminal OUTI on both frame
+  parities. Use normal video timing (R4=38, R9=7, OUTI at 38/7/63)
+  and distinct patterns at 3000h, each successive 40-character row
+  and the previous frame's final save (3618h, equivalent to 30F0h
+  in the short test). Check whether the following rows repeat the
+  base, repeat the final save or advance.
 
 ### C1-START-COMPARE
 

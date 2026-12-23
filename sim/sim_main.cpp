@@ -6695,15 +6695,48 @@ void test_type1_rfd_successful_save_retires_parity_management(
     test.expect_ma("row 2 consumes the saved VMA'", 0x1050);
 }
 
-// HARDWARE VERIFIED: original CPC 6128 with CRTC1 running RFDTEST
-// (local/probes/hardware-session-2026-12-15/crtc1/PACK.DSK RUN"V2" /
-// rfdtest.dsk; evidence: local/captures/crtc1-ctm644-20261221/IMG_4592.MOV,
-// green control frames f_0100/f_0119 and red test frames
-// f_0038/f_0086/f_0134/f_0153). Both control (R8=0->0) and test (R8=3->0
-// on row 4 raster 2) show the immediate MA=0x3000 reload on row 4 followed
-// by two bars (MA=0x3028) on row 5, proving that RFD parity suppression is
-// decided at arm time rather than from live ParityFrame at the later save.
-void check_type1_rfd_rfdtest_trial(TestBench& test, bool toggle_ivm) {
+// French ACCC §§11.6,17.4.2 pp.89,184–185. MODEL LIMIT [C1-MA-SOURCE]
+// R1 above the total releases the live base only at the vertical step.
+// A transient excursion followed by a missed save leaves it selected.
+void test_type1_transient_r1(TestBench& test) {
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, 30, 0, 7});
+    test.write_register(12, 0x30);
+    test.reset();
+    test.run_characters(39 * 8 * 64);
+    d6_wait_position(test, 0, 7, 10);
+    test.write_register(1, 70);
+    test.run_to_c0(20);
+    test.write_register(1, 15);
+    d6_wait_position(test, 1, 0, 0);
+    test.expect_ma("transient R1>R0 preserves the live base", 0x3000);
+}
+
+// French §20.3.2 p.242. Even on the last raster of row zero, bare
+// 255->0 reselects the base. It neither advances C9 nor opens paper.
+void test_type1_row_zero_overflow(TestBench& test) {
+    test.prepare_for_reset(1);
+    test.load_snapshot_registers({63, 40, 46, 0x8e, 38, 0, 25, 30, 0, 7});
+    test.write_register(12, 0x30);
+    test.reset();
+    test.run_characters(39 * 8 * 64);
+    d6_wait_position(test, 0, 7, 50);
+    test.write_register(0, 47);
+    test.run_to_c0(0);
+    test.expect_byte("horizontal overflow", 0, test.c0());
+    test.expect_ra("no vertical step on overflow", 7);
+    test.expect_de_low("overflow leaves paper closed");
+    test.expect_ma("row zero reloads even after the save", 0x3000);
+    test.run_characters(48);
+    test.expect_c4("real wrap takes the row step", 1);
+    test.expect_ma("real wrap restores the saved pointer", 0x3028);
+    test.expect_de_high("real wrap opens paper");
+}
+
+// HARDWARE VERIFIED [C1-RFD-PARITY] Both RFDTEST cases show the pair
+// on row 5. Compare the enabled R5 control with the held OUTI phase.
+// MODEL LIMIT [C1-RFD-PARITY] Only the latter delays the first reload.
+void check_type1_rfd_rfdtest_trial(TestBench& test, bool toggle_ivm, bool held) {
     test.set_crtc_type(1);
     RegisterProgram registers = {{
         {0, 63}, {1, 40}, {2, 46}, {3, 0x8E}, {4, 38},
@@ -6724,14 +6757,16 @@ void check_type1_rfd_rfdtest_trial(TestBench& test, bool toggle_ivm) {
 
     d6_wait_position(test, 4, 0, 63);
     test.select_register(5);
-    test.write_selected_register_at_clken(1);
-    test.expect_ma("RFDTEST immediate RFD reload to 0x3000 on row 4 raster 1", 0x3000);
+    if (held) test.held_write_selected_register(1, 1);
+    else test.write_selected_register_at_clken(1);
+    test.expect_ma("first reload at 4/1", held ? 0x30a0 : 0x3000);
     test.run_to_c0(6);
     test.write_register(5, 0);
 
     // Control writes R8=0->0 (green border); test writes R8=3->0 (red border)
     // on even raster 2 of row 4 before the raster-7 save.
     d6_wait_position(test, 4, 2, 26);
+    test.expect_ma("live base plus 26 on raster 2", 0x301a);
     test.write_register(8, toggle_ivm ? 3 : 0);
     test.run_characters(4);
     test.write_register(8, 0);
@@ -6745,8 +6780,10 @@ void check_type1_rfd_rfdtest_trial(TestBench& test, bool toggle_ivm) {
 }
 
 void test_type1_rfd_arm_parity_survives_mid_frame_ivm_toggle(TestBench& test) {
-    check_type1_rfd_rfdtest_trial(test, false);
-    check_type1_rfd_rfdtest_trial(test, true);
+    for (bool held : {false, true}) {
+        check_type1_rfd_rfdtest_trial(test, false, held);
+        check_type1_rfd_rfdtest_trial(test, true, held);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -8188,6 +8225,21 @@ void display_cursor(TestBench& test, unsigned type) {
         test.expect_byte("cursor on row one", visible, test.cursor());
         test.run_to_c0(26);
         test.expect_low("after cursor", test.cursor());
+    }
+
+    // MODEL LIMIT [CRTC-CURSOR] R10=R11=1 opens the window, which
+    // stays open on raster 2. Moving R11 to 3 closes it there.
+    display_frame(test, type, 40, 25, 11);
+    test.run_characters(8 * 64);
+    display_write(test, 9, 1);
+    for (unsigned raster = 0; raster <= 3; ++raster) {
+        test.run_to_c0(25);
+        test.expect_line("cursor window raster", raster);
+        test.expect_ma("same cursor address on each raster", 0x3041);
+        test.expect_byte("cursor window on raster " + std::to_string(raster),
+                         raster == 1 || raster == 2, test.cursor());
+        if (raster == 2) display_write(test, 33, 3);
+        else test.run_to_c0(26);
     }
 }
 
@@ -12611,6 +12663,8 @@ int main(int argc, char** argv) {
         {"b1_type0_r8_at_next_raster", "French §19.8.1 p.220; CPC 664 Q6 EVEN C0=0",
          test_type0_b1_r8_at_next_raster},
         {"type0_live_first_word", "C0-PROBE-2 V2/V3", test_type0_live_first_word},
+        {"type1_transient_r1", "C1-MA-SOURCE, French §11.6 p.89", test_type1_transient_r1},
+        {"type1_row_zero_overflow", "C1-MA-SOURCE, French §20.3.2 p.242", test_type1_row_zero_overflow},
         {"type1_terminal_entry_settle", "C1-IVM-STAGE-A-LINE-END, French §§19.5.3,19.8.2 pp.210,226",
          test_type1_terminal_entry_settle},
         {"type1_shortened_line", "C1-START-COMPARE, French §11.6 p.89", test_type1_shortened_line},

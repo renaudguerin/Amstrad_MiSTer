@@ -30,21 +30,24 @@ module crtc_type0_engine
 	input      [3:0] SNA_HSC,
 	input            SNA_HS,
 	input            sna_ivm,      // v3 seed of a line in IVM
-	input            sna_stretch,
-	input            sna_pr6,
+	input      [4:0] SNA_R9,
 	input      [7:0] SNA_HCC,
 	input      [4:0] SNA_LINE,
 	input            SNA_ADJ,
-	input      [6:0] r4_data,
+	output reg [6:0] r4_data,
 
+	input      [4:0] addr,
+	input            RS,
+	output reg [7:0] DO,
 	input      [7:0] DI,
 	input            r0_write,
-	input            r4_write,
+	input            r4_strobe,
+	input            r4_enabled,
 	input            r5_write,
 	input            r7_write,
 	input            r8_write,
 	input            r9_write,
-	input            r4_data_pending,
+	output           r4_store,
 
 	input      [7:0] R0_h_total,
 	input      [7:0] R1_h_displayed,
@@ -62,8 +65,6 @@ module crtc_type0_engine
 	output reg [4:0] line,
 	output reg [6:0] row,
 	output reg       in_adj,
-	output           line_new,
-	output           r0_frozen,
 
 	input            SNA_VS,
 	input            SNA_VS_PIN,
@@ -75,21 +76,46 @@ module crtc_type0_engine
 	output reg [3:0] vs_elapsed,
 	input      [6:0] SNA_ROW,
 	input      [6:0] SNA_R7,
-	input            sna_pf,
 	input      [3:0] R3_v_sync_width,
 
-	// Video pointer reload / save decisions.
-	output           reload,
-	output           row_addr_save,
+	input     [13:0] start_addr,
+	input     [13:0] sna_start,
+	input      [4:0] cursor_start,
+	input      [4:0] cursor_end,
+	input     [13:0] cursor_addr,
+	output reg [13:0] MA,
+	output           CURSOR,
 
 	// Output-stage terms.
 	output reg [3:0] hsc,
 	output reg       HSYNC,
 	output           DE,
-	output           cursor_enable,
 	output     [4:0] address_ra
 );
 
+
+// A type 0 line restored with R8=3 is already doubled (ACCC §19.8.1 p.220). V3
+// does not hold the field. With odd R9 a row whose ParityC9 is 1 ends at
+// C9=R9/2 (§19.5.2 p.207 table), so a later raster has ParityC9=0. ParityFrame
+// is then C4.0, and ParityR6 its inverse once C4 has reached R6. Any other
+// raster fits both fields, and both parities restart even.
+wire sna_stretch = sna_ivm && SNA_R9[0] && !SNA_ADJ && (SNA_LINE > {1'b0, SNA_R9[4:1]});
+wire sna_pf = sna_stretch && SNA_ROW[0];
+wire sna_pr6 = sna_stretch && (SNA_ROW[0] == sna_vde);
+
+// HARDWARE VERIFIED [C0-R4-STORE]: on CRTC 0 the counts of SHAKER 03FB change
+// one character earlier than if R4 were stored when the strobe starts.
+// MODEL LIMIT [C0-R4-STORE]: the write is stored once, at the end of the
+// strobe. The last-line comparison can also sample the data before that, once
+// the board no longer holds the write (ACCC §12.2 pp.94-95). The adjustment
+// comparison keeps its inclusive window (§11.2.2 pp.82-83).
+reg r4_strobe_d;
+always @(posedge CLOCK) begin
+	r4_strobe_d <= r4_strobe && !SNA_LOAD;
+	if (r4_strobe) r4_data <= DI[6:0];
+end
+assign r4_store = r4_strobe_d && !r4_strobe;
+wire r4_data_pending = r4_strobe_d && r4_enabled;
 
 // HD6845S, French ACCC §§19.5.2,19.8.1 pp.206–208,220–225.
 // HARDWARE VERIFIED [C0-IVM-MODE-LATCH] W8 at zero already affects the first word.
@@ -124,7 +150,7 @@ assign address_ra = (hcc == 0 ? &R8_interlace : line_ivm) ?
 // MODEL LIMIT [C0-R4-STORE] Only the opening pair can see unreleased W4.
 reg armed, pair_at_one, previous_match, stop;
 wire opening = hcc < 2;
-wire equal4 = row == ((r4_write || (opening && r4_data_pending)) ? r4_data : R4_v_total);
+wire equal4 = row == (r4_store ? r4_data : (opening && r4_data_pending) ? DI[6:0] : R4_v_total);
 wire pair_match = equal4 && raster_match;
 wire arm = (hcc != 0 && armed) || (opening && pair_match);
 wire running = in_adj || arm;
@@ -149,8 +175,8 @@ wire step_row = selected && (raster_match || (!opening && previous_match && !SNA
 reg frozen, widen, single_line;
 wire widen_now = r0_write && hcc == 1 && R0_h_total == 1 && DI > 1 &&
                  !in_adj && adjust == 0 && mode == 0 && (armed || line == limit);
-assign r0_frozen = hcc == 0 && R0_h_total == 0;
-assign line_new = hcc == R0_h_total && hcc != 0;
+wire r0_frozen = hcc == 0 && R0_h_total == 0;
+wire line_new = hcc == R0_h_total && hcc != 0;
 wire [7:0] hcc_next = hcc == R0_h_total ? 8'd0 : hcc + 8'd1;
 wire freeze_step = r0_frozen && !frozen && !in_adj && line == limit;
 wire carry = freeze_step || widen;
@@ -169,8 +195,27 @@ wire row_new = line_new && (step_row || frame_new_w);
 wire [6:0] row_next = frame_new_w ? 7'd0 : row + 7'd1;
 wire [4:0] line_next = frame_new_w ? 5'd0 : next_raster;
 wire row_r6_landing = (row_new || carry) && row_next == R6_v_displayed;
-assign reload = line_new && complete;
-assign row_addr_save = hcc == R1_h_displayed && raster_match;
+
+// French §§17.4.1,19.8.1,20.3.1 pp.184,220–221,242. Completion
+// reloads both pointers from the old base, even before an added line.
+// VMA' can capture MA outside paper. Forward a save at the wrap itself.
+reg [13:0] saved_ma;
+wire save_ma = hcc == R1_h_displayed && raster_match;
+always @(posedge CLOCK) begin
+	if (SNA_LOAD && SNA_V3) begin
+		saved_ma <= sna_start;
+		MA <= sna_start;
+	end else if (CLKEN) begin
+		if (line_new && complete) begin
+			saved_ma <= start_addr;
+			MA <= start_addr;
+		end else begin
+			if (save_ma) saved_ma <= MA;
+			if (line_new) MA <= save_ma ? MA : saved_ma;
+			else if (!r0_frozen) MA <= MA + 14'd1;
+		end
+	end
+end
 
 // MODEL LIMIT [CRTC-SNA-LATCHES] V3 has no comparison history. Rebuild
 // ordinary opening samples on the clock after load, before the first tick.
@@ -419,7 +464,7 @@ end
 
 // MODEL LIMIT [C0-R6-ROW-DISPLAY] CURSOR uses the same vertical
 // permission, before either byte mask and skew (connector, §22 p.250).
-assign cursor_enable = hde && vde;
+wire cursor_enable = hde && vde;
 // French §§17.6.2,19.2.4 pp.188,196. The substituted border masks
 // the terminal odd byte. Each skew tap samples the outgoing odd byte.
 wire even_border = zero && (!r0_frozen || zero_at_start);
@@ -432,5 +477,29 @@ always @(posedge CLOCK) begin
 end
 wire [3:0] taps = {1'b0, skew, raw_de};
 assign DE = taps[R8_skew];
+
+// French §22 p.250. MODEL LIMIT [CRTC-CURSOR] Sample raw C9 before
+// the edge. Start wins a tie. Byte masks and skew affect DE alone.
+reg cursor_window;
+always @(posedge CLOCK) begin
+	if (!nRESET || (SNA_LOAD && SNA_V3)) cursor_window <= 0;
+	else if (CLKEN) begin
+		if (line == cursor_start) cursor_window <= 1;
+		else if (line == cursor_end) cursor_window <= 0;
+	end
+end
+assign CURSOR = cursor_enable && cursor_window && MA == cursor_addr;
+
+// French §§21.2–3 pp.245–247. No light pen is attached.
+always @(*) begin
+	if (!RS) DO = 8'hff;
+	else case (addr)
+		12: DO = {2'b00, start_addr[13:8]};
+		13: DO = start_addr[7:0];
+		14: DO = {2'b00, cursor_addr[13:8]};
+		15: DO = cursor_addr[7:0];
+		default: DO = 0;
+	endcase
+end
 
 endmodule

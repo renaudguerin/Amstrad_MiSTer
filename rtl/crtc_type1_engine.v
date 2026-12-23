@@ -12,19 +12,21 @@
 //  cite their ACCC section at the point of implementation.
 //============================================================================
 //
-// Type-1 CRTC engine (UM6845R behaviour), active while CRTC_TYPE is high.
+// Type-1 CRTC engine (UM6845R behaviour), selected by the board under reset.
 //
 module crtc_type1_engine
 (
 	input            CLOCK,
 	input            CLKEN,
 	input            nRESET,
-	input            CRTC_TYPE,
 	input            SNA_LOAD,
 	input            SNA_V3,
 	input      [3:0] SNA_HSC,
 	input            SNA_HS,
 
+	input      [4:0] addr,
+	input            RS,
+	output reg [7:0] DO,
 	input      [7:0] DI,
 	input            r0_write,
 	input            r4_write,
@@ -62,7 +64,6 @@ module crtc_type1_engine
 	output reg [6:0] row,
 	output reg [4:0] c5,
 	output reg       in_adj,
-	output           line_new,
 
 	input            SNA_VS,
 	input            SNA_VS_PIN,
@@ -78,20 +79,21 @@ module crtc_type1_engine
 	input            sna_hde,
 	input            sna_vde,
 
-	// Video pointer reload / save decisions.
-	output           reload,
-	// The row-0 part of reload alone: the frame origin and every line end
-	// within row 0 except its last (§20.3.2). The wrapper loads it from
-	// R12/R13 as they stand after the edge, so a write on that edge is taken.
-	output           row0_reload,
-	output           row_addr_save,
+	input     [13:0] start_addr,
+	input     [13:0] sna_start,
+	input            r12_write,
+	input            r13_write,
+	input      [4:0] cursor_start,
+	input      [4:0] cursor_end,
+	input     [13:0] cursor_addr,
+	output reg [13:0] MA,
+	output           CURSOR,
 
 	// Output-stage terms.
 	output reg [3:0] hsc,
 	output reg       HSYNC,
 	output reg       HSYNC_RESTART,
-	output           DE,
-	output reg       status_bit5
+	output           DE
 );
 
 
@@ -104,7 +106,6 @@ wire [7:0] total = r0_write ? DI : R0_h_total;
 wire step = hcc == total;
 wire wrap = hcc == (b0 ? DI : total);
 wire [7:0] hcc_next = wrap ? 8'd0 : hcc + 8'd1;
-assign line_new = wrap;
 wire [6:0] r4_now = r4_write ? DI[6:0] : R4_v_total;
 wire [4:0] adjust = r5_write ? DI[4:0] : R5_v_total_adj;
 wire [4:0] limit = r9_write ? DI[4:0] : R9_v_max_line;
@@ -135,14 +136,14 @@ wire pair_match = row_last_w && ordinary_row_last;
 // MODEL LIMIT [C1-IVM-STAGE-A-LINE-END] Opening and end use the
 // same comparator, including the settled low bit on the second edge.
 reg char_start, frame_was_matched, r5_was_zero;
-reg type1_add_line_active;
+reg in_extra_line;
 always @(posedge CLOCK) begin
 	char_start <= CLKEN;
 	if (!nRESET || SNA_LOAD) begin
 		frame_was_matched <= 0;
 		r5_was_zero <= 0;
 	end else if (char_start) begin
-		frame_was_matched <= step && !in_adj && !type1_add_line_active && pair_match;
+		frame_was_matched <= step && !in_adj && !in_extra_line && pair_match;
 		r5_was_zero <= step && adjust == 0;
 	end
 end
@@ -153,17 +154,17 @@ end
 // HARDWARE VERIFIED [C1-ADDED-LINE-COUNT] One extra line follows even
 // interlace completion. Only its end changes the frame parity.
 wire [4:0] next_c5 = c5 + 5'd1;
-wire done = type1_add_line_active || (adjust == 0 ? pair_match : in_adj && next_c5 == adjust);
-wire add_line = step && done && !type1_add_line_active && mode[0] && !odd;
+wire done = in_extra_line || (adjust == 0 ? pair_match : in_adj && next_c5 == adjust);
+wire add_line = step && done && !in_extra_line && mode[0] && !odd;
 wire frame_new_w = step && done && !add_line;
-wire frame_adj_CRTC1 = step && !done && !in_adj && adjust != 0 &&
-                       (pair_match || (frame_was_matched && !stage_a));
+wire start_adj = step && !done && !in_adj && adjust != 0 &&
+                 (pair_match || (frame_was_matched && !stage_a));
 wire row_new = step && (ordinary_row_last || frame_new_w);
 wire [6:0] row_next = frame_new_w ? 7'd0 : row + 7'd1;
 wire [4:0] next_base = ordinary_row_last ? {4'd0, count_ivm && base[0]} :
                        base + (count_ivm ? 5'd2 : 5'd1);
 wire incoming_odd = frame_new_w ? !odd : odd;
-reg crtc1_adj_from_row0;
+wire [6:0] incoming_row = row_new ? row_next : row;
 
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
@@ -188,7 +189,7 @@ always @(posedge CLOCK) begin
 		else if (step) base_raster <= next_base;
 		else base_raster <= base;
 		if (step) begin
-			in_adj <= !done && (in_adj || frame_adj_CRTC1);
+			in_adj <= !done && (in_adj || start_adj);
 			c5 <= in_adj && !done ? next_c5 : 5'd0;
 		end
 	end
@@ -197,124 +198,93 @@ always @(posedge CLOCK) begin
 	if (!nRESET || SNA_LOAD) begin
 		ivm <= nRESET && sna_ivm;
 		settle <= 0;
-		type1_add_line_active <= 0;
-		crtc1_adj_from_row0 <= 0;
+		in_extra_line <= 0;
 	end else if (CLKEN) begin
 		ivm <= count_ivm;
 		settle <= stage_a && count_ivm;
-		if (step) type1_add_line_active <= add_line;
-		if (frame_adj_CRTC1) crtc1_adj_from_row0 <= crtc1_adj_entry_from_row0;
-		else if (row_new && row_next != 1) crtc1_adj_from_row0 <= 0;
+		if (step) in_extra_line <= add_line;
 	end
 end
 
-// RFD uses the direct raster comparison and a separate held R5 bypass.
-wire line_last_w = decoded == limit;
-wire line_row_structure_last = ordinary_row_last || type1_add_line_active;
-wire rfd_arm = CRTC_TYPE && CLKEN && step && r5_was_zero &&
-               (adjust != 0 || (b5 && DI[4:0] != 0));
+// French §11.6 pp.89–92. HARDWARE VERIFIED [C1-HELD-ROLLOVER]
+// A held R5 can still arm RFD on the last character (5506).
+// MODEL LIMIT [C1-RFD-PARITY] Only an enabled write reaches this
+// reload. The held arm selects the base after it, first seen at 4/2.
+wire direct_last = decoded == limit;
+wire ready5 = step && r5_was_zero && adjust != 0;
+wire arm5 = ready5 || (step && r5_was_zero && b5 && DI[4:0] != 0);
 
-// French ACCC §13.7.1.2 p.126. Only W0 can postpone the vertical
-// deadline. Remember an extension until the actual vertical step.
-wire rfd_r0_widen_at_last_line = r0_write && hcc == R0_h_total && DI > hcc && line_last_w &&
-                                 row_last_w && adjust == 0 && !in_adj && !type1_add_line_active;
-wire rfd_r0_cancelled = !line_last_w || (!row_last_w && !parity_frame);
-wire rfd_r0_arm = rfd_r0_pending && CLKEN && step && rfd_r0_cancelled;
-
-reg rfd_vma_flag;
-reg rfd_parity_flag;
-reg rfd_r0_pending;
-
-// An RFD triggered by R5 on C9=R9 disables the reload of the address from
-// R12/R13 (vma_flag) but keeps parity management armed (ACCC §11.6.1 p.90).
-// The R0-widening route is different: when R4 changes while C9=R9 still
-// holds, R12/R13 is used (§13.7.1.2 p.126).
-wire rfd_vma_disarm_hit = rfd_arm & line_last_w;
-wire rfd_vma_arm = (rfd_arm & !line_last_w) | rfd_r0_arm;
-// HARDWARE VERIFIED [C1-RFD-PARITY]: the frame parity when RFD arms decides
-// whether VMA' is saved. An IVM toggle later in the frame does not change it
-// (ACCC §11.6.2 p.91).
-// MODEL LIMIT [C1-RFD-PARITY]: only arming in an odd frame was measured.
-// Keeping the save suppressed after an even arm, applying the rule to the
-// R0-widening route, and giving the arm priority over a frame origin on the
-// same edge are inferred.
-wire rfd_parity_arm = (rfd_arm | rfd_r0_arm) & ~parity_frame;
-wire rfd_parity_active = rfd_parity_flag | rfd_parity_arm;
-wire rfd_vma_active = (rfd_vma_flag & ~rfd_vma_disarm_hit) | rfd_vma_arm;
-
-// With R1>R0, C0=R1 never occurs, so C9=R9 alone ends the reload without
-// saving VMA' (ACCC §11.6 p.89). The flag clears early in the last line,
-// which is not visible because the frame origin reloads R12/R13 anyway.
-wire rfd_r1_gt_r0_disarm = rfd_vma_flag &
-                           (R1_h_displayed > R0_h_total) & line_last_w;
-
-// If C4 was 0 just before adjustment began, VMA loads from R12/R13 while C4=1
-// in adjustment (ACCC §11.2.4 p.85). A positive R4 write on the C0=R0 entry
-// edge suppresses this reload. An R9 write there does not.
-wire crtc1_adj_entry_from_row0 = frame_adj_CRTC1 && row == 0 && row_last_w;
-// The reload applies on the line end that enters C4=1 as well as within that
-// row (ACCC §11.2.4 p.85). A terminal R9 write can delay that line end until
-// after entry.
-wire crtc1_adj_row1_reload = CRTC_TYPE &
-    (crtc1_adj_entry_from_row0 |
-     (in_adj & crtc1_adj_from_row0 &
-      (((row == 1) & ~line_row_structure_last) |
-       (row_new & (row == 0) & (row_next == 7'd1))))) & (hcc_next == 0);
-// A held R0 split may already have reached origin while MA still increments.
-// Give the additional line the same reload request at horizontal wrap.
-wire crtc1_row0_reload = CRTC_TYPE && hcc_next == 0 &&
-                         (frame_new_w || add_line || (!line_row_structure_last && row == 0));
-wire crtc1_rfd_reload = CRTC_TYPE & rfd_vma_active & (hcc_next == 0);
-assign reload = crtc1_row0_reload | crtc1_adj_row1_reload | crtc1_rfd_reload;
-assign row0_reload = crtc1_row0_reload;
-
-// In IVM the VMA' save uses the same line-limit test, parity included (ACCC
-// §19.8.1 p.221 note, with the CRTC 1 counting of §19.8.2).
-wire row_addr_save_base = hcc == R1_h_displayed && line_row_structure_last;
-// Entering and leaving IVM with odd R9 and even C9 makes the frame parity
-// even. If RFD arms after that, the save fails and R12/R13 remains the line
-// source. If RFD arms before, that happens from the next frame, whose origin
-// has toggled the parity to odd (ACCC §11.6.2 pp.90-91). The parity tested is
-// ParityFrame, "la parité courante du frame" (§11.6.1 p.90), not ParityC9.
-assign row_addr_save = row_addr_save_base & ~rfd_parity_active;
-
+// French §13.7.1.2 p.126. Only W0 can postpone the vertical deadline.
+// MODEL LIMIT [C1-RFD-R0-WIDEN] Recheck the pair at the extended end.
+reg extended;
+wire widen = r0_write && hcc == R0_h_total && DI > hcc && direct_last &&
+             row_last_w && adjust == 0 && !in_adj && !in_extra_line;
+wire arm0 = extended && step && (!direct_last || (!row_last_w && !parity_frame));
 always @(posedge CLOCK) begin
-	if(~nRESET | SNA_LOAD) begin
-		rfd_vma_flag <= 0;
-		rfd_parity_flag <= 0;
-		rfd_r0_pending <= 0;
-	end
-	else if(CRTC_TYPE) begin
-		// Clear when the parity-gated save occurs, when R1>R0 and C9=R9, or
-		// when RFD is triggered on C9=R9 (ACCC §11.6.1 p.90). A trigger on
-		// another line of the row sets the flag.
-		if((CLKEN && row_addr_save) | rfd_r1_gt_r0_disarm |
-		   (rfd_arm & line_last_w))
-			rfd_vma_flag <= 0;
-		else if(rfd_vma_arm) begin
-			rfd_vma_flag <= 1;
-		end
-		// Once armed in an even frame, the save stays suppressed until the
-		// frame ends (ACCC §11.6.2 p.91).
-		if(rfd_parity_arm) begin
-			rfd_parity_flag <= 1;
-		end
-		else if(CLKEN && frame_new_w)
-			rfd_parity_flag <= 0;
+	if (!nRESET || SNA_LOAD) extended <= 0;
+	else if (widen) extended <= 1;
+	else if (CLKEN && step) extended <= 0;
+end
 
-		// Window for the R0-widening route (§13.7.1.2): opened by the
-		// accepted write and closed at the real end of the extended line,
-		// whether or not RFD arms there.
-		if (rfd_r0_widen_at_last_line) rfd_r0_pending <= 1;
-		else if (CLKEN && step) rfd_r0_pending <= 0;
-		// The optional chip variant "1-B" (RFD#10, §11.6.2 p.90) is not
-		// modelled. Every nonzero R5 value behaves as on an ordinary CRTC 1.
+// HARDWARE VERIFIED [C1-RFD-PARITY] A later IVM toggle does not
+// prevent the save after an odd arm. MODEL LIMIT [C1-RFD-PARITY]
+// An even arm inhibits saves immediately and wins over origin.
+// The direct comparison can end base selection without a VMA' save.
+// Saves use the ordinary IVM comparison (French §§11.6.1–2,19.8.2).
+reg use_base, inhibit_save;
+wire inhibit_now = (arm5 || arm0) && !parity_frame;
+wire save_ma = hcc == R1_h_displayed && (ordinary_row_last || in_extra_line) &&
+               !inhibit_save && !inhibit_now;
+
+// French §§11.6,17.4.2 pp.89,184–185. MODEL LIMIT [C1-MA-SOURCE]
+// Missing R1 leaves the source live. Test R1 above R0 only at the
+// vertical step so a temporary excursion cannot release it early.
+wire release_base = save_ma || (direct_last && (arm5 || (step && R1_h_displayed > total)));
+always @(posedge CLOCK) begin
+	if (!nRESET || SNA_LOAD) begin
+		use_base <= 0;
+		inhibit_save <= 0;
+	end else if (CLKEN) begin
+		if (frame_new_w) use_base <= 1;
+		else if (release_base) use_base <= 0;
+		else if (arm5 || arm0) use_base <= 1;
+
+		if (inhibit_now) inhibit_save <= 1;
+		else if (frame_new_w) inhibit_save <= 0;
 	end
-	else begin
-		// Type 0 is selected: do not keep RFD state for a later switch back.
-		rfd_vma_flag <= 0;
-		rfd_parity_flag <= 0;
-		rfd_r0_pending <= 0;
+end
+
+// French §11.2.4 p.85. A terminal R4 change can cancel this source.
+// R9 can instead defer entry into row one until after adjustment starts.
+reg adj_from_zero;
+wire enter_from_zero = start_adj && row == 0 && row_last_w;
+wire adj_base = enter_from_zero || (adj_from_zero && in_adj && incoming_row == 1);
+always @(posedge CLOCK) begin
+	if (!nRESET || SNA_LOAD) adj_from_zero <= 0;
+	else if (CLKEN) begin
+		if (start_adj) adj_from_zero <= enter_from_zero;
+		else if (row_new && row_next != 1) adj_from_zero <= 0;
+	end
+end
+
+// French §20.3.2 p.242. Every return to zero can load the live base,
+// including bare overflow in row zero. Only a real wrap restores VMA'.
+// MODEL LIMIT [C1-MA-SOURCE] All base loads see enabled R12/R13 writes.
+wire [13:0] live_base = SNA_LOAD ? sna_start :
+                        {r12_write ? DI[5:0] : start_addr[13:8],
+                         r13_write ? DI : start_addr[7:0]};
+wire load_base = hcc_next == 0 && (incoming_row == 0 || add_line || adj_base ||
+                 arm0 || ((use_base || ready5) && !release_base));
+reg [13:0] saved_ma;
+always @(posedge CLOCK) begin
+	if (SNA_LOAD && SNA_V3) begin
+		saved_ma <= sna_start;
+		MA <= sna_start;
+	end else if (CLKEN) begin
+		if (save_ma) saved_ma <= MA;
+		if (load_base) MA <= live_base;
+		else if (wrap) MA <= save_ma ? MA : saved_ma;
+		else MA <= MA + 14'd1;
 	end
 end
 
@@ -361,7 +331,6 @@ wire spent = slot != 0 && jit_h >= slot;
 // HARDWARE VERIFIED [C1-MID-VSYNC-R8]: clearing interlace through MID
 // cancels an even-field onset. MODEL LIMIT [C1-MID-VSYNC-R8]: compare
 // live at MID (33 for R0=63), with no pending match from entry or W7.
-wire [6:0] incoming_row = row_new ? row_next : row;
 wire mid_mode = R8_interlace[0] && !incoming_odd;
 wire compare = CLKEN && (mid_mode ? at_mid : row_new) && incoming_row == vs_target;
 wire rearm = (CLKEN && incoming_row != row) || (r7_write && row != vs_target);
@@ -495,7 +464,7 @@ assign DE = hde && show;
 // when only the held strobe reaches the opening character.
 // MODEL LIMIT [C1-HELD-ROLLOVER] Only nonzero rows publish early:
 // the tail of a write across origin must not undo the status clear.
-reg border;
+reg border, status_bit5;
 wire opening_write = (r6_write || b6) && hcc == 0 && line == 0 &&
                      row != 0 && row == DI[6:0];
 always @(posedge CLOCK) begin
@@ -507,6 +476,30 @@ always @(posedge CLOCK) begin
 		if (opening_write) status_bit5 <= 1;
 		else if (CLKEN && step) status_bit5 <= border || hit;
 	end
+end
+
+// French §22 p.250. MODEL LIMIT [CRTC-CURSOR] Compare the outgoing
+// decoded raster (AC), with start priority even across a frame boundary.
+reg cursor_window;
+always @(posedge CLOCK) begin
+	if (!nRESET || (SNA_LOAD && SNA_V3)) cursor_window <= 0;
+	else if (CLKEN) begin
+		if (line == cursor_start) cursor_window <= 1;
+		else if (line == cursor_end) cursor_window <= 0;
+	end
+end
+// MODEL LIMIT [C0-R6-ROW-DISPLAY] The temporary R6=0 mask also hides CURSOR.
+assign CURSOR = DE && cursor_window && MA == cursor_addr;
+
+// French §§21.2–3 pp.245–247. No light pen is attached.
+always @(*) begin
+	if (!RS) DO = {2'b00, status_bit5, 5'b00000};
+	else case (addr)
+		14: DO = {2'b00, cursor_addr[13:8]};
+		15: DO = cursor_addr[7:0];
+		31: DO = 8'hff;
+		default: DO = 0;
+	endcase
 end
 
 endmodule
