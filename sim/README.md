@@ -29,15 +29,25 @@ output word. The default reference is the last revision before the test
 conversion. Only the comparison needs that history. Use a reference with
 the same CRTC ports and the original three RTL filenames.
 
-The two models receive the same fixed-seed traffic. A separate run for
-each chip keeps its type fixed, including across register-only snapshot
-loads. Phase 0 is CLKEN and phase 32 is nCLKEN. The production T80
-fixture shows OUT (C),r starting at phase 9 and OUTI at 57, both ending
-at phase 33 of the following character. The latter presents WRITE_HELD
-through phase 0, then ENABLE. The soak uses these strobe shapes with
-random spacing. It does not execute instructions. The shorter direct-pin
-vectors still isolate individual comparator edges. Use the production
-T80 benches for claims about instruction timing and SNA v3 continuation.
+Each chip runs separately with its type fixed. Phase 0 is CLKEN and
+phase 32 is nCLKEN. The production T80 fixture shows OUT (C),r starting
+at phase 9 and OUTI at 57, both ending at phase 33 of the following
+character. The latter presents WRITE_HELD through phase 0, then ENABLE.
+The soak drives these strobe shapes with fixed-seed data and idle times.
+Some phase-9 data writes repeat without a register select, with starts
+4–7 characters apart. In the T80 fixture, OUT (C),C followed by zero to
+three NOPs and OUT (C),D gives those four intervals. The soak itself
+does not execute instructions. The shorter direct-pin vectors isolate
+individual comparator edges.
+
+Both legacy register-only loads and v3 restores follow owner reset and
+apply on CLKEN (rtl/sna_apply.v). For v3, take the reference chip’s
+post-tick snapshot outputs as in rtl/sna_save_capture.v and replay the
+same image on both chips. The single-model hash uses its own outputs.
+Header AD holds the adjustment raster on Type 0 and C5 on Type 1.
+The Type 0 interlace VSYNC pin comes from PPI B separately from the
+logical pulse. This checks agreement across revisions. The directed
+restore and motherboard tests check continuation against a running chip.
 
 Immediately before every rising system clock, the soak compares four
 64-bit words in order and folds each into the rolling hash.

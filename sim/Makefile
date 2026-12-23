@@ -109,7 +109,7 @@ hardware-loop-host-test:
 	python3 -m unittest discover -s ../scripts/hardware-loop -p 'test_*.py'
 
 # See soak-golden-history.md. An empty override prints a candidate hash.
-SOAK_EXPECT ?= 8841e4b0e61215a3
+SOAK_EXPECT ?= c1dc7efa1f129865
 
 soak: $(TEST_BIN)
 	$(TEST_BIN) --soak $(SOAK_EXPECT)
@@ -117,7 +117,9 @@ soak: $(TEST_BIN)
 # Build the reference in its own namespace. Only this optional comparison
 # needs repository history. Re-extract on every run in case SOAK_REF moved.
 SOAK_REF ?= 9ed85740dda6b3a18eb66157996a4d7604248ad4
-SOAK_DIR := $(abspath $(OBJ_DIR)/soak_compare)
+# Verilator searches .. for objects. Keep the two builds as siblings
+# under a clean parent so neither can link the ordinary sim_main.o.
+SOAK_DIR := $(abspath $(OBJ_DIR)/soak)
 .PHONY: soak-compare
 soak-compare:
 	mkdir -p $(SOAK_DIR)/ref
@@ -127,12 +129,12 @@ soak-compare:
 	$(VERILATOR) --cc --build --prefix Vreference --top-module CRTC \
 		--Mdir $(SOAK_DIR)/ref -Wno-fatal $(addprefix $(SOAK_DIR)/ref/,CRTC.v crtc_type0_engine.v crtc_type1_engine.v)
 	# Verilator may omit -LDFLAGS archives from link dependencies.
-	$(RM) $(SOAK_DIR)/crtc_compare
-	$(VERILATOR) $(VERILATOR_FLAGS) --Mdir $(SOAK_DIR) \
+	$(RM) $(SOAK_DIR)/dut/crtc_compare
+	$(VERILATOR) $(VERILATOR_FLAGS) --Mdir $(SOAK_DIR)/dut \
 		-CFLAGS "$(CXXFLAGS) -DSOAK_COMPARE -I$(SOAK_DIR)/ref" \
 		-LDFLAGS "$(SOAK_DIR)/ref/Vreference__ALL.a" \
 		-o crtc_compare $(RTL) $(TEST_SRC)
-	$(SOAK_DIR)/crtc_compare --soak
+	$(SOAK_DIR)/dut/crtc_compare --soak-compare
 	@echo "All CRTC observations match $(SOAK_REF)"
 
 $(TEST_BIN): $(RTL) $(TEST_SRC) Makefile

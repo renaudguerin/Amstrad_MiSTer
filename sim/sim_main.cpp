@@ -47,6 +47,29 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// Standard SNA v3 CRTC fields, sampled after a character tick.
+template<class Model>
+void capture_v3(VCRTC& load, const Model& saved) {
+    for (unsigned word = 0; word < 4; ++word) {
+        load.SNA_REGS[word] = saved.SNAP_REGS[word];
+    }
+    load.SNA_ADDR = saved.SNAP_ADDR;
+    load.SNA_HCC = saved.SNAP_HCC;
+    load.SNA_ROW = saved.SNAP_ROW;
+    load.SNA_LINE = saved.SNAP_LINE;
+    // sna_hw_header.v AD carries C5 on Type 1 and the adjustment raster on Type 0.
+    load.SNA_VTA = saved.CRTC_TYPE ? saved.SNAP_C5 :
+        (saved.SNAP_IN_ADJ ? saved.SNAP_LINE : 0);
+    load.SNA_ADJ = saved.SNAP_IN_ADJ;
+    load.SNA_HSC = saved.SNAP_HSC;
+    load.SNA_HS = saved.SNAP_HSYNC;
+    load.SNA_VS = saved.SNAP_VSYNC_R;
+    // The motherboard reads the pin from PPI port B only where it can differ.
+    load.SNA_VS_PIN = !saved.CRTC_TYPE && (saved.SNAP_REGS[2] & 1) ?
+        saved.VSYNC : saved.SNAP_VSYNC_R;
+    load.SNA_VSW = saved.SNAP_VSW_ELAPSED;
+}
+
 class TestBench {
 public:
     // An empty trace_path disables tracing for auxiliary benches.
@@ -240,22 +263,7 @@ public:
     // just passed (contract in rtl/sna_apply.v).
     void restore_v3_from(const TestBench& saved) {
         while (tick_in_character_ != kClkEnPhase) clock_tick();
-        for (unsigned word = 0; word < 4; ++word) {
-            dut_->SNA_REGS[word] = saved.dut_->SNAP_REGS[word];
-        }
-        dut_->SNA_ADDR = saved.dut_->SNAP_ADDR;
-        dut_->SNA_HCC = saved.dut_->SNAP_HCC;
-        dut_->SNA_ROW = saved.dut_->SNAP_ROW;
-        dut_->SNA_LINE = saved.dut_->SNAP_LINE;
-        dut_->SNA_VTA = saved.dut_->SNAP_C5;
-        dut_->SNA_ADJ = saved.dut_->SNAP_IN_ADJ;
-        dut_->SNA_HSC = saved.dut_->SNAP_HSC;
-        dut_->SNA_HS = saved.dut_->SNAP_HSYNC;
-        dut_->SNA_VS = saved.dut_->SNAP_VSYNC_R;
-        // The motherboard reads the pin from PPI port B only where it can differ.
-        dut_->SNA_VS_PIN = !saved.dut_->CRTC_TYPE && (saved.dut_->SNAP_REGS[2] & 1) ?
-            saved.dut_->VSYNC : saved.dut_->SNAP_VSYNC_R;
-        dut_->SNA_VSW = saved.dut_->SNAP_VSW_ELAPSED;
+        capture_v3(*dut_, *saved.dut_);
         dut_->SNA_V3 = 1;
         dut_->SNA_LOAD = 1;
         clock_tick();
@@ -6378,6 +6386,14 @@ void test_type1_rfd_arm_parity_survives_mid_frame_ivm_toggle(TestBench& test) {
 // CRTC rollover edge to exercise the recipe's C0=R0 boundary directly.
 // ---------------------------------------------------------------------------
 
+// Both ordinary restart and RFD show R12/R13 at the origin. Only an
+// ordinary save advances MA by R1=4 after two ten-character lines.
+void check_widened_row_save(TestBench& test) {
+    test.run_characters(20);
+    test.expect_c4("first row after the widened frame restart", 1);
+    test.expect_ma("RFD must not suppress the ordinary row save", 0x1238);
+}
+
 void test_type1_rfd_r0_widen_without_cancel_ends_normally(TestBench& test) {
     test.set_crtc_type(1);
     program_registers(test, kRfdRegisters);
@@ -6408,6 +6424,7 @@ void test_type1_rfd_r0_widen_without_cancel_ends_normally(TestBench& test) {
     test.expect_ra("window expiry ends the frame normally (C9)", 0);
     test.expect_ma(
         "window expiry keeps the ordinary frame-start reload", 0x1234);
+    check_widened_row_save(test);
 }
 
 void test_type1_rfd_r0_widen_r9_cancel_arms_at_extended_end(TestBench& test) {
@@ -6516,6 +6533,7 @@ void test_type1_rfd_r0_widen_restored_condition_does_not_arm(TestBench& test) {
     test.expect_ra("restored condition resets C9", 0);
     test.expect_ma(
         "ordinary frame-start reload survives restore", 0x1234);
+    check_widened_row_save(test);
 }
 
 void test_type1_rfd_equal_r0_write_opens_no_window(TestBench& test) {
@@ -8181,7 +8199,7 @@ struct T21Panel {
     bool c9_odd;
 };
 
-void t21_run_panel(TestBench& test, const T21Panel& panel) {
+void t21_run_panel(TestBench& test, const T21Panel& panel, bool stay_in_ivm) {
     const bool pf1 = panel.parity_frame_odd;
     const bool c4b = panel.c4_odd;
     const bool r9b = panel.r9_odd;
@@ -8241,6 +8259,24 @@ void t21_run_panel(TestBench& test, const T21Panel& panel) {
     test.expect_line_parity(tag + " stage A C9.0", stage_a);
     test.run_characters(1);
     test.expect_line_parity(tag + " stage B C9.0", stage_b_pc9);
+
+    if (stay_in_ivm) {
+        // In the §19.5.3 panels entry keeps odd frame parity only when
+        // both the incoming frame and C9 were odd. Leave R8 alone so exit
+        // cannot overwrite it. The next frame toggles it and exposes it on
+        // C9.0 at row zero (French ACCC v1.11 pp.209–212).
+        test.write_register(4, c4b + 1);
+        test.run_to_c0(0);
+        // Allow a full five-bit raster cycle and an additional line for
+        // R9=0. Witness the final row first so row zero cannot pass early.
+        for (unsigned row : {unsigned(c4b) + 1, 0u}) {
+            for (unsigned n = 0; n < 33 && test.c4() != row; ++n)
+                test.run_characters(64);
+            test.expect_c4(tag + " final row then next origin", row);
+        }
+        test.expect_line(tag + " next origin C9", !(pf1 && c9b));
+        return;
+    }
 
     // OUT R8,0 seven characters later; off stage A at the next character
     // edge, off stage B at the one after.
@@ -8316,7 +8352,8 @@ void t21_run_boundary_frame(TestBench& test) {
 }
 
 void t21_run_indexed(TestBench& test, unsigned index) {
-    t21_run_panel(test, kT21Panels[index]);
+    t21_run_panel(test, kT21Panels[index], false);
+    t21_run_panel(test, kT21Panels[index], true);
     if (index == 4) t21_run_boundary_frame(test);
 }
 
@@ -10915,6 +10952,16 @@ class Soak {
             reference.SNA_LOAD = dut.SNA_LOAD;
             reference.SNA_ADDR = dut.SNA_ADDR;
             reference.SNA_REGS = dut.SNA_REGS;
+            reference.SNA_HCC = dut.SNA_HCC;
+            reference.SNA_ROW = dut.SNA_ROW;
+            reference.SNA_LINE = dut.SNA_LINE;
+            reference.SNA_VTA = dut.SNA_VTA;
+            reference.SNA_ADJ = dut.SNA_ADJ;
+            reference.SNA_HSC = dut.SNA_HSC;
+            reference.SNA_HS = dut.SNA_HS;
+            reference.SNA_VS = dut.SNA_VS;
+            reference.SNA_VS_PIN = dut.SNA_VS_PIN;
+            reference.SNA_VSW = dut.SNA_VSW;
             reference.SNA_V3 = dut.SNA_V3;
             reference.eval();
             const auto old = outputs(reference);
@@ -10944,7 +10991,8 @@ class Soak {
     // Strobes measured with crtc_t80_top: OUT (C),r starts at +9,
     // OUTI at -7, both release at +33 after the next CLKEN. For the
     // latter, crtc_wr_deferred holds ENABLE low through phase 0.
-    void bus(bool data, std::uint8_t value, bool late, bool read = false) {
+    void bus(bool data, std::uint8_t value, bool late, bool read = false,
+             unsigned idle_chars = 3) {
         align(late ? 57 : 9);
         dut.nCS = 0;
         dut.RS = data;
@@ -10959,7 +11007,7 @@ class Soak {
         run(late ? 32 : 88); // early strobe also crosses CLKEN
         dut.ENABLE = 0;
         dut.nCS = 1;
-        run(3 * clocks);
+        run(idle_chars * clocks);
     }
 
 public:
@@ -10985,7 +11033,15 @@ public:
             if (!rng.below(32)) address |= 32 + rng.below(32);
             bus(false, address, rng.below(2));
             const auto value = soak_random_value(rng);
-            bus(true, value, rng.below(2));
+            const bool late = rng.below(2);
+            if (!late && !rng.below(4)) {
+                // Two OUT (C),r strobes at phase 9. Release at phase 33
+                // of the next character, idle 2–5, then align to phase 9.
+                bus(true, value, false, false, 2 + rng.below(4));
+                bus(true, soak_random_value(rng), false);
+            } else {
+                bus(true, value, late);
+            }
         } else if (roll < 74) {
             const bool data = rng.below(4) != 0;
             if (data) bus(false, rng.below(32), false);
@@ -10995,13 +11051,31 @@ public:
             const auto address = rng.below(32);
             bus(false, address, rng.below(2));
         } else if (roll < 82) {
-            // Legacy register-only restore. V3 continuation has its own
-            // directed save/restore and production motherboard comparisons.
-            for (unsigned word = 0; word < 4; ++word) dut.SNA_REGS[word] = rng.next();
-            dut.SNA_ADDR = rng.below(32);
+            const bool v3 = rng.below(2);
+            if (v3) {
+                // sna_save_capture.v samples the post-CLKEN counters.
+                // Both revisions replay the same image from the reference.
+                align(0);
+                run(1);
+#ifdef SOAK_COMPARE
+                capture_v3(dut, reference);
+#else
+                capture_v3(dut, dut);
+#endif
+            } else {
+                for (unsigned word = 0; word < 4; ++word) dut.SNA_REGS[word] = rng.next();
+                dut.SNA_ADDR = rng.below(32);
+                dut.SNA_HCC = dut.SNA_ROW = dut.SNA_LINE = dut.SNA_VTA = dut.SNA_ADJ = 0;
+                dut.SNA_HSC = dut.SNA_HS = dut.SNA_VS = dut.SNA_VS_PIN = dut.SNA_VSW = 0;
+            }
+            // sna_apply.v drops the registered owner reset before applying
+            // every version on the first eligible CLKEN edge.
+            align(0);
+            reset();
+            dut.SNA_V3 = v3;
             dut.SNA_LOAD = 1;
             run(1);
-            dut.SNA_LOAD = 0;
+            dut.SNA_LOAD = dut.SNA_V3 = 0;
         } else {
             run(rng.below(64) * clocks);
         }
@@ -11108,9 +11182,14 @@ int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
 
     for (int i = 1; i < argc; ++i) {
-        if (std::string(argv[i]) != "--soak") {
-            continue;
+        const std::string arg = argv[i];
+        if (arg != "--soak" && arg != "--soak-compare") continue;
+#ifndef SOAK_COMPARE
+        if (arg == "--soak-compare") {
+            std::cerr << "soak comparison requires the reference model\n";
+            return 1;
         }
+#endif
         bool check_expected = false;
         std::uint64_t expected_hash = 0;
         if (i + 1 < argc && argv[i + 1][0] != '\0') {
