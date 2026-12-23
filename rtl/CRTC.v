@@ -31,7 +31,7 @@
 //  cite their ACCC section at the point of implementation.
 //============================================================================
 //
-//  This wrapper owns the CPU register file, the counters and the pin timing.
+//  This wrapper owns the CPU register file, C0 and shared vertical counters.
 //  The Type 0 and Type 1 engines receive decoded writes and the current
 //  counter values. They keep private latches and return updates for shared
 //  state. The board selects the chip under reset and keeps that selection
@@ -80,8 +80,8 @@ module CRTC
 	input            SNA_V3,
 	
 	output reg       VSYNC,
-	output reg       HSYNC,
-	output reg       HSYNC_RESTART,
+	output           HSYNC,
+	output           HSYNC_RESTART,
 	output           DE,
 	output           FIELD,
 	output           FRAME_FIELD,
@@ -348,7 +348,7 @@ wire       e0_r0_frozen, e0_line_new, e0_row_frame_last, e0_row_new, e0_frame_ad
 wire       e0_in_adj_route, e0_frozen_row_advance;
 wire       e0_r0_widen_row_step;
 wire       e0_reload, e0_row_addr_save, e0_field_count_tick;
-wire       e0_hsync_off, e0_vsync_line_fire, e0_r7_write_fire, e0_vsync_holdoff;
+wire       e0_vsync_line_fire, e0_r7_write_fire, e0_vsync_holdoff;
 wire       e0_vsync_c0_2_qualified, e0_vsync_line_blocked;
 wire       e0_vde_toggle, e0_r6_vder_write, e0_r6_vder_value;
 wire       e0_pf_write, e0_pf_value;
@@ -360,6 +360,9 @@ wire [6:0] e0_row_next;
 wire [1:0] e0_de_index;
 wire       e0_spurious_border_off;
 
+wire [3:0] e0_hsc, e1_hsc;
+wire e0_hsync, e1_hsync, e1_hsync_restart;
+
 crtc_type0_engine crtc_type0_engine
 (
 	.CLOCK(CLOCK), .CLKEN(CLKEN), .nRESET(nRESET), .CRTC_TYPE(CRTC_TYPE),
@@ -369,14 +372,15 @@ crtc_type0_engine crtc_type0_engine
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
 	.r4_data_pending(r4_data_pending),
 	.R0_h_total(R0_h_total), .R1_h_displayed(R1_h_displayed),
-	.R3_h_sync_width(R3_h_sync_width),
+	.SNA_V3(SNA_V3), .SNA_HSC(SNA_HSC), .SNA_HS(SNA_HS),
+	.R2_h_sync_pos(R2_h_sync_pos), .R3_h_sync_width(R3_h_sync_width),
 	.R4_v_total(R4_v_total), .R5_v_total_adj(R5_v_total_adj),
 	.R6_v_displayed(R6_v_displayed), .R7_v_sync_pos(R7_v_sync_pos),
 	.R8_skew(R8_skew), .R8_interlace(R8_interlace), .R9_v_max_line(R9_v_max_line),
 	.hcc(hcc), .hcc_next(hcc_next), .hcc_last(hcc_last), .line(line), .row(row),
 	.in_adj(in_adj),
 	.row_r6_landing(row_r6_landing),
-	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow), .hsc(hsc),
+	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow),
 	.parity_frame(parity_frame), .parity_r6(parity_r6),
 
 	.r0_frozen(e0_r0_frozen), .line_new(e0_line_new),
@@ -386,7 +390,8 @@ crtc_type0_engine crtc_type0_engine
 	.in_adj_route(e0_in_adj_route), .frozen_row_advance(e0_frozen_row_advance),
 	.r0_widen_row_step(e0_r0_widen_row_step),
 	.reload(e0_reload), .row_addr_save(e0_row_addr_save),
-	.field_count_tick(e0_field_count_tick), .hsync_off(e0_hsync_off), .de_index(e0_de_index),
+	.field_count_tick(e0_field_count_tick), .de_index(e0_de_index),
+	.HSYNC(e0_hsync), .hsc(e0_hsc),
 	.spurious_border_off(e0_spurious_border_off),
 	.vsync_line_fire(e0_vsync_line_fire), .vsync_c0_2_qualified(e0_vsync_c0_2_qualified),
 	.vsync_line_blocked(e0_vsync_line_blocked),
@@ -400,7 +405,7 @@ crtc_type0_engine crtc_type0_engine
 
 wire       e1_line_new, e1_row_frame_last, e1_row_new, e1_frame_adj;
 wire       e1_adj_from_row0;
-wire       e1_reload, e1_row0_reload, e1_row_addr_save, e1_field_count_tick, e1_hsync_off;
+wire       e1_reload, e1_row0_reload, e1_row_addr_save, e1_field_count_tick;
 wire       e1_vsync_line_fire, e1_r7_write_fire;
 wire       e1_r7_write_defer, e1_r7_mid_fire;
 wire       e1_r6_vde_value, e1_r6_write_match, e1_status_bit5;
@@ -418,13 +423,14 @@ crtc_type1_engine crtc_type1_engine
 	.r7_write(r7_write), .r8_write(r8_write), .r9_write(r9_write),
 	.r6_latch_write(r6_latch_write),
 	.R0_h_total(R0_h_total), .R1_h_displayed(R1_h_displayed),
-	.R3_h_sync_width(R3_h_sync_width), .R4_v_total(R4_v_total),
+	.SNA_V3(SNA_V3), .SNA_HSC(SNA_HSC), .SNA_HS(SNA_HS),
+	.R2_h_sync_pos(R2_h_sync_pos), .R3_h_sync_width(R3_h_sync_width), .R4_v_total(R4_v_total),
 	.R5_v_total_adj(R5_v_total_adj), .R6_v_displayed(R6_v_displayed),
 	.R7_v_sync_pos(R7_v_sync_pos), .R8_interlace(R8_interlace),
 	.R9_v_max_line(R9_v_max_line),
 	.hcc(hcc), .hcc_next(hcc_next), .hcc_last(hcc_last), .hcc_end(hcc_end), .line(line),
 	.row(row), .c5(c5), .in_adj(in_adj), .crtc1_adj_from_row0(crtc1_adj_from_row0),
-	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow), .hsc(hsc), .vde_r(vde_r),
+	.VSYNC_r(VSYNC_r), .vsync_allow(vsync_allow), .vde_r(vde_r),
 	.parity_frame(parity_frame), .parity_c9(parity_c9), .vsync_mid(vsync_mid),
 
 	.line_new(e1_line_new), .line_next(e1_line_next),
@@ -433,7 +439,8 @@ crtc_type1_engine crtc_type1_engine
 	.row_new(e1_row_new), .frame_adj(e1_frame_adj),
 	.adj_from_row0(e1_adj_from_row0),
 	.reload(e1_reload), .row0_reload(e1_row0_reload), .row_addr_save(e1_row_addr_save),
-	.field_count_tick(e1_field_count_tick), .hsync_off(e1_hsync_off), .de_index(e1_de_index),
+	.field_count_tick(e1_field_count_tick), .de_index(e1_de_index),
+	.HSYNC(e1_hsync), .hsc(e1_hsc), .HSYNC_RESTART(e1_hsync_restart),
 	.vsync_line_fire(e1_vsync_line_fire),
 	.r7_write_fire(e1_r7_write_fire),
 	.r7_write_defer(e1_r7_write_defer), .r7_mid_fire(e1_r7_mid_fire),
@@ -600,39 +607,10 @@ always @(posedge CLOCK) begin
 	end
 end
 
-// French ACCC §§14.5–7 pp.136–143 and §15.3 pp.150–152.
-// MODEL LIMIT [CRTC-HS-WINDOW]: sample once after CLKEN and
-// continuously after the first quarter of the character.
-reg [3:0] hsc;
-reg [4:0] hs_age;
-reg hs_collision_seen;
-wire hs_start = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
-wire hs_collision = hs_start && e1_hsync_off;
-wire hs_sample = hs_age == (CRTC_TYPE ? 5'd4 : 5'd0) || hs_age[4];
-
-always @(posedge CLOCK) begin
-	HSYNC_RESTART <= 0;
-	if (!nRESET || sna_seed) begin
-		hs_age <= 0;
-		hsc <= nRESET ? SNA_HSC : 4'd0;
-		HSYNC <= nRESET && SNA_HS;
-		hs_collision_seen <= 0;
-	end else begin
-		if (CLKEN) begin
-			hs_age <= 0;
-			hsc <= HSYNC ? hsc + 1'd1 : 4'd0;
-		end else if (!hs_age[4]) hs_age <= hs_age + 1'd1;
-
-		if (!SNA_LOAD && hs_sample) begin
-			if (CRTC_TYPE) begin
-				HSYNC <= hs_start || (HSYNC && !e1_hsync_off);
-				HSYNC_RESTART <= HSYNC && hs_collision && !hs_collision_seen;
-			end else HSYNC <= !e0_hsync_off && (HSYNC || hs_start);
-		end
-		if (CLKEN || SNA_LOAD) hs_collision_seen <= 0;
-		else if (hs_sample) hs_collision_seen <= hs_collision;
-	end
-end
+// Each chip owns its pin, width counter and Gate Array restart rule.
+assign HSYNC = CRTC_TYPE ? e1_hsync : e0_hsync;
+assign HSYNC_RESTART = CRTC_TYPE && e1_hsync_restart;
+assign SNAP_HSC = CRTC_TYPE ? e1_hsc : e0_hsc;
 
 // vertical output
 reg vde, vde_r;
@@ -1023,7 +1001,6 @@ assign SNAP_ROW = row;
 assign SNAP_LINE = line;
 assign SNAP_C5 = c5;
 assign SNAP_IN_ADJ = in_adj;
-assign SNAP_HSC = hsc;
 assign SNAP_HSYNC = HSYNC;
 assign SNAP_VSYNC_R = VSYNC_r;
 assign SNAP_VSW_ELAPSED = vsw_elapsed;

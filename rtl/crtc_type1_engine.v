@@ -27,6 +27,9 @@ module crtc_type1_engine
 	input            nRESET,
 	input            CRTC_TYPE,
 	input            SNA_LOAD,
+	input            SNA_V3,
+	input      [3:0] SNA_HSC,
+	input            SNA_HS,
 
 	input      [7:0] DI,
 	input            r0_write,
@@ -39,6 +42,7 @@ module crtc_type1_engine
 
 	input      [7:0] R0_h_total,
 	input      [7:0] R1_h_displayed,
+	input      [7:0] R2_h_sync_pos,
 	input      [3:0] R3_h_sync_width,
 	input      [6:0] R4_v_total,
 	input      [4:0] R5_v_total_adj,
@@ -60,7 +64,6 @@ module crtc_type1_engine
 	// Wrapper-owned VSYNC/display state read by type-1 rules.
 	input            VSYNC_r,
 	input            vsync_allow,
-	input      [3:0] hsc,
 	input            vde_r,
 
 	// Wrapper-owned interlace parity state (ACCC v1.10 ch.19), shared so that
@@ -91,7 +94,9 @@ module crtc_type1_engine
 
 	// Output-stage terms.
 	output           field_count_tick,
-	output           hsync_off,
+	output reg [3:0] hsc,
+	output reg       HSYNC,
+	output reg       HSYNC_RESTART,
 	output     [1:0] de_index,
 	output           vsync_line_fire,
 	output           r7_write_fire,
@@ -515,7 +520,47 @@ assign r7_mid_fire = CRTC_TYPE && R8_interlace[0] && vsync_mid &&
     type1_r7_mid_pending && !VSYNC_r;
 
 
-assign hsync_off = (hsc == R3_h_sync_width) || (R3_h_sync_width == 0);
+// UM6845R, French ACCC §§14.5–7 pp.136–143 and §15.3 pp.150,152.
+// Start wins a simultaneous end. Zero stops the pin even after C3 passed it.
+// MODEL LIMIT [C1-R3-JIT]: sample at +5 and reopen comparison at +17.
+// HARDWARE VERIFIED [C1-HSYNC-INFINITE]: repeated width-one collisions
+// keep the pulse running with no interrupt counter advance.
+reg [4:0] hs_age;
+reg hs_collision_seen;
+wire hs_start = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
+wire hs_end = hsc == R3_h_sync_width;
+wire hs_collision = hs_start && hs_end;
+wire hs_sample = hs_age == 4 || hs_age[4];
+
+always @(posedge CLOCK) begin
+	HSYNC_RESTART <= 0;
+	if (!nRESET) begin
+		hs_age <= 0;
+		hsc <= 0;
+		HSYNC <= 0;
+		hs_collision_seen <= 0;
+	end else if (SNA_LOAD && SNA_V3) begin
+		hs_age <= 0;
+		hsc <= SNA_HSC;
+		HSYNC <= SNA_HS;
+		hs_collision_seen <= 0;
+	end else begin
+		if (CLKEN) begin
+			hs_age <= 0;
+			hsc <= HSYNC ? hsc + 1'd1 : 4'd0;
+		end else if (!hs_age[4]) hs_age <= hs_age + 1'd1;
+
+		if (!SNA_LOAD && hs_sample) begin
+			HSYNC <= hs_start || (HSYNC && R3_h_sync_width != 0 && !hs_end);
+			// MODEL LIMIT [C1-HSYNC-RESTART]: only the first sample
+			// of a collision on an existing pulse restarts the GA delay.
+			HSYNC_RESTART <= HSYNC && hs_collision && !hs_collision_seen;
+		end
+		if (CLKEN || SNA_LOAD) hs_collision_seen <= 0;
+		else if (hs_sample) hs_collision_seen <= hs_collision;
+	end
+end
+
 assign de_index = 2'b00;
 
 // An R6 write that equals C4, or is 0, closes display. Only equality also
