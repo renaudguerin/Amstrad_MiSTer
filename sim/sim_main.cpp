@@ -1367,9 +1367,12 @@ void test_type0_odd_r7_on_seam(TestBench& test) {
 }
 
 // HARDWARE VERIFIED [C1-MID-VSYNC-R8] With R0=63 the middle that starts
-// VSYNC in an even interlaced frame falls inside C0=32. R8=0 written at 32
+// VSYNC in an even interlaced frame rises inside C0=32. R8=0 written at 32
 // still cancels it (K020), and a PPI read that ends in C0=32 sees it (D10
 // 025). The two programs leave clocks 10 to 26 of the character.
+// HARDWARE VERIFIED [C1-PROBE-5] R0=42 and 43 both give a start at 22.
+// MODEL LIMIT [C1-PROBE-5] At R0=63 take the fall on the edge entering
+// C0=32, 16 lines later. The PPI reads only locate it to one character.
 constexpr unsigned kMidCharacter = 32, kMidFirst = 10, kMidLast = 26;
 
 bool in_type1_middle(unsigned c0, unsigned clock) {
@@ -1379,7 +1382,9 @@ bool in_type1_middle(unsigned c0, unsigned clock) {
 // French ACCC v1.11 §16.3 p.169, MODEL LIMIT [CRTC-VSYNC-ACTIVE-MATCH].
 // An even interlaced line. W7 makes C4=R7 equal while a pulse is active.
 // Before the middle, that middle is the first comparison. It coincides with
-// the end of the old pulse and extends it. After the middle, W7 is itself
+// the end of the old pulse and extends it. This extension is not measured at
+// R0=63: C1-PROBE-5 trials 09-13 cover R0=0 only, and there the even match 33
+// rows after the first is lost. After the middle, W7 is itself
 // the comparison. The active pulse uses it up, so the later middles of the
 // row start nothing until R7 has differed.
 void test_type1_mid_active_write(TestBench& test, bool after_middle) {
@@ -1423,8 +1428,10 @@ void test_type1_mid_active_write(TestBench& test, bool after_middle) {
     test.run_to_c0(kMidCharacter + 1);
     test.expect_high("pulse from the middle", test.snapshot_vsync());
     test.expect_byte("new pulse starts with AF zero", 0, test.vsync_width_elapsed());
-    test.run_characters(16 * 64 - 1);
-    test.expect_high("pulse from the middle lasts 16 lines", test.snapshot_vsync());
+    // Now at C0=33. The pulse ends on the edge that enters C0=32.
+    test.run_characters(16 * 64 - 2);
+    test.expect_byte("last character of the pulse", kMidCharacter - 1, test.c0());
+    test.expect_high("pulse still active at C0=31 on the last line", test.snapshot_vsync());
     test.run_characters(1);
     test.expect_low("pulse from the middle expired", test.snapshot_vsync());
     TestBench restored("");
@@ -1734,10 +1741,15 @@ void test_type1_ai_short_line_vsync_samples(TestBench& test) {
         test.run_characters(4);
         test.expect_high("AI S4: original CRTC1 VSYNC sample is high", test.published_vsync());
 
-        // MODEL LIMIT [C1-VSYNC-R0-ZERO] P059–061 exclude a hold.
-        // Both short totals spend one half tick per character. After
-        // widening, the last tick falls at MID (24) or at the seam.
-        const unsigned fall = short_r0 == 0 ? 364 : 386;
+        // MODEL LIMIT [C1-VSYNC-R0-ZERO] The four samples above are measured,
+        // this fall is not. Count 32 half lines on character edges. Both short
+        // totals give one per character, except on the first edge after the
+        // start (C1-PROBE-5 trials 01, 02 and 04: 33 characters).
+        // R0=0: start at 1, skip 2, 16 counts at 3-18. The other 16 are eight
+        // 46-character lines: 18 + 8*46 = 386, at C0=0.
+        // R0=1: start at 2, skip 3, 15 counts at 4-18. The other 17 end on the
+        // edge that leaves C0=floor(45/2)=22: 18 + 8*46 + 23 = 409.
+        const unsigned fall = short_r0 == 0 ? 386 : 409;
         test.run_characters(fall - 66 - 1);
         test.expect_high("AI logical pulse before the last half tick", test.sync_level());
         test.run_characters(1);
@@ -1751,14 +1763,14 @@ void test_type1_r0_one_vsync_expires(TestBench& test) {
     test.run_characters(2); // first two-character line enters C4=R7
     test.expect_c4("R0=1 negative control reaches VSYNC row", 30);
     test.expect_high("R0=1 admits VSYNC at the row seam", test.sync_level());
-    // French ACCC v1.11 sections 14.2 p.133 and 16.4.2 p.171:
-    // CRTC1 width is 16 lines, irrespective of R3h=8. At R0=1
-    // zero and MID are distinct, one tick per character.
-    test.run_characters(31);
-    test.expect_high("R0=1 negative control stays high before line 16 ends",
+    // HARDWARE VERIFIED [C1-PROBE-5] Trial 04: a pulse that starts at C0=0
+    // with R0=1 is high for 33 characters, one more than the 16 lines of
+    // French ACCC v1.11 sections 14.2 p.133 and 16.4.2 p.171.
+    test.run_characters(32);
+    test.expect_high("R0=1 negative control is high in its 33rd character",
                      test.sync_level());
     test.run_characters(1);
-    test.expect_low("R0=1 negative control expires on the 16th line",
+    test.expect_low("R0=1 negative control expires after 33 characters",
                     test.sync_level());
 }
 
@@ -1888,10 +1900,11 @@ void test_type1_live_r7_before_mid(TestBench& test, bool odd) {
     }
     test.expect_high("live MID starts in the measured window",
                      in_type1_middle(test.c0(),clock));
-    // Public transport may delay a pin edge but cannot change the 16-line width.
+    // MODEL LIMIT [C1-PROBE-5] The pulse starts inside C0=32 and ends on the
+    // edge that enters C0=32. The pin delays both edges equally.
     bool previous_pub=test.published_vsync();
     unsigned rise=0,fall=0;
-    const unsigned width=16*64*test.character_clocks();
+    const unsigned width=16*64*test.character_clocks()-clock;
     for(unsigned tick=1;tick<=width+test.character_clocks();++tick) {
         test.run_clock_ticks(1);
         if(tick<width) test.expect_high("MID remains up before the last half tick",test.sync_level());
@@ -1902,7 +1915,7 @@ void test_type1_live_r7_before_mid(TestBench& test, bool odd) {
         previous_pub=now;
     }
     test.expect_high("MID pin rises five clocks after logical VS", rise == 5);
-    test.expect_high("public MID preserves 16 physical lines",fall>rise && fall-rise==width);
+    test.expect_high("public MID keeps the logical width",fall>rise && fall-rise==width);
 }
 
 
@@ -1959,8 +1972,7 @@ struct MidWrite {
     std::uint8_t value;
 };
 
-// Where the only pulse starts: in the middle of a raster of row 3, or during
-// the last write.
+// The only pulse starts at the middle of a raster in row 3 or on a write.
 struct MidStart {
     enum { middle, write } at;
     unsigned raster;
@@ -1971,6 +1983,12 @@ struct MidStart {
 // HARDWARE VERIFIED [C1-MID-VSYNC-R8] A matching W7 after the middle starts
 // it at once (D10 016). MODEL LIMIT [C1-MID-VSYNC-R8] That pulse counts its
 // line from C0=0, as §16.4.2 p.171 says of an ordinary direct write.
+// MODEL LIMIT [C1-PROBE-5] A pulse from the middle ends on the edge that enters
+// C0=32, 16 lines later.
+// MODEL LIMIT [C1-MID-VSYNC-R8] Sample R7 on entry to C0=32. A new
+// match later in that character is a direct write. A change away from
+// the sampled match cancels the pending start, as with R8. Probe 5 trial
+// 19 switches interlace off before its W7, so it cannot resolve this case.
 // MODEL LIMIT [C1-VSYNC-DELAY] E+5 models the relative GA timing on p.162.
 void test_type1_mid_sample(TestBench& test, std::uint8_t r7, std::uint8_t index,
                            std::initializer_list<MidWrite> writes,
@@ -2031,7 +2049,7 @@ void test_type1_mid_sample(TestBench& test, std::uint8_t r7, std::uint8_t index,
         wanted = "16 lines from the middle of raster " + std::to_string(start->raster);
         right = right && logical[0] / line == start->raster &&
             in_type1_middle(logical[0] / clocks % 64, logical[0] % clocks) &&
-            logical[1] == logical[0] + 16 * line;
+            logical[1] == (start->raster + 16) * line + kMidCharacter * clocks;
     } else if (start) {
         const MidWrite& w = *(writes.end() - 1);
         const unsigned strobe_on = w.raster * line + w.h * clocks + 9;
@@ -10252,6 +10270,7 @@ void test_vsync_frames(TestBench& test, unsigned type, unsigned r9,
     test.run_clock_ticks(2); // sample after type 0 publishes the pin
     bool previous = test.sync_level();
     unsigned frames = 0, pulses = 0, rise_at = 0;
+    bool from_middle = false;
     unsigned previous_row = test.row_counter();
     bool watching = false;
     for (unsigned c = 0; c < 200000 && frames < 8; ++c) {
@@ -10271,9 +10290,16 @@ void test_vsync_frames(TestBench& test, unsigned type, unsigned r9,
             test.expect_byte("D1 incoming parity selects pulse phase",
                              (frames & 1) ? 0 : (type ? 33 : 32), test.c0());
             rise_at = c;
+            from_middle = !(frames & 1);
         }
         if (watching && !now && previous && rise_at) {
-            const unsigned expected_width = (type ? 16 : width) * 64;
+            // HARDWARE VERIFIED [C1-PROBE-5] At R0=63, the PPI sees 1024
+            // high characters in both parities (trials 17 and 18).
+            // MODEL LIMIT [C1-PROBE-5] Here we sample earlier. In even frames
+            // the rise follows our sample in C0=32 and the fall precedes it
+            // 16 lines later, so we see one fewer high sample.
+            const unsigned expected_width =
+                (type ? 16 : width) * 64 - (type && from_middle);
             if (c - rise_at != expected_width) throw TestFailure("D1 active pulse width changed");
         }
         previous = now;
@@ -10378,14 +10404,20 @@ void test_vsync_active_r8_transitions(TestBench& test, unsigned type) {
     for (unsigned c = 0; c < 100000; ++c) {
         test.run_characters(1);
         const bool now = test.sync_level();
-        if (now && !previous && ++rises == 3) start = test.total_characters();
+        if (now && !previous && ++rises == 3) {
+            start = test.total_characters();
+            if (type) test.expect_byte("D1 third pulse starts at the even midpoint", 33, test.c0());
+        }
         if (start) {
             const auto age = test.total_characters() - start;
             if (age == 8) test.write_register(8, 1);
             if (age == 16) test.write_register(8, 0);
             if (age == 24) test.write_register(8, 3);
             if (!now && previous) {
-                if (age != (type ? 16u : 4u) * 64)
+                // MODEL LIMIT [C1-PROBE-5] As in test_vsync_frames, this
+                // early sample first sees the even Type 1 pulse at C0=33.
+                const auto width = type ? 16u * 64 - 1 : 4u * 64;
+                if (age != width)
                     throw TestFailure("D1 R8 transitions changed active pulse width");
                 return;
             }
@@ -12387,7 +12419,7 @@ int main(int argc, char** argv) {
          test_type1_v3_before_middle},
         {"type1_v3_unequal_row", "CRTC-SNA-LATCHES, restore during a pulse on an unmatched row",
          test_type1_v3_unequal_row},
-        {"type1_mid_active_write", "C1-MID-VSYNC-R8, continuous replacement at expiry",
+        {"type1_mid_active_write", "MODEL LIMIT [CRTC-VSYNC-ACTIVE-MATCH], middle match on the last count at R0=63, not measured",
          [](TestBench& t) { test_type1_mid_active_write(t, false); }},
         {"type1_mid_used_equality", "CRTC-VSYNC-ACTIVE-MATCH, W7 after the middle during a pulse",
          [](TestBench& t) { test_type1_mid_active_write(t, true); }},
@@ -12408,7 +12440,7 @@ int main(int argc, char** argv) {
          "Original CRTC1 AI/008D photo; French ACCC 13.3 p115, 14.2 p133, 16.4.2 p171; C1-VSYNC-R0-ZERO",
          test_type1_ai_short_line_vsync_samples},
         {"t02n2_type1_r0_one_vsync_expires",
-         "French ACCC v1.11 14.2 p133 and 16.4.2 p171; AI/008D negative control",
+         "C1-PROBE-5 trial 04, 33 characters; AI/008D negative control",
          test_type1_r0_one_vsync_expires},
         {"t02o_type0_vsync_blocked_comparison_is_consumed",
          "ACCC v1.11 English section 16.4.1.2 pp.169-170 (FR §16.4.1.2 pp.170-171); model inference/hardware discriminator",
@@ -12440,13 +12472,13 @@ int main(int argc, char** argv) {
          [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{7, 40, 3}}, MidStart{MidStart::write, 7}); }},
         {"type1_mid_r7_before", "C1-MID-VSYNC-R8, W7 released just after the middle",
          [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 31, 3}}, MidStart{MidStart::middle, 2}); }},
-        {"type1_mid_r7_across", "C1-MID-VSYNC-R8, W7 held across the middle",
-         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 32, 3}}, MidStart{MidStart::middle, 2}); }},
+        {"type1_mid_r7_across", "MODEL LIMIT [C1-MID-VSYNC-R8], W7 held across the middle, not measured",
+         [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 32, 3}}, MidStart{MidStart::write, 2}); }},
         {"type1_mid_r7_after", "C1-MID-VSYNC-R8, W7 one character after the middle",
          [](TestBench& t) { test_type1_mid_sample(t, 99, 7, {{2, 33, 3}}, MidStart{MidStart::write, 2}); }},
         {"type1_mid_r7_withdrawn", "C1-MID-VSYNC-R8, equality lost before the middle",
          [](TestBench& t) { test_type1_mid_sample(t, 3, 7, {{0, 12, 99}}, std::nullopt); }},
-        {"type1_mid_r7_withdrawn_across", "C1-MID-VSYNC-R8, equality lost by a W7 held across the middle",
+        {"type1_mid_r7_withdrawn_across", "MODEL LIMIT [C1-MID-VSYNC-R8], equality lost by a W7 held across the middle, not measured",
          [](TestBench& t) { test_type1_mid_sample(t, 3, 7, {{0, 32, 99}}, std::nullopt); }},
         {"type1_mid_r8_restored", "C1-MID-VSYNC-R8, interlace off and on before the middle",
          [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {{0, 12, 0}, {0, 20, 1}}, MidStart{MidStart::middle, 0}); }},

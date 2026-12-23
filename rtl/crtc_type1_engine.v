@@ -83,7 +83,6 @@ wire [13:0] cursor_addr    = {regs[112 +: 6], regs[120 +: 8]};
 
 // MODEL LIMIT [CRTC-SNA-LATCHES]: seed display from the loaded position
 // and registers. V3 has no address history, so both pointers start at R12/13.
-wire [7:0] SNA_R0 = SNA_REGS[ 0 +: 8];
 wire [6:0] SNA_R6 = SNA_REGS[48 +: 7];
 wire sna_r9_odd = SNA_REGS[72];
 wire [13:0] sna_start = {SNA_REGS[96 +: 6], SNA_REGS[104 +: 8]};
@@ -323,65 +322,94 @@ always @(posedge CLOCK) begin
 	else if (phase != 17) phase <= phase + 1'd1;
 end
 
-// UM6845R, French ACCC §§14.2,16.5.2,19.7.2 pp.133,173,219.
-// The middle of a line is one clock inside C0=(R0+1)/2. An even
-// interlaced frame starts VSYNC there, and every pulse counts it.
-// HARDWARE VERIFIED [C1-MID-VSYNC-R8] With R0=63 an OUT clearing R8 at
-// C0=32 cancels the start, at 33 it does not, and a PPI read ending in
-// C0=32 already sees the pin high.
-// MODEL LIMIT [C1-MID-VSYNC-R8] That leaves +10 to +26. Use +17, where
-// HSYNC reopens its comparison.
-wire [7:0] half = R0_h_total[7:1] + R0_h_total[0];
-wire at_half = hcc == half && phase == 16;
-wire past_half = CLKEN ? hcc_next > half : hcc > half || (hcc == half && phase == 17);
+// VSYNC lasts 16 lines, counted in halves. UM6845R, French ACCC
+// §§14.2,16.5.2,19.7.2 pp.133,173,219. The chip compares C0 with R0/2 and
+// uses the result in the next character, which starts the second half.
+// HARDWARE VERIFIED [C1-PROBE-5] An even interlaced frame starts VSYNC at
+// C0=22 for R0=42 and 43. At R0=0 that falls in the row after C4=R7.
+wire [7:0] half = {1'b0, R0_h_total[7:1]};
+wire line_start = CLKEN && hcc_next == 0;
+wire middle = CLKEN && hcc == half;
+wire second_half = (CLKEN ? hcc_next : hcc) > half;
 
-// VSYNC lasts 16 lines, counted as 32 halves from a line start or middle.
-// HARDWARE VERIFIED [C1-VSYNC-R0-ZERO] Each one-character line of R0=0
-// counts one half, so C0=0 never counts a middle as well.
+// Count the edge that starts each half. At R0=0 they are the same edge.
+// HARDWARE VERIFIED [C1-PROBE-5] With R0=0 or 1 a new pulse lasts 33
+// characters. At R0=2 it lasts 49 in an even frame and 48 in an odd one.
+// MODEL LIMIT [C1-PROBE-5] Start counting after the next character edge.
+// This skips one count only if that edge would have started a half-line.
+// HARDWARE VERIFIED [C1-PROBE-4, C1-PROBE-5] On the last line of an even
+// pulse at R0=63, writing R7=C4 at C0=32 starts another pulse, at 31 it
+// does not. MODEL LIMIT [C1-PROBE-4] End the pulse on the character edge.
+reg vs_counting;
 reg [4:0] vs_age;
 assign vs_elapsed = vs_age[4:1];
-wire tick = (CLKEN && hcc_next == 0) || (at_half && hcc != 0);
+wire tick = vs_counting && (line_start || middle);
 wire expires = tick && (&vs_age);
 
-// French §§16.3–4 pp.169,171. C4 meets R7 at a row start and on every
-// enabled R7 write. An even interlaced frame replaces the row start with
-// the middle of each line and ignores writes until it has passed.
-// HARDWARE VERIFIED [C1-R7-IMMEDIATE, C1-MID-VSYNC-R8] A matching write
-// after the middle of an even line starts VSYNC before the next middle.
-// MODEL LIMIT [C1-MID-VSYNC-R8] Use the direct write edge for this start.
-// HARDWARE VERIFIED [C1-MID-VSYNC-R8] Leaving interlace is not a
-// comparison: a row whose middle never came has no VSYNC.
-// MODEL LIMIT [CRTC-VSYNC-ACTIVE-MATCH] One equality is compared once,
-// even during a pulse. Only a comparison on the last tick extends it.
-reg vs_spent;
+// French §§16.3–4 pp.169,171. Compare C4 with R7 in the first character
+// of a row or when R7 changes. In even interlace compare at the middle
+// of the line instead. A change in the first half waits for the middle.
+// HARDWARE VERIFIED [C1-R7-IMMEDIATE, C1-MID-VSYNC-R8] A matching R7
+// write in direct mode or after the middle can start VSYNC immediately.
+// Detect a change once even when the strobe spans two characters.
+// HARDWARE VERIFIED [C1-PROBE-4] At R0=0, clearing R8 on the matching
+// row still lets VSYNC start in an even frame.
+// HARDWARE VERIFIED [C1-PROBE-2] At R0=63, clearing R8 at C0=1, 12,
+// 29, 31 or 32 on that line cancels the even start.
+// HARDWARE VERIFIED [C1-PROBE-4, C1-PROBE-5] At R0=0 a fresh match on
+// the last count keeps VSYNC high at every sample in either parity.
+// MODEL LIMIT [CRTC-VSYNC-ACTIVE-MATCH] Consume each equality once.
+// Only a fresh match at expiry extends the pulse.
+reg vs_used;
+wire r7_change = store[7] && DI[6:0] != R7_v_sync_pos;
 wire [6:0] vs_target = store[7] ? DI[6:0] : R7_v_sync_pos;
 wire vs_equal = (CLKEN ? incoming_row : row) == vs_target;
 wire even_sync = R8_interlace[0] && !(CLKEN ? incoming_odd : parity_frame);
-wire vs_compare = even_sync ? at_half || (store[7] && past_half) :
-                              (CLKEN && row_new) || store[7];
-wire vs_start = vs_equal && vs_compare && !vs_spent && (!vs_active || expires);
+wire row_start = CLKEN ? row_new : hcc == 0 && base_raster == 0;
+wire vs_look = even_sync ? r7_change && second_half : r7_change || row_start;
+wire middle_match = middle && even_sync && row == vs_target;
 
-// French §16.4.2 p.171. A write counts its line from C0=0.
+// vs_due carries a middle match into the next character, when C4 may have
+// moved on. HARDWARE VERIFIED [C1-MID-VSYNC-R8] With R0=63 an OUT clearing
+// R8 at C0=32 cancels the start, at 33 it does not, and a PPI read ending in
+// C0=32 already sees the pin high.
+// MODEL LIMIT [C1-MID-VSYNC-R8] That leaves +10 to +26. Use +17, where
+// HSYNC reopens its comparison. Until then a change of R7 cancels the
+// pending start. A new match in that character is a direct write.
+reg vs_due;
+wire vs_start = (vs_due && even_sync && phase == 16) ||
+                (vs_equal && !vs_used && (expires || (vs_look && !vs_active)));
+
+// French §16.4.2 p.171. A write counts its line from C0=0, so its count is
+// already running.
 // MODEL LIMIT [CRTC-SNA-LATCHES] AF omits the odd half. Recover it from
 // C0 as for a pulse that began at a line start.
-wire [7:0] sna_half = SNA_R0[7:1] + SNA_R0[0];
+wire [7:0] sna_half = {1'b0, SNA_REGS[7:1]}; // floor(R0/2)
 always @(posedge CLOCK) begin
 	if (!nRESET) begin
-		vs_spent <= 0;
+		vs_used <= 0;
+		vs_due <= 0;
 		vs_active <= 0;
+		vs_counting <= 0;
 		vs_age <= 0;
 	end else if (SNA_LOAD && SNA_V3) begin
-		vs_spent <= SNA_VS;
+		vs_used <= SNA_VS;
+		vs_due <= !SNA_VS && SNA_HCC == sna_half + 8'd1 && SNA_ROW == SNA_REGS[56 +: 7];
 		vs_active <= SNA_VS;
+		vs_counting <= SNA_VS;
 		vs_age <= {SNA_VSW, SNA_VS && SNA_HCC > sna_half};
 	end else begin
-		vs_spent <= vs_equal && (vs_compare || vs_spent);
+		vs_used <= vs_equal && (vs_used || vs_look || expires || middle_match);
+		if (CLKEN) vs_due <= middle_match && !vs_used && !vs_active;
+		else if (r7_change) vs_due <= 0;
 		if (vs_start) begin
 			vs_active <= 1;
-			vs_age <= {4'd0, store[7] && past_half};
-		end else if (vs_active && tick) begin
+			vs_counting <= expires || r7_change;
+			vs_age <= {4'd0, r7_change && second_half};
+		end else if (CLKEN) begin
+			vs_counting <= vs_active && !expires;
 			if (expires) vs_active <= 0;
-			else vs_age <= vs_age + 5'd1;
+			else if (tick) vs_age <= vs_age + 5'd1;
 		end
 	end
 end

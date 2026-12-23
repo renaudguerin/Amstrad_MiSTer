@@ -328,13 +328,10 @@ works out RISE, counted from C0=0 of the row that matches R7, and LENGTH.
 
 ```sh
 make -C sim classic-crtc-probe4-test PROBE4="26"            # one row. 00 to 09 take longer
-make -C sim classic-crtc-probe4-test PROBE4="--strict"      # against the CPC only
 make -C sim classic-crtc-probe4-test PROBE4="whole"         # all rows in one run, one thread
 ```
 
-A row passes if it gives the measured values, or the recorded value of a known mismatch.
-Delete a record from `kKnown` when the bench reports it as fixed. With `--strict` only
-the measured values pass, so it fails until the RTL is right.
+A row passes only if it gives the measured values, with no change between passes.
 
 ## CPC 664 interlace parity and IVM entry
 

@@ -50,17 +50,8 @@ constexpr unsigned check() {
 }
 static_assert(check() == 0xb680);
 
-// The 13 rows where the RTL differs from the CPC, with what it gives. Correct the RTL,
-// not this list, and delete the rows that become right.
-constexpr Known kKnown[] = {
-    {0, {0x3f, 0xc0, 0}},  {1, {0x3f, 0xc0, 0}},  {2, {0x3f, 0xc0, 0}},
-    {3, {0x1f, 0xe0, 0}},  {4, {0x3f, 0xc0, 0}},  {5, {0x1f, 0xe0, 0}},
-    {9, {0x3f, 0xdf, 0}},  {10, {0x3f, 0xcf, 0}}, {11, {0x3f, 0xc7, 0}},
-    {12, {0x3f, 0xdf, 0}}, {13, {0x3f, 0xcf, 0}},
-    {14, {0x00, 0x3f, 0}}, {19, {0x00, 0x07, 0}},
-};
 // Every row makes eight runs.
-constexpr Disk kDisk{kMeasured, kRows, kKnown, std::size(kKnown), kRows, false};
+constexpr Disk kDisk{kMeasured, kRows, kRows, false};
 }
 
 int main(int argc, char** argv) { return run_disk(kDisk, argc, argv); }

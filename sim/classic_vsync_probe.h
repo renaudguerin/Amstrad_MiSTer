@@ -2,11 +2,9 @@
 // CRTC 1, PPI and Gate Array and compare each row with a CPC 6128. A bench supplies a
 // Disk and calls run_disk.
 //
-// Disk::cpc comes from the photographs only. Disk::known holds what this RTL gives on the
-// rows where it differs. Any third value fails, and so does a record that is no longer
-// needed. --strict ignores the records and passes only when every row is as measured.
+// Disk::cpc comes from the photographs only. A row passes only with the measured values.
 //
-// Usage: BENCH PROGRAM SYMBOLS [--strict] [--delay US] [ROW...]
+// Usage: BENCH PROGRAM SYMBOLS [--delay US] [ROW...]
 //   (none)   all rows, each in its own run of the program
 //   ROW...   these rows only
 //   whole    all rows in one run, as on the CPC. One thread, so much slower
@@ -31,13 +29,10 @@ inline bool operator==(const Reading& a, const Reading& b) {
     return a.first == b.first && a.second == b.second && a.changes == b.changes;
 }
 struct Row { const char* name; Reading cpc; };
-struct Known { int row; Reading rtl; };
 
 struct Disk {
     const Row* cpc;
     int rows;
-    const Known* known;
-    int known_count;
     int eights;  // This many rows make eight runs. The rest make one.
     bool mask;   // `second` is a 16-bit mask, not a byte of eight reads.
     int first_run(int row) const { return row < eights ? 8 * row : 7 * eights + row; }
@@ -46,7 +41,6 @@ struct Disk {
 struct Options {
     std::string program;
     std::map<std::string, unsigned> symbols;
-    bool strict = false;
     unsigned delay = 0;
 };
 
@@ -103,7 +97,7 @@ struct Guest : ClassicDiskMachine {
     }
 };
 
-struct Totals { int right = 0, recorded = 0, wrong = 0; };
+struct Totals { int right = 0, wrong = 0; };
 
 inline void replay(const Disk& disk, const Options& o, int first, int last, std::mutex& print,
                    Totals& totals) {
@@ -119,26 +113,12 @@ inline void replay(const Disk& disk, const Options& o, int first, int last, std:
     if (first != last) std::printf("whole program, %.1f s, ST=%02X\n", m.tick / 64e6, m.byte(0x7202));
     for (int i = first; i <= last; ++i) {
         const Reading got = m.reading(i), &want = disk.cpc[i].cpc;
-        const Known* known = nullptr;
-        for (int k = 0; k < disk.known_count; ++k)
-            if (disk.known[k].row == i) known = &disk.known[k];
-        const char* verdict = "";
-        if (got == want) {
-            if (known && !o.strict) {
-                ++totals.wrong;
-                verdict = " NOW RIGHT, delete it from kKnown";
-            } else ++totals.right;
-        } else if (known && got == known->rtl && !o.strict) {
-            ++totals.recorded;
-            verdict = " KNOWN MISMATCH";
-        } else {
-            ++totals.wrong;
-            verdict = " WRONG";
-        }
+        const bool right = got == want;
+        ++(right ? totals.right : totals.wrong);
         const int digits = disk.mask ? 4 : 2;
         std::printf("%02d %-23s %02X %0*X %d  measured %02X %0*X %d%s\n", i, disk.cpc[i].name,
                     got.first, digits, got.second, got.changes,
-                    want.first, digits, want.second, want.changes, verdict);
+                    want.first, digits, want.second, want.changes, right ? "" : " WRONG");
     }
     std::fflush(stdout);
 }
@@ -158,8 +138,7 @@ inline int run_disk(const Disk& disk, int argc, char** argv) {
         const std::string a = argv[i];
         char* end;
         const long row = std::strtol(argv[i], &end, 10);
-        if (a == "--strict") o.strict = true;
-        else if (a == "--delay" && i + 1 < argc) o.delay = std::atoi(argv[++i]);
+        if (a == "--delay" && i + 1 < argc) o.delay = std::atoi(argv[++i]);
         else if (a == "whole") runs.emplace_back(0, disk.rows - 1);
         else if (end != argv[i] && !*end && row >= 0 && row < disk.rows) runs.emplace_back(row, row);
         else {
@@ -184,8 +163,8 @@ inline int run_disk(const Disk& disk, int argc, char** argv) {
             }
         });
     for (std::thread& worker : workers) worker.join();
-    std::printf("%d as measured, %d known mismatches, %d wrong\n%s\n", totals.right, totals.recorded,
-                totals.wrong, totals.wrong ? "FAIL" : "PASS");
+    std::printf("%d as measured, %d wrong\n%s\n", totals.right, totals.wrong,
+                totals.wrong ? "FAIL" : "PASS");
     return totals.wrong != 0;
 }
 }

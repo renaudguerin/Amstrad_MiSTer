@@ -325,7 +325,7 @@ classic-crtc-probe3-test classic-crtc-probe3-quick: $(PROBE3_BIN)
 	$< $(PROBE3_DIR)/C.BIN $(PROBE3_DIR)/C.sym $(PROBE3)
 
 # Fourth and fifth probe disks, Type 1 VSYNC on short lines, replayed against the CPC
-# 6128. PROBE4 and PROBE5 select rows and options, e.g. PROBE4="--strict 0 26". The
+# 6128. PROBE4 and PROBE5 select rows and options, e.g. PROBE4="0 26". The
 # usage is at the top of classic_vsync_probe.h.
 define vsync_probe_bench
 $(call classic_boundary_bench,$(OBJ_DIR)/classic_crtc_probe$(1)/classic_crtc_probe$(1)_tests,classic_crtc_probe$(1)_test.cpp)

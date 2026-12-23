@@ -93,16 +93,18 @@ is never evidence of what the chip does.
   - Type 0 assumes that a saved C4=R7 has consumed the match. A row-only
     carry can leave it available. A transient unequal R7 after a blocked
     match can also hide that block from a save made while unequal.
-  - Type 1 assumes that an equality is unused when logical VSYNC is low, and
-    used when it is high. The first preserves the pre-MID case below. In the
-    ten-line example of CRTC-VSYNC-ACTIVE-MATCH, save at 2/6/6 after expiry
-    with R7=2. Writing R7=2 at 2/6/12 starts a second pulse only in the
-    restored run. V3 omits the match history.
+  - Type 1 treats a match as used if logical VSYNC is high. If it
+    is low and C0 has just reached the second half, a matching saved row
+    can still start a pulse. A v3 file cannot show whether an earlier
+    comparison already used that match. Nor can it record a comparison
+    from the previous row when R0=0.
   - AF keeps elapsed whole lines even when VSYNC is low. Type 1 infers
     the missing half tick of an active pulse from C0 relative to the
     middle of the line, assuming a start at C0=0. A pulse that started in the
     middle of an even interlaced line ends half a line early or late. So can
-    one whose R0 changed. Type 0 cannot recover a partial first line.
+    one whose R0 changed. Type 1 resumes counting on the next eligible
+    edge. AF cannot distinguish a skipped first count from one still to
+    come. Type 0 cannot recover a partial first line.
   - R4, R5 or R9 written after C0=1 of the saved line: the comparisons use the
     registers as saved, not the ones that decided at C0<2.
 - **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`,
@@ -1077,14 +1079,15 @@ common test and the limits of the timing evidence.
   `RUN"P4`. Both photographs give `HLLL`, checksum `EAAA`, two passes,
   no changes on any trial. R12 is 00. ST is 20 on IMG_5212 and 00 on
   IMG_5213. The failed controls reject all four predictions printed by
-  the original program, including the FPGA result `LHLH`, checksum `88FB`.
+  the original program, including the FPGA result at 3c142228
+  (`LHLH`, checksum `88FB`).
 - **Short lines.** R0=R9=0, R4=63, R7 initially 2. In even interlace
   the program writes R7=34 on row 12. Trials 00–02 sample VSYNC on
   rows 30–37 with three forms of port B read. All give `FC` (six high,
   two low), then `0000` on 16 reads spaced 32 µs apart. R7=35 and
-  no match give exactly the same readings (03–06). The second pulse
-  predicted by [C1-VSYNC-R0-ZERO](#c1-vsync-r0-zero) would still be
-  high in those later samples. A brief dip between reads is unresolved.
+  no match give exactly the same readings (03–06). A second pulse
+  as long as the one in 3c142228 would still be high in those later
+  samples. A brief dip between reads is unresolved.
 - **Controls.** With interlace off or in an odd frame, R7=34 gives
   `F8 0000` (07, 09). With interlace off, R7=35 gives `FF FFF0` (08).
   With R7 initially 30 in an even frame, writing R8=0 on row 29, 30
@@ -1094,14 +1097,15 @@ common test and the limits of the timing evidence.
   A later start and a longer pulse can both explain the end.
 - **Normal lines.** R0=63, an even interlaced start, then R8=0 during
   the pulse. Write R7=32 on its last line at C0=30 through 34
-  (24–28). The masks are `0000 0000 FFFF FFFF FFFF`. The model first
-  gives `FFFF` at 33. Trial 26 shows a separate discrepancy at C0=32.
+  (24–28). The masks are `0000 0000 FFFF FFFF FFFF`. At 3c142228 the
+  first `FFFF` was at 33, one character late.
 - **Source.** IMG_5212.DNG and IMG_5213.DNG in
   `local/captures/crtc-probe-disk-4/`. The photographs establish two
   runs. We do not know which key started the second one.
 - **Replayed by** `classic-crtc-probe4-test`. P4.BIN on the production
-  T80 at 1820deb7 agrees on 17,
-  20, 21, 24, 25, 27 and 28 only.
+  T80 at 1820deb7 agreed on 17, 20, 21, 24, 25, 27 and 28 only.
+  The [revised count](#c1-vsync-r0-zero) and [end of pulse](#c1-mid-vsync-r8)
+  reproduce all 29 trials.
 
 ### C1-PROBE-5
 
@@ -1136,8 +1140,9 @@ common test and the limits of the timing evidence.
   from C0=28 to 35. The resulting `0F` places the first high sample
   at write position 32, confirming the boundary in Probe 4 trial 26.
 - **Replayed by** `classic-crtc-probe5-test`. P5.BIN on the production
-  T80 and both runs of the fitted core at 3c142228 give `9FA2`, with
-  differences on 13 trials.
+  T80 and both runs of the fitted core at 3c142228 gave `9FA2`, with
+  differences on 13 trials. The revised timing reproduces all 20
+  trials on the T80.
 
 ### C1-HELD-ROLLOVER
 
@@ -1309,22 +1314,21 @@ timing, independently of that display policy.
 
 ### C1-VSYNC-R0-ZERO
 
-- **Model.** Count 32 halves of a line. C0=0 and the middle each count once.
-  At R0=0 only the start of each character counts. A pulse starting
-  there lasts 32 characters. Bare overflow still reaches zero. A direct R7
-  write includes the partial line (French ACCC §§13.3,14.2,16.4.2
-  pp.115,133,171). The middle is the clock that starts
-  VSYNC in an even interlaced frame ([C1-MID-VSYNC-R8](#c1-mid-vsync-r8)), so
-  with a fixed R0 above 0 a pulse that starts there lasts exactly 16 lines.
-- **Model limit at R0=0.** An even interlaced pulse starts 17 clocks
-  into the only character. The 32nd count falls at a character boundary,
-  17 clocks short of 32 full characters. The pin can fall for those 17
-  clocks before a new midpoint match. For example, set R0=R9=0, R4=63
-  and R7=2, then write R7=34 on row 12. The model gives that gap with
-  R8=1 in an even frame and stays high with R8=0. Both predictions
-  disagree with [C1-PROBE-4](#c1-probe-4) trials 00–02 and 07. The
-  earlier measurements below shorten lines during an existing pulse.
-  [C1-PROBE-5](#c1-probe-5) measures a new pulse over 33 characters.
+- **Measured.** [Probe 4](#c1-probe-4) rules out the sustained restart
+  previously predicted for R7=34 on row 12. [Probe 5](#c1-probe-5)
+  separates the rise from the duration. A new pulse spans 33 characters
+  at R0=0 and 1. At R0=2 it spans 49 in even interlace and 48 in odd.
+- **Model.** Count 32 half-lines. Count each character edge once if
+  it enters C0=0 or leaves C0=floor(R0/2). These coincide at R0=0.
+  A wrap from 255 still enters C0=0. For a natural start, counting
+  begins after the next character edge. This loses one count only
+  when the next edge itself would count. A direct R7 write includes
+  the partial line (French ACCC §§13.3,14.2,16.4.2 pp.115,133,171).
+  A fresh match on the last count extends the pulse in either parity.
+- **Model limit.** The two 6128 disks constrain the sampled levels.
+  They cannot show whether a shorter dip occurs between reads or how
+  the chip suppresses the first count. The earlier measurements below
+  shorten lines during an existing pulse.
 - **Measured:** SHAKER AI 008D on an original CRTC 1. VSYNC is high in all four
   PPI port B bit 0 samples, in both the R0=0 and the R0=1 group. It stays high
   after R0 is widened.
@@ -1341,7 +1345,7 @@ timing, independently of that display policy.
 - **Source:** `images/cpc/CPC/AI_CRTC1_A.webp` on the SHAKER site.
 - **Open.** The readings exclude a hold. They do not establish the
   internal clock or the exact expiry. The AI replay predicts the logical
-  fall 364 and 386 characters after the first R0 write for 0 and 1
+  fall 386 and 409 characters after the first R0 write for 0 and 1
   respectively. Sweep the phase of restoring R0 to check the tick model,
   including in interlace.
 
@@ -1382,13 +1386,21 @@ timing, independently of that display policy.
   | 018 to 024 | R8=0 at 33 to 39 | `FFFF` | The middle has already passed |
   | 025 to 027 | PPI reads that bracket the start | `3FFF` | The third read in 025 spans C0=31 and 32 and sees the pin high |
 
-- **Model.** In an even interlaced frame the middle of each line replaces the
-  comparison at C0=0. Before it a matching W7 waits. After it a matching W7
-  starts VSYNC at once in the model and counts its line from C0=0, as §16.4.2 p.171 says of
-  an ordinary direct write. The middle is C0=(R0+1)/2 (§16.5.2 p.173, §19.7.2
-  p.219). R8=0 written at C0=32 still cancels it, and the read of 025 sees it.
-  On the production T80 that leaves clocks 10 to 26 of the 64 in C0=32. The
+- **Model.** Compare C0 with floor(R0/2) and take the result into
+  the next character. This places the even start at C0=22 with R0=42
+  or 43 and one row later at R0=0 ([Probe 5](#c1-probe-5), French ACCC
+  §§16.5.2,19.7.2 pp.173,219). At R0=63 the match is pending on entry
+  to C0=32. R8=0 written during that character can still cancel it.
+  The production T80 tests leave clocks 10 to 26 for the rise. The
   model uses 17, where HSYNC reopens its comparison (C1-R3-JIT).
+- **Model limit.** End the pulse on the edge entering C0=32, 16 lines
+  later. This gives 1024 high PPI samples and allows the direct R7
+  write in Probe 4 trial 26. The logical width is 17 master clocks
+  short of 16 complete lines. For a write changing R7 after that
+  character begins, assume a new match starts at once and counts its
+  line from C0=0 (§16.4.2 p.171). A change away from equality cancels
+  the pending pulse. Both disks switch off interlace before testing
+  the write at 32. A sweep with R8 still set would test this order.
 - **Replayed by, D10:** `classic-crtc-probe3-test` runs the guest on the T80.
   The `type1_mid_*` vectors repeat these writes at the CRTC
   pins and accept any start between clocks 10 and 26.
