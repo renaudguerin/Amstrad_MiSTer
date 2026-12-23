@@ -19,6 +19,9 @@
 module b8_field_bench_top (
 	input        clk,
 	input        reset,
+	input        perturb_classic,
+	input        inactive_field,
+	output [1:0] classic_fields,
 	// selected-machine outputs, for C++ assertions
 	output [1:0] mode_o,
 	output       hsync_o,
@@ -156,6 +159,18 @@ module b8_field_bench_top (
 		.nmi(1'b0),
 		.cursor()
 	);
+
+	// Drive the inactive producer at the mux boundary for n1 only.
+	assign classic_fields = {mb.legacy_crtc_frame_field, mb.legacy_crtc_field};
+	always @(perturb_classic or inactive_field) begin
+		if (perturb_classic) begin
+			force mb.legacy_crtc_field = inactive_field;
+			force mb.legacy_crtc_frame_field = inactive_field;
+		end else begin
+			release mb.legacy_crtc_field;
+			release mb.legacy_crtc_frame_field;
+		end
+	end
 
 	assign vsync_o = mb_vsync;
 	assign vsync_field = mb_field;

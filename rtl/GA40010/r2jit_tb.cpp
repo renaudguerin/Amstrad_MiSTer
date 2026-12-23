@@ -210,32 +210,24 @@ public:
                   << " mode=" << mode << " border=" << border << " ink=" << ink << " delta=11\n";
     }
 
-    void check_jit_cancellation(unsigned kind,unsigned delay) {
+    void check_jit_cancellation(bool snapshot, unsigned delay) {
         configure(46,2);select_crtc_register(2);wait_for_c0(22);
         write_selected_production_phase(22,false);
         for(unsigned i=0;i<delay;i++) clock();
         if(dut_->CRTC_HSYNC_RAW) throw TestFailure("JIT fired before cancellation control");
         dut_->IORQ_N=1;dut_->WR_N=1;
-        const bool oldtype=dut_->CRTC_TYPE;
-        if(kind==0) dut_->RESET_N=0;
-        if(kind==1) dut_->SNA_LOAD=1;
-        if(kind==2) dut_->CRTC_TYPE=!oldtype;
+        if (snapshot) dut_->SNA_LOAD = 1;
+        else dut_->RESET_N = 0;
         clock();
         if(dut_->CRTC_HSYNC_RAW) throw TestFailure("cancelled JIT published on its old deadline");
-        if(kind==2) {
-            // The new type owns an ordinary comparator hit now. A stale
-            // JIT countdown must not defer that hit until its old deadline.
-            const unsigned limit=oldtype?2:6;
-            for(unsigned i=0;i<limit;i++) clock();
-            if(!dut_->CRTC_HSYNC_RAW) throw TestFailure("old JIT event delayed new-type ordinary start");
-        }else{
-            dut_->RESET_N=1;dut_->SNA_LOAD=0;
-            for(unsigned i=0;i<20;i++) {
-                clock();
-                if(dut_->CRTC_HSYNC_RAW) throw TestFailure("cancelled JIT leaked a raw pulse after reset/SNA");
-            }
+        dut_->RESET_N = 1;
+        dut_->SNA_LOAD = 0;
+        for (unsigned i = 0; i < 20; i++) {
+            clock();
+            if(dut_->CRTC_HSYNC_RAW) throw TestFailure("cancelled JIT leaked a raw pulse after reset/SNA");
         }
-        std::cout<<"PASS  JIT_context_cancel type="<<oldtype<<" kind="<<kind<<" age="<<delay<<'\n';
+        std::cout << "PASS  JIT_context_cancel type=" << unsigned(dut_->CRTC_TYPE)
+                  << " snapshot=" << snapshot << " age=" << delay << '\n';
     }
 
     SourceCapture source_capture(unsigned initial_mode, unsigned width,
@@ -354,26 +346,25 @@ public:
         return njit_samples_;
     }
 
-    void publication_context(unsigned kind,unsigned age,bool falling) {
+    void publication_context(bool snapshot, unsigned age, bool falling) {
         ordinary_vsync_capture(false);
         wait_for("publication first logical fall",[&]{return !dut_->CRTC_VSYNC_LOGICAL;},200000);
         if(!falling)wait_for("publication next logical rise",[&]{return bool(dut_->CRTC_VSYNC_LOGICAL);},2000000);
         for(unsigned i=0;i<age;i++)clock();
         const bool logical=dut_->CRTC_VSYNC_LOGICAL;
         if(logical==bool(dut_->CRTC_VSYNC_RAW))throw TestFailure("context control missed candidate pending transport window");
-        if(kind==0)dut_->RESET_N=0;
-        if(kind==1)dut_->SNA_LOAD=1;
-        if(kind==2)dut_->CRTC_TYPE=0;
+        if (snapshot) dut_->SNA_LOAD = 1;
+        else dut_->RESET_N = 0;
         clock();
-        const bool expected=kind==0?false:logical;
+        const bool expected = snapshot && logical;
         if(bool(dut_->CRTC_VSYNC_RAW)!=expected)throw TestFailure("replacement did not normalize publication to current logical level");
-        if(kind==1 && bool(dut_->CRTC_VSYNC_LOGICAL)!=logical)throw TestFailure("SNA unexpectedly replaced hidden logical VSYNC");
+        if(snapshot && bool(dut_->CRTC_VSYNC_LOGICAL)!=logical)throw TestFailure("SNA unexpectedly replaced hidden logical VSYNC");
         dut_->RESET_N=1;dut_->SNA_LOAD=0;
         for(unsigned i=0;i<20;i++) {
             clock();
             if(bool(dut_->CRTC_VSYNC_RAW)!=expected)throw TestFailure("old publication edge leaked after context replacement");
         }
-        std::cout<<"PASS  publication_context kind="<<kind<<" age="<<age<<" falling="<<falling<<" logical="<<logical<<" normalized="<<expected<<'\n';
+        std::cout<<"PASS  publication_context snapshot="<<snapshot<<" age="<<age<<" falling="<<falling<<" logical="<<logical<<" normalized="<<expected<<'\n';
     }
 
     void write_selected(std::uint8_t value) {
@@ -953,8 +944,8 @@ void publication_width_and_context() {
     std::cout<<"PASS  publication_ordinary_width logical="<<(lf-lr)<<" published="<<(pf-pr)<<" on/off_delay="<<(pr-lr)<<'/'<<(pf-lf)<<" rises="<<logical_rises<<'/'<<raw_rises<<" GAblack_after_rawfall="<<v.back().black<<'\n';
     // Engineering history/cancellation controls, not silicon SNA phase rules.
     // Both ends of the private pending window; no production state injection.
-    for(unsigned kind:{0u,1u,2u})for(unsigned age:{0u,3u})for(bool falling:{false,true}) {
-        Bench c(true);c.publication_context(kind,age,falling);
+    for(bool snapshot:{false,true})for(unsigned age:{0u,3u})for(bool falling:{false,true}) {
+        Bench c(true);c.publication_context(snapshot,age,falling);
     }
 }
 
@@ -1069,8 +1060,10 @@ int main(int argc, char** argv) {
         if(argc==2 && std::string(argv[1])=="--palette-only") return 0;
         check_type0_r6_origin_display();
         source_byte_windows();
-        for(bool type:{false,true}) for(unsigned kind:{0u,1u,2u}) for(unsigned delay:{0u,7u}) {
-            Bench cancel(type);cancel.check_jit_cancellation(kind,delay);
+        // Capture at +9 and clock through +10. Six more clocks put
+        // reset or SNA on +17, the first late comparator sample.
+        for(bool type:{false,true}) for(bool snapshot:{false,true}) for(unsigned delay:{0u,6u}) {
+            Bench cancel(type);cancel.check_jit_cancellation(snapshot,delay);
         }
         const Measurement normal = measure(true, false, 46, 0, 0);
         const Measurement jit = measure(true, true, 55, 46, 46);

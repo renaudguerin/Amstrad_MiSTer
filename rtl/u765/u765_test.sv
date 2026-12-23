@@ -23,7 +23,9 @@ module u765_test
 	input      [8:0] sd_buff_addr,
 	input      [7:0] sd_buff_dout,
 	output     [7:0] sd_buff_din,
-	input            sd_buff_wr
+	input            sd_buff_wr,
+	output     [7:0] snap_pcn_a,
+	output     [7:0] snap_pcn_b
 );
 
 // Match production's 8 MHz timing parameter. The C++ harness also pulses ce
@@ -53,7 +55,9 @@ u765 #(4000) u765 (
 	.sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout),
 	.sd_buff_din(sd_buff_din),
-	.sd_buff_wr(sd_buff_wr)
+	.sd_buff_wr(sd_buff_wr),
+	.snap_pcn_a(snap_pcn_a),
+	.snap_pcn_b(snap_pcn_b)
 );
 
 endmodule

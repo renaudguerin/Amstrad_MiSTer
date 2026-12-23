@@ -28,6 +28,9 @@ module crtc_type0_engine
 	input            nRESET,
 	input            CRTC_TYPE,
 	input            SNA_LOAD,
+	input            SNA_V3,
+	input      [3:0] SNA_HSC,
+	input            SNA_HS,
 	input            sna_ivm,      // v3 seed of a line in IVM
 	input            sna_r9_odd,
 
@@ -42,6 +45,7 @@ module crtc_type0_engine
 
 	input      [7:0] R0_h_total,
 	input      [7:0] R1_h_displayed,
+	input      [7:0] R2_h_sync_pos,
 	input      [3:0] R3_h_sync_width,
 	input      [6:0] R4_v_total,
 	input      [4:0] R5_v_total_adj,
@@ -64,7 +68,6 @@ module crtc_type0_engine
 	// Wrapper-owned VSYNC state read by type-0 rules.
 	input            VSYNC_r,
 	input            vsync_allow,
-	input      [3:0] hsc,
 
 	// Wrapper-owned interlace parity state (ACCC v1.10 ch.19).
 	input            parity_frame,
@@ -93,7 +96,8 @@ module crtc_type0_engine
 
 	// Output-stage terms.
 	output           field_count_tick,
-	output           hsync_off,
+	output reg [3:0] hsc,
+	output reg       HSYNC,
 	output     [1:0] de_index,
 	// Type 0 substitutes a border start when R1>R0 (ACCC v1.10 §17.6.2). The
 	// wrapper injects it ahead of the skew delay line.
@@ -477,7 +481,37 @@ wire       vsync_fire_seam = vsync_fire_seam_raw && vsync_c0_2_qualified;
 assign vsync_line_blocked = vsync_fire_seam_raw && !vsync_c0_2_qualified;
 assign vsync_line_fire = vsync_fire_seam;
 
-assign hsync_off = (hsc == R3_h_sync_width);
+// HD6845S, French ACCC §§14.5–7 pp.136–143 and §15.3 pp.150–151.
+// C3 counts across a line end. A limit behind it waits for wrap, even zero.
+// MODEL LIMIT [C0-R3-JIT]: sample at +1 and reopen comparison at +17.
+// MODEL LIMIT [C0-R3-RESTART]: a new limit can reopen a terminal
+// match in the same character without resetting C3.
+// MODEL LIMIT [CRTC-HS-WINDOW]: reset release can sample C0=0
+// on CLKEN itself, before the first increment.
+reg [4:0] hs_age;
+wire hs_start = hcc == R2_h_sync_pos && R3_h_sync_width != 0;
+wire hs_end = hsc == R3_h_sync_width;
+wire hs_sample = hs_age == 0 || hs_age[4];
+
+always @(posedge CLOCK) begin
+	if (!nRESET) begin
+		hs_age <= 0;
+		hsc <= 0;
+		HSYNC <= 0;
+	end else if (SNA_LOAD && SNA_V3) begin
+		hs_age <= 0;
+		hsc <= SNA_HSC;
+		HSYNC <= SNA_HS;
+	end else begin
+		if (CLKEN) begin
+			hs_age <= 0;
+			hsc <= HSYNC ? hsc + 1'd1 : 4'd0;
+		end else if (!hs_age[4]) hs_age <= hs_age + 1'd1;
+
+		if (!SNA_LOAD && hs_sample) HSYNC <= !hs_end && (HSYNC || hs_start);
+	end
+end
+
 assign de_index = R8_skew;
 
 // Technical information sourced from the "Amstrad CPC CRTC Compendium" by

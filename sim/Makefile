@@ -18,7 +18,7 @@ CRTF_TEST_SRC := crt_filter_blank_test.cpp
 CRTF_TEST_BIN := $(CRTF_OBJ_DIR)/crt_filter_blank_tests
 
 VERILATOR_FLAGS := --cc --exe --build --trace \
-	--top-module $(TOP) --Mdir $(OBJ_DIR) -Wno-fatal
+	--top-module $(TOP) -Wno-fatal
 CXXFLAGS ?= -std=c++17 -O2
 
 VIDEO_COLOR_SRC := plus/video_color_test.sv ../rtl/amstrad_video_color.sv \
@@ -57,7 +57,7 @@ crt-filter-blank-test: $(CRTF_TEST_BIN)
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 PARALLEL := -j$(JOBS) $(if $(filter 3.%,$(MAKE_VERSION)),,-Otarget)
 SIM_TESTS := crtc-test crtc-type2-test crtc-type4-blank-test \
-	crt-filter-blank-test crtc-cpu-phase-test video-color-test \
+	crt-filter-blank-test full-phase-test crtc-cpu-phase-test video-color-test \
 	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test sna-mem-drain-test emu-cdc-test hps-loader-test \
 	ga40010-test u765-test b18-save-admission-test hardware-loop-host-test crt-response-test crt-vertical-test
 
@@ -108,15 +108,37 @@ u765-test:
 hardware-loop-host-test:
 	python3 -m unittest discover -s ../scripts/hardware-loop -p 'test_*.py'
 
-# Randomized equivalence soak (sim/README.md). Override the golden hash to
-# check one, e.g.: make -C sim soak SOAK_EXPECT=1a2b3c4d5e6f7081
-SOAK_EXPECT ?=
+# See soak-golden-history.md. An empty override prints a candidate hash.
+SOAK_EXPECT ?= da0f5c2159129865
 
 soak: $(TEST_BIN)
 	$(TEST_BIN) --soak $(SOAK_EXPECT)
 
-$(TEST_BIN): $(RTL) $(TEST_SRC) Makefile
-	$(VERILATOR) $(VERILATOR_FLAGS) -CFLAGS "$(CXXFLAGS)" \
+# Build the reference in its own namespace. Only this optional comparison
+# needs repository history. Re-extract on every run in case SOAK_REF moved.
+SOAK_REF ?= 9ed85740dda6b3a18eb66157996a4d7604248ad4
+# Verilator searches .. for objects. Keep the two builds as siblings
+# under a clean parent so neither can link the ordinary sim_main.o.
+SOAK_DIR := $(abspath $(OBJ_DIR)/soak)
+.PHONY: soak-compare
+soak-compare:
+	mkdir -p $(SOAK_DIR)/ref
+	for file in CRTC.v crtc_type0_engine.v crtc_type1_engine.v; do \
+		git show $(SOAK_REF):rtl/$$file > $(SOAK_DIR)/ref/$$file || exit 1; \
+	done
+	$(VERILATOR) --cc --build --prefix Vreference --top-module CRTC \
+		--Mdir $(SOAK_DIR)/ref -Wno-fatal $(addprefix $(SOAK_DIR)/ref/,CRTC.v crtc_type0_engine.v crtc_type1_engine.v)
+	# Verilator may omit -LDFLAGS archives from link dependencies.
+	$(RM) $(SOAK_DIR)/dut/crtc_compare
+	$(VERILATOR) $(VERILATOR_FLAGS) --Mdir $(SOAK_DIR)/dut \
+		-CFLAGS "$(CXXFLAGS) -DSOAK_COMPARE -I$(SOAK_DIR)/ref" \
+		-LDFLAGS "$(SOAK_DIR)/ref/Vreference__ALL.a" \
+		-o crtc_compare $(RTL) $(TEST_SRC)
+	$(SOAK_DIR)/dut/crtc_compare --soak-compare
+	@echo "All CRTC observations match $(SOAK_REF)"
+
+$(TEST_BIN): $(RTL) $(TEST_SRC) Makefile classic_crtc_clock.h
+	$(VERILATOR) $(VERILATOR_FLAGS) --Mdir $(OBJ_DIR) -CFLAGS "$(CXXFLAGS)" \
 		-o $(notdir $(TEST_BIN)) $(RTL) $(TEST_SRC)
 
 $(CRTF_TEST_BIN): $(CRTF_TOP_SRC) $(CRTF_RTL) $(CRTF_TEST_SRC) Makefile
@@ -318,7 +340,7 @@ CRTC_T80_BIN := $(OBJ_DIR)/crtc_t80/crtc_t80_tests
 crtc-t80-test: $(CRTC_T80_BIN)
 	$<
 
-$(CRTC_T80_BIN): $(CRTC_T80_RTL) crtc_t80_test.cpp Makefile
+$(CRTC_T80_BIN): $(CRTC_T80_RTL) crtc_t80_test.cpp Makefile classic_crtc_clock.h
 	mkdir -p $(OBJ_DIR)/crtc_t80
 	$(VERILATOR) --cc --exe --build --top-module crtc_t80_top -UVERILATOR \
 		--Mdir $(OBJ_DIR)/crtc_t80 -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
@@ -389,7 +411,8 @@ $(CRTC_OLD_ENGINES_DIR)/crtc_type%_engine.v: Makefile
 $(CRTC_OLD_ENGINES_DIR)/CRTC.v: Makefile
 	mkdir -p $(@D)
 	git show $(CRTC_OLD_WRAPPER_REF):rtl/CRTC.v > $@.src
-	sed -e '/^[[:space:]]*\.CLOCK(CLOCK)/,/^[[:space:]]*\.parity_frame(parity_frame)/d' \
+	sed -e 's/input .*SNA_VS,/input SNA_VS_PIN, &/' \
+	    -e '/^[[:space:]]*\.CLOCK(CLOCK)/,/^[[:space:]]*\.parity_frame(parity_frame)/d' \
 	    -e 's/\.hcc_terminal(e0_hcc_terminal),/.*,/' \
 	    -e '/\.c1_last_line_validate(e0_c1_last_line_validate)/d' \
 	    -e 's/\.frame_adj_keep(e0_frame_adj_keep)/.hcc2_adj_keep(old_keep)/' \
@@ -418,10 +441,10 @@ crtc-t80-old-test: $(CRTC_T80_OLD_BIN)
 	if [ $$status -eq 0 ]; then \
 		echo "ERROR: Old pre-B8 engine unexpectedly passed!"; exit 1; \
 	fi; \
-	echo "$$out" | grep -q "Type 1 OUT (C), C.*vma_flag" || { echo "FAIL: Missing Case 1 B8 failure (vma_flag)"; exit 1; }; \
-	echo "$$out" | grep -q "Type 1 OUTI.*vma_flag" || { echo "FAIL: Missing Case 2 B8 failure (vma_flag)"; exit 1; }; \
+	echo "$$out" | grep -q "Type 1 OUT (C), C.*ma must be reloaded" || { echo "FAIL: Missing Case 1 B8 failure (MA)"; exit 1; }; \
+	echo "$$out" | grep -q "Type 1 OUTI.*ma must be reloaded" || { echo "FAIL: Missing Case 2 B8 failure (MA)"; exit 1; }; \
 	echo "$$out" | grep -q "Type 0 OUT (C), C.*row" || { echo "FAIL: Missing Case 3 B8 failure (row)"; exit 1; }; \
-	echo "$$out" | grep -q "Type 1 OUT (C), C.*pending" || { echo "FAIL: Missing Case 4 B8 failure (pending)"; exit 1; }; \
+	echo "$$out" | grep -q "Type 1 OUT (C), C.*R0 cancellation must reload MA" || { echo "FAIL: Missing Case 4 B8 failure (MA after cancellation)"; exit 1; }; \
 	echo "PASS: Old pre-B8 engine correctly failed all 4 B8 side-effect checks"
 
 # Everything that needs GHDL, as one entry point for CI's production-t80 job
@@ -443,11 +466,19 @@ plus-production-t80-test: $(T80_NETLIST)
 plus-d5-cart-timing: $(T80_NETLIST)
 	"$(MAKE)" -C plus d5-cart-timing
 
-$(CRTC_T80_OLD_BIN): $(CRTC_T80_OLD_RTL) crtc_t80_test.cpp Makefile
+$(CRTC_T80_OLD_BIN): $(CRTC_T80_OLD_RTL) crtc_t80_test.cpp Makefile classic_crtc_clock.h
 	mkdir -p $(OBJ_DIR)/crtc_t80_old
 	$(VERILATOR) --cc --exe --build --top-module crtc_t80_top -UVERILATOR \
 		--Mdir $(OBJ_DIR)/crtc_t80_old -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o crtc_t80_old_tests $(CRTC_T80_OLD_RTL) crtc_t80_test.cpp
+
+.PHONY: full-phase-test
+full-phase-test: $(OBJ_DIR)/full_phase/Vfull_phase_test
+	$<
+
+$(OBJ_DIR)/full_phase/Vfull_phase_test: full_phase_test.sv ../rtl/crt_filter.v ../rtl/full_video_transport.v
+	mkdir -p $(dir $@)
+	$(VERILATOR) --binary --timing --top-module full_phase_test --Mdir $(dir $@) $^
 
 .PHONY: video-output-test video-presentation-test
 video-presentation-test: $(VIDEO_PRESENTATION_BIN)
@@ -487,7 +518,7 @@ ascal-field-test: $(VIDEO_FIELD_BIN)
 		--recovery-trace $(VIDEO_FIELD_TRACES)/recovery.txt \
 		--recovery-trace $(VIDEO_FIELD_TRACES)/border-recovery.txt
 
-$(VIDEO_FIELD_BIN): $(VIDEO_FIELD_SRC) video_field_test.cpp Makefile
+$(VIDEO_FIELD_BIN): $(VIDEO_FIELD_SRC) video_field_test.cpp Makefile classic_crtc_clock.h
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --exe --build -j 4 --top-module video_field_test_top \
 		--Mdir $(OBJ_DIR)/video_field -Wno-fatal \

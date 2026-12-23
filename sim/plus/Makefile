@@ -509,12 +509,10 @@ b7-dark-silicon-audit: $(B7_TEST_BIN)
 		./$(B7_TEST_BIN) --mode classic --crtc-type 0 --group plus-in-classic --expected unchanged --baseline $$classic0_sig +mutate_module=$$module; \
 	done; \
 	./$(B7_TEST_BIN) --mode plus --crtc-type 0 --group classic-in-plus --expected unchanged --baseline $$plus0_sig +mutate_module=CRTC; \
-	./$(B7_TEST_BIN) --mode plus --crtc-type 0 --group classic-in-plus --expected unchanged --baseline $$plus0_sig +mutate_module=crtc_type0_engine; \
-	./$(B7_TEST_BIN) --mode plus --crtc-type 1 --group classic-in-plus --expected unchanged --baseline $$plus1_sig +mutate_module=crtc_type1_engine; \
+	./$(B7_TEST_BIN) --mode plus --crtc-type 1 --group classic-in-plus --expected unchanged --baseline $$plus1_sig +mutate_module=CRTC; \
 	./$(B7_TEST_BIN) --mode plus --crtc-type 0 --group classic-in-plus --expected unchanged --baseline $$plus0_sig +mutate_module=ga40010; \
 	./$(B7_TEST_BIN) --mode classic --crtc-type 0 --group classic-active-control --expected changed --baseline $$classic0_sig +mutate_module=CRTC; \
-	./$(B7_TEST_BIN) --mode classic --crtc-type 0 --group classic-active-control --expected changed --baseline $$classic0_sig +mutate_module=crtc_type0_engine; \
-	./$(B7_TEST_BIN) --mode classic --crtc-type 1 --group classic-active-control --expected changed --baseline $$classic1_sig +mutate_module=crtc_type1_engine; \
+	./$(B7_TEST_BIN) --mode classic --crtc-type 1 --group classic-active-control --expected changed --baseline $$classic1_sig +mutate_module=CRTC; \
 	./$(B7_TEST_BIN) --mode classic --crtc-type 0 --group classic-active-control --expected changed --baseline $$classic0_sig +mutate_module=ga40010; \
 	./$(B7_TEST_BIN) --mode plus --crtc-type 0 --group negative-control --expected unchanged --baseline $$plus0_sig +mutate_module=negative_control; \
 	echo "All B7 dark-silicon audit assertions PASSED"

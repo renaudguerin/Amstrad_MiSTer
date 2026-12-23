@@ -54,7 +54,8 @@ module ga40010_test (
 	output [7:0] CRTC_C0,
 	output [7:0] CRTC_R2, CRTC_R3,
 	output [1:0] GA_MODE_REQUEST,
-	output [6:0] CRTC_PHASE, CRTC_ROW,
+	output reg [6:0] CRTC_PHASE,
+	output [6:0] CRTC_ROW,
 	output [4:0] CRTC_RASTER,
 	output [7:0] GA_SEQ,
 	output [1:0] GA_VIDEO_MODE,
@@ -156,19 +157,19 @@ wire CRTC_DE;
 assign VRAM_ADDR = {MA[13:12], RA[2:0], MA[9:0]};
 assign CRTC_HSYNC_RAW = CRTC_HSYNC;
 assign CRTC_VSYNC_RAW = CRTC_VSYNC;
-assign CRTC_VSYNC_LOGICAL = crtc.VSYNC_r;
 assign GA_VBLANK_RAW = ga40010.HCNTLT28;
 assign CRTC_DE_RAW = CRTC_DE;
-// Test-only timing taps. Keeping these at the integration boundary lets the
-// fixture schedule a real CPC OUT cycle and measure the GA-visible result
-// without adding observability ports to production CRTC RTL.
-assign CRTC_C0 = crtc.hcc;
-assign CRTC_R2 = crtc.R2_h_sync_pos;
-assign CRTC_R3 = {crtc.R3_v_sync_width,crtc.R3_h_sync_width};
+// Schedule OUT from the GA character edge, independently of CRTC timing.
+// A pre-edge phase of 8 puts the capture nine clocks after CLKEN.
+always @(posedge clk) begin
+	if (!RESET_N || CCLK_EN_N) CRTC_PHASE <= 0;
+	else CRTC_PHASE <= CRTC_PHASE + 1'd1;
+end
+
+wire [127:0] crtc_regs;
+assign CRTC_R2 = crtc_regs[23:16];
+assign CRTC_R3 = crtc_regs[31:24];
 assign GA_MODE_REQUEST = {ga40010.mode1,ga40010.mode0};
-assign CRTC_PHASE = crtc.hsync_char_phase;
-assign CRTC_ROW = crtc.row;
-assign CRTC_RASTER = crtc.line;
 assign GA_SEQ = ga40010.S;
 assign GA_VIDEO_MODE = {ga40010.video_sync.mode_is_2,ga40010.video_sync.mode_is_1};
 assign CRTC_RESTART = crtc_hsync_restart;
@@ -200,9 +201,9 @@ CRTC crtc
 	.HSYNC(CRTC_HSYNC),
 	.HSYNC_RESTART(crtc_hsync_restart),
 	.DE(CRTC_DE),
-	.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HCC(), .SNAP_ROW(),
-	.SNAP_LINE(), .SNAP_C5(), .SNAP_IN_ADJ(), .SNAP_HSC(),
-	.SNAP_HSYNC(), .SNAP_VSYNC_R(), .SNAP_VSW_ELAPSED(),
+	.SNAP_ADDR(), .SNAP_REGS(crtc_regs), .SNAP_HCC(CRTC_C0), .SNAP_ROW(CRTC_ROW),
+	.SNAP_LINE(CRTC_RASTER), .SNAP_C5(), .SNAP_IN_ADJ(), .SNAP_HSC(),
+	.SNAP_HSYNC(), .SNAP_VSYNC_R(CRTC_VSYNC_LOGICAL), .SNAP_VSW_ELAPSED(),
 	.FRAME_FIELD(),
 	.FIELD(),
 	.CURSOR(),

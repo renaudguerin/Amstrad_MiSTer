@@ -467,8 +467,6 @@ unsigned mutation_id(const std::string& mutation) {
 	if (mutation == "plus_sprite_ram")         return 8;
 	if (mutation == "plus_cartridge_memory")   return 9;
 	if (mutation == "CRTC")                    return 10;
-	if (mutation == "crtc_type0_engine")       return 11;
-	if (mutation == "crtc_type1_engine")       return 12;
 	if (mutation == "ga40010")                 return 13;
 	if (mutation == "negative_control")        return 14;
 	throw AuditFailure("unknown B7 mutation name: " + mutation);

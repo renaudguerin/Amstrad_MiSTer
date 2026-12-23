@@ -1,6 +1,7 @@
 // Technical information sourced from the "Amstrad CPC CRTC Compendium"
 // by Longshot (CC BY-NC-ND).
 // Bounded production-T80 executed-instruction validation harness for B8-1.
+#include "classic_crtc_clock.h"
 #include "Vcrtc_t80_top.h"
 #include "verilated.h"
 #include <iostream>
@@ -158,9 +159,9 @@ void test_out_r5_rfd() {
   b.check(margin > 0, "positive margin required from first store to next CLKEN decision");
   std::cout << "[obs: interval=" << out_interval << "t, margin=" << margin << "t] " << std::flush;
 
-  b.check(b.d.vma_flag == 1, "vma_flag must be armed on current engine");
-  b.check(b.d.parity_flag == 1, "parity_flag must be armed on current engine");
   b.check(b.d.ma == 0x1234, "ma must be reloaded to 0x1234 on current engine");
+  b.pos(2, 0, 0);
+  b.check(b.d.ma == 0x1234, "even-frame RFD suppresses the next row save");
 }
 
 // Case 2: Type 1 OUTI for R5 RFD (French ACCC v1.11 §11.6 pp.89-92)
@@ -235,14 +236,18 @@ void run_outi_r5_rfd(bool on_r0) {
   std::cout << "[obs: interval=" << outi_interval << "t, margin=" << margin << "t] " << std::flush;
 
   if (on_r0) {
-    b.check(b.d.vma_flag == 1, "vma_flag must be armed on current engine");
-    b.check(b.d.parity_flag == 1, "parity_flag must be armed on current engine");
     b.check(b.d.ma == 0x1234, "ma must be reloaded to 0x1234 on current engine");
   } else {
-    b.check(b.d.vma_flag == 0, "early OUTI (RFD1) must not arm vma_flag");
-    b.check(b.d.parity_flag == 0, "early OUTI (RFD1) must not arm parity_flag");
-    b.check(b.d.ma != 0x1234, "early OUTI (RFD1) must not reload ma to 0x1234");
+    b.check(b.d.ma == 0x123c, "early OUTI (RFD1) must keep the ordinary row address");
   }
+  if (on_r0) {
+    // seam() consumed CLKEN. The OUTI strobe releases before the next
+    // GA byte fetch. Check the clock used by the stand-alone pin drivers.
+    b.run(kClassicNClkEnPhase - 1);
+    b.check(b.d.cclk_p && !b.d.write_active, "OUTI must release before nCLKEN at the fixture phase");
+  }
+  b.pos(2, 0, 0);
+  b.check(b.d.ma == (on_r0 ? 0x1234 : 0x1244), "OUTI next-row address");
 }
 
 void test_outi_r5_rfd() { run_outi_r5_rfd(true); }
@@ -299,8 +304,10 @@ void test_out_r0_type1_widen() {
   // Program:
   // 0: LD BC, 0xBD3F (3 bytes: 01 3F BD) - write 63 to R0
   // 3: OUT (C), C    (2 bytes: ED 49)
-  // 5: HALT          (1 byte: 76)
-  b.load_prog(0, {0x01, 0x3F, 0xBD, 0xED, 0x49, 0x76});
+  // 5: Select R9, write 5 and halt, all within the widened line.
+  b.load_prog(0, {0x01, 0x3F, 0xBD, 0xED, 0x49,
+                  0x01, 0x09, 0xBC, 0xED, 0x49,
+                  0x01, 0x05, 0xBD, 0xED, 0x49, 0x76});
 
   b.pos(3, 3, 9);
   unsigned start_tick = b.ticks;
@@ -335,7 +342,13 @@ void test_out_r0_type1_widen() {
   b.check(b.d.row == 3, "row must remain 3 on current engine");
   b.check(b.d.line == 3, "line must remain 3 on current engine");
   b.check(b.d.c0 == 16, "c0 must continue past 15 to 16 on current engine");
-  b.check(b.d.pending == 1, "pending must be 1 on current engine");
+  // Rewrite R9 before the extended end. C9 continues and the RFD
+  // reload selects R12/R13 instead of the saved address of row three.
+  b.pos(3, 3, 63);
+  b.check(b.d.crtc_addr == 9, "R9 selection before extended end");
+  b.seam();
+  b.check(b.d.row == 3 && b.d.line == 4, "R9 cancels the original frame end");
+  b.check(b.d.ma == 0x1234, "R0 cancellation must reload MA");
 }
 
 enum class R7WritePhase { Fourth, Fifth, AfterCarry };
@@ -467,14 +480,14 @@ void p124_zero_outi(bool type1) {
   b.check(b.d.line==previous_line&&b.d.row==previous_row,
           "p124 zero departure must preserve C9/C4");
 }
-// French ACCC v1.11 §14.5.4 p.140 and §14.5.4.3 p.142, Type 1.
-// HARDWARE VERIFIED: stock CRTC 1, SHAKER BI 01E2 has continuous paper.
+// French ACCC v1.11 §14.5.4 pp.140–142: OUTI zero prevents HSYNC
+// starting on both types. Even a sub-dot pulse can clock the GA's R52.
+// HARDWARE VERIFIED [C1-R3-ZERO]: only the continuous paper on Type 1,
+// SHAKER BI 01E2. The pin and counter checks follow from the documented rule.
 // https://shaker.logonsystem.eu/images/cpc/CPC/BI_CRTC1_E.webp
-// The pin timing is inferred from the caller. Its
 // 5AFA OUTI writes zero on C0=R2. 5AFC restores 14 with OUT (C),H.
-// Watch through the restore: even a delayed start would black out paper.
-void test_type1_outi_zero() {
-  Bench b(true, 3, 63, 25, 38, 30, 7, 14, 14);
+void test_outi_zero(bool type1) {
+  Bench b(type1, 3, 63, 25, 38, 30, 7, 14, 14);
   // Select R3, set BC=BE03 and HL=0E2E (RAM aliases on the low byte).
   b.load_prog(0, {0x01,0x03,0xbc,0xed,0x49,0x01,0x03,0xbe,0x21,0x2e,0x0e,
                   0xed,0xa3,0xed,0x61,0x76});
@@ -482,18 +495,86 @@ void test_type1_outi_zero() {
   b.pos(1, 0, 60);
   b.d.cpu_reset = 0;
   b.until([&] { return b.d.write_active && b.d.t80_a == 0xbd03; });
-  b.check(b.d.crtc_addr == 3 && b.d.c0 == 13 && !b.d.t80_dout,
-          "OUTI did not straddle entry to C0=14");
+  b.check(b.d.crtc_addr == 3 && b.d.row == 1 && b.d.line == 1 && b.d.c0 == 13 &&
+          !b.d.t80_dout && b.d.seq == 1,
+          "expected late OUTI R3=0 at C0=13");
+  const unsigned start = b.ticks, before = b.d.ga_intcnt;
+  unsigned high_ticks = 0;
   bool restored = false;
-  for (unsigned i = 0; i < 32 * 64; ++i) {
-    if (b.d.write_active && b.d.crtc_addr == 3 && b.d.t80_dout == 14)
+  // Sample every master clock through the restore up to the next R2.
+  b.until([&] {
+    if (b.ticks == start + 8)
+      b.check(b.d.c0 == 14 && b.d.write_active && b.d.t80_a == 0xbd03 && !b.d.t80_dout,
+              "OUTI zero not held across entry to C0=R2");
+    if (b.d.write_active && b.d.t80_a == 0xbd03 && b.d.crtc_addr == 3 && b.d.t80_dout == 14)
       restored = true;
-    b.check(!b.d.raw_hs, restored ? "stale HSYNC after R3 restore" : "OUTI failed to suppress HSYNC");
-    b.tick();
-  }
+    high_ticks += b.d.raw_hs;
+    return b.d.line == 2 && b.d.c0 == 13 && b.d.cclk_n;
+  });
   b.check(restored, "missing R3 restore");
+  const unsigned after = b.d.ga_intcnt;
   b.pos(1, 2, 15);
   b.check(b.d.raw_hs, "next ordinary pulse missing");
+  b.pos(1, 2, 27);
+  b.check(b.d.raw_hs, "restored width 14 pulse ended early");
+  b.pos(1, 2, 29);
+  b.check(!b.d.raw_hs && b.d.ga_intcnt == after + 1, "ordinary pulse must clock R52 once");
+  std::cout << "[raw high clocks=" << high_ticks << ", R52=" << before << "->" << after
+            << ", next pulse ->" << unsigned(b.d.ga_intcnt) << "] ";
+  b.check(!high_ticks && after == before, "OUTI must suppress HSYNC and its R52 count");
+}
+
+// R0=7 brings C0 back to R2 while C3=8. A held extension to 11
+// precedes the terminal comparison. A direct Type 1 cut to 8 instead
+// creates a collision after it. French ACCC §15.3 pp.150–152 describes
+// the collision, not this write phase. MODEL LIMIT [C1-HSYNC-RESTART]
+// and [CRTC-HS-WINDOW]. Count the GA pulse independently of raw falls.
+void test_r3_collision(bool type1, bool held) {
+  Bench b(type1, 3, 7, 25, 38, 30, 7, 6, held ? 8 : 14);
+  auto &d = b.d;
+  if (held) {
+    // LD BC,BE00h / LD HL,0040h / OUTI / HALT
+    b.load_prog(0, {0x01,0,0xbe,0x21,0x40,0,0xed,0xa3,0x76});
+    b.prog_byte(0x40,11);
+  } else {
+    // LD BC,BD08h / OUT (C),C / HALT
+    b.load_prog(0, {0x01,8,0xbd,0xed,0x49,0x76});
+  }
+  b.until([&] { return d.c0 == 6 && !d.c3 && d.raw_hs; });
+  unsigned first_monitor = 0;
+  if (held) {
+    b.run(12 * 64);
+    b.until([&] { return d.c0 == 3; });
+  } else {
+    b.until([&] { return d.monitor_hs; });
+    b.check(d.c0 == 0 && d.c3 == 2, "first monitor pulse missed C3=2");
+    first_monitor = b.ticks;
+  }
+  d.cpu_reset = 0;
+  b.until([&] { return d.write_active; });
+  b.check(d.crtc_addr == 3 && d.t80_a == (held ? 0xbd00 : 0xbd08) &&
+          d.t80_dout == (held ? 11 : 8) && d.seq == (held ? 1 : 0x1f) &&
+          d.c0 == (held ? 5 : 6) && d.c3 == (held ? 7 : 8) && d.raw_hs && !d.monitor_hs,
+          "wrong R3 collision phase");
+  const unsigned before = d.ga_intcnt;
+  unsigned monitor_clocks = 0;
+  b.until([&] {
+    b.check(d.raw_hs && d.ga_intcnt == before, "collision counted a spurious fall");
+    // Both matches are on C0=6, eight characters apart. The GA
+    // should start both monitor pulses at the same point in the line.
+    if (!held && d.monitor_hs)
+      b.check(b.ticks == first_monitor + 8 * 64 + monitor_clocks,
+              "second monitor pulse late, early or interrupted");
+    monitor_clocks += d.monitor_hs;
+    return d.c0 == (held ? 1 : 5) && d.c3 == (held ? 11 : 15);
+  });
+  if (held) {
+    b.check(!monitor_clocks, "held extension restarted monitor sync");
+    b.run(16);
+    b.check(!d.raw_hs && d.ga_intcnt == before + 1, "extended pulse must end once at C3=11");
+  } else {
+    b.check(monitor_clocks == 4 * 64, "late match must restart one full monitor pulse");
+  }
 }
 
 int main(int argc, char **argv) {
@@ -516,7 +597,11 @@ int main(int argc, char **argv) {
     }
   };
 
-  run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", test_type1_outi_zero);
+  run_case("Type 1 direct R3 14 to 8 monitor restart", [] { test_r3_collision(true, false); });
+  run_case("Type 0 held R3 8 to 11", [] { test_r3_collision(false, true); });
+  run_case("Type 1 held R3 8 to 11", [] { test_r3_collision(true, true); });
+  run_case("Type 0 OUTI R3=0 at R2", [] { test_outi_zero(false); });
+  run_case("Type 1 SHAKER BI 01E2 OUTI R3=0", [] { test_outi_zero(true); });
   run_case("Type 1 OUT (C), C for R5 RFD", test_out_r5_rfd);
   run_case("Type 1 OUTI for R5 RFD", test_outi_r5_rfd);
   run_case("Type 1 OUTI for R5 RFD early miss (RFD1)", test_outi_r5_rfd_early_miss);

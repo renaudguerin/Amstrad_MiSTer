@@ -20,7 +20,55 @@ CI builds it with `USE_LUA=0`. For a local run, put `sjasmplus` on PATH.
 
 Behaviour changes require a deterministic test that fails before the fix and passes after it. Derive expected results from hardware or a cited primary source, not simulator output. The French Amstrad CPC CRTC Compendium is the written reference for classic CRTC rules; hardware observations outrank it.
 
-The fixed seed randomized CRTC soak reports a rolling hash. The current expected hash is at the top of [soak-golden-history.md](soak-golden-history.md). A behaviour preserving refactor should reproduce it; an intentional behaviour change can update it with an explanation.
+## Comparing classic CRTC revisions
+
+`make -C sim soak` checks the [current golden](soak-golden-history.md).
+`make -C sim soak-compare SOAK_REF=<commit>` builds a second model from Git
+and stops at the first differing type, character, clock phase and packed
+output word. The default reference is the last revision before the test
+conversion. Only the comparison needs that history. Use a reference with
+the same CRTC ports and the original three RTL filenames.
+
+Each chip runs separately with its type fixed. In a 64-clock character,
+the classic Gate Array drives CLKEN at phase 0 (S=03) and nCLKEN at
+phase 44 (S=E0), eleven 16 MHz steps later. The production T80 fixture
+checks that OUTI releases before nCLKEN. It shows OUT (C),r starting
+at phase 9 and OUTI at 57, both ending at phase 33 of the following
+character. The latter presents WRITE_HELD through phase 0, then ENABLE.
+The soak drives these strobe shapes with fixed-seed data and idle times.
+Some phase-9 data writes repeat without a register select, with starts
+4–7 characters apart. In the T80 fixture, OUT (C),C followed by zero to
+three NOPs and OUT (C),D gives those four intervals. The soak itself
+does not execute instructions. The synthetic direct-pin vectors isolate
+individual comparator edges with enables at ticks 0 and 8 of 16, except
+for the HSYNC reset-release and t33 terminal tests, which use the board
+clock and place the direct R3 store at +9.
+
+Both legacy register-only loads and v3 restores follow owner reset and
+apply on CLKEN (rtl/sna_apply.v). For v3, take the reference chip’s
+post-tick snapshot outputs as in rtl/sna_save_capture.v and replay the
+same image on both chips. The single-model hash uses its own outputs.
+Header AD holds the adjustment raster on Type 0 and C5 on Type 1.
+The Type 0 interlace VSYNC pin comes from PPI B separately from the
+logical pulse. This checks agreement across revisions. The directed
+restore and motherboard tests check continuation against a running chip.
+
+Immediately before every rising system clock, the soak compares four
+64-bit words in order and folds each into the rolling hash.
+
+1. MA, RA, HSYNC, HSYNC_RESTART, VSYNC, DE, FIELD, FRAME_FIELD and
+   CURSOR, followed by DO outside writes and a selected-read bit. The
+   motherboard ANDs DO onto the CPU bus even during memory accesses.
+   Both status and data reads stay asserted across all 64 phases.
+2. SNAP_ADDR, SNAP_HCC, SNAP_ROW, SNAP_LINE, SNAP_C5, SNAP_IN_ADJ,
+   SNAP_HSC, SNAP_HSYNC, SNAP_VSYNC_R and SNAP_VSW_ELAPSED.
+3. SNAP_REGS bits 63 through 0.
+4. SNAP_REGS bits 127 through 64.
+
+This compares behavior on the exercised inputs. The hardware replays and
+directed vectors decide correctness. Explain any intentional difference
+in the history before changing SOAK_EXPECT. To print a candidate hash
+without checking it, run `make -C sim soak SOAK_EXPECT=`.
 
 `make -C sim emu-lint` elaborates the core top with the production Verilog
 hierarchy. The VHDL and clock primitives use interface stubs. This target
