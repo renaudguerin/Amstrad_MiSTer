@@ -70,6 +70,7 @@ module full_phase_test;
             line(1, 384, 64, -1, 0);
         end
         pair(1, 256, 320, 6);   // two presentation dots plus four to centre
+        line(1, 768, 64, -1);   // looks like the expected 256 after truncation
         pair(5, 268, 332, 4);   // Type 1 direct cut at E+17
         pair(5, 268, 332, 4, 1);
         pair(1, 271, 335, 4);

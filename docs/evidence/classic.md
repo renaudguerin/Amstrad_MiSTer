@@ -533,7 +533,7 @@ common test and the limits of the timing evidence.
 - **Held OUTI** is unresolved. The text gives no exception for this
   instruction and the diagram does not resolve the store against the
   terminal comparison. The model applies a held store before comparison.
-  An extension can therefore suppress the old fall and the restart
+  A held width change can therefore suppress the old fall and the restart
   described on p.151. See CRTC-HS-WINDOW for the proposed measurement.
 - **Replayed by:** `t33a_type0_r3_terminal_write_preserves_c3_overflow`,
   `t33b_type0_r3_terminal_write_earliest_restart_phase`,
