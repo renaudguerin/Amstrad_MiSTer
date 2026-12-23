@@ -5,7 +5,7 @@
 // fixed Mode 3 bitplane decoding and cadence: French ACCC v1.11 §9.1 p47, §9.3.4.3.4 p63;
 // GA40010 ordinary 2->0 transition residual 5: French ACCC v1.11 §9.3.4.3.1 p59 (not p60 GA40007/8);
 // Same-mode R3.JIT: French ACCC v1.11 §9.3.4 pp56–57.
-// Short Type 0 R3.JIT blackout widths: §14.5.4.1 p141 (GA40010).
+// Short Type 0/1 R3.JIT blackout widths: §14.5.4.1 p141 and §14.5.4.3 p142 (GA40010).
 // Fixture absolute clocks are from verified test harness alignment, not physical measurements.
 // Pixel/blank oracles evaluate public classic RGB and true fullblank from
 // independent French bitplanes/source oracles, without model metadata.
@@ -59,7 +59,7 @@ struct TestCase {
     bool short_r3_jit = false;
 };
 
-// 27 mixed/same-mode controls and 8 fixed ordinary 2->0 controls
+// 29 mixed/same-mode controls and 8 fixed ordinary 2->0 controls
 const std::vector<TestCase> ALL_CASES = {
     // --- Retained mixed/same-mode cases ---
     {"ordinary_2to0-type0-2to0", true, false, 2, 22, 22, 2, 0, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}},
@@ -105,7 +105,9 @@ const std::vector<TestCase> ALL_CASES = {
     {"jit-same-mode2-type1", false, false, 14, 20, 2, 2, 2, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, true},
     {"jit-same-mode3-type1", false, false, 14, 20, 2, 3, 3, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, true},
     {"jit-short-r3-zero-type0", false, false, 14, 22, 0, 2, 2, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true},
-    {"jit-short-r3-one-type0", false, false, 14, 21, 1, 2, 2, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true}
+    {"jit-short-r3-one-type0", false, false, 14, 21, 1, 2, 2, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true},
+    {"jit-short-r3-zero-type1", false, false, 14, 22, 0, 2, 2, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true},
+    {"jit-short-r3-one-type1", false, false, 14, 21, 1, 2, 2, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true}
 };
 
 struct CaseResult {
@@ -117,6 +119,7 @@ struct CaseResult {
     unsigned rgb_bad = 0;
     unsigned blank_constraints = 0;
     unsigned blank_bad = 0;
+    bool hs_fall_bad = false;
     bool pass = false;
 };
 
@@ -205,6 +208,8 @@ CaseResult run_case(const TestCase& c) {
             if (relative != 840 || d.c0 != 22 || d.dbg_char_phase != 8 || d.cpu_addr != 0xbd03 ||
                 d.crtc_reg != (c.ordinary ? 2 : 3) || d.r2_value != c.r2 || d.r3_value != c.width)
                 fail_setup("CRTC accepted write phase/selection/old registers");
+            if (c.short_r3_jit && d.crtc_data != c.value)
+                fail_setup("short OUT (C),E data");
             if (!c.ordinary && !c.fixed && (!d.raw_hs || d.hsc != c.value))
                 fail_setup("genuine R3.JIT requires active HS at the written C3");
             if (!store_tick) {
@@ -321,7 +326,7 @@ CaseResult run_case(const TestCase& c) {
     if (rmr_edges != 8 || marker_loads != 6 || store_tick != 840 || store_c0 != 22 || store_phase != 8 || wait_samples != 104)
         throw std::runtime_error("ACTUAL_SETUP_GUARD complete CPU/READY/marker counts " + std::string(c.name));
     if (c.short_r3_jit) {
-        if (rise_tick != 704u + 64u * (c.r2 - 20u) || !fall_tick)
+        if (rise_tick != 704u + 64u * (c.r2 - 20u) + 4 * c.type || !fall_tick)
             throw std::runtime_error("ACTUAL_SETUP_GUARD short rawHS setup " + std::string(c.name));
     } else if (!c.fixed && (rise_tick != (c.ordinary ? 832u : 704u) + 4 * c.type ||
                            fall_tick != (c.ordinary ? 960u : 841u) + 4 * c.type)) {
@@ -334,16 +339,29 @@ CaseResult run_case(const TestCase& c) {
     const unsigned source_origin = c.ordinary ? 827 : 699;
 
     if (c.short_r3_jit) {
-        // Both Mode 2 inks are nonblack. The fixture's GA RGB begins blanking
-        // eleven clocks after raw HS rises. The French chart specifies the
-        // four- and twenty-dot spans, including the first lit dot after each.
-        const unsigned first_blank = rise_tick + 11;
-        const unsigned end_blank = first_blank + 4 * (4 + 16 * c.value);
+        // French ACCC pp.141–142, 40010 rows. Black starts at M2 slot
+        // 4/5 of R2 and stops before slot 8 of the OUT character. Both
+        // inks are lit. Check every clock including both adjacent dots.
+        const unsigned r2_origin = source_origin + 64 * (c.r2 - 20);
+        const unsigned first_blank = r2_origin + 4 * (4 + c.type);
+        const unsigned end_blank = r2_origin + 4 * (16 * c.value + 8);
+        // The 40010 samples HS two dots before DAC output. A post-edge
+        // fall may land anywhere from the last black sample up to (but
+        // excluding) the first lit sample. No sub-dot phase is measured.
+        const unsigned first_lit_sample = end_blank - 8;
+        res.hs_fall_bad = fall_tick < first_lit_sample - 4 || fall_tick >= first_lit_sample;
+        unsigned black_clocks = 0;
         for (unsigned tick = first_blank - 4; tick < end_blank + 4; ++tick) {
             const bool expected_black = tick >= first_blank && tick < end_blank;
             ++res.blank_constraints;
+            black_clocks += recorded_rgb[tick] == 0;
             res.blank_bad += ((recorded_rgb[tick] == 0) != expected_black);
         }
+        if (res.hs_fall_bad || res.blank_bad)
+            std::cerr << c.name << " raw HS [" << rise_tick << "," << fall_tick
+                      << "), expected fall [" << first_lit_sample - 4 << "," << first_lit_sample
+                      << "), black M2 dots " << black_clocks / 4.0 << " expected "
+                      << (end_blank - first_blank) / 4 << "\n";
     } else if (c.same_mode_jit) {
         // Same-mode JIT controls: independently qualified fixed 192-clock sequence masked by JIT black
         // French ACCC v1.11 §9.3.4 pp56-57 (table); fixed Mode 3 French §9.1 p47, §9.3.4.3.4 p63.
@@ -448,7 +466,7 @@ CaseResult run_case(const TestCase& c) {
         }
     }
 
-    res.pass = (res.rgb_bad == 0 && res.blank_bad == 0);
+    res.pass = (res.rgb_bad == 0 && res.blank_bad == 0 && !res.hs_fall_bad);
     return res;
 }
 
@@ -494,10 +512,11 @@ int main(int argc, char** argv) {
                       << " RGB_bad: " << std::setw(3) << res.rgb_bad
                       << " Blank_bad: " << std::setw(3) << res.blank_bad;
             if (!res.pass) {
-                std::cout << "  (mismatch: ";
-                if (res.rgb_bad > 0 && res.blank_bad > 0) std::cout << "RGB+Blank mismatch)";
-                else if (res.rgb_bad > 0) std::cout << "RGB mismatch)";
-                else std::cout << "blank mismatch)";
+                std::cout << "  (mismatch:";
+                if (res.hs_fall_bad) std::cout << " HS fall";
+                if (res.rgb_bad) std::cout << " RGB";
+                if (res.blank_bad) std::cout << " blank";
+                std::cout << ")";
             }
             std::cout << "\n";
 
