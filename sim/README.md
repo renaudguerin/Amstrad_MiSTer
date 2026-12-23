@@ -40,7 +40,9 @@ Some phase-9 data writes repeat without a register select, with starts
 4–7 characters apart. In the T80 fixture, OUT (C),C followed by zero to
 three NOPs and OUT (C),D gives those four intervals. The soak itself
 does not execute instructions. The synthetic direct-pin vectors isolate
-individual comparator edges with enables at ticks 0 and 8 of 16.
+individual comparator edges with enables at ticks 0 and 8 of 16, except
+for the HSYNC reset-release and t33 terminal tests, which use the board
+clock and place the direct R3 store at +9.
 
 Both legacy register-only loads and v3 restores follow owner reset and
 apply on CLKEN (rtl/sna_apply.v). For v3, take the reference chip’s

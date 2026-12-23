@@ -110,6 +110,11 @@ public:
     TestBench(const TestBench&) = delete;
     TestBench& operator=(const TestBench&) = delete;
 
+    void use_board_clock() {
+        character_clocks_ = kClassicCharacterClocks;
+        nclken_phase_ = kClassicNClkEnPhase;
+    }
+
     void set_crtc_type(unsigned type) {
         if (type > 1) {
             fail("CRTC type 0 or 1", type);
@@ -135,7 +140,7 @@ public:
         while (tick_in_character_ != kClkEnPhase) {
             clock_tick();
         }
-        for (unsigned tick = 0; tick < kClockTicksPerCharacter; ++tick) {
+        for (unsigned tick = 0; tick < character_clocks_; ++tick) {
             clock_tick();
         }
 
@@ -154,7 +159,7 @@ public:
     }
 
     void write_selected_register_at_nclken(std::uint8_t value) {
-        store_selected_register_at(kNClkEnPhase, value);
+        store_selected_register_at(nclken_phase_, value);
     }
 
     void write_selected_register_at_clken(std::uint8_t value) {
@@ -302,7 +307,7 @@ public:
 
     void run_characters(std::uint64_t characters) {
         for (std::uint64_t character = 0; character < characters; ++character) {
-            for (unsigned tick = 0; tick < kClockTicksPerCharacter; ++tick) {
+            for (unsigned tick = 0; tick < character_clocks_; ++tick) {
                 clock_tick();
             }
         }
@@ -541,7 +546,7 @@ public:
     std::string timestamp() const {
         std::ostringstream text;
         text << "character " << character_cycles_ << ", tick "
-             << tick_in_character_ << '/' << kClockTicksPerCharacter
+             << tick_in_character_ << '/' << character_clocks_
              << ", trace-time " << trace_time_;
         return text.str();
     }
@@ -564,8 +569,8 @@ private:
         const bool after_strobe =
             !dut_->CRTC_TYPE && dut_->SNAP_ADDR == 4;
         const unsigned strobe_phase =
-            (phase + kClockTicksPerCharacter - (after_strobe ? 1 : 0)) %
-            kClockTicksPerCharacter;
+            (phase + character_clocks_ - (after_strobe ? 1 : 0)) %
+            character_clocks_;
         while (tick_in_character_ != strobe_phase) {
             clock_tick();
         }
@@ -590,7 +595,7 @@ private:
     void clock_tick() {
         const unsigned active_phase = tick_in_character_;
         dut_->CLKEN = active_phase == kClkEnPhase;
-        dut_->nCLKEN = active_phase == kNClkEnPhase;
+        dut_->nCLKEN = active_phase == nclken_phase_;
 
         dut_->CLOCK = 0;
         eval_and_dump();
@@ -600,7 +605,7 @@ private:
         eval_and_dump();
 
         tick_in_character_ =
-            (tick_in_character_ + 1) % kClockTicksPerCharacter;
+            (tick_in_character_ + 1) % character_clocks_;
         if (active_phase == kClkEnPhase) {
             ++character_cycles_;
             ++total_characters_;
@@ -631,6 +636,8 @@ private:
     vluint64_t trace_time_ = 0;
     std::uint64_t character_cycles_ = 0;
     std::uint64_t total_characters_ = 0;
+    unsigned character_clocks_ = kClockTicksPerCharacter;
+    unsigned nclken_phase_ = kNClkEnPhase;
     unsigned tick_in_character_ = 0;
 };
 
@@ -1903,6 +1910,22 @@ void test_type0_r0_zero_suppresses_nonzero_r2_hsync(TestBench& test) {
         } else {
             test.expect_hsync_low("type 0 R0=0 cannot reach nonzero R2");
         }
+    }
+}
+
+// MODEL LIMIT [CRTC-HS-WINDOW]. On CLKEN release Type 0 can
+// still see C0=0 before the first increment. Type 1 samples later.
+void test_hsync_reset_release(TestBench& test) {
+    test.use_board_clock();
+    for (unsigned type : {0u, 1u}) {
+        test.set_crtc_type(type);
+        test.write_register(0, 63);
+        test.write_register(2, 0);
+        test.write_register(3, 4);
+        test.reset();
+        test.run_clock_ticks(1);
+        test.expect_byte("reset release increments C0", 1, test.hcc());
+        test.expect_byte("departing zero starts only Type 0", !type, test.raw_hsync());
     }
 }
 
@@ -9097,24 +9120,10 @@ void test_type1_frame_origin_realigns_parity_c9(TestBench& test) {
     test.expect_line("t32a odd frame origin seeds C9=1", 1);
 }
 
-// IA-1 / BL-025: French ACCC v1.11 sections 15.3.2-15.3.3 pp.150-151.
-//
-// Paper route (the p.151 chronogram): start type 0 with R2=11/R3l=10,
-// relocate R2 to 21 while the first pulse is active, and update R3l to 1
-// exactly after the C0=21 CLKEN edge has advanced C3l to 10.  At that
-// instant C0 is both the relocated R2 and the old R2+R3l terminal position.
-// The R3l modification makes C3l overflow rather than reset: 10, 11, ...,
-// 15, 0, 1.  The raw CRTC HSYNC nevertheless falls at the old terminal and
-// restarts without resetting C3l.
-//
-// run_to_c0() stops immediately after the CLKEN edge, at testbench phase 1.
-// The data write therefore lands on the following master CLOCK edge.  The
-// standalone harness has kClockTicksPerCharacter=16; the existing F20
-// production phase model represents one Pixel-M2 by four master ticks, so
-// the French "3.5 Pixel-M2 environ" earliest restart is 14 ticks for this
-// deliberately controlled phase.  This is not a universal timing oracle for
-// other bus phases.
+// French ACCC §§15.3.2–3 pp.150–151. At C0=21, C3 reaches 10
+// with R2 already relocated there. Use the production OUT phase (+9).
 void t33_prepare_type0_r3_terminal_collision(TestBench& test) {
+    test.use_board_clock();
     test.set_crtc_type(0);
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
         {0, 63}, {1, 40}, {2, 11}, {3, 0x0a}, {4, 63},
@@ -9137,6 +9146,10 @@ void t33_prepare_type0_r3_terminal_collision(TestBench& test) {
     test.run_to_c0(21);
     test.expect_hsync_counter("t33 terminal precondition C3l=10", 10);
     test.expect_hsync_high("t33 terminal precondition first HSYNC still high");
+    for (unsigned tick = 1; tick <= 8; ++tick) {
+        test.run_clock_ticks(1);
+        test.expect_hsync_low("t33 old terminal falls before OUT");
+    }
 }
 
 void t33_type0_r3_terminal_write_preserves_c3_overflow(TestBench& test) {
@@ -9169,32 +9182,25 @@ void t33_type0_r3_terminal_write_preserves_c3_overflow(TestBench& test) {
 void t33_type0_r3_terminal_write_earliest_restart_phase(TestBench& test) {
     t33_prepare_type0_r3_terminal_collision(test);
     test.write_selected_register_now(1);
-    test.expect_hsync_low("t33b old pulse ends on the R3l write edge");
+    test.expect_hsync_low("t33b pin still low on OUT");
 
-    // Four master ticks per Pixel-M2 in the F20 production-phase contract:
-    // 13 intervening ticks remain low, and the 14th raises the raw pin.
-    for (unsigned tick = 0; tick < 13; ++tick) {
+    // French §15.3.3 p.151 relates this restart to R2.JIT. Four clocks
+    // per Mode 2 dot. Use the DH 0307 phase window, not an exact clock.
+    unsigned gap = 8; // +1 fall through +9 store
+    while (!test.raw_hsync() && gap < 18) {
         test.run_clock_ticks(1);
-        test.expect_hsync_low(
-            "t33b earliest restart stays low through master tick " +
-            std::to_string(tick + 1));
+        ++gap;
     }
-    test.run_clock_ticks(1);
-    test.expect_hsync_high(
-        "t33b controlled write restarts after 14 ticks (about 3.5 Pixel-M2)");
+    test.expect_hsync_high("t33b restarts by 18 clocks after the fall");
+    test.expect_high("t33b no restart before 15 clocks", gap >= 15);
 
     // Control from section 15.3.1 p.150: without modifying R3l at the same
     // terminal position, type 0 must not glue a second HSYNC onto the first.
     t33_prepare_type0_r3_terminal_collision(test);
-    test.run_clock_ticks(1);  // ordinary old-R3l terminal at phase 1
-    test.expect_hsync_low("t33b no-R3-write control ends the first pulse");
-    for (unsigned tick = 0; tick < 14; ++tick) {
+    while (test.hcc() == 21) {
         test.run_clock_ticks(1);
-        test.expect_hsync_low(
-            "t33b no-R3-write control stays low at master tick " +
-            std::to_string(tick + 1));
+        test.expect_hsync_low("t33b no restart without OUT");
     }
-    test.run_to_c0(22);
     test.expect_hsync_counter("t33b no-R3-write control resets C3l", 0);
     test.expect_hsync_low("t33b no-R3-write control has no restart");
 }
@@ -9211,13 +9217,9 @@ void t33_type0_r3_terminal_restart_lifecycle(TestBench& test) {
     test.reset();
     expect_no_restart();
 
-    // A snapshot replaces the counter/register context that justified the
-    // terminal event, so the pending phase must not survive it either.
+    // Loading a different R2 before the late sample removes the match.
     t33_prepare_type0_r3_terminal_collision(test);
     test.write_selected_register_now(1);
-    // Move R2 away before loading. Otherwise C0=R2 can start a fresh
-    // pulse on the load edge and conceal a stale scheduled restart.
-    test.write_register(2, 50);
     const std::array<std::uint8_t, 10> snapshot = {
         63, 40, 50, 0x01, 63, 0, 63, 63, 0, 7,
     };
@@ -9228,12 +9230,17 @@ void t33_type0_r3_terminal_restart_lifecycle(TestBench& test) {
     // terminal collision it must not arm the unexpected restart path.
     t33_prepare_type0_r3_terminal_collision(test);
     test.write_selected_register_now(0);
-    for (unsigned tick = 0; tick < 14; ++tick) {
-        test.run_clock_ticks(1);
-        test.expect_hsync_low(
-            "t33c R3l=0 remains low at master tick " +
-            std::to_string(tick + 1));
-    }
+    expect_no_restart();
+
+    // An OUTI starting at +57 belongs to the next character. The
+    // departing C0=R2 can no longer restart when that write arrives.
+    t33_prepare_type0_r3_terminal_collision(test);
+    test.run_clock_ticks(48);
+    test.held_write_selected_register(1, 1);
+    test.expect_byte("held write crossed into C0=22", 22, test.hcc());
+    test.expect_hsync_counter("no count from departing match", 0);
+    test.expect_hsync_low("no restart on held write");
+    expect_no_restart();
 }
 
 // N-9: INTERLACE SYNC (R8=1) offsets VSYNC by half a line but does not
@@ -11307,6 +11314,7 @@ int main(int argc, char** argv) {
         {"t09a_type0_r0_zero_suppresses_nonzero_r2_hsync",
          "ACCC v1.10 section 13.2.1; F5",
         test_type0_r0_zero_suppresses_nonzero_r2_hsync},
+        {"hsync_reset_release", "MODEL LIMIT [CRTC-HS-WINDOW]", test_hsync_reset_release},
         {"t09b_type0_r0_zero_allows_r2_zero_hsync",
          "ACCC v1.10 sections 13.2.1 and 15.3; F5",
         test_type0_r0_zero_allows_r2_zero_hsync},
