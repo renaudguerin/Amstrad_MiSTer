@@ -457,41 +457,41 @@ always @(posedge CLOCK) begin
 	else if (store[1] && hcc == DI) hde <= 0;
 end
 
-// French §§18.1,18.2.2,18.3.2 pp.189,191. Compare after each fetch:
-// the incoming counters at CLKEN, the current ones at nCLKEN. A held
-// write has not reached the bank. Parity still samples stored R6 only.
-wire [6:0] display_row = CLKEN && (row_new || carry) ? row_next : row;
-wire [4:0] display_line = CLKEN && line_new ? line_next : line;
-wire [7:0] display_h = CLKEN ? hcc_next : hcc;
+// French §§18.1,18.2.2,18.3.2 pp.189,191. HARDWARE VERIFIED [C0-R6-CHAR]
+// An R6 write changes paper from the character after the write.
+// MODEL LIMIT [C0-R6-CHAR] Sample R6 as C0 advances. The outgoing character
+// catches a write on the last one of a row, the incoming one a new row.
+// A held write has not reached the bank. Parity still samples stored R6 only.
 wire [6:0] displayed = store[6] ? DI[6:0] : R6_v_displayed;
-wire first_raster = display_row == 0 && display_line == 0;
+wire [6:0] row_in = (row_new || carry) ? row_next : row;
+wire [4:0] line_in = line_new ? line_next : line;
+wire first_raster = row == 0 && line == 0;
+wire first_raster_in = row_in == 0 && line_in == 0;
 // MODEL LIMIT [C0-R6-WRITE-APERTURE] On the first raster only R1
 // makes the conflict definitive, including a match written there.
-wire close_display = display_row == displayed &&
-                     (!first_raster || display_h == R1_h_displayed);
-wire zero = row == 0 && line == 0 && R6_v_displayed == 0;
-reg vde;
+wire close_out = row == displayed && (!first_raster || hcc == R1_h_displayed);
+wire close_in = row_in == displayed && (!first_raster_in || hcc_next == R1_h_displayed);
+// HARDWARE VERIFIED [C0-R6-ZERO-BYTES] SHAKER pages AP 009C/D/F and
+// B7 01BC show border on the even byte and paper on the odd.
+reg vde, zero_mask;
+// MODEL LIMIT [C0-R6-FROZEN-BORDER] A positive restore before
+// thaw keeps the border until origin. Thaw first resumes alternation.
+wire frozen_close = r0_frozen && zero_mask && displayed != 0;
 always @(posedge CLOCK) begin
 	if (!nRESET) vde <= 0;
 	else if (SNA_LOAD && SNA_V3) vde <= sna_vde;
-	// MODEL LIMIT [C0-R6-FROZEN-BORDER] A positive restore before
-	// thaw keeps the border until origin. Thaw first resumes alternation.
-	else if (r0_frozen && zero && store[6] && DI[6:0] != 0) vde <= 0;
-	else if (CLKEN || nCLKEN)
-		vde <= (vde || (CLKEN && frame_new_w)) && !close_display;
+	else if (CLKEN)
+		vde <= (frame_new_w || (vde && !close_out && !frozen_close)) && !close_in;
+
+	if (!nRESET || SNA_LOAD) zero_mask <= 0;
+	else if (CLKEN) zero_mask <= first_raster_in && displayed == 0;
 end
 
-// HARDWARE VERIFIED [C0-R6-ZERO-BYTES] SHAKER pages AP 009C/D/F and
-// B7 01BC show border on the even byte and paper on the odd. Use live R6 for AP.
-// MODEL LIMIT [C0-R6-WRITE-APERTURE] At frozen origin only, let an
-// already open even byte finish before applying the mask (SHAKER BU 021B).
-reg late_byte, zero_at_start;
+// The Gate Array fetches the odd byte after nCLKEN.
+reg late_byte;
 always @(posedge CLOCK) begin
 	if (!nRESET || (SNA_LOAD && SNA_V3)) late_byte <= 0;
 	else if (CLKEN || nCLKEN) late_byte <= nCLKEN;
-
-	if (!nRESET || SNA_LOAD) zero_at_start <= 0;
-	else if (CLKEN) zero_at_start <= first_raster && displayed == 0;
 end
 
 // MODEL LIMIT [C0-R6-ROW-DISPLAY] CURSOR uses the same vertical
@@ -499,9 +499,8 @@ end
 wire cursor_enable = hde && vde;
 // French §§17.6.2,19.2.4 pp.188,196. The substituted border masks
 // the terminal odd byte. Each skew tap samples the outgoing odd byte.
-wire even_border = zero && (!r0_frozen || zero_at_start);
 wire odd_border = hcc == R0_h_total && R1_h_displayed > R0_h_total;
-wire raw_de = cursor_enable && !(late_byte ? odd_border : even_border);
+wire raw_de = cursor_enable && !(late_byte ? odd_border : zero_mask);
 reg [1:0] skew;
 always @(posedge CLOCK) begin
 	if (SNA_LOAD && SNA_V3) skew <= {2{sna_hde && sna_vde}};

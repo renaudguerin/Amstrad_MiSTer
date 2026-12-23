@@ -300,20 +300,19 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **Replayed by:** `classic-crtc-probe3-test`, which holds all 46 rows and both
   pages. The values the RTL gives instead are listed there apart from the measured
   ones.
-- **Known mismatches** remain on two trials and both pictures.
+- **Known mismatches** remain on two trials. Both pictures match.
 
   | Trial | CPC 664 | RTL | Entry |
   |---|---|---|---|
   | 000 | `0000 0150` | `0000 0168` | C0-IVM-ODD-R9-ENTRY |
   | 022 | `0001 0138` | `0000 0138` | CRTC-HS-WINDOW |
-  | V1, V2 | cut at byte 42, 44 | 41, 43 | below |
 
 - **Measured, R6 cut.** V1 writes R6=12 on raster 1 of row 12, at C0=20 by
   `OUT (C),r8`. V2 does it by OUTI. The white band stops on that line and does not
   come back below it. It stops at byte 42.0 on V1 and 44.0 on V2. On the CPC 6128 the
-  same program stops it at 40.0 and 42.0 (C1-PROBE-3). The RTL gives 41 and 43 on
-  both chips. So each machine cuts on a character boundary, the CRTC 0 one character
-  later than the CRTC 1, and an OUTI one character later than an OUT.
+  same program stops it at 40.0 and 42.0 (C1-PROBE-3). So each machine cuts on a
+  character boundary, the CRTC 0 one character later than the CRTC 1, and an OUTI one
+  character later than an OUT (C0-R6-CHAR).
 - **How the cut was read.** The dashes above the band start and end at known bytes.
   A smooth surface through their 138 to 140 ends gives the byte at any point of the
   photograph, with a scatter of under 0.1 byte. The step in the lower edge of the
@@ -691,6 +690,38 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **Open:** The match is applied to every write of C4. Z8 covers only the carry
   caused by the widening.
 
+### C0-R6-CHAR
+
+- **Rule:** A write to R6 changes paper from the character after the write. This
+  holds for the close at C4=R6 and for the start and end of the R6=0 mask.
+- **Measured:** CPC 664, CRTC 0, pages V1 and V2 of C0-PROBE-3 (D10), 2026-12-23.
+  OUT at C0=20 stops the ink at byte 42.0, OUTI at C0=20 at byte 44.0.
+- **Measured:** Logon System's SHAKER 2.7 photographs of an original CPC with
+  CRTC 0. Bytes count from the left edge of paper. The writes are all `OUT (C),r8`.
+
+  | Page | First write | Photograph |
+  |---|---|---|
+  | 009D | R6=0, C4=C9=0, C0=9 | gaps from 20.2, 22.2, 24.2, 26.2, 36.1 and 38.1, each one byte |
+  | 009F | R6=0, C4=C9=0, C0=7 | gap centres 16.5, 18.7, 20.3, 22.5 |
+  | 009E, 00A4 | R6=0, C4=0 C9=1, C0=9 | stops at 20.1 and 20.2 |
+  | 00A5 | R6=C4=9, C0=4 | stops at 10.2 |
+  | 00AE | R6=C4=37 in adjustment, C0=4 | stops at 10.0 |
+  | 00AC | R6=0, C4=38, C0=4 | no change |
+
+- **How they were read.** The caption glyphs give the scale along the line, and the
+  field width at the raster corrects it. The error is taken as half a byte.
+- **Bounds.** A close leaves the odd byte fetched as C0 advances and removes the
+  even byte fetched 44 clocks later. The change reaches the Gate Array between the
+  two. The R6=0 mask touches even bytes only, so its bounds are one character apart.
+- **MODEL LIMIT [C0-R6-CHAR]** R6 is sampled when C0 advances, against the character
+  that ends and the one that begins. The outgoing comparison keeps a match written on
+  the last character of a row. The internal clock is not measured, nor the effect on
+  CURSOR. A nonzero skew delays the result by its one or two characters.
+- **Replayed by:** `classic-crtc-probe3-test` (V1, V2) and `classic-r3-position-test`,
+  which makes the writes of each SHAKER page at the same C4, C9 and C0.
+- **Source:** `IMG_5195`, `IMG_5196` and the `AP_CRTC0_B`, `C`, `D`, `E`, `F`, `I` and
+  `K` photographs under `images/cpc/CPC/` on the SHAKER site.
+
 ### C0-R6-ROW-DISPLAY
 
 - **Rule:** A true frame origin opens vertical display. A match of C4
@@ -717,7 +748,9 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 
 - **Rule:** At frozen C0=C4=C9=0, thawing with R6 still zero resumes
   first-line alternation (French §18.3.2 p.191). Restoring R6 to a
-  positive value before thaw holds border until true origin.
+  positive value before thaw holds border until true origin. The
+  restore is sampled at CLKEN like any other R6 change (C0-R6-CHAR), so
+  the odd byte of the character that receives it still shows paper.
 - **Replayed by:** `type0_frozen_origin_r6_restore_order`, from SHAKER BU 021B.
 - **Open:** BU constrains the restore order. The same rule applies if
   R6 was already zero before freeze. In the 2026-12-23 pin replay,
@@ -729,10 +762,9 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 
 ### C0-R6-WRITE-APERTURE
 
-- **Rule:** Compare after each GA byte fetch, on current counters at
-  nCLKEN and incoming counters at CLKEN. An enabled write supplies
-  R6 immediately. A held write waits for ENABLE. The first-line even
-  byte mask is live except when frozen, where an open byte finishes.
+- **Rule:** On the first raster a match closes display only at C0=R1.
+  R6 is compared as C0 advances (C0-R6-CHAR), so a write during C0=R1
+  still counts. A held write waits for ENABLE.
 - **Replayed by:** `crtc-cpu-phase-test` checks BU at the GA DAC.
   `type0_r6_deadline` checks R6=0 at C0=39,40,41 for R1=40, moving
   R1 onto C0 and a zero R1 at origin. `type0_static_r6_r1_40`,
@@ -755,7 +787,7 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   AP 009C shows 40 dashes of eight dots across R1=40, with a pitch of 16.
   B7 01BC shows border on the even byte above `C`, display on the odd byte
   above `R`, and border on C0=63 left of `C`. AP 009D and 009F show notches on
-  even bytes for R6=0 and R6=8 written mid-line.
+  even bytes for R6=0 and R6=8 written mid-line. C0-R6-CHAR gives their positions.
 - **Replayed by:** `t34a_type0_r6_zero_first_line_cancellation`,
   `classic-r3-position-test`.
 - **Source:** `AP_CRTC0_A2.webp`, `B7_CRTC0_I.webp`, `AP_CRTC0_B.webp` and

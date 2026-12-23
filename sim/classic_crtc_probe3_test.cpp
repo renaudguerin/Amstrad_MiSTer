@@ -138,8 +138,8 @@ static_assert(std::size(kFirst6128) == 6 && std::size(kRerun6128) == 6);
 struct Cut { double at, error; };
 struct Page { int chip, number; const char *photo, *measured, *rtl; Cut cut; };
 constexpr Page kPages[] = {
-    {0, 1, "IMG_5195", "0-11 12:0 cut _102", "0-11 12:0 cut41 _102", {42, 0.5}},
-    {0, 2, "IMG_5196", "0-11 12:0 cut _102", "0-11 12:0 cut43 _102", {44, 0.5}},
+    {0, 1, "IMG_5195", "0-11 12:0 cut _102", nullptr, {42, 0.5}},
+    {0, 2, "IMG_5196", "0-11 12:0 cut _102", nullptr, {44, 0.5}},
     {1, 1, "IMG_5198", "0-11 12:0 cut _102", "0-11 12:0 cut41 _102", {40, 0.5}},
     {1, 2, "IMG_5199", "0-11 12:0 cut _102", "0-11 12:0 cut43 _102", {42, 0.5}},
     {1, 3, "IMG_5200", "0-3 4:01 0:234567 1-20", nullptr, {}},

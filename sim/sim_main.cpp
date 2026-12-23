@@ -8633,6 +8633,7 @@ void test_type0_frozen_origin_r6_restore_order(TestBench& test) {
         if (restore_r6_first) {
             test.expect_de_low("BU nonzero-to-zero R6 blanks the frozen origin");
             test.write_selected_register_now(13);
+            test.run_characters(4); // Stock OUTs are at least four characters apart.
         }
         test.write_register(0, 63);
         for (unsigned tick = 0; tick < kClockTicksPerCharacter && test.c0() == 0; ++tick)

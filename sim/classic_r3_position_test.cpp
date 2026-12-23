@@ -6,9 +6,10 @@
 #include "verilated.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <iostream>
-#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -215,9 +216,14 @@ struct GaLoad {
  unsigned c0, c4, c9, seq, raw_de, shift;
  bool de;
  uint8_t byte;
- // CPU bus view, independent of CRTC DE: the last R6 value written on the
- // CRTC data port and the clocks since that write began.
- unsigned r6_bus, r6_age;
+};
+
+// Start of a CPU data write to R6, on the bus.
+struct R6Write {
+ unsigned value, c4, c9, c0;
+ bool operator==(const R6Write& o) const {
+  return value == o.value && c4 == o.c4 && c9 == o.c9 && c0 == o.c0;
+ }
 };
 
 // French ACCC v1.11 §14.4 pp.134–135: a one-character wider shaped sync
@@ -233,6 +239,7 @@ struct Lockstep {
  vector<uint8_t> rgb, hs, ce;
  vector<uint32_t> crtc, bus;
  vector<unsigned> mode_write_c0;
+ vector<R6Write> r6_writes;
 };
 
 Lockstep capture_lockstep(
@@ -256,18 +263,11 @@ Lockstep capture_lockstep(
  out.loads.reserve(window_clocks / 32);
  out.rgb.reserve(window_clocks); out.hs.reserve(window_clocks); out.ce.reserve(window_clocks);
  out.crtc.reserve(window_clocks);
- unsigned r6_bus = rows, r6_age = 1u << 20;
  bool write_level = false, ctrl_level = false, pal_level = false;
  for (unsigned n = 0; n < window_clocks; n++) {
   const auto p = b.tick();
-  // A held write repeats one value; its first qualified clock changes R6.
   const bool write = b.d.crtc_data_write && b.d.crtc_reg == 6;
-  if (write && !write_level) {
-   r6_bus = b.d.crtc_data;
-   r6_age = 0;
-  } else if (r6_age < (1u << 20)) {
-   r6_age++;
-  }
+  if (write && !write_level) out.r6_writes.push_back({b.d.crtc_data, p.c4, p.c9, p.c0});
   write_level = write;
   const bool ctrl = b.d.ga_ctrl_accept, pal = b.d.border_accept || b.d.ink_accept;
   if ((ctrl && !ctrl_level) || (pal && !pal_level))
@@ -280,7 +280,7 @@ Lockstep capture_lockstep(
   if (p.ce && (p.seq == 0xe0 || p.seq == 0x03)) {
    const bool de = bool(b.d.ga_buffer_de);
    out.loads.push_back(GaLoad{p.c0, p.c4, p.c9, p.seq, p.de, p.shift, de,
-                              de ? uint8_t(p.buf) : uint8_t(0), r6_bus, r6_age});
+                              de ? uint8_t(p.buf) : uint8_t(0)});
   }
  }
  return out;
@@ -328,6 +328,7 @@ Left8 left8_relation(const string& name, const Lockstep& native, const Lockstep&
 
 struct DiffSummary {
  vector<GaLoad> s0, s1;
+ vector<R6Write> r6_writes;
  unsigned mid_close = 0, mid_open = 0;
 };
 
@@ -339,12 +340,13 @@ DiffSummary check_shift_diff_case(
  auto n6 = capture_lockstep(type, 6, rows, r1, 50, idle_code, start_c4, start_c9, start_c0, window_clocks);
  auto n5 = capture_lockstep(type, 5, rows, r1, 50, idle_code, start_c4, start_c9, start_c0, window_clocks);
  need(n6.loads.size() >= 64, name + ": too few loads");
+ need(n6.r6_writes == n5.r6_writes, name + ": R6 writes must not depend on R3");
  const auto rel = left8_relation(name, n6, n5);
  need(rel.load_mismatch == 0 && rel.mismatch == 0,
       name + ": SHIFT=1 Gate Array stream or public RGB mismatch (" + to_string(rel.load_mismatch) +
       " loads, " + to_string(rel.mismatch) + " dots) first " + rel.first);
  need(rel.checked >= window_clocks / 4 * 3 / 4, name + ": too few public dots checked");
- DiffSummary res{std::move(n6.loads), std::move(n5.loads), 0, 0};
+ DiffSummary res{std::move(n6.loads), std::move(n5.loads), std::move(n6.r6_writes), 0, 0};
  for (size_t i = 0; i < res.s0.size(); i++) {
   const auto& a = res.s0[i];
   const auto& b = res.s1[i];
@@ -359,19 +361,128 @@ DiffSummary check_shift_diff_case(
  return res;
 }
 
+// SHAKER 2.7 AP pages as Logon System photographed them on original CPCs
+// (AP_CRTC0_*.webp, AP_CRTC1_*.webp). Each case repeats the page's R6 writes
+// with the same instructions at the same C4, C9 and C0. `edges` are the bytes
+// where paper starts or stops along the raster of the writes, beginning with
+// paper at byte 0. Fractions are read from the photograph, whole numbers
+// are outside the part that was fitted. C0-R6-CHAR and C1-R6-LIVE in
+// docs/evidence/classic.md give the method. The error is half a byte.
+struct ShakerPage {
+ const char* name;
+ unsigned type, r4, r5, r6, c4, c9;
+ vector<uint8_t> code;     // from the first OUT, with B=BD and the page's C, D, E
+ uint8_t c, d, e;
+ unsigned first;           // C0 of the first write. The others follow every 4 us
+ vector<unsigned> values;
+ vector<double> edges;
+ bool next;                // paper on the following raster, where nothing is written
+};
+constexpr uint8_t ED = 0xed;
+// 4A6F: three pairs of OUT (C),0 / OUT (C),C.
+const vector<uint8_t> three_pairs = {ED,0x71, ED,0x49, ED,0x71, ED,0x49, ED,0x71, ED,0x49};
+// 4A87: one pair, then R1=64 through DEC B / OUT (C),H / INC B / OUT (C),L.
+const vector<uint8_t> pair_then_r1 = {
+ ED,0x71, ED,0x49, 0x21,0x40,0x01, 0x05, ED,0x61, 0x04, ED,0x69
+};
+// 4B3E and 4C59: four pairs from C and E, in either order.
+const vector<uint8_t> four_pairs_ce = {
+ ED,0x49, ED,0x59, ED,0x49, ED,0x59, ED,0x49, ED,0x59, ED,0x49, ED,0x59
+};
+const vector<uint8_t> four_pairs_ec = {
+ ED,0x59, ED,0x49, ED,0x59, ED,0x49, ED,0x59, ED,0x49, ED,0x59, ED,0x49
+};
+const vector<ShakerPage> shaker_pages = {
+ {"009D", 0, 38, 0, 8, 0, 0, three_pairs, 8, 0, 0, 9, {0, 8, 0, 8, 0, 8},
+  {20.17, 21.05, 22.18, 23.11, 24.22, 25.10, 26.18, 27.07, 36.13, 37.02, 38.14, 39, 40, 41, 42, 43,
+   52, 53, 54, 55, 56, 57, 58, 59, 80}, true},
+ // 00A4 makes the same writes on the same raster and reads 20.23.
+ {"009E", 0, 38, 0, 8, 0, 1, three_pairs, 8, 0, 0, 9, {0, 8, 0, 8, 0, 8}, {20.14}, false},
+ // Gap centres 16.48, 18.65, 20.28 and 22.46. The odd byte of C0=R0 is border (§17.6.2 p.188).
+ {"009F", 0, 38, 0, 8, 0, 0, pair_then_r1, 8, 0, 0, 7, {0, 8},
+  {15.98, 16.98, 18.15, 19.15, 19.78, 20.78, 21.96, 22.96, 127}, true},
+ {"00A5", 0, 38, 0, 25, 9, 0, four_pairs_ce, 9, 0, 25, 4, {9, 25, 9, 25, 9, 25, 9, 25}, {10.21}, false},
+ // R6=0 off the first row changes nothing.
+ {"00AC", 0, 38, 0, 39, 38, 0, four_pairs_ec, 255, 0, 0, 4, {0, 255, 0, 255, 0, 255, 0, 255}, {80}, true},
+ {"00AE", 0, 36, 16, 39, 37, 0, four_pairs_ec, 255, 0, 37, 4, {37, 255, 37, 255, 37, 255, 37, 255}, {10.03}, false},
+};
+
+void shaker_r6_page(const ShakerPage& page) {
+ // The loop reaches this delay 3522 us before C4=C9=C0=0.
+ const unsigned delay = (3522 + (page.c4 * 8 + page.c9) * 64 + page.first) % 19968;
+ const string name = string("SHAKER ") + page.name + " type " + to_string(page.type);
+ vector<uint8_t> code;
+ const auto emit = [&](initializer_list<unsigned> bytes) { for (unsigned b : bytes) code.push_back(uint8_t(b)); };
+ // LD BC,port / LD A,value / OUT (C),A
+ const auto out = [&](unsigned port, unsigned value) { emit({1, port & 255, port >> 8, 0x3e, value, ED, 0x79}); };
+ const auto crtc = [&](unsigned reg, unsigned value) { out(0xbc00, reg); out(0xbd00, value); };
+ out(0xf700, 0x82);
+ crtc(4, page.r4);
+ crtc(5, page.r5);
+ // LD DE,loops / DEC DE / LD A,D / OR E / JR NZ, then NOPs. One loop is 7 us.
+ const auto wait = [&](unsigned us) {
+  const unsigned loops = (us - 2) / 7;
+  emit({0x11, loops & 255, loops >> 8, 0x1b, 0x7a, 0xb3, 0x20, 0xfb});
+  code.insert(code.end(), (us - 2) % 7, 0);
+ };
+ // Meet VSYNC once. The loop then lasts one frame exactly, so that the writes
+ // land on the same character every time.
+ emit({1, 0, 0xf5, ED, 0x78, 0x1f, 0x30, 0xfb, ED, 0x78, 0x1f, 0x38, 0xfb});
+ const unsigned frame_loop = code.size();
+ crtc(1, 40);
+ crtc(6, page.r6);
+ wait(delay);
+ out(0xbc00, 6);
+ emit({0x01, page.c, 0xbd, 0x11, page.e, page.d});  // LD BC / LD DE
+ code.insert(code.end(), page.code.begin(), page.code.end());
+ const unsigned written = page.values.size() == 2 ? 21 : 4 * page.values.size();
+ wait(19968 - (2 * 18 + delay + 9 + 6 + written + 3));
+ emit({0x18, frame_loop - (code.size() + 2)});
+ need(code.size() - frame_loop < 128, name + ": loop out of JR range");
+
+ const auto r = check_shift_diff_case(name, page.type, page.r6, 40, code, page.c4, page.c9, 0, 8192);
+ vector<R6Write> writes;
+ for (unsigned i = 0; i < page.values.size(); i++)
+  writes.push_back({page.values[i], page.c4, page.c9, page.first + 4 * i});
+ const auto& got = r.r6_writes;
+ need(!got.empty() && got == writes,
+      name + ": the R6 writes must land where SHAKER's do, first at C0=" +
+      (got.empty() ? "none" : to_string(got[0].c0) + " C4=" + to_string(got[0].c4) + " C9=" + to_string(got[0].c9)));
+
+ // S=E0 loads the even byte of the character, S=03 the odd one.
+ array<vector<bool>, 2> paper;
+ for (const auto& l : r.s0) {
+  auto& raster = paper[l.c9 == page.c9 ? 0 : 1];
+  if (l.c0 * 2 + (l.seq == 0x03) == raster.size()) raster.push_back(l.de);
+ }
+ need(paper[0].size() == 128 && paper[1].size() >= 80, name + ": incomplete rasters");
+ vector<unsigned> edges;
+ for (unsigned b = 0; b < 128; b++)
+  if (paper[0][b] != (b ? bool(paper[0][b - 1]) : true)) edges.push_back(b);
+ string text;
+ for (unsigned b : edges) text += " " + to_string(b);
+ bool match = edges.size() == page.edges.size();
+ for (unsigned i = 0; match && i < edges.size(); i++) match = fabs(edges[i] - page.edges[i]) <= 0.5;
+ string wanted;
+ for (double b : page.edges) { char s[16]; snprintf(s, sizeof s, " %g", b); wanted += s; }
+ need(match, name + ": paper changes at bytes" + text + ", photographed at" + wanted);
+ for (unsigned b = 0; b < 80; b++)
+  need(paper[1][b] == page.next, name + ": following raster at byte " + to_string(b));
+ cout << "classic-r3-position: " << name << " edges" << text << "\n";
+}
+
 void shift_byte_de_differential() {
- // 1 & 2. Type 0 and Type 1: alternating R6=6 and R6=25 across row 6
- // (French ACCC v1.11 §§18.2.2–18.2.3 pp.189–190; e68fd48 regression case).
+ // 1. Type 1: alternating R6=6 and R6=25 across row 6
+ // (French ACCC v1.11 §18.2.3 p.190; e68fd48 regression case).
  // LD BC,BC00 / LD A,6 / OUT (C),A / INC B /
  // loop: LD A,6 / OUT (C),A / LD A,25 / OUT (C),A / JR loop
  const vector<uint8_t> r6_alt_6_25 = {
   0x01,0x00,0xbc, 0x3e,6, 0xed,0x79, 0x04,
   0x3e,6, 0xed,0x79, 0x3e,25, 0xed,0x79, 0x18,0xf6
  };
- for (unsigned type : {0u, 1u}) {
-  auto r = check_shift_diff_case("r6_alt_6_25_type" + to_string(type),
-                                 type, 25, 40, r6_alt_6_25, 6, 0, 0, 4096);
-  need(r.mid_close > 0, "r6_alt_6_25_type" + to_string(type) + ": no mid-character R6 close observed");
+ {
+  auto r = check_shift_diff_case("r6_alt_6_25_type1", 1, 25, 40, r6_alt_6_25, 6, 0, 0, 4096);
+  need(r.mid_close > 0, "r6_alt_6_25_type1: no mid-character R6 close observed");
  }
 
  // 3. Type 1: R6 write that opens (and closes) display at nCLKEN (French ACCC v1.11 §18.2.3 p.190).
@@ -425,93 +536,8 @@ void shift_byte_de_differential() {
   need(r.mid_open == 40, "type0_r6_zero_origin: expected 40 BO characters on C4=C9=0");
  }
 
- // 6/7. HARDWARE VERIFIED: original CPC CRTC0 Logon System SHAKER photos
- // images/cpc/CPC/AP_CRTC0_B.webp (AP 009D: three bursts of four even-byte
- // notches) and images/cpc/CPC/AP_CRTC0_D.webp (AP 009F: even-byte notches,
- // R1 beyond the visible line). Reduced replay of their mid-line R6 8->0->8
- // writes on C4=C9=0, once at R1=40 and once at R1=70>R0 for 009F. Each R6=0
- // interval lasts four characters, giving three bursts of four notches like
- // 009D. Expectations come from the CPU's R6 writes on the bus, not from DE:
- // a character is a BO notch when R6=0 at its even-byte sample (GA S=e0)
- // and solid EO otherwise. A write beginning within one dot of the sample is
- // not judged. The character holding the R6=0 write is the first notch of its
- // burst; the rejected one-byte delayed-DE candidate drops it
- // (local/dev/docs/investigations/shaker-ap-009c-fix-2026-12-14.md,
- // lane L9_R6_1B_DLY).
- // LD BC,F700 / LD A,82 / OUT (C),A
- // frame_loop: LD BC,F500 / wait VSYNC high then low
- // LD DE,510 / dly loop -> C4=0 C9=0 shortly before the first write
- // LD BC,BC00 / LD A,6 / OUT (C),A / INC B / LD D,0 / LD E,8
- // 3 x (OUT (C),D / OUT (C),E) -> R6=0 and R6=8 every 4 us / JR frame_loop
- const vector<uint8_t> r6_009d_notches = {
-  0x01,0x00,0xf7, 0x3e,0x82, 0xed,0x79,
-  0x01,0x00,0xf5,
-  0xed,0x78, 0x1f, 0x30,0xfb,
-  0xed,0x78, 0x1f, 0x38,0xfb,
-  0x11,0xfe,0x01,
-  0x1b, 0x7a, 0xb3, 0x20,0xfb,
-  0x01,0x00,0xbc, 0x3e,6, 0xed,0x79, 0x04, 0x16,0, 0x1e,8,
-  0xed,0x51, 0xed,0x59, 0xed,0x51, 0xed,0x59, 0xed,0x51, 0xed,0x59,
-  // JR frame_loop (target 7, next 54 -> -47)
-  0x18,0xd1
- };
- for (unsigned r1 : {40u, 70u}) {
-  const string name = "type0_009d_009f_notches_r1_" + to_string(r1);
-  auto r = check_shift_diff_case(name, 0, 8, r1, r6_009d_notches, 0, 0, 0, 8192);
-  // Last displayable character: C0=R1-1, or C0=R0-1=62 when R1>R0 (C0=R0
-  // carries the R1>R0 second-half border, French ACCC v1.11 §17.6.2 p.188).
-  const unsigned last = r1 > 63 ? 62 : r1 - 1;
-  struct Expect { bool even, odd; };
-  map<unsigned, Expect> expected;  // key: c9 * 256 + c0 on C4=0
-  unsigned notches = 0, solid = 0, skipped = 0;
-  vector<unsigned> bursts;  // notch count of each R6=0 burst
-  bool in_burst = false;
-  string pattern;
-  for (size_t i = 0; i + 1 < r.s0.size(); i++) {
-   const auto& e = r.s0[i];
-   const auto& o = r.s0[i + 1];
-   if (e.seq != 0xe0 || o.seq != 0x03 || e.c0 != o.c0 || e.c4 != 0 || o.c4 != 0 || e.c9 != o.c9)
-    continue;
-   if (e.c9 == 0 && e.c0 <= last) {
-    if (e.r6_age < 4) {
-     skipped++;
-     pattern += '?';
-     continue;
-    }
-    const bool zero = e.r6_bus == 0;
-    if (zero && !in_burst) bursts.push_back(0);
-    if (zero) bursts.back()++;
-    in_burst = zero;
-    const Expect x{!zero, true};
-    expected[e.c0] = x;
-    if (e.de != x.even || o.de != x.odd)
-     throw runtime_error(name + ": SHIFT=0 C0=" + to_string(e.c0) + " R6(bus)=" +
-                         to_string(e.r6_bus) + " expected " + (x.even ? "EO" : "BO") +
-                         " got even=" + to_string(e.de) + " odd=" + to_string(o.de) +
-                         " pattern " + pattern);
-    zero ? notches++ : solid++;
-    pattern += zero ? 'N' : 'S';
-   } else if (e.c9 == 0 && r1 <= 63 && e.c0 >= r1) {
-    need(!e.de && !o.de, name + ": C0>=R1 must stay border at C0=" + to_string(e.c0));
-   } else if (e.c9 == 1 && e.c0 <= last) {
-    need(e.de && o.de, name + ": C4=0 C9=1 must stay displayed after R6=8 cancels");
-    expected[256 + e.c0] = Expect{true, true};
-   }
-  }
-  need(bursts == vector<unsigned>{4, 4, 4} && skipped == 0 && solid >= 20,
-       name + ": burst shape unexpected (bursts=" + to_string(bursts.size()) + " notches=" +
-       to_string(notches) + " solid=" + to_string(solid) + " skipped=" + to_string(skipped) +
-       " pattern " + pattern + ")");
-  // Only C9=0 and C9=1, C0=0..last can enter the map. Require every
-  // distinct pair, including the solid raster after cancellation. SHIFT=1
-  // latches the same stream, so it keeps the photographed even-byte notch
-  // polarity and its public RGB carries it eight dots later.
-  need(expected.size() == 2 * (last + 1),
-       name + ": incomplete C9=0/1 coverage, got " + to_string(expected.size()) +
-       " character pairs, expected " + to_string(2 * (last + 1)));
-  cout << "classic-r3-position: " << name << " pattern " << pattern << "\n";
- }
- cout << "classic-r3-position: PASS shift differential (7 cases incl. 009D/009F notches)\n";
+ for (const auto& page : shaker_pages) shaker_r6_page(page);
+ cout << "classic-r3-position: PASS shift differential\n";
 }
 
 // Full DAC blackout at R0=63 R1=40 R3=5 R6=25. HARDWARE VERIFIED: stock
