@@ -50,7 +50,7 @@ void test_p8_i8255_plus_quirks(Vplus_p8_test_top& dut) {
 	dut.ppi_addr = 0;
 	dut.ppi_idata = 0;
 	dut.ppi_ipa = 0xAA;
-	dut.ppi_ipb = 0x55;
+	dut.ppi_ipb = 0xF4; // VSYNC low
 	dut.ppi_ipc = 0xF0;
 	dut.ppi_plus_mode = 1;
 	dut.eval();
@@ -87,10 +87,11 @@ void test_p8_i8255_plus_quirks(Vplus_p8_test_top& dut) {
 	// In Plus mode, physical Port C pins (ppi_opc) MUST drive opc_r (0x88) even if mode is reset default 0x9B
 	if (dut.ppi_opc != 0x88) fail("P8 i8255: Plus mode physical Port C pins did not drive opc_r under mode 0x9B (got " + std::to_string(dut.ppi_opc) + ")");
 
-	// In Plus mode, Port B read always returns IPB pins 0x55
-	if (rd(1) != 0x55) fail("P8 i8255: Plus mode Port B read did not return IPB pins");
+	// Thacker, Extra CPC Plus Hardware Information, PPI Port B.
+	// Both direction settings read the live pins, even after a write to B.
+	if (rd(1) != 0xF4) fail("P8 i8255: Plus Port B did not read the pins under 0x9B");
 
-	// 2. Control word rewrite: write mode = 0x92 (all input)
+	// 2. Control word rewrite: 0x92 requests A and B input, C output.
 	wr(3, 0x92);
 
 	// In Plus mode, physical Port C pins MUST remain driven by opc_r (0x88) under mode 0x92
@@ -101,6 +102,12 @@ void test_p8_i8255_plus_quirks(Vplus_p8_test_top& dut) {
 	wr(3, 0x80);
 	if (rd(2) != 0x88) fail("P8 i8255: Plus mode control rewrite cleared Port C latch");
 	if (dut.ppi_opc != 0x88) fail("P8 i8255: Plus mode physical Port C pins did not drive 0x88 under mode 0x80");
+
+	// 0x80 requests B output on a classic 8255.
+	if (rd(1) != 0xF4) fail("P8 i8255: Plus Port B did not read the pins under 0x80");
+	wr(1, 0x5A);
+	dut.ppi_ipb = 0xF5; // VSYNC high
+	if (rd(1) != 0xF5) fail("P8 i8255: Plus Port B did not track VSYNC after a write under 0x80");
 
 	// D4: Plus control readback is the documented bit-4 pattern, not the
 	// stored control word. Check both documented 80-9F examples and the
