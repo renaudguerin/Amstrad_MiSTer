@@ -101,9 +101,25 @@ static unsigned display_edge_contract(){
   for(unsigned i=0;i<64;i++)clock();d->reset_n=1;
   for(unsigned n=0;n<32;n++){d->raw_hs=1;for(unsigned i=0;i<256;i++)clock();d->raw_hs=0;for(unsigned i=0;i<3840;i++)clock();}
   d->sna_load=1;d->sna_mode=mode;clock();d->sna_load=0;
-  for(unsigned i=0;i<256;i++)clock();
   const unsigned pen=mode==0?15:mode==2?1:3;
   const unsigned before=initial?rgb[pen]:border_rgb,after=initial?border_rgb:rgb[pen];
+  // GA-BLANK-RELEASE. After restore the first fresh LOAD reaches the
+  // pins in three dots in Mode 2 and four in the other modes.
+  unsigned first_load=0;
+  bool fetched=false;
+  for(unsigned i=0;i<256;i++){
+   if(fetched && d->ce16 && d->load && !first_load)first_load=tick;
+   fetched |= d->prefetch;
+   const bool visible=first_load && tick>=first_load+(mode==2?12:16);
+   clock();
+   if(d->rgb!=(visible?before:0)){
+    std::cerr<<"first restored RGB mismatch in mode "<<mode
+             <<" tick="<<tick-1<<" LOAD="<<first_load
+             <<" expected="<<(visible?before:0)<<" got="<<unsigned(d->rgb)<<'\n';
+    return 1;
+   }
+  }
+  if(!first_load)throw std::runtime_error("missing first restored LOAD");
   if(d->requested!=mode||d->active!=mode||d->hcnt!=30||before==after||before==0||after==0)
    throw std::runtime_error("DEfixed mode/palette/blank setup guard");
   for(unsigned i=0;i<192;i++){clock();if(d->rgb!=before)throw std::runtime_error("DEfixed prefix lacks192stable masterclocks");}

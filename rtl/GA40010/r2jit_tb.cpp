@@ -210,6 +210,32 @@ public:
                   << " mode=" << mode << " border=" << border << " ink=" << ink << " delta=11\n";
     }
 
+    // GA-BLANK-RELEASE. Reproduce the HS falls from the board traces
+    // with a direct R3 write. The CPU read data is a separate question.
+    void check_blank_release(unsigned write, unsigned fall, unsigned white) {
+        configure(22, 0x8e);
+        write_io(0x7fff, 0x4b);  // pen 0 bright white, RAM contains zeros
+        select_crtc_register(3);
+        wait_for("white before R3 cut", [&] {
+            return dut_->CRTC_C0 == 21 && dut_->CRTC_DE_RAW && rgb() == 0x2a;
+        });
+        wait_for_c0(24);  // C3=2, shaped HS opens
+        for (unsigned t = 1; t <= white + 3; ++t) {
+            if (t == write) {
+                dut_->A = 0xbd00;
+                dut_->CPU_DIN = 2;
+                dut_->IORQ_N = dut_->WR_N = 0;
+            }
+            clock();
+            if (!dut_->CRTC_DE_RAW || dut_->GA_VBLANK_RAW ||
+                dut_->CRTC_HSYNC_RAW != (t < fall) || dut_->HSYNC != (t < fall))
+                throw TestFailure("R3 cut missed the displayed pulse at +" + std::to_string(t));
+            if (rgb() != (t < white ? 0 : 0x2a))
+                throw TestFailure("R3 fall +" + std::to_string(fall) +
+                                  " wrong RGB at +" + std::to_string(t));
+        }
+    }
+
     void check_jit_cancellation(bool snapshot, unsigned delay) {
         configure(46,2);select_crtc_register(2);wait_for_c0(22);
         write_selected_production_phase(22,false);
@@ -1058,6 +1084,14 @@ int main(int argc, char** argv) {
             if (!border) { Bench high(type); high.check_palette_alignment(mode,false,true); }
         }
         if(argc==2 && std::string(argv[1])=="--palette-only") return 0;
+        for (bool type : {false, true}) {
+            // Master clocks from C0=24 to write, HS fall and first white.
+            Bench(type).check_blank_release(9, 17, 28);
+            Bench(type).check_blank_release(25, 26, 44);
+            Bench(type).check_blank_release(41, 42, 60);
+            Bench(type).check_blank_release(57, 58, 76);
+        }
+        std::cout << "PASS  GA-BLANK-RELEASE on CRTC 0 and 1\n";
         check_type0_r6_origin_display();
         source_byte_windows();
         // Capture at +9 and clock through +10. Six more clocks put

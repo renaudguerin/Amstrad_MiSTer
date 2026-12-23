@@ -137,60 +137,45 @@ always @(posedge clk) begin
     end
 end
 
-// Only the blank validity path consumes the falling-edge transaction.
-reg [1:0] blank_mode = 0, pending_mode = 0;
-reg mode_pending = 0;
-// Both PHI enables already include cen_16 in ga40010.
-wire accept = mode_pending && (PHASE_P || PHASE_N);
-
-always @(posedge clk) begin
-    if (MODEL_RESET) begin
-        mode_pending <= 0;
-        pending_mode <= 0;
-        blank_mode <= 0;
-    end else if (SNA_SEED) begin
-        {mode_pending, pending_mode, blank_mode} <= {1'b0, SNA_MODE, SNA_MODE};
-    end else begin
-        // The latch owns the mode for both paths. MODE can already hold a
-        // newer write on this clock, which the closed latch rejected. Capture
-        // on any master clock. An accept on the same clock consumes the
-        // previous request and leaves this one for the next PHI.
-        if (MODE_SYNC_EN) begin
-            pending_mode <= mode_hold;
-            mode_pending <= 1;
-        end else if (accept) mode_pending <= 0;
-
-        if (accept) blank_mode <= pending_mode;
-    end
-end
-
-reg byte_valid = 0;
-
-always @(posedge clk) begin
-    if (MODEL_RESET || SNA_SEED) byte_valid <= 0;
-    else if (cen_16 && load) byte_valid <= VIDEO_VALID;
-end
-
-// The old byte is sampled on LOAD, on alternate dots and on every Mode 2 dot.
-// u1013 is low on the odd dots after LOAD. The sequencer runs through a
-// restore and keeps the saved phase.
-wire blank_refresh = load || !u1013 || blank_mode == 2;
-wire sample_valid = byte_valid && blank_refresh;
-reg permit = 0;
-reg blank_stage1 = 1, blank_stage2 = 1;
-
-// A negative accept flushes both blank stages.
-wire invalidate = PHASE_N && mode_pending && byte_valid;
-wire next_permit = !invalidate && (permit || (sample_valid && !accept));
+// Only Mode 2 needs early release. Remember the closed latch because MODE
+// may already contain a later write. Either PHI consumes a pending fall.
+// A new fall on that clock stays pending for the next PHI.
+reg last_closed_is_2 = 0, mode_pending = 0;
 always @(posedge clk) begin
     if (MODEL_RESET || SNA_SEED) begin
-        permit <= 0;
+        mode_pending <= 0;
+        last_closed_is_2 <= !MODEL_RESET && SNA_MODE == 2;
+    end else if (MODE_SYNC_EN) begin
+        last_closed_is_2 <= mode_hold == 2;
+        mode_pending <= 1;
+    end else if (PHASE_P || PHASE_N) mode_pending <= 0;
+end
+
+// After reset or restore the first fresh LOAD is followed by positive PHI.
+// Mode 2 can use that dot if no fall is pending. All modes are ready on
+// the next dot.
+reg byte_valid = 0, previous_byte_valid = 0;
+reg blank_stage1 = 1, blank_stage2 = 1;
+
+// MODEL LIMIT [GA-BLANK-RELEASE]: a fall accepted on negative PHI
+// flushes both stages, extending blanking by two dots on late HS cuts.
+// Fast OUT and stock INI can reach this phase in the core. Before a
+// fresh byte arrives both stages are already blank.
+wire flush = PHASE_N && mode_pending;
+wire grant = byte_valid && !flush &&
+             (previous_byte_valid || (last_closed_is_2 && !mode_pending));
+
+always @(posedge clk) begin
+    if (MODEL_RESET || SNA_SEED) begin
+        byte_valid <= 0;
+        previous_byte_valid <= 0;
         blank_stage1 <= 1;
         blank_stage2 <= 1;
     end else if (cen_16) begin
-        permit <= next_permit;
-        blank_stage1 <= FORCE_BLANK || !next_permit;
-        blank_stage2 <= invalidate || blank_stage1;
+        if (load) byte_valid <= VIDEO_VALID;
+        previous_byte_valid <= byte_valid;
+        blank_stage1 <= FORCE_BLANK || !grant;
+        blank_stage2 <= flush || blank_stage1;
     end
 end
 
