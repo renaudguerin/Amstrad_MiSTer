@@ -77,6 +77,37 @@ is never evidence of what the chip does.
   `OUT (C),r` is held only with the no_wait speed option. The cancellation is
   inferred for CRTC 2. The exact acceptance window on the chip is not measured.
 
+### CRTC-HS-WINDOW
+
+Both chips compare stored R2 and R3 with C0 and C3. They sample once after
+CLKEN and then every clock from +17. The first sample is +1 on Type 0 and
++5 on Type 1. These offsets are FPGA choices. The 40010 sees a new level
+only on its next dot for colour, but its interrupt counter sees even a
+one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
+
+- **Held stores** update R2 or the entire R3 byte on CLKEN before the
+  incoming comparison. The VSYNC counter on that edge sees the old R3.
+  See CRTC-R2-HELD-WRITE and C1-R3-ZERO for the hardware observations.
+  The model extends this ordering to a held change at the old width.
+  With R0=7 and R2=6, OUTI 8 to 11 on the second visit continues the
+  pulse to C3=11 without a fall or a second monitor pulse on either
+  chip. The two held extension cases in `crtc-t80-test` exercise this.
+  A CPC interrupt-count probe at the old terminal could distinguish
+  the continuous pulse from an extra fall.
+- **Late stores** take effect at the next sample. Fast captures at +25
+  and +41 therefore take effect at +26 and +42. A +57 capture is held.
+  See `crtc-cpu-phase-test` and the held turnover in `t33c`.
+  Reopening R3 from zero or moving R2 onto the current C0 needs a live
+  match. An R2 write during a pulse cannot queue another start, including
+  when C0 stays at zero. The exact response in these cases is inferred.
+- **Reset and restore** clear the sample age. With reset released on
+  CLKEN, R0=63, R2=0 and R3=4, Type 0 samples the departing zero and
+  starts HSYNC while C0 advances to one. Type 1 misses that zero.
+  `hsync_reset_release` preserves this behaviour from `0e3eb691`.
+  A v3 load replaces the tick with the saved count and pin, and the
+  next sample uses those values. Legacy formats load registers only.
+  See `sna-round-trip-crtc-0` and `sna-round-trip-crtc-1`.
+
 ## CRTC type 0
 
 ### C0-PROBE-BATCH
@@ -479,12 +510,10 @@ is never evidence of what the chip does.
 
 ### C0-R3-JIT
 
-- **Rule:** An `OUT (C),r8` that lowers R3 to C3 at C3=0 or 1 leaves the Gate
-  Array blanking for 4 or 20 Mode 2 dots (ACCC §14.5.4.1 p.141).
-- **Open:** The write is recognised by the phase of its OUT, and the pulse ends
-  at the nominal quarter character. The optical evidence has dot precision.
-  Widths of 2 or more also drive the mode update and C-HSYNC sequence of the
-  Gate Array.
+An `OUT (C),r8` lowering R3 to C3 at 0 or 1 gives 4 or 20 black Mode 2
+dots on a 40010 (ACCC §14.5.4.1 p.141). The later sample also handles
+the wider cuts, including C3=4 (§14.5.1 p.137). See C1-R3-JIT for the
+common test and the limits of the timing evidence.
 
 ### C0-R3-RESTART
 
@@ -494,11 +523,10 @@ is never evidence of what the chip does.
 - **Replayed by:** `t33a_type0_r3_terminal_write_preserves_c3_overflow`,
   `t33b_type0_r3_terminal_write_earliest_restart_phase`,
   `t33c_type0_r3_terminal_restart_lifecycle`, `crtc-cpu-phase-test`.
-- **Open:** The OUT in the original SHAKER DH test reaches the last character
-  after the pin has fallen. The RGB of the AmSpirit emulator places the restart
-  15 to 18 clocks after that fall. The first clock of this range is used. A
-  write that coincides with the end keeps its own phase. The exact window on
-  the chip is not measured.
+- **Open:** The SHAKER DH 0307 OUT arrives after the old fall. The
+  AmSpirit RGB trace constrains the gap to 15–18 clocks. The ordinary
+  and late samples give 16 clocks. The exact window on a CPC needs a
+  scope trace of the pin and the write strobe.
 
 ### C0-R7-JIT
 
@@ -676,6 +704,44 @@ is never evidence of what the chip does.
 - **Replayed by:** `t09m_type1_r0_zero_r2_zero_infinite_hsync`. The control is
   `t09n_type1_r0_one_r2_zero_hsync_still_ends`.
 - **Source:** Logon System photograph of that SHAKER page.
+
+### C1-HSYNC-RESTART
+
+A simultaneous start and end keeps HSYNC high and restarts the Gate Array
+delay once (ACCC §15.3.4 p.152). The diagram relocates R2 in advance.
+The same rule for a late match is inferred. A sampled match must clear
+before another sample in the same character can restart the delay.
+
+With R0=7, R2=6 and width 14, a stock `OUT (C),C` writing 8 on the
+second visit to C0=6 produces a second four-character monitor pulse
+without incrementing R52. The Type 1 direct collision in `crtc-t80-test`
+checks both outputs. A monitor sync trace or a mode change needing that
+second pulse would test the inference on hardware. R52 alone cannot.
+
+### C1-R3-JIT
+
+The 40010 intervals on Type 1 are 3 and 19 black Mode 2 dots for direct
+cuts to 0 and 1 (ACCC §14.5.4.3 p.142). The starred zero at C3=4 shares
+the cut timing with width 4 in §14.5.2 p.138. The exact pin phases on
+either chip remain unmeasured.
+
+`classic-mode-boundary-test` checks the dots and their lit neighbours,
+then the pin widths at C3=2 and 4. The 40010 starts monitor sync after
+120–124 clocks (§9.3.1 p.52) and a raw fall before six characters ends
+it (§14.4 pp.134–135). Adding that delay to the documented JIT durations
+gives raw widths of 140–148 and 268–276 clocks. At C3=4, the increase in
+monitor duration over preset 4 is 12–20 clocks on Type 0 and 8–16 on
+Type 1. Comparing the difference avoids assuming an exact GA phase.
+
+**Model discrepancy, 23 December 2026.** In Raw CRT the simulated 40010
+emits 129/133 clocks at preset 4 and 145 on either chip after the cut.
+All three values are three clocks below the corresponding lower bounds
+on p.135. This also occurs at width 2 (1/5 clocks preset and 17 after
+the cut). Compare the GA delay with the decap circuit and measure both
+pins on a CPC before adjusting the absolute timing. At width 4 the
+extended pulse also crosses the Full filter's byte-delay threshold,
+moving its output eight dots earlier. The test measures native GA
+timing, independently of that display policy.
 
 ### C1-R3-ZERO
 
