@@ -271,7 +271,7 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   | S | 142, 143, 145 | The next VSYNC comes one line earlier | C0-IVM-ODD-R9-ENTRY |
   | V1 | line 143 | The extra line of A has RA 7 and already shows the first memory row | C0-IVM-ODD-R9-ENTRY |
   | V2, V3 | line 106 | RA follows R8=3 within C0=0 | C0-IVM-MODE-LATCH |
-  | V4 | from line 150 | No additional line in IVM on an odd frame | C0-ADD-LINE-DECISION |
+  | V4 | from line 150 | No additional line in IVM with R9=7 and R4=8 | C0-ADD-LINE-DECISION |
 - **Source:** `IMG_5163` to `IMG_5177` in
   `local/captures/crtc-probe-disk-2/664/`.
 - **Open** for 040. See C0-IVM-ODD-R9-ENTRY for the two histories to separate.
@@ -518,14 +518,15 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **Measured:** C0-PROBE-2. In steady IVM with R9=6 every row shows RA 1, 3, 5, 7
   in an odd frame (V2) and 0, 2, 4, 6 in an even one (V3). With R9=7 the ten R5
   lines after row 8 show RA 0, 2, 4, 6, 0 / 2, 4, 6, 0, 2 in an odd frame (V4) and
-  1, 3, 5, 7 / 1, 3, 5, 7, 1, then an additional line with RA 3, in an even one (V5).
+  1, 3, 5, 7 / 1, 3, 5, 7 / 1, 3 in an even one (V5). Neither page has an additional
+  line.
 - **Replayed by:** `classic-crtc-probe2-test`.
   `t29f_type0_odd_r9_ivm_entry_on_odd_row`, from SHAKER 02DD.
   `t29a`, `t29b` and `t29g_type0_even_r9_fields_alternate` check the rasters of
   both fields against the ACCC. `type0_exit_write_order` checks W9 at C0=12 and 48.
   `t22_type0_steady_ivm_snapshot` checks lines restored from a snapshot, which
   form the parity from the saved C4 and R9.
-- **Open:** Vertical adjustment and the additional line are measured with R9=7 only.
+- **Open:** The rasters of vertical adjustment are measured with R9=7 only.
   W9 at C0=1 to 11 of the line it would change is not measured, nor is C0=0. Repeat
   038 and 042 with W9 at C0=0, 1, 2 and 6 to find the sample. Repeat them with
   R8=0 before the line, W9 at C0=12 and R8=3 at C0=30, to separate the limit from
@@ -579,27 +580,53 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 
 ### C0-ADD-LINE-DECISION
 
-- **MODEL LIMIT [C0-ADD-LINE-DECISION]** Sample R8 bit 0 at completion
-  with odd ParityR6, excluding an odd frame in IVM with odd R9. Start the
-  new address on this line, retain the ordinary row and raster decisions
-  and take origin at its end. French ACCC §19.6.1 p.217 alone would
-  include the odd IVM case.
+- **Rule:** With R8 bit 0 set and odd ParityR6 a line follows the end of the
+  frame (ACCC §19.6.1 p.217). In IVM with odd R9 the CPC 664 adds it only
+  when R4 is odd, in both fields. The ACCC does not mention this case. Rows of
+  IVM with odd R9 differ by one line in turn (§19.5.2 pp.206-207). An odd number
+  of rows, R4+1, therefore already gives an even and an odd frame lengths
+  one line apart, which is what the additional line does for the other settings.
+  That is the likely reason, not a measurement.
+- **MODEL LIMIT [C0-ADD-LINE-DECISION]** Sample R8 bit 0, ParityR6, R9 bit 0 and
+  R4 bit 0 at completion. Read R4 from the register, with the value that the row
+  comparison uses. Start the new address on this line, retain the ordinary
+  row and raster decisions and take origin at its end.
+- **Measured:** CPC 664, CRTC 0, disk 3 (D10), 2026-12-23, R5=0, ParityR6 odd.
+
+  | Trials | Frame | R9 | R4 | CPC 664 | Additional line |
+  |---|---|---|---|---|---|
+  | 006 | odd | 7 | 37 | `0000 0131` | yes |
+  | 007 | odd | 7 | 38 | `0000 0138` | no |
+  | 008 | even | 7 | 37 | `FFFC 0131` | yes |
+  | 009 | even | 7 | 38 | `0000 0138` | no |
+  | 010, 011 | odd | 6 | 37, 38 | `0000 012E`, `0000 0137` | yes |
+  | 012, 013 | even | 6 | 37, 38 | `FFFC 012E`, `FFFC 0137` | yes |
+  | 014, 015 | even, IVM held | 7 | 37, 38 | `012D`, `0131` | yes, no |
+
 - **Measured:** CPC 664, CRTC 0, probe batch (C0-PROBE-BATCH), odd frame with
   R5=0. R8=3 at C0=1 adds the line, and C4 reaches 39 on it (Q6, C9=7,
-  `FFFC 0138`). R8=3 at C0=15 does not (Q12, C9=5, `0000 0134`).
+  `FFFC 0138`). With R9=5 and R4=38, R8=3 at C0=15 does not (Q12, C9=5,
+  `0000 0134`).
 - **Measured:** C0-PROBE-2, odd frame.
   - Trials 074 to 084 keep the frame out of IVM. R8=1 written at C0=1, 2, 3, 8 or 15
     of the last line adds the line (`FFFF 0139`). R8=0 written at C0=1, 2, 3, 8, 15
     or 50 removes it (`0000 0138`).
   - 126 and 127 clear R8 on the last adjustment line. The line does not come (`013C`).
   - R8=3 on the last line with R9=5 or 7 adds no line even at C0=2 (004, 006), where
-    R8=1 at C0=1 with R9=6 does (017). In page V4, in IVM with R9=7, the ten R5 lines
-    lead straight to the frame origin.
+    R8=1 at C0=1 with R9=6 does (017). R4 is 38 there. In page V4, in IVM with R9=7,
+    the ten R5 lines lead straight to the frame origin. R4 is 8 and C4 is 9 by then,
+    so the rule does not read the parity of C4 at completion. V5 says nothing here,
+    since its ParityR6 is even.
 - **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`.
-- **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH), C0-PROBE-2.
+  `t29b` checks even, odd and frozen odd frames with R4=2 and 3, and `t29c` the
+  VSYNC of the odd frame after both.
+- **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH), C0-PROBE-2, and `IMG_5194.DNG` in
+  `local/captures/crtc-probe-disk-3/664/` (D10).
 - **Open:** Later writes than the observed bounds remain unmeasured.
-  Cross frozen odd parity with both R4 parities to separate the gate from
-  a last-row effect. Keep `t29b` as the even-frame control.
+  Live R4 is a choice. The parity of the row where C4 matched R4 gives the same
+  measured results. To separate them, change the parity of R4 during adjustment in
+  IVM with R9=7. R9 changed after the last-line match is not measured either.
+  Only R4=8, 37 and 38 are measured with odd R9.
 
 ### C0-R6-PARITY-ROW
 

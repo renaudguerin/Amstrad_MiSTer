@@ -166,7 +166,8 @@ assign address_ra = (hcc == 0 ? &R8_interlace : line_ivm) ?
 // MODEL LIMIT [C0-R4-STORE] Only the opening pair can see unreleased W4.
 reg armed, pair_at_one, previous_match, stop;
 wire opening = hcc < 2;
-wire equal4 = row == (r4_release ? r4_data : (opening && r4_data_pending) ? DI[6:0] : R4_v_total);
+wire [6:0] last_row = r4_release ? r4_data : (opening && r4_data_pending) ? DI[6:0] : R4_v_total;
+wire equal4 = row == last_row;
 wire pair_match = equal4 && raster_match;
 wire arm = (hcc != 0 && armed) || (opening && pair_match);
 wire running = in_adj || arm;
@@ -200,8 +201,10 @@ wire carry = freeze_step || widen;
 
 // French ACCC §§11.9,19.6.1 pp.93,217. Completion can precede origin.
 // HARDWARE VERIFIED [C0-ADD-LINE-DECISION] R8 can still remove the line at h=50.
-// MODEL LIMIT [C0-ADD-LINE-DECISION] Sample at completion, excluding odd
-// IVM with odd R9. The added line has its own unconditional end.
+// IVM with odd R9 adds no line if R4 is even. Rows then differ by one line in
+// turn, so an odd number of rows already sets the two fields one line apart.
+// MODEL LIMIT [C0-ADD-LINE-DECISION] Sample live R4, R8 and R9 at completion.
+// The added line has its own unconditional end.
 // At R0=1 the last line ends before C0=2 can cancel adjustment.
 // single_line ends adjustment after one line if R5 stays zero
 // (§13.2.5 p.109). V3 cannot distinguish this from ordinary adjustment.
@@ -209,7 +212,7 @@ reg added;
 wire complete = added || hit || (single_line && adjust == 0) ||
                 (in_adj && opening && next_raster == adjust);
 wire add_line = complete && !added && mode[0] && parity_r6 &&
-                !(ivm && limit[0] && parity_frame);
+                !(ivm && limit[0] && !last_row[0]);
 wire frame_new_w = line_new && complete && !add_line;
 wire row_new = line_new && (step_row || frame_new_w);
 wire [6:0] row_next = frame_new_w ? 7'd0 : row + 7'd1;

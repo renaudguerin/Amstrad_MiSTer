@@ -11515,52 +11515,49 @@ void t29_type0_odd_r9_even_frame(TestBench& test) {
     t29_step(test, "t29a c4=2", 2, 4, 8);
 }
 
-// t29b: odd frame via a real frame boundary (R4=2, R6=1 so ParityR6
-// alternates the snapshot each origin).  Frame 0 (even) ends with the F14
-// additional line (C4=3, C9=0) and opens frame 1 odd.  Frame 1: C4=0 runs
-// C9.VMA 1,3,5,7 (ParityC9 = frame parity = 1), C4=1 runs 0,2,4,6,8 --
-// the p.207 table's PARITYFRAME=ODD column, steady rows.
+// Lines of row c4 in steady IVM with R9=7 (the p.207 table): 0,2,4,6,8 where
+// C4.0 xor ParityFrame is even, 1,3,5,7 where it is odd.
+static unsigned t29_row_lines(unsigned c4, bool odd_frame) {
+    return ((c4 & 1) != 0) == odd_frame ? 5 : 4;
+}
+
+// t29b: whole frames in steady IVM with R9=7. R6=1 alternates the parity, and
+// R6=63 in frame 3 freezes it as odd. The rasters follow the two columns of the
+// p.207 table. With odd R4 every frame that ends with ParityR6 odd adds a line
+// (p.217). With even R4 the CPC 664 adds none in either field
+// (C0-ADD-LINE-DECISION, D10 006 to 009).
 void t29_type0_odd_r9_odd_frame(TestBench& test) {
-    test.set_crtc_type(0);
-    const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
-        {0, 63}, {1, 40}, {2, 50}, {3, 0x00}, {4, 2},
-        {5, 0},  {6, 1},  {7, 63}, {8, 3},    {9, 7},
-    }};
-    for (const auto& [address, value] : registers) {
-        test.write_register(address, value);
+    for (const unsigned r4 : {2u, 3u}) {
+        test.set_crtc_type(0);
+        const std::array<std::uint8_t, 10> registers = {{
+            63, 40, 50, 0x00, static_cast<std::uint8_t>(r4), 0, 1, 63, 3, 7}};
+        for (std::uint8_t address = 0; address < registers.size(); ++address)
+            test.write_register(address, registers[address]);
+        test.reset();
+        test.run_to_c0(TestBench::kF10TargetC0);
+        const struct { bool odd, next_odd; } frames[] = {
+            {false, true}, {true, false}, {false, true}, {true, true}, {true, true}};
+        for (unsigned frame = 0; frame < 5; ++frame) {
+            const auto& f = frames[frame];
+            const std::string tag = "t29b R4=" + std::to_string(r4) + " frame " + std::to_string(frame);
+            if (frame == 3) test.write_register(6, 63);
+            for (unsigned c4 = 0; c4 <= r4; ++c4) {
+                const unsigned parity = (c4 & 1) ^ unsigned(f.odd);
+                for (unsigned c9 = 0; c9 < t29_row_lines(c4, f.odd); ++c9)
+                    t29_step(test, tag.c_str(), static_cast<std::uint8_t>(c4),
+                             static_cast<std::uint8_t>(c9),
+                             static_cast<std::uint8_t>(2 * c9 + parity));
+            }
+            if (f.next_odd && (r4 & 1)) {
+                test.expect_c4(tag + " additional line (F14)", static_cast<std::uint8_t>(r4 + 1));
+                test.expect_line(tag + " additional line C9=R5", 0);
+                test.run_characters(64);
+            }
+            test.expect_c4(tag + " leads to the origin", 0);
+            test.expect_line(tag + " leads to the origin", 0);
+            test.expect_ra(tag + " gives the parity of the next frame", f.next_odd);
+        }
     }
-    test.reset();
-    test.run_to_c0(TestBench::kF10TargetC0);
-    // Frame 0 (even): first row only, then hop to the F14 additional line.
-    for (unsigned i = 0; i < 5; ++i) {
-        t29_step(test, "t29b frame 0", 0, static_cast<std::uint8_t>(i),
-                 static_cast<std::uint8_t>(i * 2));
-    }
-    // Skip C4=1 (4 lines) and C4=2 (5 lines): land on the additional line.
-    test.run_characters(9 * 64);
-    test.expect_c4("t29b frame 0 additional line (F14)", 3);
-    test.expect_line("t29b frame 0 additional line C9=R5", 0);
-    // Origin opens frame 1 with ParityFrame := ParityR6 = 1.
-    test.run_characters(64);
-    test.expect_c4("t29b frame 1 opens", 0);
-    // Frame 1 C4=0: ParityC9 = frame parity = 1: C9.VMA 1,3,5,7.
-    t29_step(test, "t29b frame 1 c4=0", 0, 0, 1);
-    t29_step(test, "t29b frame 1 c4=0", 0, 1, 3);
-    t29_step(test, "t29b frame 1 c4=0", 0, 2, 5);
-    t29_step(test, "t29b frame 1 c4=0", 0, 3, 7);
-    // Row end: ParityC9 = 1 xor 1 = 0; C4=1 runs the even-parity row.
-    t29_step(test, "t29b frame 1 c4=1", 1, 0, 0);
-    t29_step(test, "t29b frame 1 c4=1", 1, 1, 2);
-    t29_step(test, "t29b frame 1 c4=1", 1, 2, 4);
-    t29_step(test, "t29b frame 1 c4=1", 1, 3, 6);
-    t29_step(test, "t29b frame 1 c4=1", 1, 4, 8);
-    // C4=2 re-derives ParityC9 = 0 xor 1 = 1.
-    t29_step(test, "t29b frame 1 c4=2", 2, 0, 1);
-    // Skip the rest of C4=2 (3 lines); frame 1 ends without an additional
-    // line (its capture made ParityR6 even) and frame 2 opens even.
-    test.run_characters(3 * 64);
-    test.expect_c4("t29b frame 2 opens directly (odd frame)", 0);
-    test.expect_ra("t29b even frame starts on raster zero", 0);
 }
 
 // t29c: the section 19.5.2 VSYNC delay-by-1-line correction.  R7=1 (odd):
@@ -11569,10 +11566,12 @@ void t29_type0_odd_r9_odd_frame(TestBench& test) {
 // fire condition).  Sampled at C0=36, after the half-line tick the field=1
 // count uses: the delayed pulse reads high at VMA=2 (it started at that
 // line's half-line tick) where the undelayed pulse would already read low.
-void t29_type0_odd_r9_vsync_delay(TestBench& test) {
+// The delay holds whether the even frame ends with an additional line (R4=3)
+// or not (R4=2).
+static void t29_vsync_delay(TestBench& test, std::uint8_t r4) {
     test.set_crtc_type(0);
     const std::array<std::pair<std::uint8_t, std::uint8_t>, 10> registers = {{
-        {0, 63}, {1, 40}, {2, 50}, {3, 0x21}, {4, 2},
+        {0, 63}, {1, 40}, {2, 50}, {3, 0x21}, {4, r4},
         {5, 0},  {6, 1},  {7, 1},  {8, 3},    {9, 7},
     }};
     for (const auto& [address, value] : registers) {
@@ -11596,9 +11595,13 @@ void t29_type0_odd_r9_vsync_delay(TestBench& test) {
     test.run_characters(64);
     test.expect_vsync_low("t29c even frame pulse ended (2/2)");
     test.run_characters(64);
-    // Skip the rest of frame 0 (C4=2's five lines), the F14 additional
-    // line and the origin into frame 1.
-    test.run_characters(7 * 64);
+    // Skip the rest of frame 0: C4=2's five lines and, with R4=3, four lines of
+    // C4=3 and the F14 additional line. Then skip the first line of frame 1.
+    test.run_characters((r4 == 2 ? 5 : 5 + 4 + 1) * 64);
+    test.expect_c4("t29c odd frame opens", 0);
+    test.expect_line("t29c odd frame opens", 0);
+    test.expect_ra("t29c odd frame opens", 1);
+    test.run_characters(64);
     // Frame 1 (odd, ParityFrame=1): C4=0 runs four quiet lines; three are
     // sampled here and the fourth (the first C4=1 line) in the block below.
     for (unsigned i = 0; i < 3; ++i) {
@@ -11621,6 +11624,10 @@ void t29_type0_odd_r9_vsync_delay(TestBench& test) {
     test.expect_vsync_low("t29c odd frame pulse ended at C9.VMA=6");
     test.run_characters(64);
     test.expect_vsync_low("t29c odd frame quiet at C9.VMA=8");
+}
+
+void t29_type0_odd_r9_vsync_delay(TestBench& test) {
+    for (const std::uint8_t r4 : {2, 3}) t29_vsync_delay(test, r4);
 }
 
 // t29d: the odd-R9 switch line. CPC 664 (C0-IVM-ODD-R9-ENTRY): on even C4 the
