@@ -54,6 +54,12 @@ is never evidence of what the chip does.
   - Type 0 assumes that a saved C4=R7 has consumed the match. A row-only
     carry can leave it available. A transient unequal R7 after a blocked
     match can also hide that block from a save made while unequal.
+  - Type 1 assumes a match is available when logical VSYNC is low.
+    This preserves the pre-MID case below. With R9=4 and R7=30, a save
+    at 33/0/21 with VSYNC high and AF=15 loses a later pulse on writing
+    R7=33 at 33/2/12. Conversely, in the ten-line example below, save
+    at 2/6/6 after expiry with R7=2. Writing R7=2 at 2/6/12 starts a
+    second pulse only in the restored run. V3 omits the match history.
   - AF keeps elapsed whole lines even when VSYNC is low. Type 1 infers
     the missing half tick of an active pulse from C0 relative to the
     nonzero midpoint, assuming a direct start. A midpoint start or a
@@ -83,10 +89,12 @@ is never evidence of what the chip does.
 
 ### CRTC-VSYNC-ACTIVE-MATCH
 
-- **Model.** On both chips, reaching C4=R7 during a pulse consumes the
-  match. The pulse ends at its original deadline and a later write of
-  the same R7 on that row cannot restart it. This extends the rule on
-  repeated equality in the French ACCC §16.3 p.169.
+- **Model.** On Type 0 and in Type 1 direct mode, a row entry with
+  C4=R7 during a pulse consumes the match. The pulse ends at its original
+  deadline and a later write of the same R7 on that row cannot restart
+  it. This extends the rule on repeated equality in the French ACCC
+  §16.3 p.169. Type 1 even interlace compares at the midpoint instead
+  (see [C1-MID-VSYNC-R8](#c1-mid-vsync-r8)).
 - **Derived controls.** `type0_active_vsync_landing` and
   `type1_active_vsync_landing` start a 16-line pulse on row 1 with ten
   rasters per row. Set R7 to 2 or 3 while the pulse is high. Six lines
@@ -659,6 +667,11 @@ common test and the limits of the timing evidence.
   (AI 0091). The
   `type0_vsync_permission_*` pairs test this extension. Repeat 02EA
   across these boundaries to distinguish the unmeasured cases.
+- **Frozen counter limit.** Set R0=0 at 2/7/10 with R9=7. When C0
+  wraps from 255 to 0, a write of R7=2 spanning the following character
+  edge consumes the match as C4 advances alone. After restoring R0=63,
+  writing R7=3 at 3/7/12 then leaves VSYNC low. Omitting the first R7
+  write gives a pulse. Both results are simulations.
 
 ### C0-VSYNC-SHORT-LINE
 
