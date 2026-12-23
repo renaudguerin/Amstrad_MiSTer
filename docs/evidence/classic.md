@@ -1179,7 +1179,12 @@ timing, independently of that display policy.
   copies MA into VMA' and releases the live source. Missing an in-range
   R1 leaves it selected. With R1 above R0, C9=R9 alone suffices for release
   (French ACCC §§11.6,17.4.2,20.3.2 pp.89,184–185,242).
-- **Model limit.** Sample R1 above R0 at the vertical step. Bare
+- **Model limit.** Sample R1 above R0 at the vertical step, on the
+  row-end comparison that saves use. In IVM that comparison ignores
+  parity (§19.8.2 p.226), so both fields repeat VMA' from row one.
+  §17.4.2 describes this repetition without an interlace condition, but
+  neither page shows R1 above R0 in IVM. The same release applies after
+  an even RFD arm and wins over an R5 arm on that row end. Bare
   255→0 can load the base even after a save on row zero, but only
   a true horizontal wrap restores VMA' or opens horizontal display.
   Forward enabled R12/R13 writes on all base loads. A base load alone
@@ -1191,9 +1196,19 @@ timing, independently of that display policy.
   R1=64 or an RFD arm at 0/7/63 instead uses the previous frame's
   3618h. `type1_transient_r1` briefly raises R1 above R0 before
   missing it. `type1_row_zero_overflow` distinguishes the two wraps.
+- **Checks in IVM.** An ordinary frame saves 34B0h, then R1=70 and
+  R12=10h. `type1_ivm_wide_r1_r9_7` and `type1_ivm_wide_r1_r9_6`
+  predict 1000h on row zero and 34B0h on rows 1–5 in both fields. An
+  R1 of 40 on row six then saves 34D8h. Including parity in the release
+  gave 1000h on rows 1–5 of even fields with R9=7 and on row 1 of odd
+  fields with R9=6. `type1_ivm_missed_r1_r9_7` and
+  `type1_ivm_missed_r1_r9_6` raise R1 above R0 briefly on the last
+  raster, then miss it in range. Row one keeps 1000h in both fields.
 - **Open.** Repeat the R1 variants on a 6128 with distinct patterns at
   each base and at the previous frame's final save. Move the base
   between reloads to distinguish live selection from a copied pointer.
+  In IVM with R1 above R0, photograph rows 0–5 of each field for R9=6
+  and 7, without RFD and then after an even arm.
 
 ### C1-RFD-PARITY
 

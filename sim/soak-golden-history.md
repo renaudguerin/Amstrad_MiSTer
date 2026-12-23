@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0x75092ab39aefa181` | 2026-12-23 | [Type 1 release with R1 above R0 in IVM](../docs/evidence/classic.md#c1-ma-source). Native and common-image hashes agree. |
 | `0xe00d8e67d9567aa9` | 2026-12-23 | [Type 1 MA source](../docs/evidence/classic.md#c1-ma-source) and [held RFD reload](../docs/evidence/classic.md#c1-rfd-parity). Native and common-image hashes agree. |
 | `0xd8f55a05e2bc8149` | 2026-12-23 | [Type 0 byte masks and close](../docs/evidence/classic.md#c0-r6-write-aperture), [Type 1 held R1, R6 and status](../docs/evidence/classic.md#c1-held-rollover). Native and common-image hashes agree. |
 | `0xaf94b107e8fc8149` | 2026-12-23 | [Type 0 address parity after IVM exit](../docs/evidence/classic.md#c0-ivm-odd-r9-exit), French §19.8.1 p.221. Against `cecfc26e` only RA bit 0 differs, on 40,704 clocks counted on either side of the edge. All 17 intervals begin with W9 on an odd row after exit, ten at +1 and seven at +9. The first starts at clock 1,220,353 with C4/C9/C0=1/1/199. R9=24 now leaves RA at 3 instead of moving it to 2. All 29,890 reads and snapshot ports agree. Reference and native saves give the same hash. Simplifying the line history matched `41a12f5c` before and after all 309,180,418 clocks. |
@@ -63,6 +64,41 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 | `0x974e5c048eb7f877` | 2026-11-06 | Current type 0 and type 1 behaviour |
 
 Run `make -C sim soak SOAK_EXPECT=<hash in the top row>` to compare a change. If a behaviour preserving refactor changes the hash, investigate the difference. For an intentional behaviour change, add a new top row with the source or hardware basis and affected behaviour.
+
+## Release with R1 above R0, 23 December 2026
+
+Compared against `60484b47` before and after every rising CLOCK
+using the reference's v3 images. All 154,579,297 Type 0 clocks
+matched. Across 154,601,121 Type 1 clocks only MA (1,509,888) and
+CURSOR (5,760) differed, with equal counts on both sides of the edge.
+All 29,890 CPU reads and every snapshot output matched.
+
+Each MA difference began at CLKEN with the reference loading the live
+base and the new version VMA', or with both loading different VMA'.
+
+| First changed load | Intervals | Clocks |
+|---|---:|---:|
+| The row end releases the source | 631 | 1,256,960 |
+| The same, with an R5 arm on that edge | 2 | 6,528 |
+| Source already released on an earlier row end | 10 | 125,376 |
+| VMA' holds a previously different MA | 26 | 120,960 |
+| Release on the first clock of a reset | 1 | 64 |
+| Total | 670 | 1,509,888 |
+
+A diagnostic replay read the release terms in both versions. The new
+version released on 14,704 more character edges and kept every earlier
+release. Each addition had IVM, R1 above R0, a vertical step and a row
+match without direct raster equality. Outside IVM the two comparisons
+never differed. Save enables matched throughout.
+
+Of the 633 differences starting on such a row end, 398 fell on even
+frames with odd R9 and 230 on odd frames with even R9. The other five
+were two odd frames with odd R9 and three even frames with even R9.
+Nine of the 633 had saves inhibited by an even RFD arm.
+
+All 38 CURSOR intervals fell within MA differences. The reference
+asserted CURSOR in 37 and the new version in one. The first difference
+followed clock 13,376, where row 1 starts at MA=0000h instead of 0003h.
 
 ## Address and cursor comparison, 23 December 2026
 

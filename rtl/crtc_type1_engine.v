@@ -249,17 +249,19 @@ end
 // HARDWARE VERIFIED [C1-RFD-PARITY] A later IVM toggle does not
 // prevent the save after an odd arm. MODEL LIMIT [C1-RFD-PARITY]
 // An even arm inhibits saves immediately and wins over origin.
-// The direct comparison can end base selection without a VMA' save.
+// An R5 arm on the direct match ends base selection without a VMA' save.
 // Saves use the ordinary IVM comparison (French §§11.6.1–2,19.8.2).
 reg use_base, inhibit_save;
 wire inhibit_now = (arm5 || arm0) && !parity_frame;
 wire save_ma = hcc == R1_h_displayed && (ordinary_row_last || in_extra_line) &&
                !inhibit_save && !inhibit_now;
 
-// French §§11.6,17.4.2 pp.89,184–185. MODEL LIMIT [C1-MA-SOURCE]
-// Missing R1 leaves the source live. Test R1 above R0 only at the
-// vertical step so a temporary excursion cannot release it early.
-wire release_base = save_ma || (direct_last && (arm5 || (step && R1_h_displayed > total)));
+// French §§11.6,17.4.2,19.8.2 pp.89,184–185,226. MODEL LIMIT [C1-MA-SOURCE]
+// Missing R1 leaves the source live. R1 above R0 releases it at the end of
+// the row, on the comparison saves use, so both IVM fields agree. Test it
+// only at the vertical step so a temporary excursion cannot release early.
+wire release_base = save_ma || (direct_last && arm5) ||
+                    (step && ordinary_row_last && R1_h_displayed > total);
 always @(posedge CLOCK) begin
 	if (!nRESET || SNA_LOAD) begin
 		use_base <= 0;

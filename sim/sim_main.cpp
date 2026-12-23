@@ -374,6 +374,7 @@ public:
     bool snapshot_vsync() const { return dut_->SNAP_VSYNC_R; }
     bool published_vsync() const { return dut_->VSYNC; }
     bool cursor() const { return dut_->CURSOR; }
+    bool field() const { return dut_->FIELD; }
     bool de() const { return dut_->DE; }
     bool raw_hsync() const { return dut_->HSYNC; }
     bool hsync_restart() const { return dut_->HSYNC_RESTART; }
@@ -6712,6 +6713,88 @@ void test_type1_transient_r1(TestBench& test) {
     test.expect_ma("transient R1>R0 preserves the live base", 0x3000);
 }
 
+// Reach interlace video mode with plain OUT writes. An ordinary frame of
+// 30 rows saves 3000h + 30 * 40 = 34B0h at C4/C9/C0=29/R9/40. After that
+// save move the base to 1000h, then enter IVM on an even raster.
+void enter_ivm_after_ordinary_frame(TestBench& test, unsigned r9, unsigned r1) {
+    test.prepare_for_reset(1);
+    program_registers(test, {{
+        {0, 63}, {1, 40}, {2, 46}, {3, 0x8e}, {4, 29},
+        {5, 0},  {6, 25}, {7, 27}, {8, 0},    {9, static_cast<std::uint8_t>(r9)},
+    }});
+    test.write_register(12, 0x30);
+    test.write_register(13, 0x00);
+    test.reset();
+    d6_wait_position(test, 29, r9, 45);
+    test.write_register(1, r1);
+    test.run_to_c0(53);
+    test.write_register(12, 0x10);
+    d6_wait_position(test, 0, 2, 10);
+    test.write_register(8, 3);
+    test.run_to_c0(0);
+}
+
+// Step whole lines from C0=0 to the first line of the next frame.
+void run_to_next_frame(TestBench& test) {
+    bool left_row_zero = false;
+    for (unsigned line = 0; line < 400; ++line) {
+        if (test.c4() != 0) left_row_zero = true;
+        else if (left_row_zero) return;
+        test.run_characters(64);
+    }
+    throw TestFailure("next frame timeout");
+}
+
+// French ACCC §17.4.2 p.184: with R1 above R0 throughout the frame, row
+// zero uses R12/R13 and later rows repeat the last saved VMA'. In IVM the
+// row ends on the comparison without parity (§19.8.2 p.226), so both fields
+// must agree. MODEL LIMIT [C1-MA-SOURCE] combines these two rules.
+void test_type1_ivm_wide_r1(TestBench& test, unsigned r9) {
+    enter_ivm_after_ordinary_frame(test, r9, 70);
+    std::array<bool, 2> fields{};
+    for (unsigned frame = 0; frame < 4; ++frame) {
+        run_to_next_frame(test);
+        const bool even = test.field();
+        fields[even] = true;
+        for (; test.c4() <= 5; test.run_characters(64)) {
+            const unsigned row = test.c4();
+            test.expect_ma(std::string(even ? "even" : "odd") + " field, row " +
+                               std::to_string(row) + ", raster " + std::to_string(test.ra()),
+                           row == 0 ? 0x1000 : 0x34b0);
+        }
+    }
+    if (!fields[0] || !fields[1]) throw TestFailure("both fields must be sampled");
+
+    // The release leaves VMA' alone. The next save needs C0=R1 again and
+    // continues from the repeated pointer: 34B0h + 40.
+    test.write_register(1, 40);
+    while (test.c4() == 6) test.run_characters(64);
+    test.expect_ma("an in-range R1 saves the next row", 0x34d8);
+}
+
+// French ACCC §11.6 p.89: a missed in-range R1 keeps R12/R13 selected. In
+// IVM neither the row end nor an earlier R1 above R0 may release it.
+void test_type1_ivm_missed_r1(TestBench& test, unsigned r9) {
+    enter_ivm_after_ordinary_frame(test, r9, 40);
+    std::array<bool, 2> fields{};
+    for (unsigned frame = 0; frame < 2; ++frame) {
+        run_to_next_frame(test);
+        const bool even = test.field();
+        fields[even] = true;
+        while (test.ra() + 2u <= r9) test.run_characters(64);
+        test.run_to_c0(10);
+        test.write_register(1, 70);
+        test.run_to_c0(20);
+        test.write_register(1, 15);
+        test.run_to_c0(0);
+        test.expect_c4("row after the missed save", 1);
+        test.expect_ma(std::string("live base after a missed R1, ") +
+                           (even ? "even" : "odd") + " field", 0x1000);
+        test.write_register(1, 40);
+    }
+    if (!fields[0] || !fields[1]) throw TestFailure("both fields must be sampled");
+}
+
 // French §20.3.2 p.242. Even on the last raster of row zero, bare
 // 255->0 reselects the base. It neither advances C9 nor opens paper.
 void test_type1_row_zero_overflow(TestBench& test) {
@@ -12664,6 +12747,14 @@ int main(int argc, char** argv) {
          test_type0_b1_r8_at_next_raster},
         {"type0_live_first_word", "C0-PROBE-2 V2/V3", test_type0_live_first_word},
         {"type1_transient_r1", "C1-MA-SOURCE, French §11.6 p.89", test_type1_transient_r1},
+        {"type1_ivm_wide_r1_r9_7", "C1-MA-SOURCE, French §§17.4.2,19.8.2 pp.184,226",
+         [](TestBench& t) { test_type1_ivm_wide_r1(t, 7); }},
+        {"type1_ivm_wide_r1_r9_6", "C1-MA-SOURCE, French §§17.4.2,19.8.2 pp.184,226",
+         [](TestBench& t) { test_type1_ivm_wide_r1(t, 6); }},
+        {"type1_ivm_missed_r1_r9_7", "C1-MA-SOURCE, French §11.6 p.89",
+         [](TestBench& t) { test_type1_ivm_missed_r1(t, 7); }},
+        {"type1_ivm_missed_r1_r9_6", "C1-MA-SOURCE, French §11.6 p.89",
+         [](TestBench& t) { test_type1_ivm_missed_r1(t, 6); }},
         {"type1_row_zero_overflow", "C1-MA-SOURCE, French §20.3.2 p.242", test_type1_row_zero_overflow},
         {"type1_terminal_entry_settle", "C1-IVM-STAGE-A-LINE-END, French §§19.5.3,19.8.2 pp.210,226",
          test_type1_terminal_entry_settle},
