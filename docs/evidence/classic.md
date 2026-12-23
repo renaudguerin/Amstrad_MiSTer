@@ -10,6 +10,14 @@ number. `Z1` to `Z9`, `RFDTEST` and the like are probe programs.
 "Peer" means another emulator used as a comparison. A result from an emulator
 is never evidence of what the chip does.
 
+## Machine identification
+
+The CPC 664 (CRTC 0) and CPC 6128 (CRTC 1) used for the 21–27 December
+2026 sessions are different units from those used through 19 December.
+The 40010 marked 37AA was read on the earlier 664 on 12 December.
+The two later machines' Gate Array markings are unconfirmed. Where a
+replay uses the 40010 RTL, that identifies the simulation model.
+
 ## CRTC shared
 
 ### CRTC-CURSOR
@@ -2185,8 +2193,8 @@ dots, positive to the right. The horizontal receiver estimates that motion
 from Gate Array sync. Its coefficients do not identify the circuitry inside
 the monitor. The public tests in `sim/crt_response_test.cpp` drive pulse
 schedules at the receiver inputs. They do not run the original disks.
-Unless otherwise stated, the source was a CPC 6128 with a UM6845R (CRTC 1)
-and a 40010 Gate Array.
+Unless otherwise stated, the source was the [CPC 6128 with CRTC 1 used
+from 21 December](#machine-identification).
 
 ### VID-CTM-TRACK
 

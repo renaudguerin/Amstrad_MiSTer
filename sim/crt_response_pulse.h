@@ -1,8 +1,8 @@
 #pragma once
 
 // PULSE.DSK: measured CTM644 response to GA pulses of unequal width.
-// HARDWARE VERIFIED [VID-CTM-WEAK]: CPC 6128 (CRTC1 UM6845R, classic 40010 GA) driving its
-// original CTM644 monitor, PULSE.DSK pages 01..07, photographs
+// HARDWARE VERIFIED [VID-CTM-WEAK]: CPC 6128 (CRTC 1) driving a
+// CTM644 monitor, PULSE.DSK pages 01..07, photographs
 // IMG_4851..IMG_4857 of 2026-12-21 in the maintainer's capture set
 // crtc1-ctm644-20261221/pulse (not redistributed). Each row gives the
 // horizontal position of a vertical ruler in Mode 2 dots, positive rightward,
