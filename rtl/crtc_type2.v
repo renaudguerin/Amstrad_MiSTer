@@ -382,8 +382,9 @@ always @(posedge CLOCK) begin
 		vsc <= SNA_VSW;
 		VSYNC <= SNA_VS;
 		hsync_released <= 1'b0;
-		// V3 has no R1 history. Assume no earlier match before R1.
-		vertical_display <= sna_vde || (sna_origin && SNA_HCC < SNA_REGS[8 +: 8]);
+		// V3 has no border history. At the origin let the restored
+		// horizontal display decide whether zero is still reversible.
+		vertical_display <= sna_vde || sna_origin;
 		horizontal_display <= SNA_HCC < SNA_REGS[8 +: 8];
 		vsync_mid_pending <= 1'b0;
 		vsync_matched <= SNA_ROW == SNA_REGS[56 +: 7];
@@ -469,9 +470,9 @@ always @(posedge CLOCK) begin
 		// OUT closes display before either byte (ACCC §§18.1–2 p.189).
 		// MODEL LIMIT [C2-R6-LIVE]: compare stored R6 on every clock,
 		// even in border. Frame entry below reopens display.
-		// On the first raster the match remains reversible until
-		// C0=R1 (ACCC §18.3.2 p.191). Closing display survives a restore.
-		if (row == v_displayed && (!first_frame_line || at_r1))
+		// MODEL LIMIT [C2-R6-ZERO-BYTES]: only an open horizontal
+		// display on the first raster can cancel zero (ACCC §18.3.2 p.191).
+		if (row == v_displayed && (!first_frame_line || !horizontal_display))
 			vertical_display <= 0;
 
 		if (!CLKEN && frame_reload_open && write_selected) begin

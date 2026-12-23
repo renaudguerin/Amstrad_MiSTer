@@ -1042,9 +1042,10 @@ timing, independently of that display policy.
 
 - Longshot, French ACCC v1.11 §18.3.2 p.191. On the first raster,
   R6=0 alternates border and ink while horizontal display is open.
-  Restoring a positive R6 cancels the effect. Zero at C0=R1 closes
-  vertical display until frame restart. The DE sentence and the two
-  BORDER steps on this page suggest opposite byte orders.
+  Restoring a positive R6 while display is open cancels the effect.
+  Zero at C0=R1 closes vertical display until frame restart. With
+  R1>R0 the next line can open if R6 is positive again. The DE
+  sentence and the two BORDER steps suggest opposite byte orders.
 - HARDWARE VERIFIED [C2-R6-ZERO-BYTES] for the visible byte pattern.
   Logon System's original Type 2 CPC SHAKER photo `AP_009C_A2.webp`
   shows 40 isolated dashes in the middle stripe. `AP_009D_B.webp`
@@ -1059,16 +1060,21 @@ timing, independently of that display policy.
   the countdown rollover for 009C. It checks both byte samples, MA,
   RA and unblanked RGB on both rasters. `crtc-type2-test` checks
   the address transfer and the terminal mask. `crtc2-board-test`
-  covers short pulses and pulses spanning R1 with OUT and OUTI.
+  covers OUT and OUTI before, across and after R1. At C0=44 the
+  same pulse lies in border with R1=40 and in display with R1=64.
 - MODEL LIMIT [C2-R6-ZERO-BYTES] uses the two CCLK edges for the
   DE waveform. The 40010 samples low then high and shifts equal
   eight-dot bytes. The photos do not resolve pin phase or OUTI.
-  Only an actual R1 equality locks a pulse on this raster. A later
-  pulse restored before line end can escape the lock. A repeated
-  odd IVM origin uses the ordinary rule. V3 lacks write history and
-  assumes no previous R1 hit when restored before R1. Measure CCLK,
-  /WR, DE and RGB across R1, with a missed R1 and on a repeated
-  origin to settle these cases.
+  The model allows cancellation only while horizontal display is
+  open on the first raster. A zero pulse after R1 or behind HSYNC
+  at line entry therefore locks too. With R1>R0, zero held through
+  the terminal border byte keeps later rows blank even with R9=0.
+  Page 191 addresses a restored R6 in that example. A repeated odd
+  IVM origin or C4 wrap uses the ordinary rule. V3 lacks write
+  history, so the restored horizontal position decides whether
+  zero is reversible at the origin. Measure CCLK, /WR, DE and RGB
+  with a pulse moved across R1 and the terminal byte, then repeat
+  with sync at line entry and a repeated origin.
 
 ### C2-TERMINAL-BYTE
 
