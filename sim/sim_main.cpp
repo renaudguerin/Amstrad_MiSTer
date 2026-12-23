@@ -3141,6 +3141,14 @@ void check_type0_c1_last_line_validation(TestBench& test, const C1ValidationCase
     if (c.reg != 4) test.run_characters(1);
     test.write_selected_register_at_clken(c.value);  // Stored at C0=1.
     test.run_characters(c.r0 - 1);
+    // MODEL LIMIT [C0-IVM-ODD-R9-ENTRY] Lowering the limit to 7
+    // at RA=8 did not earn a stretch at RA=6 (compare D062).
+    if (c.r8 == 3 && c.value == 7) {
+        test.expect_ra("late odd limit misses the previous comparison", 10);
+        test.expect_c4("late odd limit keeps the row", 0);
+        test.expect_adjustment_inactive("no adjustment without a match");
+        return;
+    }
     test.expect_ra("t12d C0=1 validation resets matching RA", 0);
     test.expect_c4("t12d C0=1 validation frame reset or R5 entry", (c.r5 || c.r0 == 1) ? c.c4 + 1 : 0);
     if (c.r5 || c.r0 == 1) test.expect_adjustment_active("t12d C0=1 validation enters adjustment");
@@ -3749,6 +3757,14 @@ void check_type0_forced_r4_terminal(TestBench& test, unsigned r5, unsigned r9,
             test.run_characters(1);
         }
     }
+    if (r0 == 1) {
+        // MODEL LIMIT [C0-LINE-END-COMPARE] Without h=2 a broken
+        // opening pair enters adjustment before R5 can terminate it.
+        test.expect_c4("short line holds the broken row", 8);
+        test.expect_ra("short line wraps the raster", 0);
+        test.expect_adjustment_active("short line enters adjustment");
+        test.run_characters(32 * line_characters);
+    }
     test.expect_c4("selected R5 terminal entry commits the origin C4", 0);
     test.expect_ra("selected R5 terminal entry commits the origin C9", 0);
     test.expect_adjustment_inactive("selected R5 terminal entry ends adjustment");
@@ -4146,14 +4162,14 @@ void check_type0_adjustment_rematch_zero_add_line(TestBench& test,
     if (late_r5) test.run_characters(1);
     else test.write_selected_register_at_clken(0);
 
-    test.expect_c4("zero-end interlace line holds C4", 39);
+    test.expect_c4("added line takes the matched row step", 40);
     test.expect_ra("zero-end interlace line starts at the calculated C9", 0);
     test.run_characters(64);
     test.expect_c4("one interlace line then origin C4", 0);
     test.expect_ra("one interlace line then origin C9", 0);
     test.expect_adjustment_inactive("one interlace line completes adjustment");
     // §19.5.2 p206: the origin inherits odd ParityR6. Writing R6 to the
-    // held row after entry cannot capture even parity at the intercept.
+    // outgoing row after entry does not match the new C4=40.
     check_type0_origin_parity(test, true);
 }
 
@@ -9005,7 +9021,8 @@ void t22_run_exit(TestBench& test, bool odd_frame, std::uint8_t exit_offset,
 // distinguish a four-raster loss only in J. The following case K exits
 // one raster later, after the outgoing character row is already complete.
 // A phase-matched peer holdout changes R9 after the outgoing C0
-// sample; the four-raster result still follows the live comparison.
+// sample. MODEL LIMIT [C0-IVM-ODD-R9-EXIT] R9=7 on RA=4 denies
+// the stretch, so restoring 5 on RA=6 cannot end that row.
 void test_type0_b1_odd_r9_ivm_exit(TestBench& test) {
     const struct {
         unsigned offset, outgoing_c4, outgoing_c9, outgoing_ra;
@@ -9018,7 +9035,7 @@ void test_type0_b1_odd_r9_ivm_exit(TestBench& test) {
         {3, 15, 3, 6, 15, 4, 15, 38, false, false},
         {3, 15, 3, 6, 16, 0, 16, 0, true, false},
         {3, 15, 3, 6, 16, 0, 16, 0, false, false},
-        {3, 15, 3, 6, 16, 0, 16, 0, false, true},
+        {3, 15, 3, 6, 15, 4, 15, 0, false, true},
     };
     for (const auto& item : cases) {
         test.write_register(12, 0x30);
@@ -9196,8 +9213,8 @@ void t22_exit_odd_c9_1(TestBench& test) {
 
 void t30_type0_post_ivm_exit_recovery_recipe_odd(TestBench& test) {
     // French19.8.1 p221: program R9=C9.VMA BEFORE the exit line ends.
-    // Exit at rawC9=3/VMA7; matching VMA7 must end that same row.
-    // This distinguishes the exit-line VMA comparison from premature plainC9.
+    // MODEL LIMIT [C0-IVM-PARITY-SEED] On an odd row the R9 write
+    // itself can move C9.VMA. Check the resulting miss and recovery.
     t22_configure(test, true);
     test.run_to_c0(TestBench::kF10TargetC0);
     test.select_register(8);
@@ -9215,11 +9232,11 @@ void t30_type0_post_ivm_exit_recovery_recipe_odd(TestBench& test) {
     test.expect_ra("t30 odd exit line retains its IVM VMA", 7);
     test.select_register(9);
     test.write_selected_register_now(7);
+    test.expect_ra("odd R9 changes the address before comparison", 6);
     test.run_characters(64);
 
-    // The exit-line match reset C9 and advanced C4; subsequent rows use
-    // ordinary raw C9 counting against the newly programmed R9.
     const std::vector<T22Step> recovered_steps = {
+        {1, 4, 4}, {1, 5, 5}, {1, 6, 6}, {1, 7, 7},
         {2, 0, 0}, {2, 1, 1}, {2, 2, 2}, {2, 3, 3},
         {2, 4, 4}, {2, 5, 5}, {2, 6, 6}, {2, 7, 7},  // row 2 completes at C9=7
         {3, 0, 0}, {3, 1, 1}
@@ -9989,6 +10006,25 @@ void test_type0_line_end_snapshot_round_trip(TestBench& test) {
     expect_restored_run(blocked, "blocked midpoint VSYNC", 2 * 42 * 2);
 }
 
+// C0-PROBE-2 V2/V3. The first word of raster 2 already loses RA=2.
+// The precise change at the enabled clock is inferred.
+void test_type0_live_first_word(TestBench& test) {
+    test.prepare_for_reset(0);
+    test.load_snapshot_registers({63, 40, 46, 0x4e, 38, 0, 127, 0, 0, 7});
+    test.reset();
+    test.run_characters(2 * 64 - 1);
+    test.run_to_c0(0);
+    test.expect_byte("first word", 0, test.c0());
+    test.expect_ra("before W8", 2);
+    test.write_register(8, 3);
+    test.expect_ra("live first word after W8", 4);
+    test.run_to_c0(5);
+    test.write_register(8, 0);
+    test.expect_ra("mode holds after C0=0", 4);
+    test.run_to_c0(0);
+    test.expect_ra("progressive again", 3);
+}
+
 // Direct pins exercise an R8 write on the actual rollover and context
 // replacement while an address for the first C0 has already been selected.
 void test_type0_ivm_first_address_context(TestBench& test) {
@@ -10021,9 +10057,7 @@ void test_type0_ivm_first_address_context(TestBench& test) {
     test.expect_ra("first post-reset raster uses restored IVM", 2);
 }
 
-// A real line that starts at C0=0 still owns its first fetch if a
-// terminal or early-C0 R0 write subsequently pins the counter. Repeated
-// C0 cycles resume their old rules after that first character.
+// Even a frozen first character follows R8 until h leaves zero.
 void test_type0_ivm_real_rollover_before_freeze(TestBench& test, bool write_on_rollover) {
     test.prepare_for_reset(0);
     const std::uint8_t total = write_on_rollover ? 1 : 63;
@@ -10044,7 +10078,7 @@ void test_type0_ivm_real_rollover_before_freeze(TestBench& test, bool write_on_r
     test.expect_byte("R0 falls to zero while C0 is zero", 0, test.c0());
     test.expect_ra("first real C0 retains its IVM address with R0 frozen", 6);
     test.write_register(8, 0);
-    test.expect_ra("withdrawn mode cannot relabel an owned first C0", 6);
+    test.expect_ra("frozen C0 follows the live R8 write", 3);
     test.run_characters(1);
     test.expect_byte("next C0 stays frozen", 0, test.c0());
     test.expect_ra("frozen repetition consumes the settled progressive mode", 3);
@@ -12179,6 +12213,7 @@ int main(int argc, char** argv) {
          test_type0_b1_paired_entry_preserves_c1_last_line},
         {"b1_type0_r8_at_next_raster", "French §19.8.1 p.220; CPC 664 Q6 EVEN C0=0",
          test_type0_b1_r8_at_next_raster},
+        {"type0_live_first_word", "C0-PROBE-2 V2/V3", test_type0_live_first_word},
         {"b1_type0_ivm_first_address_context", "French §19.8.1, same-edge R8 admission and reset/SNA address context",
          test_type0_ivm_first_address_context},
         {"t22_type0_steady_ivm_snapshot", "French §19.8.1 p.220, SNA v3 restore keeps the doubled count and VSYNC line",
