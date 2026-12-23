@@ -4,6 +4,7 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0x08f2d9c0a7729865` | 2026-12-23 | [Type 0 whole-line taps](../docs/evidence/classic.md#c0-vsync-pin-delay), [Type 1 live MID](../docs/evidence/classic.md#c1-mid-vsync-r8) and [field parity](../docs/evidence/classic.md#crtc-field). Compared with `2ef253c9` on both sides of every clock. Both sides give the same counts below. Native saves use the new chip's own history. |
 | `0xda0f5c2159129865` | 2026-12-23 | [HSYNC sampling and held R3](../docs/evidence/classic.md#crtc-hs-window). Against `0e3eb691`, Type 0/1 differed on 145,792/95,623 clocks of HSYNC and its snapshot, 221,184/288,192 of C3, 0/643 of restart and 2,769/2,782 one-clock R3 stores. Every C3 divergence followed a difference in HSYNC at CLKEN. All other observations, including 29,890 CPU reads, matched. Moving the sequencers into the engines matched `72fb2718` on all 309,180,418 clocks with the same seed and projection. |
 | `0xfdafabc744129865` | 2026-12-23 | [Classic Gate Array timing](README.md#comparing-classic-crtc-revisions). Move nCLKEN from phase 32 to phase 44 of 64. The production GA40010 with T80 releases OUTI at phase 33 before nCLKEN. With only the enable phase changed, the first difference was Type 0 DE at character 478 phase 33, low to high. At phase 44 the same stimulus matched `9ed85740` over all 309,180,418 clocks and 29,890 reads. RTL and observed ports are unchanged. |
 | `0xc1dc7efa1f129865` | 2026-12-23 | [Board timing and snapshot replay](README.md#comparing-classic-crtc-revisions). Same output comparison and RTL. Added repeated data writes 4–7 characters apart and v3 replay from the reference. Every load now follows reset on CLKEN. Lockstep against `9ed85740` matched all 154,579,297 clocks and 14,902 reads on Type 0 and 154,601,121 clocks and 14,988 reads on Type 1. Inverting restored HCC bit 0 in a temporary model failed on the first clock after the first v3 apply, Type 0 character 5 phase 1. |
@@ -58,3 +59,40 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 | `0x974e5c048eb7f877` | 2026-11-06 | Current type 0 and type 1 behaviour |
 
 Run `make -C sim soak SOAK_EXPECT=<hash in the top row>` to compare a change. If a behaviour preserving refactor changes the hash, investigate the difference. For an intentional behaviour change, add a new top row with the source or hardware basis and affected behaviour.
+
+## VSYNC and field comparison, 23 December 2026
+
+Using the [board stimulus](README.md#comparing-classic-crtc-revisions), replay
+the reference's v3 files on both revisions. Record changes in each output
+word's XOR before and after each rising CLOCK instead of stopping at the first
+difference. Every post-edge change in that XOR is present one sample later
+on the pre-edge side. Over 309,180,418 clocks all other bits matched, including
+both display bytes, cursor, horizontal sync, the register bank and 29,890 CPU
+reads. The common-input run hashes to `0xbc9b31c4c0929865` on the new chip.
+
+| Differing clocks, overlaps included | Type 0 | Type 1 |
+|---|---:|---:|
+| FIELD | 5,377,041 | 2,576,869 |
+| FRAME_FIELD | 5,582,309 | 1,195,873 |
+| VSYNC pin | 1,181,077 | 9,233,321 |
+| Logical VS (B0.0) | 166,655 | 9,234,176 |
+| Elapsed lines (AF) | 127,104 | 14,469,867 |
+| Any difference counted once | 8,555,514 | 17,988,023 |
+
+* All frame tag differences begin at a character edge. Live FIELD can
+  also change on enabled R8 writes. Both now follow raster parity.
+* Type 0 has six intervals of logical disagreement. Twice a consumed
+  comparison prevents replacement at an unchanged row-zero origin.
+  Twice a change to row 1 permits an immediate match. Two equal-row v3
+  loads now suppress a subsequent match, once on W7 and once on an
+  unchanged origin. AF differences follow these starts or expiries.
+  Pin differences begin on publication after CLKEN (569), after W7
+  (140) or W8 (21), or on reset (324). Reset clears the pin directly,
+  removing one residual clock when the old pin source was high.
+* Type 1 logical differences start at zero (1,301), at the previous or
+  new midpoint (615 and 499), or on an enabled W7 (112). Six more start
+  on a legacy register load advancing to h=1. The old bank has R0=1
+  and the live MID comparison can already match there. Every pin
+  difference starts five clocks after the logical one. All 9,292 AF
+  intervals begin on an active pulse at CLKEN or W7. AF counts pairs of
+  ticks, including across total changes, and holds its last value at expiry.

@@ -14,8 +14,9 @@ is never evidence of what the chip does.
 
 ### CRTC-SNA-LATCHES
 
-- **Rule:** After a snapshot load, latches private to the CRTC engines and
-  pending register writes start idle. SNA v3 has no address history, so both
+- **Rule:** After a snapshot load, pending register writes start idle.
+  The engines infer missing latches from the saved registers and counters
+  where possible. SNA v3 has no address history, so both
   address pointers restart at R12/R13.
 - **Type 0 line end:** Last Line, armed adjustment, the comparisons with R5,
   C9=R9 of the character before and the R0=0 freeze are not in the file. On the
@@ -41,21 +42,62 @@ is never evidence of what the chip does.
     of an even frame. The VSYNC interrupt comes half a line early, or half a line
     late when the save comes after the midpoint. In that second case a VSYNC of
     one line is lost with its interrupt.
-  - The FIELD and FRAME_FIELD outputs always restart at the first field, also
-    where ParityFrame is recovered. VSYNC and RA are then right, but the field
-    reported to the scaler can stay inverted.
+  - FIELD follows the reconstructed parity immediately. FRAME_FIELD starts
+    low until the next true origin (CRTC-FIELD). Neither recovers a lost
+    field phase.
   - With R6=0 the restored ParityR6 takes C4 as having reached R6, but the frame
     origin of an uninterrupted run does not. In IVM the parity then stays
     inverted.
   - A save on the additional interlace line, or on the single additional line of
     R0<2 with R5=0, restarts as an R5 line. C9 has already reached R5, so
     adjustment goes on for up to 32 lines.
-  - A type 0 row C4=R7 whose VSYNC is blocked (C0-VSYNC-SHORT-LINE) restarts as
-    not blocked. An R7=C4 write later on that row then starts a VSYNC.
+  - Type 0 assumes that a saved C4=R7 has consumed the match. A row-only
+    carry can leave it available. A transient unequal R7 after a blocked
+    match can also hide that block from a save made while unequal.
+  - AF keeps elapsed whole lines even when VSYNC is low. Type 1 infers
+    the missing half tick of an active pulse from C0 relative to the
+    nonzero midpoint, assuming a direct start. A midpoint start or a
+    changed R0 can leave a different phase. Type 0 cannot recover a
+    partial first line.
   - R4, R5 or R9 written after C0=1 of the saved line: the comparisons use the
     registers as saved, not the ones that decided at C0<2.
 - **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`,
   `type0_line_end_snapshot`.
+- **Restore comparison, 2026-12-23.** In the production T80 `vsync-match`
+  profiles, the previous type 0 seed allowed a second match on a blocked
+  or expired row and shifted the first interrupt by four or two lines.
+  Restoring permission from C4≠R7 preserves the two uninterrupted traces
+  and still admits a fresh match on a previously unequal row. On type 1,
+  a save at C4/C9/C0=1/0/8 before even MID needs an open comparison while
+  VSYNC is low. Losing that pulse moved the interrupt three lines earlier.
+  The test compares the pin and interrupt each clock for 124 lines.
+- **Limit of v3.** Two type 0 programs produced byte-identical saves at
+  1/7/8 with R7=1 and width 1. Widening R0 from 1 to 63 at 0/7/1 carried
+  C4 alone. Ordinary arrival had instead emitted a pulse. The same later
+  R7 write started VSYNC only after the carry. Prefer the ordinary history.
+  These are simulations. Q8 measures blocking on a running machine.
+
+### CRTC-FIELD
+
+- **Rule.** FIELD is high for an even frame in IVM. FRAME_FIELD captures
+  that level at the actual frame origin using incoming parity. It holds
+  through R8 writes, parity settling and the additional line. R8=1 can
+  shift VSYNC without selecting IVM (French ACCC §19.7.2 p.219).
+- **MiSTer simulation, 2026-12-23.** With 312/313-line Full output, RA 0
+  and 1 start paper at local rows 40 and 41. ASCAL uses the preceding
+  field's last DE sample to select the plane. Even high places the two
+  rows at 81 and 82. A compressed ruler replay through the nearest reader
+  returned 0 through 7 in order. Reversing F1 gave gaps and the order
+  0,2,1,4,3,6,5,7. This chooses the frame tag polarity. Using the same
+  live polarity is an integration choice.
+- **Regression.** `ascal-field-test` checks first-paper RA against the
+  tag after entry from either progressive phase and exercises ASCAL headers.
+  The Full geometry and ruler are separate experiments.
+- **Open.** If Type 0 cannot reach R6 and repeats even frames, both
+  outputs stay high in IVM. ASCAL leaves interlace after three unchanged
+  VS rises. Host height can stay stale and the first low-field count can
+  accumulate. Live FIELD also suppresses scandoubling. Repeated odd
+  frames keep both outputs low. No special host policy is assumed.
 
 ### CRTC-R2-HELD-WRITE
 
@@ -550,9 +592,19 @@ common test and the limits of the timing evidence.
   line (ACCC §16.2.1 pp.161-162, §16.4.1.1 p.170).
 - **Replayed by:** `type0_r7_off_strobe_publication`, from the two
   mid-character writes of SHAKER DT 02EC and 02ED.
-- **Open:** The rising edge is published after the next character strobe. The
-  stock photographs do not resolve the edge. Writes on a strobe or on the last
-  character use the ordinary path.
+- **Model.** Sample the new logical level at the next character edge.
+  The pin follows one 64 MHz clock later. R8 still selects the source
+  live. The photographs do not resolve the edge after leaving IVM, on a
+  terminal character or in adjustment.
+- **Gate Array comparison, 2026-12-23.** Two production GA40010 instances
+  received the old and new pins. With R0=63, clear IVM at C0=3 then
+  write R7=C4 at C0=12, nine clocks into the character. The first dark
+  dot moved from +20 to +76 clocks. With HS at 10 of width 3 and the
+  interrupt counter at 31, /INT moved from +4162 to +8258. With 30 it
+  appeared only on the new path. A write to R8 exposing an existing
+  pulse kept its +10 onset and its interrupt. These scripted strobes
+  isolate publication. Measuring /INT across that HS fall on a CPC 664
+  would settle the inferred extension.
 
 ### C0-R7-ROW-END
 
@@ -569,17 +621,27 @@ common test and the limits of the timing evidence.
   emulator agrees.
 - **Open:** Blocking the current row's value, rather than deferring it, is
   inferred from the photograph. If the next row keeps the same C4 (R4=0 or a
-  held row), the comparison still matches and VSYNC starts at once. The onset
-  in that case (a write at C0=R0 with R4=R9=0) is not measured.
+  held row), a permitted write can start logical VSYNC immediately. The
+  pin rises one clock after the character edge in direct mode. This onset
+  is inferred. `b1_type0_terminal_r7_keeps_preorigin_phase`
+  checks the four-line pin interval after IVM exit. With R8=0 the pin
+  cannot distinguish the field at acceptance. `type0_odd_r7_on_seam`
+  checks the incoming odd R7 on changed and unchanged rows.
 
 ### C0-VSYNC-ROW-REARM
 
 - **Rule:** An ordinary C4 advance can leave a blocked equality and reach a new
   match on the same edge (ACCC §16.3-16.4.1.2 pp.169-170).
 - **Replayed by:** `type0_blocked_vsync_next_row`, from SHAKER 2.7 D/R 02EA BLQ.
-- **Open:** The PPI samples bound the onset to this row entry. The physical
-  order within the edge is not measured. R7 writes on the edge, the frame
-  origin, adjustment and IVM keep their own rules.
+- **Open.** The PPI samples bound the onset to this row entry. The
+  model reopens on every actual C4 change before comparing the new
+  row, including adjustment, origin, interlace and IVM exit. Rewriting
+  the same row number does not by itself reopen a match. Inequality
+  reopens it on a line start at C9=0 or an R7 write during a pulse.
+  While idle, a brief inequality on R7 alone does not clear a block
+  (AI 0091). The
+  `type0_vsync_permission_*` pairs test this extension. Repeat 02EA
+  across these boundaries to distinguish the unmeasured cases.
 
 ### C0-VSYNC-SHORT-LINE
 
@@ -604,11 +666,11 @@ common test and the limits of the timing evidence.
 
 ### C0-VSYNC-PIN-DELAY
 
-- **Rule:** VSYNC always starts and counts at line starts. In interlace the pin
-  shows it later. The delay is half a line in an even frame (ACCC §19.7.2
-  p.219). In IVM with odd R9 and an odd C4=R7 it is one line in an odd frame, where
-  that row starts at C9.VMA=0 and VSYNC waits for C9.VMA=2 (§19.5.2 pp.206-207).
-  Clearing R8 ends the delay.
+- **Rule.** A row match starts the logical pulse at the seam. A permitted
+  R7 write can start it earlier within a line. Only whole lines count
+  (French ACCC §16.4.1 p.170). In even interlace the pin follows half a
+  line later (§19.7.2 p.219). In odd IVM on an odd row with odd R9 the
+  delay is one line (§19.5.2 pp.206–208). Clearing R8 exposes direct VSYNC.
 - **Measured:** CPC 664, CRTC 0, probe batch Q7 (C0-PROBE-BATCH), with R9=7 and
   R7=33 in IVM. Without a write, VSYNC lasts until sample 16 in an odd frame
   (`FFFF`) and until sample 15 in an even one (`FFFE`). R8=0 written on the line
@@ -625,27 +687,34 @@ common test and the limits of the timing evidence.
   - R7=C4 at C0=12: the pin rises between 94 and 95 µs after the start of line n in
     an even frame, and between 126 and 127 µs in an odd one. The writes at C0=2, 29
     and 40 agree within their 7 µs steps. 098 only shows that the pin is still low
-    after 120 µs. The RTL raises it one line earlier, except in 110 (known mismatch).
+    after 120 µs.
   - R7=C4 at C0=15 of the line after the last one, odd frame: high from the first read
     on with R8=1 (124, 126). With R8=3 (125, 127) it rises between 126 and 133 µs
     after the start of that line.
-- **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`,
-  `t02i_type0_interlace_count_boundaries`, `t29c_type0_odd_r9_vsync_delay`,
-  `t29h_type0_odd_r9_vsync_write`, `type0_live_vsync_width`.
+- **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`.
 - **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
-- **Open:** The pin takes one of three copies of the pulse: undelayed, half a line
-  late, or one line late. When R8 is written while two copies differ, the pin changes
-  at once. This is a model. The onsets after an R7 write fit the midpoint of line n+1
-  and the start of line n+2, one line later than this model gives. What happens in the
-  first 13 µs after a write is not observed.
+- **Model.** Sample the preceding whole-line level at the seam and
+  at floor((R0+1)/2) for nonzero R0. A mid-line write therefore reaches
+  the delayed pin at the midpoint of n+1 or the start of n+2. The tap
+  selection uses parity and R7/R9 at acceptance, with live R8. The
+  exact slots and the absence of a midpoint on bare overflow at R0=0
+  are inferred. The first 13 µs after the write were not observed.
+- **Derived controls.** `t02i_type0_interlace_count_boundaries` uses
+  R0=15 and width 1. After a write at C0=5, 6, 7 or 15 the pin rises
+  18, 17, 16 or 8 characters after the helper returns and stays high
+  for 16. `t09g_type0_interlace_r0_zero_freezes_vsync_count` freezes a
+  two-line pulse. After restoring R0=7, the logical fall is at advance
+  8 and the pin fall at 12. `t29c_type0_odd_r9_vsync_delay` and
+  `t29h_type0_odd_r9_vsync_write` check the odd-field delay.
+  `type0_live_vsync_width` checks the pulse counter independently.
 
 ### C0-VSYNC-WIDTH
 
 - **Rule:** Type 0 compares the running four-bit C3h with the live R3h
   (ACCC §14.2 p.133). If the comparison has been passed on an earlier line, C3h
   must wrap before the pulse can end.
-- **Model:** One line counter serves both types. Type 0 compares it with R3h-1,
-  type 1 with 15.
+- **Model:** Type 0 compares elapsed whole lines with (R3h−1) modulo 16.
+  Type 1 counts half lines independently.
 - **Replayed by:** `type0_live_vsync_width`, from SHAKER 2.7 D/R 02EA.
 - **Open:** SHAKER 02EA resolves whole lines. A capture of the physical write
   and clock would settle which edge counts within the line.
@@ -772,23 +841,26 @@ timing, independently of that display policy.
 
 ### C1-VSYNC-R0-ZERO
 
-- **Rule:** An active type 1 VSYNC holds its width count while R0=0.
+- **Model.** Count 32 half-line ticks. Entering C0=0 and entering MID
+  each count once. At R0=0 they coincide and count once per character.
+  Bare overflow still reaches zero. A direct R7 write includes the
+  partial line (French ACCC §§13.3,14.2,16.4.2 pp.115,133,171).
 - **Measured:** SHAKER AI 008D on an original CRTC 1. VSYNC is high in all four
   PPI port B bit 0 samples, in both the R0=0 and the R0=1 group. It stays high
   after R0 is widened.
-- **Measured, contradicts the rule:** C1-PROBE-2. R0=0 for 32 µs from C0=0 of line 4
+- **Measured.** C1-PROBE-2. R0=0 for 32 µs from C0=0 of line 4
   of VSYNC ends the pulse before line 9 (060, `0000`; `FFFC` without the write).
-  R0=0 at C0=10, so that C0 wraps from 255, shortens it too (061, `FE00`). The RTL
-  keeps VSYNC high in both (`FFFE`, `FFFF`). The line counts agree.
+  R0=0 at C0=10, so that C0 wraps from 255, shortens it too (061, `FE00`).
+  The line counts are `0119` and `012F` respectively.
 - **Replayed by:** `classic-crtc-probe2-test`,
   `t02n1_type1_ai_short_line_vsync_samples`. The control is
   `t02n2_type1_r0_one_vsync_expires`.
 - **Source:** `images/cpc/CPC/AI_CRTC1_A.webp` on the SHAKER site.
-- **Open:** Holding the width fits these samples and the VSCLK results of peer
-  emulators, but does not prove the clocking inside the chip. ACCC §13.3 p.115
-  and §16.4.2 p.171 keep the C4/C9 progression and the VSYNC onset, and do not
-  describe this hold. A rule that gives both AI 008D and trials 060 and 061 is not
-  known. Interlace is not measured.
+- **Open.** The readings exclude a hold. They do not establish the
+  internal clock or the exact expiry. The AI replay predicts the logical
+  fall 364 and 386 characters after the first R0 write for 0 and 1
+  respectively. Sweep the duration of the short interval and the phase
+  of restoring R0 to check the tick model, including in interlace.
 
 ### C1-VSYNC-DELAY
 
@@ -816,12 +888,23 @@ timing, independently of that display policy.
 - **Source:** `IMG_5088.jpeg` in `local/captures/crtc-probe-batch-20261222/`.
 - **Measured, R8=0 on the line where C4 reaches R7:** Trials 015 to 022 of C1-PROBE-2,
   even frame. At C0=1, 12, 29, 31 and 32 there is no VSYNC (`0000`). At C0=40 there is
-  (`FFFF`). The RTL already starts it for C0=31 and 32 (known mismatch).
-- **Open:** The limit lies between C0=32 and C0=40.
+  (`FFFF`).
+- **Model.** Compare the live row at MID on each even interlaced
+  line. A write in this mode never consumes equality by itself, even
+  during a pulse. A late write waits for the next matching MID.
+  Temporary withdrawal of R8 or R7 can leave a match at MID. At R0=63
+  the inferred slot is 33, inside the measured bracket after 32 and
+  before the write at 40. Use the lesser of R0 and floor((R0+1)/2)+1.
+  The `type1_mid_*` vectors include replacement on expiry and an
+  active direct pulse ending before MID.
+- **Open.** Repeat a late W7 on the last and penultimate rasters,
+  then clear and restore R8 before MID. These distinguish live sampling
+  from a stored match. Neither the exact slot nor immediate rearming
+  on an unequal W7 is measured.
 
 ### C1-R7-IMMEDIATE
 
-- **Rule:** An R7 write that matches C4 starts VSYNC at once, also on a line
+- **Rule:** In direct mode an R7 write matching C4 starts VSYNC at once, also on a line
   change within the row (ACCC §16.4.2 p.171).
 - **Measured:** CPC 6128, CRTC 1, program B6C1, 2026-12-21. C9=3 gives
   `11100011` and C9=7 gives `11011001`, on both passes A and B.
