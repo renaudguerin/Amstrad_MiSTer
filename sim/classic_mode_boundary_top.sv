@@ -168,29 +168,29 @@ module classic_mode_boundary_top (
     assign ce4 = machine.motherboard.phi_en_n;
     assign fetch = machine.motherboard.cpu_n && !machine.motherboard.ras_n && !machine.motherboard.cas_n;
     assign bs = machine.motherboard.vram_bs;
-    assign shift = machine.motherboard.crtc_shift;
-    assign filtered_hs = machine.motherboard.hsync_filtered;
-    assign filtered_vs = machine.motherboard.vsync_filtered;
-    assign hblank = machine.motherboard.hblank_filtered;
-    assign vblank = machine.motherboard.vblank_filtered;
+    assign shift = machine.motherboard.ssm_sync_observation[14];
+    assign filtered_hs = machine.motherboard.display.hsync_filtered;
+    assign filtered_vs = machine.motherboard.display.vsync_filtered;
+    assign hblank = machine.motherboard.display.hblank_filtered;
+    assign vblank = machine.motherboard.display.vblank_filtered;
     assign selected_hs = machine.motherboard.hsync;
     assign selected_hb = machine.motherboard.hblank;
     assign selected_vb = machine.motherboard.vblank;
-    assign filter_nohs = machine.motherboard.crt_filter.no_hsync;
-    assign filter_size = machine.motherboard.crt_filter.hSyncSize;
-    assign applied_mode = machine.motherboard.sync_filter_applied;
-    assign filter_commit = machine.motherboard.sync_filter_commit;
+    assign filter_nohs = machine.motherboard.ssm_sync_observation[15];
+    assign filter_size = machine.motherboard.ssm_sync_observation[12:4];
+    assign applied_mode = machine.motherboard.ssm_sync_observation[3:2];
+    assign filter_commit = machine.motherboard.display.sync_filter_commit;
     assign border_accept = machine.motherboard.GateArray.border_en;
     assign ink_accept = machine.motherboard.GateArray.inkr_en;
     assign palette_target = machine.motherboard.GateArray.inksel;
     assign palette_data = machine.motherboard.GateArray.D[4:0];
-    assign end_gen = machine.motherboard.crtc_end_gen;
+    assign end_gen = machine.motherboard.display.crtc_end_gen;
 
     // Expose classic raw GA RGB {red, green, blue}
     assign classic_rgb = {machine.motherboard.ga_red, machine.motherboard.ga_green, machine.motherboard.ga_blue};
     assign ga_buffer_de = machine.motherboard.GateArray.DISPEN_BUF;
     // Classic Full SHIFT select after the Gate Array (full_video_transport).
-    assign full_shift = machine.motherboard.full_transport.source_shift;
+    assign full_shift = machine.motherboard.display.full_transport.source_shift;
     assign classic_raw_blank = machine.motherboard.GateArray.HCNTLT28 | machine.motherboard.crtc_hs;
 
     // CRTC counter and timing status

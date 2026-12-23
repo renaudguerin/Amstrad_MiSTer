@@ -74,7 +74,7 @@ public:
         dut_->SYNC_FILTER = 0;
         dut_->HSYNC_RAW = 0;
         dut_->VSYNC_RAW = 0;
-        dut_->HBLANK_RAW = 0;
+        dut_->APPLY_PROFILE = 0;
         dut_->VBLANK_RAW = 0;
         dut_->eval();
     }
@@ -167,10 +167,15 @@ public:
 
     Sample selector(unsigned mode, bool raw_hs, bool raw_vs,
                     bool raw_hblank, bool raw_vblank) {
-        dut_->SYNC_FILTER = mode;
+        if (dut_->SYNC_FILTER != mode) {
+            dut_->SYNC_FILTER = mode;
+            dut_->APPLY_PROFILE = 1;
+            tick_clk(false, false, false, false, false);
+            dut_->APPLY_PROFILE = 0;
+        }
         dut_->HSYNC_RAW = raw_hs;
         dut_->VSYNC_RAW = raw_vs;
-        dut_->HBLANK_RAW = raw_hblank;
+        dut_->HSYNC_I = raw_hblank;
         dut_->VBLANK_RAW = raw_vblank;
         dut_->eval();
         return sample();
@@ -182,7 +187,6 @@ private:
         dut_->VSYNC_I = vsync;
         dut_->HSYNC_RAW = hsync;
         dut_->VSYNC_RAW = vsync;
-        dut_->HBLANK_RAW = hsync;
         dut_->VBLANK_RAW = vsync;
     }
 
@@ -996,7 +1000,7 @@ void test_production_mode_selector() {
         raw_crt.vblank_selected != static_cast<uint8_t>(!raw_pixels.vblank))
         fail("Raw CRT mode did not select the complete raw output tuple");
 
-    // Reserved value 3 is normalised to Full by the motherboard's applied-mode
+    // Reserved value 3 is normalised to Full by the display's applied-mode
     // register; the seam itself must not fall through to a raw member either.
     auto reserved = tb.selector(3, !raw_crt.hsync_o, !raw_crt.vsync_o,
                                 !raw_crt.hblank, !raw_crt.vblank);

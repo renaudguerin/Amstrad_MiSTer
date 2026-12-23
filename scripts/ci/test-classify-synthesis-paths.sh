@@ -38,6 +38,7 @@ expect true rtl/tzxplayer.vhd
 expect true rtl/dandanator/cpc_dandanator.vhd
 expect true rtl/pll.v
 expect true rtl/pll/pll_0002.v
+expect true rtl/amstrad_display.v
 expect true rtl/Amstrad_motherboard.v
 expect true rtl/Amstrad_MMU.v
 expect true rtl/sdram.v

@@ -12,7 +12,7 @@ module crt_filter_blank_test_top (
 	input  [1:0] SYNC_FILTER,
 	input  HSYNC_RAW,
 	input  VSYNC_RAW,
-	input  HBLANK_RAW,
+	input  APPLY_PROFILE,
 	input  VBLANK_RAW,
 	output HSYNC_O,
 	output VSYNC_O,
@@ -29,39 +29,32 @@ module crt_filter_blank_test_top (
 	output NO_HSYNC_DEBUG
 );
 
-	crt_filter dut (
-		.CLK(CLK),
-		.CE_4(CE_4),
-		.HSYNC_I(HSYNC_I),
-		.VSYNC_I(VSYNC_I),
-		.HSYNC_O(HSYNC_O),
-		.VSYNC_O(VSYNC_O),
-		.HBLANK(HBLANK),
-		.HBLANK_LIVE(HBLANK_LIVE),
-		.VBLANK(VBLANK),
-		.SHIFT(SHIFT),
-		.EXTRA_BYTE(), .START_GEN(START_GEN), .END_GEN(END_GEN),
-		.SYNC_OBSERVATION(SYNC_OBSERVATION),
-		.SOURCE_MISSING(NO_HSYNC_DEBUG),
-		.H_CONTEXT_CLEAR(H_CONTEXT_CLEAR),
-		.WRAPPED_HSYNC_REARM(WRAPPED_HSYNC_REARM),
-		.BYTE_PHASE_RECOVERY(BYTE_OWNER && SYNC_FILTER == 2'd0)
-	);
+    // Run the production selector and the filter together. A reset edge
+    // with CE_4 low applies a request without advancing acquisition.
+    wire [20:0] observation;
+    amstrad_display dut (
+        .clk(CLK), .ce_16(1'b0), .ce_4(CE_4), .reset(APPLY_PROFILE),
+        .sna_load(H_CONTEXT_CLEAR), .cpu_grant(1'b0), .sync_filter(SYNC_FILTER),
+        .plus_mode(1'b0), .crtc_type(2'd0),
+        .classic_byte_owner(BYTE_OWNER), .wrapped_hsync_rearm(WRAPPED_HSYNC_REARM),
+        .classic_progressive(1'b0), .plus_progressive(1'b0),
+        .hs_sel(HSYNC_I), .vs_sel(VSYNC_I),
+        .source_field(1'b0), .source_frame_field(1'b0),
+        .hsync_ga(HSYNC_RAW), .vsync_ga(VSYNC_RAW), .vblank_ga(VBLANK_RAW),
+        .selected_source_rgb(12'd0),
+        .hsync(HSYNC_SELECTED), .vsync(VSYNC_SELECTED),
+        .hblank(HBLANK_SELECTED), .vblank(VBLANK_SELECTED),
+        .ssm_sync_observation(observation),
+        .field(), .frame_field(), .raw_crt(), .native_cadence(),
+        .pixel_vblank(), .rgb(), .full_phase_valid(), .full_phase_rgb()
+    );
 
-	crt_filter_output_select selector (
-		.MODE(SYNC_FILTER),
-		.HSYNC_FILTERED(HSYNC_O),
-		.VSYNC_FILTERED(VSYNC_O),
-		.HBLANK_FILTERED(HBLANK),
-		.VBLANK_FILTERED(VBLANK),
-		.HSYNC_RAW(HSYNC_RAW),
-		.VSYNC_RAW(VSYNC_RAW),
-		.HBLANK_RAW(HBLANK_RAW),
-		.VBLANK_RAW(VBLANK_RAW),
-		.HSYNC_OUT(HSYNC_SELECTED),
-		.VSYNC_OUT(VSYNC_SELECTED),
-		.HBLANK_OUT(HBLANK_SELECTED),
-		.VBLANK_OUT(VBLANK_SELECTED)
-	);
+    assign SYNC_OBSERVATION = observation[19:4];
+    assign SHIFT = SYNC_OBSERVATION[10];
+    assign NO_HSYNC_DEBUG = SYNC_OBSERVATION[11];
+    assign {HSYNC_O, VSYNC_O, HBLANK, VBLANK} = dut.filtered_tuple;
+    assign START_GEN = dut.crtc_start_gen;
+    assign END_GEN = dut.crtc_end_gen;
+    assign HBLANK_LIVE = dut.crt_filter.HBLANK_LIVE;
 
 endmodule

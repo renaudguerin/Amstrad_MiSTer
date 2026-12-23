@@ -118,7 +118,7 @@ module p10_boot_test_top #(
 
 	// Simulation-only frame foundations. Raw CRTC/ASIC sync is kept separate
 	// from the selected monitor tuple. Payload is intentionally labelled shared:
-	// crt_filter.SHIFT can already affect VRAM byte selection before RGB here.
+	// Full applies SHIFT to the rendered RGB after the VRAM fetch.
 	output            dbg_raw_hsync,
 	output            dbg_raw_vsync,
 	output            dbg_raw_de,
@@ -852,14 +852,14 @@ module p10_boot_test_top #(
     assign b6_plus_line = {mb.plus_sprites.LINE,mb.plus_sprites.ROW[2:0]};
     assign b6_plus_sprite_en = mb.plus_sprites.SPR_EN;
     assign b6_plus_sprite_rgb = mb.plus_sprites.SPR_RGB;
-    assign b6_applied = mb.sync_filter_applied;
+    // b6_dynamic checks the SSM word against these independent taps.
+    assign b6_applied = mb.display.sync_filter_applied;
     // The Full acquisition tuple every consumer receives (crt_filter's
     // tuple, one dot later on Plus).
-    assign b6_full_tuple = {mb.acquisition_hsync, mb.acquisition_vsync,
-                           mb.acquisition_hblank, mb.acquisition_vblank};
+    assign b6_full_tuple = mb.display.live_timing;
     assign b6_raw_tuple = {mb.hsync_ga, mb.vsync_ga, mb.hs_sel, mb.vblank_ga};
     assign b6_raw_vblank = mb.vblank_ga;
-    assign b6_shift = mb.crtc_shift;
+    assign b6_shift = mb.display.crtc_shift;
     assign b6_cpu_n = mb.cpu_n;
     assign b6_ras_n = mb.ras_n;
     assign b6_cas_n = mb.cas_n;

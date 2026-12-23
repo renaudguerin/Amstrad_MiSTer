@@ -262,45 +262,6 @@ wire [4:0] type2_snap_crtc_line, type2_snap_crtc_c5;
 wire type2_snap_crtc_in_adj, type2_snap_crtc_hsync, type2_snap_crtc_vsync_r;
 wire [3:0] type2_snap_crtc_hsc, type2_snap_crtc_vsw_elapsed;
 
-wire crtc_shift;
-wire crtc_extra_byte, crtc_start_gen, crtc_end_gen;
-
-// One register owns the applied output policy: the timing tuple, the byte
-// policy, the pixel mask and the Raw CRT restrictions. Consumers therefore
-// all see a mode change at the same time. The commit condition is next to
-// crt_filter. The reserved value 3 means Full unless the CRT response
-// renderer is compiled in.
-wire [1:0] sync_filter_req = ((sync_filter == 2'd3) && !ENABLE_CRT_RESPONSE) ? 2'd0 : sync_filter;
-reg  [1:0] sync_filter_applied;
-wire       sync_filter_commit;
-assign raw_crt = (sync_filter_applied == 2'd2);
-wire crt_response_active = ENABLE_CRT_RESPONSE && (sync_filter_applied == 2'd3);
-assign native_cadence = raw_crt | crt_response_active;
-
-// Declared before any use, as Verilog-2001 requires.
-wire [11:0] crt_rgb;
-wire crt_raw_vblank, crt_response_available, crt_source_missing;
-wire crt_hs, crt_vs, crt_hbl, crt_vbl, crt_field, crt_frame_field;
-wire rgb_owner_match;
-wire full_source_vblank, byte_vblank, rendered_byte;
-wire crt_hs_aligned, crt_vs_aligned, crt_hbl_aligned, crt_vbl_aligned;
-wire crt_vs_acquisition, crt_vbl_acquisition, crt_synthetic_busy;
-wire crt_field_aligned, crt_frame_field_aligned;
-reg [5:0] crt_tuple_alignment [0:3];
-integer crt_align_i;
-// The renderer holds RGB until the next native converter edge. Raw pixels
-// also crosses that converter, so the relative lag of RGB is 516 clocks. Add
-// one native dot to all six timing tags to keep the same common lag. The
-// transport keeps running through every reset and context clear, like the
-// receiver.
-always @(posedge clk) begin
-    crt_tuple_alignment[0] <= {crt_hs,crt_vs,crt_hbl,crt_vbl,crt_field,crt_frame_field};
-    for (crt_align_i=1; crt_align_i<4; crt_align_i=crt_align_i+1)
-        crt_tuple_alignment[crt_align_i] <= crt_tuple_alignment[crt_align_i-1];
-end
-assign {crt_hs_aligned,crt_vs_aligned,crt_hbl_aligned,crt_vbl_aligned,
-        crt_field_aligned,crt_frame_field_aligned} = crt_tuple_alignment[3];
-
 // CPC Plus CPU schematic: IC116 G3/G2/G1 and D201/D202/R210.
 // https://oldwiki.cpcwiki.eu/imgs/8/84/CPC_Plus_CPU_Schematic.jpg
 // G3 uses the physical READY signal at original speed and on interrupt
@@ -673,10 +634,8 @@ wire        de_sel = plus_mode ? plus_crtc_de : classic_crtc4 ? type4_crtc_de : 
 // own frame parity (see asic_video).
 wire        plus_field, plus_frame_field, plus_progressive;
 wire source_field = plus_mode ? plus_field : classic_crtc4 ? type4_field : crtc_field;
-assign field = crt_response_active ? crt_field_aligned : source_field;
 // F1 output uses the frame identity of the selected CRTC.
 wire source_frame_field = plus_mode ? plus_frame_field : classic_crtc4 ? type4_field : crtc_frame_field;
-assign frame_field = crt_response_active ? crt_frame_field_aligned : source_frame_field;
 
 wire plus_mode_update_en;
 wire integrated_romen_n;
@@ -1312,186 +1271,10 @@ wire ready = integrated_timing ? plus_ready : ga_ready_o;
 wire ga_romen_n;
 wire romen_n = classic_crtc4 ? integrated_romen_n : ga_romen_n;
 
-wire ga_hsync_o, hsync_filtered;
-wire ga_vsync_o, vsync_filtered;
-
-wire hblank_filtered;
-wire ga_vblank_o, vblank_filtered;
-
+wire ga_hsync_o, ga_vsync_o, ga_vblank_o;
 wire hsync_ga = integrated_timing ? plus_hsync_o : ga_hsync_o;
 wire vsync_ga = integrated_timing ? plus_vsync_o : ga_vsync_o;
 wire vblank_ga = integrated_timing ? plus_vblank : ga_vblank_o;
-
-// Full window origin, one rule for every video source. crt_filter anchors on
-// the filtered HSYNC rise and opens the 768-dot window on a character edge,
-// counting in 4-dot steps. At R3=14 that edge is 16 dots after the raw HSYNC
-// fall. Other pulse widths move the fall by whole characters. The origin does
-// not change with the mode.
-//
-// The 40010 Mode 0/1 grid is 16 dots after C0 at the RGB/HBLANK pair here.
-// Firmware Mode 1 paper spans dots 64..703. R2=50, R1=48 fills all 768 dots
-// in Modes 0 and 1. Both Mode 2 edges lead by one dot (ACCC §9.1 p.48), which
-// leaves border at x=767 on that overscan line.
-//
-// Type 4 keeps its 40226 origin. The Plus needs one extra dot to exclude the
-// last dot of the hidden character; the credits of the demo pHx and programs
-// with very short lines (RVI) show it.
-//
-// Delay the whole filtered tuple for selection, commit and CRT response. Like
-// crt_filter, the delay ignores reset, so a reset still commits outside Full
-// VBLANK. Tests: video-window-origin-test, asic-r3-position-test.
-wire [3:0] filtered_tuple = {hsync_filtered, vsync_filtered, hblank_filtered, vblank_filtered};
-reg  [3:0] filtered_tuple_q;
-initial filtered_tuple_q = 4'b0011;
-always @(posedge clk) if (ce_16) filtered_tuple_q <= filtered_tuple;
-wire acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank;
-assign {acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vblank} =
-	plus_mode ? filtered_tuple_q : filtered_tuple;
-
-// Commit a changed request only while the Full vertical blank is asserted and
-// the Gate Array is in its CPU phase. That phase precedes both video fetches,
-// so no word is assembled under two byte policies, and the pixel pipeline has
-// drained. If timing never supplies a common window, reset applies the request.
-//
-// V1 needs both rasters vertically blank. For Full and Raw pixels, also
-// wait for both VS pulses to finish and both horizontal blanks to clear.
-// Both HS pins can be low between the live and delayed copies of one pulse.
-// Raw CRT uses independent sync, so it keeps the vertical blank rule alone.
-wire response_transition = crt_response_active || (ENABLE_CRT_RESPONSE && sync_filter_req == 2'd3);
-wire filtered_sync_idle = !(acquisition_hblank || crt_hbl_aligned ||
-                            acquisition_vsync || crt_vs_acquisition);
-wire response_window = crt_vbl_acquisition &&
-                       (raw_crt || sync_filter_req == 2'd2 || filtered_sync_idle);
-assign sync_filter_commit = (sync_filter_applied != sync_filter_req) &
-                            acquisition_vblank & ~cpu_n & ~crt_synthetic_busy &
-                            (~response_transition | response_window);
-
-always @(posedge clk) begin
-	if (reset) sync_filter_applied <= sync_filter_req;
-	else if (sync_filter_commit) sync_filter_applied <= sync_filter_req;
-end
-
-// Raw vertical blank as pixel metadata, sampled on the native dot enable
-// beside its pixel. amstrad_video_color delays it with the converted pixel,
-// so it cannot black out a neighbour. Plus needs it in Full too, because its
-// renderer handles only the horizontal blank. Classic Full gets vertical
-// blank from the Gate Array DAC path.
-reg source_pixel_vblank;
-always @(posedge clk) begin
-	if (reset) source_pixel_vblank <= 1'b0;
-	else if (ce_16) source_pixel_vblank <= (plus_mode | (sync_filter_applied != 2'd0)) & vblank_ga;
-end
-// Mask the converter's newly registered output when the context changes. The
-// live owner mux still shows the gamma and mixer stage one stale dot before
-// this edge, as in Raw.
-wire crt_pixel_invalidate = reset | sna_load | sync_filter_commit | ~rgb_owner_match;
-// HARDWARE VERIFIED [ASIC-BOARD-VBLANK-RELEASE]: on the Plus, colour returns
-// right after the 26th Gate Array HSYNC fall that ends the vertical blank
-// (ACCC §16.2.3 p.167), with no extra hold and no added lag. The onset dot is
-// VID-PLUS-VBLANK-LEAD, in amstrad_video_presentation.v. Full carries the tag
-// through the same transport as its pixel.
-assign pixel_vblank = crt_response_active ? (crt_raw_vblank | crt_pixel_invalidate) :
-                      rendered_byte ? byte_vblank : full_source_vblank;
-
-// Sync filter modes. crt_filter regenerates a stable HSYNC/VSYNC so the
-// scaler can lock on irregular lines, and it derives HBLANK/VBLANK from
-// constants counted off that HSYNC. A blank at a constant position hides
-// R2.JIT effects, where writing R2 on C0=R2 delays the start of the black
-// zone. Both safe modes keep the filtered blank anyway: there is one core
-// video stream, so holes in acquisition DE would move the scaler geometry
-// instead of only the pixels. Raw CRT exposes the raw geometry on request.
-//
-//   0 Full         Filtered timing. SHIFT delays the rendered RGB, whose
-//                  history clears on reset and committed mode changes.
-//   1 Raw pixels   The same acquisition tuple and DE windows as Full. Only
-//                  the pixels differ: no SHIFT or extra-byte delay, and the
-//                  raw vertical-blank mask.
-//   2 Raw CRT      GA-shaped monitor sync, raw CRTC HSYNC as horizontal
-//                  blank, GA vertical blank. Scaler geometry follows. For
-//                  diagnosis or a CRT, never chosen automatically.
-//   3 CRT response Optional renderer: native byte order and cadence, delayed
-//                  filtered geometry. Builds without it treat 3 as Full.
-wire profile_hsync, profile_vsync, profile_hblank, profile_vblank;
-assign hsync = crt_response_active ? crt_hs_aligned : profile_hsync;
-assign vsync = crt_response_active ? crt_vs_acquisition : profile_vsync;
-assign hblank = crt_response_active ? crt_hbl_aligned : profile_hblank;
-assign vblank = crt_response_active ? crt_vbl_acquisition : profile_vblank;
-crt_filter_output_select crt_filter_output_select
-(
-	.MODE(sync_filter_applied),
-	.HSYNC_FILTERED(acquisition_hsync),
-	.VSYNC_FILTERED(acquisition_vsync),
-	.HBLANK_FILTERED(acquisition_hblank),
-	.VBLANK_FILTERED(acquisition_vblank),
-	.HSYNC_RAW(hsync_ga),
-	.VSYNC_RAW(vsync_ga),
-	.HBLANK_RAW(hs_sel),
-	.VBLANK_RAW(vblank_ga),
-	.HSYNC_OUT(profile_hsync),
-	.VSYNC_OUT(profile_vsync),
-	.HBLANK_OUT(profile_hblank),
-	.VBLANK_OUT(profile_vblank)
-);
-
-// Debug trace: the raw request stays distinguishable from the applied mode.
-wire [15:0] filter_sync_observation;
-assign ssm_sync_observation = {1'b0, filter_sync_observation, sync_filter_applied, sync_filter};
-
-// The horizontal acquisition state belongs to one live timing owner.
-reg [2:0] filter_h_owner;
-always @(posedge clk) filter_h_owner <= {plus_mode, crtc_type};
-wire filter_h_owner_changed = filter_h_owner != {plus_mode, crtc_type};
-wire filter_h_clear = reset | sna_load | sync_filter_commit | filter_h_owner_changed;
-
-// The optional receiver owns presentation only. Video and CPU logic keep
-// using the raw chip pins and the filtered horizontal timing.
-generate
-if (ENABLE_CRT_RESPONSE) begin : g_crt_response_vertical
-    wire classic_progressive = !integrated_timing && !classic_crtc2 &&
-                               !crtc_type && classic_snap_crtc_regs[65:64] == 2'b00;
-    crt_response_vertical acquisition (
-        .clk(clk), .ce_16(ce_16), .reset(reset | sna_load | sync_filter_commit),
-        .owner_changed(filter_h_owner_changed),
-        .enable(crt_response_active &&
-                (classic_progressive || (plus_mode && plus_progressive))),
-        .allow_sync_absence(classic_progressive),
-        .source_missing(crt_source_missing), .raw_hs(hs_sel),
-        .raw_vs(vs_sel), .ga_vs(vsync_ga),
-        .hs(crt_hs_aligned), .vs(crt_vs_aligned),
-        .hblank(crt_hbl_aligned), .vblank(crt_vbl_aligned),
-        .acq_vs(crt_vs_acquisition), .acq_vblank(crt_vbl_acquisition),
-        .synthetic_busy(crt_synthetic_busy)
-    );
-end else begin : g_no_crt_response_vertical
-    assign crt_vs_acquisition = crt_vs_aligned;
-    assign crt_vbl_acquisition = crt_vbl_aligned;
-    assign crt_synthetic_busy = 1'b0;
-end
-endgenerate
-
-crt_filter crt_filter
-(
-	.CLK(clk),
-	.CE_4(phi_en_n),
-	.HSYNC_I(hs_sel),
-	.VSYNC_I(vs_sel),
-	.H_CONTEXT_CLEAR(filter_h_clear),
-	.BYTE_PHASE_RECOVERY(!plus_mode && !crtc_type[1] && sync_filter_applied == 2'd0),
-	.WRAPPED_HSYNC_REARM(plus_mode && plus_hs_wrap_rearm),
-	.HSYNC_O(hsync_filtered),
-	.VSYNC_O(vsync_filtered),
-	.HBLANK(hblank_filtered),
-	// The live-blanking extension is not an output policy. The filter keeps
-	// it as a diagnostic with its own test.
-	.HBLANK_LIVE(),
-	.VBLANK(vblank_filtered),
-	.SHIFT(crtc_shift),
-	.EXTRA_BYTE(crtc_extra_byte),
-	.START_GEN(crtc_start_gen),
-	.END_GEN(crtc_end_gen),
-	.SOURCE_MISSING(crt_source_missing),
-	.SYNC_OBSERVATION(filter_sync_observation)
-);
 
 // Classic DAC pairs use the low two bits of each channel. ASIC pixels keep
 // all twelve bits after palette and sprites.
@@ -1510,68 +1293,30 @@ wire [11:0] selected_source_rgb = plus_mode ? {plus_rgb_r, plus_rgb_g, plus_rgb_
                      2'b00, legacy_dac_pair(type4_rgb_g),
                      2'b00, legacy_dac_pair(type4_rgb_b)} :
     {2'b00, ga_red, 2'b00, ga_green, 2'b00, ga_blue};
-// Optional CRT response renderer. Nothing upstream uses its output, and its
-// history is compiled out when disabled. When enabled, it carries both field
-// tags and the complete filtered tuple all the time, even when mode 3 is
-// inactive or the RGB history is invalid.
-generate
-if (ENABLE_CRT_RESPONSE) begin : g_crt_response
-    crt_response crt_response (
-        .clk(clk), .ce_16(ce_16), .reset(reset),
-        .context_clear(sna_load | sync_filter_commit), .owner(plus_mode),
-        .ga_hs(hsync_ga), .ga_vs(vsync_ga), .source_missing(crt_source_missing),
-        .rgb12(selected_source_rgb), .raw_vblank(source_pixel_vblank),
-        .hs(acquisition_hsync), .vs(acquisition_vsync), .hblank(acquisition_hblank), .vblank(acquisition_vblank),
-        .field(source_field), .frame_field(source_frame_field),
-        .rgb12_out(crt_rgb), .raw_vblank_out(crt_raw_vblank), .available(crt_response_available),
-        .hs_out(crt_hs), .vs_out(crt_vs), .hblank_out(crt_hbl), .vblank_out(crt_vbl),
-        .field_out(crt_field), .frame_field_out(crt_frame_field)
-    );
-end else begin : g_no_crt_response
-    assign crt_rgb = 12'd0;
-    assign crt_raw_vblank = 1'b1;
-    assign crt_response_available = 1'b0;
-    assign {crt_hs, crt_vs, crt_hbl, crt_vbl, crt_field, crt_frame_field} = 6'd0;
-end
-endgenerate
 
-// Full keeps the byte history across a CRTC type change on the same RGB
-// source. Pulse qualification belongs to the timing owner and must restart
-// even then.
-reg rgb_owner;
-initial rgb_owner = 0;
-always @(posedge clk) rgb_owner <= plus_mode;
-assign rgb_owner_match = rgb_owner == plus_mode;
-wire rgb_context_clear = reset | sna_load | sync_filter_commit |
-                         ~rgb_owner_match | (sync_filter_applied != 2'd0);
-wire full_timing_clear = filter_h_clear || (!plus_mode && crtc_type[1]) ||
-                         sync_filter_applied != 2'd0;
-// Every owner blanks on raw HSYNC inside its renderer. The transport delays
-// the result as a whole, with the Plus vertical-blank tag.
-wire [11:0] full_source_rgb, byte_rgb;
-wire rgb_correction;
+// SNAP_REGS continuously exposes the live Type 0 R8 interlace bits.
+wire classic_progressive = !plus_mode && crtc_type == 2'd0 &&
+                           classic_snap_crtc_regs[65:64] == 2'b00;
 
-full_video_transport full_transport (
-    .clk(clk), .ce_16(ce_16),
-    .rgb_context_clear(rgb_context_clear), .timing_clear(full_timing_clear),
-    .crt_source_missing(crt_source_missing),
-    .hs_sel(hs_sel), .profile_hblank(profile_hblank), .profile_vsync(profile_vsync),
-    .crtc_start_gen(crtc_start_gen), .crtc_end_gen(crtc_end_gen),
-    .crtc_extra_byte(crtc_extra_byte), .crtc_shift(crtc_shift),
-    .selected_source_rgb(selected_source_rgb), .source_pixel_vblank(source_pixel_vblank),
-    .full_source_rgb(full_source_rgb), .full_source_vblank(full_source_vblank),
-    .rgb_correction_active(rgb_correction), .byte_rgb(byte_rgb), .byte_vblank(byte_vblank),
-    .full_phase_valid(full_phase_valid), .full_phase_rgb(full_phase_rgb)
+amstrad_display #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) display (
+    .clk(clk), .ce_16(ce_16), .ce_4(phi_en_n),
+    .reset(reset), .sna_load(sna_load), .cpu_grant(~cpu_n),
+    .sync_filter(sync_filter), .plus_mode(plus_mode), .crtc_type(crtc_type),
+    .classic_byte_owner(!plus_mode && !crtc_type[1]),
+    .wrapped_hsync_rearm(plus_mode && plus_hs_wrap_rearm),
+    .classic_progressive(classic_progressive), .plus_progressive(plus_progressive),
+    .hs_sel(hs_sel), .vs_sel(vs_sel),
+    .source_field(source_field), .source_frame_field(source_frame_field),
+    .hsync_ga(hsync_ga), .vsync_ga(vsync_ga), .vblank_ga(vblank_ga),
+    .selected_source_rgb(selected_source_rgb),
+
+    .raw_crt(raw_crt), .native_cadence(native_cadence),
+    .hsync(hsync), .vsync(vsync), .hblank(hblank), .vblank(vblank),
+    .field(field), .frame_field(frame_field),
+    .pixel_vblank(pixel_vblank), .rgb({red, green, blue}),
+    .full_phase_valid(full_phase_valid), .full_phase_rgb(full_phase_rgb),
+    .ssm_sync_observation(ssm_sync_observation)
 );
-
-// An owner change must bypass the old history at once, before the clocked
-// clear can run. The new owner then needs a complete pulse.
-assign rendered_byte = rgb_correction & rgb_owner_match;
-wire [11:0] rendered_rgb = crt_response_active ? crt_rgb :
-    rendered_byte ? byte_rgb : full_source_rgb;
-assign red   = rendered_rgb[11:8];
-assign green = rendered_rgb[7:4];
-assign blue  = rendered_rgb[3:0];
 
 // CPU and expansion phase enables follow the selected machine. asic_ga_timing
 // currently has the same timing as ga40010. The selection keeps the ASIC as

@@ -901,35 +901,3 @@ always @(posedge CLK) begin : blankgen
 end
 
 endmodule
-
-// A separate module so that a test can check the complete output tuple.
-/* verilator lint_off DECLFILENAME */
-module crt_filter_output_select
-(
-	input  [1:0] MODE,
-	input        HSYNC_FILTERED,
-	input        VSYNC_FILTERED,
-	input        HBLANK_FILTERED,
-	input        VBLANK_FILTERED,
-	input        HSYNC_RAW,
-	input        VSYNC_RAW,
-	input        HBLANK_RAW,
-	input        VBLANK_RAW,
-	output       HSYNC_OUT,
-	output       VSYNC_OUT,
-	output       HBLANK_OUT,
-	output       VBLANK_OUT
-);
-
-// Full (0) and Raw pixels (1) share the complete filtered acquisition tuple.
-// Raw sync effects appear in pixel values, never as holes in acquisition DE.
-// Only Raw CRT (2) uses the GA-shaped monitor sync, the raw CRTC horizontal
-// blank and the GA vertical blank. The caller's mode register maps the
-// reserved value 3 to Full. Comparing with 2 alone stays safe if it does not.
-assign HSYNC_OUT  = (MODE != 2'd2) ? HSYNC_FILTERED  : HSYNC_RAW;
-assign VSYNC_OUT  = (MODE != 2'd2) ? VSYNC_FILTERED  : VSYNC_RAW;
-assign HBLANK_OUT = (MODE != 2'd2) ? HBLANK_FILTERED : HBLANK_RAW;
-assign VBLANK_OUT = (MODE != 2'd2) ? VBLANK_FILTERED : VBLANK_RAW;
-
-endmodule
-/* verilator lint_on DECLFILENAME */

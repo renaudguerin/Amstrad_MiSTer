@@ -5,7 +5,7 @@
 #include <array>
 #include <fstream>
 #include "Vp10_boot_test_top___024root.h"
-#define FILTER(name) d.rootp->p10_boot_test_top__DOT__mb__DOT__crt_filter__DOT__##name
+#define FILTER(name) d.rootp->p10_boot_test_top__DOT__mb__DOT__display__DOT__crt_filter__DOT__##name
 #define CRTC(name) d.rootp->p10_boot_test_top__DOT__mb__DOT__crtc__DOT__##name
 
 namespace {

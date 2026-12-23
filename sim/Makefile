@@ -12,7 +12,7 @@ CRTC4_BLANK_BIN := $(OBJ_DIR)/crtc_type4_blank/Vcrtc_type4_blank_test
 
 CRTF_TOP      := crt_filter_blank_test_top
 CRTF_TOP_SRC  := crt_filter_blank_test_top.v
-CRTF_RTL      := ../rtl/crt_filter.v
+CRTF_RTL      := ../rtl/crt_filter.v ../rtl/amstrad_display.v ../rtl/full_video_transport.v
 CRTF_OBJ_DIR  := $(OBJ_DIR)/crt_filter_blank
 CRTF_TEST_SRC := crt_filter_blank_test.cpp
 CRTF_TEST_BIN := $(CRTF_OBJ_DIR)/crt_filter_blank_tests
