@@ -1344,14 +1344,20 @@ assign {acquisition_hsync, acquisition_vsync, acquisition_hblank, acquisition_vb
 // Commit a changed request only while the Full vertical blank is asserted and
 // the Gate Array is in its CPU phase. That phase precedes both video fetches,
 // so no word is assembled under two byte policies, and the pixel pipeline has
-// drained. This is a level condition. If broken timing never produces Full
-// VBLANK, the request waits, and a reset applies it.
-// The timing transport continues through clears. Enter or leave the delayed
-// profile only when neither the live nor the delayed raster is visible.
+// drained. If timing never supplies a common window, reset applies the request.
+//
+// V1 needs both rasters vertically blank. For Full and Raw pixels, also
+// wait for both VS pulses to finish and both horizontal blanks to clear.
+// Both HS pins can be low between the live and delayed copies of one pulse.
+// Raw CRT uses independent sync, so it keeps the vertical blank rule alone.
 wire response_transition = crt_response_active || (ENABLE_CRT_RESPONSE && sync_filter_req == 2'd3);
+wire filtered_sync_idle = !(acquisition_hblank || crt_hbl_aligned ||
+                            acquisition_vsync || crt_vs_acquisition);
+wire response_window = crt_vbl_acquisition &&
+                       (raw_crt || sync_filter_req == 2'd2 || filtered_sync_idle);
 assign sync_filter_commit = (sync_filter_applied != sync_filter_req) &
-                            acquisition_vblank & (~response_transition | crt_vbl_acquisition) & ~cpu_n &
-                            ~crt_synthetic_busy;
+                            acquisition_vblank & ~cpu_n & ~crt_synthetic_busy &
+                            (~response_transition | response_window);
 
 always @(posedge clk) begin
 	if (reset) sync_filter_applied <= sync_filter_req;
