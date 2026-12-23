@@ -9686,38 +9686,50 @@ void t30_type0_post_ivm_exit_recovery_recipe_even(TestBench& test) {
     t22_walk(test, "t30 even recovered row", recovered_steps);
 }
 
-// MODEL LIMIT [C0-IVM-ODD-R9-EXIT] Cross W9=7 with the R8 exit.
-// t30a checks the odd-frame, odd-row recovery through the following row.
+// C0-IVM-ODD-R9-EXIT: cross a W9 that flips the parity of R9 with the R8 exit
+// on raster 3. The odd-row trials follow D10 038-045 on the CPC 664, W9 at C0=12
+// or 48 around W8=0 at C0=30: both orders end the row, or both let C9 run on.
+// On an even row R9 has no part in the parity (French ACCC §19.5.2 p.207).
 void test_type0_exit_write_order(TestBench& test) {
     struct Trial {
         bool odd_frame;
         unsigned row;
-        bool before_exit;
-        unsigned initial_ra, final_ra;
+        std::uint8_t old_r9, new_r9;
+        unsigned ra;
+        bool row_ends;
     };
     const Trial trials[] = {
-        {true,  1, true,  7, 6},
-        {true,  2, true,  7, 7}, {true,  2, false, 7, 7},
-        {false, 1, true,  6, 7}, {false, 1, false, 6, 6},
+        {true,  1, 6, 7, 7, true},   // 038, 039: FFFF
+        {false, 1, 6, 7, 6, false},  // 040, 041: 00FF
+        {true,  1, 7, 6, 6, true},   // 042, 043: FFFF
+        {false, 1, 7, 6, 7, false},  // 044, 045: 03FF
+        {true,  2, 6, 7, 7, true},
     };
-    for (const auto& t : trials) {
+    for (const auto& t : trials) for (const bool before_exit : {true, false}) {
+        const std::string tag = std::string(t.odd_frame ? "odd" : "even") + " frame, row " +
+            std::to_string(t.row) + ", R9=" + std::to_string(t.old_r9) + " to " +
+            std::to_string(t.new_r9) + (before_exit ? " before exit: " : " after exit: ");
         t22_configure(test, t.odd_frame);
         test.run_to_c0(4);
+        test.write_register(9, t.old_r9);
         test.write_register(8, 3);
-        test.run_characters((4 * t.row + 3) * 64);
-        test.expect_c4("row before exit", t.row);
-        test.expect_line("raw raster before exit", 3);
-        test.expect_ra("doubled address before writes", t.initial_ra);
-        if (t.before_exit) test.write_register(9, 7);
+        // With R9=7 row 0 has five lines in the even frame. It has four otherwise.
+        const unsigned row_0 = t.old_r9 == 7 && !t.odd_frame ? 5 : 4;
+        test.run_characters((row_0 + 4 * (t.row - 1) + 3) * 64);
+        test.expect_c4(tag + "row", t.row);
+        test.expect_line(tag + "raw raster", 3);
+        test.expect_ra(tag + "doubled address before writes", t.ra);
         test.run_to_c0(12);
-        test.expect_ra("address at exit", t.final_ra);
+        if (before_exit) test.write_register(9, t.new_r9);
+        test.run_to_c0(30);
+        test.expect_ra(tag + "address at exit", t.ra);
         test.write_register(8, 0);
-        test.run_to_c0(20);
-        if (!t.before_exit) test.write_register(9, 7);
-        test.expect_ra("address after both writes", t.final_ra);
+        test.run_to_c0(48);
+        if (!before_exit) test.write_register(9, t.new_r9);
+        test.expect_ra(tag + "address after both writes", t.ra);
         test.run_to_c0(0);
-        test.expect_c4("plain R9 compares with the exit address", t.row + (t.final_ra == 7));
-        test.expect_line("following progressive raster", t.final_ra == 7 ? 0 : 4);
+        test.expect_c4(tag + "plain R9 meets the exit address", t.row + t.row_ends);
+        test.expect_line(tag + "following progressive raster", t.row_ends ? 0 : 4);
     }
 }
 
@@ -10376,9 +10388,11 @@ void test_type0_steady_ivm_snapshot_round_trip(TestBench& test) {
     }
 }
 
-// CPC 664 Q13 (C0-LINE-END-COMPARE): while R5 lines are due, an R8 write that
-// moves the C9 target takes Last Line back like an R9 write. Q13 leaves IVM.
-// Here R8=3 enters it on an odd frame and moves the target from R9=6 to 7.
+// While R5 lines are due, an R8 write that moves the C9 target takes Last Line
+// back like an R9 write (C0-LINE-END-COMPARE). Q13 on the CPC 664 shows it with
+// R9=4 or 5 at C0=12, then R8=0, on an even row of an even frame. Here R8=3
+// enters IVM on an odd frame. With R9=6 since the line before, that moves the
+// target from 6 to 7 at once (French ACCC §19.8.1 p.220).
 void test_type0_ivm_entry_moves_last_line(TestBench& test) {
     test.set_crtc_type(0);
     const std::array<std::uint8_t, 10> registers = {{63, 40, 46, 0x1e, 1, 3, 1, 2, 0, 7}};
@@ -10386,10 +10400,12 @@ void test_type0_ivm_entry_moves_last_line(TestBench& test) {
         test.write_register(address, registers[address]);
     test.reset();
     // One frame has 2 x 8 + 3 lines, and the second one is odd.
-    test.run_characters((19 + 14) * 64);
+    test.run_characters((19 + 13) * 64);
     test.expect_c4("R9 is written on the last row", 1);
-    test.expect_ra("R9 is written at C9=6", 6);
+    test.expect_ra("R9 is written at C9=5", 5);
     test.write_register(9, 6);
+    test.run_to_c0(0);
+    test.expect_ra("R8 is written at C9=6", 6);
     test.run_to_c0(14);
     test.write_register(8, 3);
     test.run_to_c0(0);

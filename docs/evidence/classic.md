@@ -498,9 +498,23 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 
 - **Rule:** ParityC9 is ParityFrame, inverted on odd C4 when R9 is odd (ACCC
   §19.5.2 pp.206-208). With even R9 all rows of a frame have the same parity, and
-  the next frame shows the other rasters (§19.3.2.2 p.201). R9 parity is
-  live even after the row starts. Trials 047, 142, 143 and 145 exercise
-  entry following an R9 change in the same row.
+  the next frame shows the other rasters (§19.3.2.2 p.201). Each line forms
+  ParityC9 again and keeps it to its end. The chip forms C9.VMA with that parity
+  when C0 returns to 0 (§19.8.1 pp.220-221). Trials 047, 142, 143 and 145 of
+  C0-PROBE-2 exercise entry following an R9 change in the same row.
+- **Measured bounds** of the sample, CPC 664, writes to R9 that change its parity
+  on odd rows:
+  - It is taken on every line, not once per row. Trials 050 to 073 of C0-PROBE-2
+    write R9 at C0=0, 1, 2 or 12 of the first line of row 37, and the later lines
+    follow the new parity.
+  - It is taken before C0=12. In disk 3 trials 038, 040, 042 and 044 (D10,
+    C0-IVM-ODD-R9-EXIT) W9 at C0=12 leaves the parity of its own line alone, as W9
+    at C0=48 does in 039, 041, 043 and 045.
+- **MODEL LIMIT [C0-IVM-PARITY-SEED]** Sample with the line mode, on the last
+  clock of C0=0 (C0-IVM-MODE-LATCH). The same sample gives the address and the
+  low bit of the limit. If R9 changes parity on an odd row and R8=3 follows on
+  the same line, the limit keeps the parity from C0=0. A limit that takes the new
+  one fits all measured rows too.
 - **Measured:** C0-PROBE-2. In steady IVM with R9=6 every row shows RA 1, 3, 5, 7
   in an odd frame (V2) and 0, 2, 4, 6 in an even one (V3). With R9=7 the ten R5
   lines after row 8 show RA 0, 2, 4, 6, 0 / 2, 4, 6, 0, 2 in an odd frame (V4) and
@@ -508,8 +522,14 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **Replayed by:** `classic-crtc-probe2-test`.
   `t29f_type0_odd_r9_ivm_entry_on_odd_row`, from SHAKER 02DD.
   `t29a`, `t29b` and `t29g_type0_even_r9_fields_alternate` check the rasters of
-  both fields against the ACCC.
+  both fields against the ACCC. `type0_exit_write_order` checks W9 at C0=12 and 48.
+  `t22_type0_steady_ivm_snapshot` checks lines restored from a snapshot, which
+  form the parity from the saved C4 and R9.
 - **Open:** Vertical adjustment and the additional line are measured with R9=7 only.
+  W9 at C0=1 to 11 of the line it would change is not measured, nor is C0=0. Repeat
+  038 and 042 with W9 at C0=0, 1, 2 and 6 to find the sample. Repeat them with
+  R8=0 before the line, W9 at C0=12 and R8=3 at C0=30, to separate the limit from
+  the address.
 
 ### C0-IVM-ODD-R9-EXIT
 
@@ -517,12 +537,11 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   next line but immediately restores the plain R9 limit. French ACCC
   §19.8.1 p.221 gives R9=6, C9=3 in an odd frame. C9.VMA=7 still
   compares equal when R9 becomes 7 after exit, so the next row starts.
-- **MODEL LIMIT [C0-IVM-ODD-R9-EXIT]** Hold the low address bit at exit
-  on either row parity. On an odd row the same W9 before exit changes
-  that bit. A later W9 overwrites the register, so the counters and
-  current R9 alone cannot distinguish those histories. An already
-  deferred match survives exit (C0-IVM-ODD-R9-ENTRY). In D062 changing
-  R9 to 5 at RA=6 cannot substitute for an earlier match at RA=4.
+  The address bit is the ParityC9 of the line, so an R9 write on the exit
+  line changes only the limit, before or after R8=0 (C0-IVM-PARITY-SEED).
+- **MODEL LIMIT [C0-IVM-ODD-R9-EXIT]** An already deferred match survives
+  exit (C0-IVM-ODD-R9-ENTRY). In D062 changing R9 to 5 at RA=6 cannot
+  substitute for an earlier match at RA=4.
 - **Measured:** CPC 664, CRTC 0. Q7 and Q13 of C0-PROBE-BATCH are in even frames.
   - Q7, R9=7: R8=0 at C0=30 of a line with C9.VMA=8 ends the row, so the limit
     appears to be R9+1 (`FFFE 025B`).
@@ -535,20 +554,26 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
     the first line of row 37, the odd frame gives `03FF` and the even frame `FFFF`,
     for both pairs of R9. The preceding-line writes 050, 056, 062, 068
     and the continued IVM controls 055, 061, 067, 073 are separate cases.
+  - Disk 3 trials 038 to 045 (D10), 2026-12-23. On raster 3 of odd row 35, R8=0
+    comes at C0=30 and R9 changes parity at C0=12 or 48. A mask of `FFFF` means
+    that row 36 follows at once. Both write times agree in every pair, so
+    neither the exit nor C0=R1 samples R9. The masks of 010 (odd, `0000`) and
+    012 (even, `FFFC`) confirm the field lock.
+
+    | Trials | Frame | R9 | C9.VMA | CPC 664 |
+    |---|---|---|---|---|
+    | 038, 039 | odd | 6 to 7 | 7 | `FFFF 0134` |
+    | 040, 041 | even | 6 to 7 | 6 | `00FF 0138` |
+    | 042, 043 | odd | 7 to 6 | 6 | `FFFF 0133` |
+    | 044, 045 | even | 7 to 6 | 7 | `03FF 0136` |
 - **Replayed by:** `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`,
   `t30a`, `t30b`, `type0_exit_write_order` and `type0_b1_odd_r9_ivm_exit`.
   The last follows SHAKER 0138 and 013A with the 03ED calibration.
-- **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH).
-- **Open:** Mark the next row on a 664 after writing R9=7 either side
-  of exit at C9=3, starting from R9=6 in an odd frame. On an odd row
-  the model predicts RA=6 then C9=4 for the earlier write, RA=7 then
-  C9=0 for the later one. Both orders should reset C9 on an even row.
-  Disk 3 trials 038–045 use odd row 35. The two R9 writes in each
-  pair, at C0=12 and 48, bracket both the R8 exit at 30 and R1=40.
-  A difference cannot tell which event samples R9. Check the field
-  lock against trials 006–013 before interpreting reversed controls.
-  The even row and the late R9 rewrite in the SHAKER pin test are
-  separate predictions.
+  `type0_exit_write_order` holds the eight cases of D10 038 to 045 at the pins.
+- **Source:** `IMG_5090.jpeg` (C0-PROBE-BATCH), and `IMG_5194.DNG` in
+  `local/captures/crtc-probe-disk-3/664/` (D10).
+- **Open:** The program shows where row 36 starts, not the address pins. The
+  even row and the late R9 rewrite in the SHAKER pin test are predictions.
   Raising R9 to 7 at RA=4 and restoring 5 at RA=6 misses the earlier match.
   Repeat that rewrite on a 664 alongside the original 0138/013A programs.
 

@@ -101,6 +101,8 @@ wire sna_vde = !SNA_ADJ && SNA_ROW < SNA_REGS[48 +: 7];
 wire sna_stretch = sna_ivm && SNA_R9[0] && !SNA_ADJ && (SNA_LINE > {1'b0, SNA_R9[4:1]});
 wire sna_pf = sna_stretch && SNA_ROW[0];
 wire sna_pr6 = sna_stretch && (SNA_ROW[0] == sna_vde);
+wire sna_parity = SNA_V3 ? sna_pf ^ (SNA_ROW[0] && SNA_R9[0])
+                         : parity_frame ^ (row[0] && SNA_R9[0]);
 
 // HARDWARE VERIFIED [C0-R4-STORE]: on CRTC 0 the counts of SHAKER 03FB change
 // one character earlier than if R4 were stored when the strobe starts.
@@ -133,31 +135,28 @@ end
 
 // HD6845S, French ACCC §§19.5.2,19.8.1 pp.206–208,220–225.
 // HARDWARE VERIFIED [C0-IVM-MODE-LATCH] W8 at zero already affects the first word.
-// HARDWARE VERIFIED [C0-IVM-PARITY-SEED] R9 parity selects the odd-row inversion.
 // parity_frame belongs to this frame. Landing on R6 outside origin
 // picks the next parity in parity_r6 regardless of R8. That choice
 // also qualifies the added line.
-reg parity_frame, parity_r6, line_ivm, stretch;
+reg parity_frame, parity_r6, line_ivm, line_parity, stretch;
 wire [1:0] mode = store[8] ? DI[1:0] : R8_interlace;
 wire [4:0] limit = store[9] ? DI[4:0] : R9_v_max_line;
 wire ivm = &mode;
-// MODEL LIMIT [C0-IVM-ODD-R9-EXIT] On exit retain the last doubled
-// address until the next line. A later W9 replaces the only copy of
-// the old R9 parity (French §19.8.1 p.221), so keep that address bit.
-reg exit_parity;
-wire live_parity = parity_frame ^ (row[0] && R9_v_max_line[0]);
-always @(posedge CLOCK) begin
-	if (&R8_interlace && store[8]) exit_parity <= live_parity;
-end
-wire pin_parity = &R8_interlace ? live_parity : exit_parity;
-wire raster_parity = ivm ? parity_frame ^ (row[0] && limit[0]) : pin_parity;
+// HARDWARE VERIFIED [C0-IVM-PARITY-SEED] Odd R9 inverts the parity of
+// odd rows. Each line forms its parity with its mode at C0=0, so W9 at
+// C0=12 no longer changes the line.
+// MODEL LIMIT [C0-IVM-PARITY-SEED] Sampling ends with C0=0, and the one
+// sample serves the address and the limit. The pins follow the stored R9
+// between clocks, without exposing unclocked bus data.
+wire raster_parity = hcc == 0 ? parity_frame ^ (row[0] && limit[0]) : line_parity;
+wire pin_parity = hcc == 0 ? parity_frame ^ (row[0] && R9_v_max_line[0]) : line_parity;
 wire doubled = hcc == 0 ? ivm : line_ivm;
 wire [4:0] raster = doubled ? {line[3:0], raster_parity} : line;
 wire exact = raster == (ivm ? {limit[4:1], raster_parity} : limit);
 wire defer = ivm && limit[0] && !raster_parity;
 // MODEL LIMIT [C0-IVM-ODD-R9-EXIT] Only a real match earns the extra raster.
-// It ends the row even if R8 or R9 changes on it. The pins follow stored
-// registers between clocks, without exposing unclocked bus data.
+// It ends the row even if R8 or R9 changes on it. On exit the doubled
+// address stays to the end of the line and meets the plain R9 (p.221).
 wire raster_match = stretch || (exact && !defer);
 assign address_ra = (hcc == 0 ? &R8_interlace : line_ivm) ?
                     {line[3:0], pin_parity} : line;
@@ -296,11 +295,15 @@ always @(posedge CLOCK) begin
 	end
 	if (!nRESET || SNA_LOAD) begin
 		line_ivm <= nRESET && sna_ivm;
+		line_parity <= nRESET && sna_parity;
 		stretch <= nRESET && SNA_V3 && sna_stretch;
 		single_line <= 0;
 		added <= 0;
 	end else if (CLKEN) begin
-		if (hcc == 0) line_ivm <= ivm;
+		if (hcc == 0) begin
+			line_ivm <= ivm;
+			line_parity <= raster_parity;
+		end
 		if (line_new) begin
 			stretch <= !frame_new_w && !stretch && exact && defer;
 			single_line <= !frame_new_w && hcc == 1 && !in_adj && pair_match && adjust == 0;
