@@ -4,6 +4,8 @@
 #include "b6_video_boundary_test.cpp"
 
 namespace {
+constexpr int line = 4096; // R0=63, 64 master clocks/character
+
 void boot(Harness& h, bool plus, unsigned mode, bool loss) {
     h.verify_mutation(0);
     h.dut.production_clocking = 1;
@@ -23,10 +25,12 @@ void boot(Harness& h, bool plus, unsigned mode, bool loss) {
         h.download(build_cpr_image({{"cb00",p.code},{"cb03",std::vector<uint8_t>(16384,0)}}));
         h.wait_for_reset_release();
     }
-    if (!loss) h.run(1800000);
+    // Allow two standard frames (R4=38, R9=7) for acquisition. On Type 1
+    // the first VBL can precede VS by just two lines, before the scheduled
+    // return on line five. The loss case tracks the guest from startup.
+    if (!loss) h.run(2 * 312 * line);
 }
 
-constexpr int line = 4096; // R0=63, 64 master clocks/character
 // 128 native dots of transport plus one renderer dot. The post-edge
 // motherboard trace sees a source change sampled on the following edge.
 // The native consumer sees both streams on the same four-clock grid.
