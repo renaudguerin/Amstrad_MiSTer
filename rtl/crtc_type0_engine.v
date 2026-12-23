@@ -145,6 +145,8 @@ wire [4:0] adjust = r5_write ? DI[4:0] : R5_v_total_adj;
 wire [4:0] candidate = hcc == 2 ? (pair_at_one ? 5'd0 : increment) : next_raster;
 wire hit = (hcc != 0 && stop) || (!opening && running && candidate == adjust);
 // HARDWARE VERIFIED [C0-R9-TERMINAL-R4] C4 alone remembers the previous match.
+// MODEL LIMIT [CRTC-SNA-LATCHES] A register-only load still steps, but
+// replacing the bank invalidates the preceding match. V3 replaces C4.
 wire step_row = selected && (raster_match || (!opening && previous_match && !SNA_LOAD));
 
 // French ACCC §§13.2.5–6,13.6.1,13.7.2 pp.109–110,124,126–128.
@@ -153,12 +155,11 @@ wire step_row = selected && (raster_match || (!opening && previous_match && !SNA
 reg frozen, widen, single_line;
 wire widen_now = r0_write && hcc == 1 && R0_h_total == 1 && DI > 1 &&
                  !in_adj && adjust == 0 && mode == 0 && (armed || line == limit);
-wire widening = widen;
 assign r0_frozen = hcc == 0 && R0_h_total == 0;
 assign line_new = hcc == R0_h_total && hcc != 0;
 assign hcc_next = hcc == R0_h_total ? 8'd0 : hcc + 8'd1;
 wire freeze_step = r0_frozen && !frozen && !in_adj && line == limit;
-wire carry = freeze_step || widening;
+wire carry = freeze_step || widen;
 
 // French ACCC §§11.9,19.6.1 pp.93,217. Completion can precede origin.
 // HARDWARE VERIFIED [C0-ADD-LINE-DECISION] R8 can still remove the line at h=50.
@@ -198,10 +199,12 @@ always @(posedge CLOCK) begin
 	end else if (CLKEN) begin
 		widen <= 0;
 		frozen <= r0_frozen;
-		armed <= !line_new && !r0_frozen && !widening && arm;
-		pair_at_one <= hcc == 1 && !line_new && !widening && pair_match;
-		previous_match <= !line_new && !r0_frozen && !widening && raster_match;
-		stop <= !line_new && hit;
+		// At zero none of these four samples is read. Only h=2 uses the pair.
+		// A widening carry skips zero and must discard the old row here.
+		armed <= !widen && arm;
+		pair_at_one <= !widen && pair_match;
+		previous_match <= !widen && raster_match;
+		stop <= hit;
 	end else if (widen_now) widen <= 1;
 end
 
@@ -226,7 +229,7 @@ always @(posedge CLOCK) begin
 		if (line_new) begin
 			line <= line_next;
 			in_adj <= !frame_new_w && (running || add_line);
-		end else if ((freeze_step && equal4) || (widening && armed)) in_adj <= 1;
+		end else if ((freeze_step && equal4) || (widen && armed)) in_adj <= 1;
 		// HARDWARE VERIFIED [C0-R6-PARITY-ROW] A row-only carry also samples R6.
 		if (frame_new_w) parity_frame <= parity_r6;
 		else if (row_r6_landing) parity_r6 <= !parity_frame;
