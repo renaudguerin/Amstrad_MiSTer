@@ -70,7 +70,7 @@ def check_table(name, vram):
 
 
 def caption(frame, row, col, width):
-    # Mode 2 at the fixture's raw RGB tap. The first byte starts at dot 17.
+    # Mode 2 at the motherboard's Full RGB output. The first byte starts at dot 17.
     def glyph(x):
         return bytes(sum((frame[1024*y + x + i] == 0xfff) << (7-i) for i in range(8))
                      for y in range(row*8, row*8+8))

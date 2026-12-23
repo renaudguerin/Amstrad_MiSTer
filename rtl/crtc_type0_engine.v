@@ -134,6 +134,9 @@ end
 // HD6845S, French ACCC §§19.5.2,19.8.1 pp.206–208,220–225.
 // HARDWARE VERIFIED [C0-IVM-MODE-LATCH] W8 at zero already affects the first word.
 // HARDWARE VERIFIED [C0-IVM-PARITY-SEED] R9 parity selects the odd-row inversion.
+// parity_frame belongs to this frame. Landing on R6 outside origin
+// picks the next parity in parity_r6 regardless of R8. That choice
+// also qualifies the added line.
 reg parity_frame, parity_r6, line_ivm, stretch;
 wire [1:0] mode = store[8] ? DI[1:0] : R8_interlace;
 wire [4:0] limit = store[9] ? DI[4:0] : R9_v_max_line;

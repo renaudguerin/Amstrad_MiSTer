@@ -228,8 +228,8 @@ end
 // reload R12/R13 outside row zero without restarting the counters.
 // HARDWARE VERIFIED [C1-HELD-ROLLOVER] In RFDTEST (delay 5506)
 // a held R5 can still arm RFD on the last character.
-// MODEL LIMIT [C1-RFD-PARITY] Only an enabled write reaches this
-// reload. The held arm first shows the base on row 4, raster 2.
+// MODEL LIMIT [C1-RFD-PARITY] A held arm misses the current reload.
+// In RFDTEST it arms at the end of 4/0 and first shows the base on 4/2.
 wire direct_last = decoded == limit;
 wire ready5 = step && r5_was_zero && adjust != 0;
 wire arm5 = ready5 || (step && r5_was_zero && b5 && DI[4:0] != 0);

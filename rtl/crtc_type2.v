@@ -73,10 +73,9 @@ module crtc_type2 (
 	output     [4:0] RA
 );
 
-// CPU index and data registers. The board holds this separate bank
-// in reset while deselected. Clearing it even on soft reset is inherited.
-// The MC6845 /RESET description says control registers retain their values,
-// as the shared Type 0/1 bank does here.
+// MODEL LIMIT [C2-RESET-BANK] The board clears this bank on soft reset
+// and while deselected. Motorola specifies retention of control registers
+// across RESET (MC6845, 1988, p.3-1782).
 reg [4:0] selected;
 reg [7:0] h_total, h_displayed, h_sync_pos;
 reg [3:0] h_sync_width;

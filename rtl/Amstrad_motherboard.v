@@ -452,7 +452,8 @@ wire  [4:0] RA = classic_crtc2 ? type2_ra : legacy_ra;
 wire  [7:0] crtc_dout = classic_crtc2 ? type2_crtc_dout : legacy_crtc_dout;
 // PlayCity CTC channel 1 can turn a CURSOR edge into an NMI. Plus mode
 // also passes the discrete cursor selected by crtc_type[0]. The physical
-// Plus waveform is unknown.
+// Plus waveform is unknown. Types 2 and 4 have no modelled cursor,
+// so the CTC sees no edge on those machines.
 assign cursor = !classic_crtc2 && !classic_crtc4 && legacy_cursor;
 wire  [7:0] plus_crtc_dout;
 // Only the selected machine's CRTC may drive the wired-AND CPU data bus.

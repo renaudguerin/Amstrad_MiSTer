@@ -26,10 +26,9 @@
 //               B3        GA interrupt scanline counter       (note 12)
 //               B4        interrupt request flag              (note 13)
 //
-// The v3 group is used only when the version is 3. A v1/v2 file does not
-// contain those offsets, so its owners keep their reset phase. Every field
-// clears on each new download, so one snapshot cannot leak state into the
-// next.
+// Each download clears the timing fields. Only v3 supplies them.
+// On a v1/v2 load the integrated CRTCs take the zeros. The discrete
+// CRTCs and the 40010 continue counting through the load.
 //
 // AE/AF are documented as 0-16, but the counters are free-running nibbles
 // compared with R3l/R3h. 16 and 0 are the same nibble, so the low four bits

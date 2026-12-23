@@ -26,7 +26,7 @@ void boot(Harness& h, bool plus, unsigned mode, bool loss) {
         h.wait_for_reset_release();
     }
     // Wait two standard frames (R4=38, R9=7). On Type 1 the first
-    // filtered VS can use fallback timing and the second resets phase.
+    // two VS pulses can anchor the horizontal phase differently.
     // The first VBL can also lead VS by only two lines, too short for
     // the return on line five. The loss case tracks startup itself.
     if (!loss) h.run(2 * 312 * line);

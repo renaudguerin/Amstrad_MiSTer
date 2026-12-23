@@ -1260,7 +1260,9 @@ timing, independently of that display policy.
   next frame by one line. The second write missed its terminal raster.
   Line 96 was lit, 97 blank and the steps restarted at 98, counting
   from zero at the top of the reference band. The period was 314 lines.
-  These predictions have no original-machine result yet.
+  Even at the expected period, an ordinary staircase cannot separate
+  a missed arm from cancellation at origin. The picture alone cannot
+  prove field parity. These predictions have no original-machine result yet.
 
 ### C1-START-COMPARE
 
@@ -1289,6 +1291,18 @@ timing, independently of that display policy.
   `classic-crtc-probe2-test`.
 
 ## CRTC type 2
+
+### C2-RESET-BANK
+
+- MODEL LIMIT [C2-RESET-BANK] The Type 2 bank clears on board reset
+  and stays clear while another chip is selected. The
+  [Motorola MC6845 data sheet](https://www.theoddys.com/acorn/the_6845_crtc/MC6845%20Motorola%201988.pdf#page=9)
+  (1988, p.3-1782, RESET item c) specifies retention of control registers.
+  Resetting the chip and switching machines currently share one input.
+- Keep the existing boot behaviour pending a check of the CPC reset
+  wiring and a warm reset before firmware reprograms the chip. Compare
+  the first address and sync periods after reset with distinct R12/R13
+  and R0 values. A snapshot load supplies its own register image.
 
 ### C2-R1-LIVE
 
