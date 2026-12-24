@@ -1986,30 +1986,48 @@ timing, independently of that display policy.
 
 ### GA-EARLY-RELEASE
 
-- **Rule:** On the early part, black after a sync cut short by an R3 write lasts one
+- **Rule:** On the early part, black after a sync cut by `OUT (C),r` to R3 lasts one
   dot longer than on the 40010. An ordinary sync ends on the same dot on both.
-- **Measured:** The CPC 464 of [GA-EARLY-SERIALIZER](#ga-early-serializer), R3 cut
-  by `OUT (C),r` at C3=2. Dot 40 is dark in B40 09 to 13 and B40D 12, and dot 41
-  is lit in B40D 13. The 40010 of a CPC 664 lights dot 40 in B40D 12. After
+- **Measured:** The CPC 464 of [GA-EARLY-SERIALIZER](#ga-early-serializer), CRTC 0,
+  R3 cut by `OUT (C),r` at C3=2. Dot 40 is dark in B40 09 to 13 and B40D 12, and
+  dot 41 is lit in B40D 13. The 40010 of a CPC 664 lights dot 40 in B40D 12. After
   ordinary syncs both machines light dot 36.
 - **Replayed by:** `classic-ga-464-test`. `classic-mode-boundary-test` checks cuts
   at C3=0 and 1 on CRTC 0 and 1 against the published widths (ACCC §14.5.4.1
   p.141 and §14.5.4.3 p.142), which no photograph covers.
-- **Model:** A dot that loads a byte cannot end the black. In the core the raw sync
-  of these cuts falls 15 to 18 clocks after the character edge, just before such
-  a dot. An ordinary sync falls inside the byte.
+- **Model:** A dot that loads a byte cannot end the black. The table shows what
+  follows with CRTC 0 and 1, in 64 MHz clocks from the character edge, four per
+  dot. `classic-blank-release-test` runs every row but Fast on the production T80.
+  `ga40010-test` writes R3 directly for +17, +26, +42 and +58.
+
+  | End of the sync | Raw fall | White, 40010 | White, early | Early part known from |
+  |---|---|---|---|---|
+  | Ordinary | +1 CRTC 0, +5 CRTC 1 | +12, +16 | +12, +16 | photographs, CRTC 0 |
+  | `OUTI` | +1 CRTC 0, +5 CRTC 1 | +12, +16 | +12, +16 | model |
+  | `OUT (C),r` | +17 | +28 | **+32** | photographs, CRTC 0 |
+  | `INI` from BD03 | +26 | +44 | +44 | model |
+  | `IN A,(n)` from BDFF | +58 | +76 | +76 | model |
+  | `OUT (C),r` in Fast mode | +42 | +60 | **+64** | model |
+
+  The last three also carry the two dots of [GA-BLANK-RELEASE](#ga-blank-release).
+  At +42 those end on a loading dot, hence the third. Fast is an option of the
+  core, so no CPC can confirm that row.
 - **Likely cause:** In the 40010 circuit, U1801 clears the colour flip-flops while
   raw HSYNC is high, so the picture returns on the first 16 MHz edge after it
   falls. If the early part releases them a little later, a cut timed by the CPU
   could miss an edge that an ordinary end still meets. The core puts both falls
-  on the same quarter of a dot and cannot express that.
-- **Open:** The byte position stands in for that margin. Falls at other positions,
-  such as the +26 fall of [GA-BLANK-RELEASE](#ga-blank-release), may also end one
-  dot later. Capture RGB, raw HSYNC, CCLK and 16 MHz on this board for an ordinary
-  end and an R3 cut, then repeat the cut with `INI`. The colours of dot 40, and
-  the pens just after a cut, are unmeasured.
-- **Differs from the ACCC:** §14.5.4 pp.140-142 gives the extra dot to every sync
-  end on a 40007 or 40008, ordinary ends included.
+  on the same quarter of a dot and cannot express that, so the byte position
+  stands in for it.
+- **Open:** Every row marked model. Capture RGB, raw HSYNC, CCLK and 16 MHz on this
+  board for an ordinary end, then for cuts by `OUT (C),r`, `OUTI` and `INI`. The
+  colours of dot 40, and the pens just after a cut, are unmeasured.
+- **Differs from the ACCC:** §14.5.4 p.140 makes every HSYNC one dot longer on a
+  40007 or 40008. The figures on pp.141-142 show the extra dot after `OUT (C),r`
+  and after `OUTI`. The photographs agree for `OUT (C),r` and disagree for an
+  ordinary end. `OUTI` has not been photographed. The core treats it as an
+  ordinary end because both fall at the same clock, and p.140 also ends both on
+  the same dot. A photograph with the extra dot after `OUTI` would refute the
+  loading-dot rule.
 
 ### GA-BLANK-RELEASE
 
@@ -2048,7 +2066,9 @@ the CRTC independently of the byte the CPU reads. The value seen by
 the CRTC during `INI` on an original machine remains unverified.
 
 `ga40010-test` checks the six colour pins after restore and uses direct
-R3 writes to reproduce the +17, +26, +42 and +58 falls on both CRTC types.
+R3 writes to reproduce the +17, +26, +42 and +58 falls on both CRTC types
+and both Gate Arrays. `classic-blank-release-test` runs the stock `INI` case,
+and `IN A,(n)` at +58, on the production T80.
 On an original CPC, first check what the CRTC stores during the read by
 repeating it with R15 selected and reading R15 back. The byte stored by
 `INI` in RAM cannot establish that. Confirm the second shaped pulse in

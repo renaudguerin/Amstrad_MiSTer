@@ -236,6 +236,14 @@ classic-ga-464-test: $(GA_464_BIN)
 	python3 classic_l36x.py | tail -c +4353 > $(GA_464)/L36X.BIN
 	$< $(GA_464)
 
+# End of black after a stock OUT, OUTI or INI cut, on both Gate Arrays.
+CLASSIC_BLANK_RELEASE_BIN := $(OBJ_DIR)/classic_blank_release/classic_blank_release_tests
+$(eval $(call classic_boundary_bench,$(CLASSIC_BLANK_RELEASE_BIN),classic_blank_release_test.cpp))
+$(CLASSIC_BLANK_RELEASE_BIN): classic_disk_machine.h
+.PHONY: classic-blank-release-test
+classic-blank-release-test: $(CLASSIC_BLANK_RELEASE_BIN)
+	$<
+
 # Public classic Full rendered-line positioning and context boundaries.
 CLASSIC_R3_POSITION_BIN := $(OBJ_DIR)/classic_r3_position/classic_r3_position_tests
 .PHONY: classic-r3-position-test

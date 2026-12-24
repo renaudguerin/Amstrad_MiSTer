@@ -124,10 +124,11 @@ classic CRTC before restoring a snapshot made by the core. See
 ### Classic Gate Array selection
 
 **Hardware → Gate Array** offers the **40010** (the default) and an experimental
-**Early** part, as found in one CPC 464. They differ in the first pixels after a
-program changes the screen mode in the middle of a line, or cuts the horizontal
-sync short. Software that does neither looks the same on both. The choice is independent of Model and CRTC. Type 4 has its own Gate
-Array, so it greys this row. Snapshots do not record the choice.
+**Early** part, as found in one CPC 464. They can differ in the first pixels after
+a program changes the screen mode in the middle of a line, or cuts the horizontal
+sync short. Software that does neither looks the same on both. The choice is
+independent of Model and CRTC. Type 4 has its own Gate Array, so it greys this
+row and ignores the choice. Snapshots do not record it.
 
 The early part follows photographs of a single machine whose Gate Array is
 reported as a 40007. See [the measurements](docs/evidence/classic.md#ga-early-serializer).

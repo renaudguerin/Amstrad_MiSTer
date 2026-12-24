@@ -34,6 +34,7 @@ module ga40010_test (
 	input WR_N,
 	input IORQ_N,
 	input CRTC_TYPE,
+	input EARLY,
 
 	output reg CEN_16,
 	output PHI_N,
@@ -94,7 +95,7 @@ ga40010 ga40010 (
 	.cen_16(CEN_16),
 	.clk_16(clk_16),
 	.fast(0),
-	.EARLY(1'b0),
+	.EARLY(EARLY),
 	.RESET_N(RESET_N),
 	.A(A[15:14]),
 	.D(D),

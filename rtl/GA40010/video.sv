@@ -166,8 +166,9 @@ wire flush = PHASE_N && mode_pending;
 wire grant = byte_valid && !flush && (previous_byte_valid || mode_is_2);
 
 // MODEL LIMIT [GA-EARLY-RELEASE]: on the early part a LOAD dot cannot end the
-// black. A sync cut by an R3 write falls there and gains one black dot, as
-// photographed. An ordinary sync falls inside the byte and ends as on the 40010.
+// black, which then lasts one dot more. An OUT (C),r cut of R3 ends there, as
+// photographed. An ordinary sync ends inside the byte, on the same dot as on
+// the 40010.
 wire hold_black = EARLY && load && blank_stage1;
 
 always @(posedge clk) begin

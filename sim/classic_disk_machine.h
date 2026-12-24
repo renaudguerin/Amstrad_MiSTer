@@ -18,11 +18,12 @@ struct ClassicDiskMachine {
     bool halted = false;
     long tick = -1024;
 
-    ClassicDiskMachine(const char* path, uint16_t entry) {
+    ClassicDiskMachine(const char* path, uint16_t entry)
+        : ClassicDiskMachine(load(path, 0x8000 - entry), entry) {}
+
+    ClassicDiskMachine(const std::vector<uint8_t>& program, uint16_t entry) {
         std::fill_n(ram.begin() + base, 65536, 0);
-        std::ifstream program(path, std::ios::binary);
-        if (!program) throw std::runtime_error(path);
-        program.read(reinterpret_cast<char*>(&ram[base + entry]), 0x8000 - entry);
+        std::copy(program.begin(), program.end(), ram.begin() + base + entry);
         // Enter at the AMSDOS load and execution address with ROMs
         // off. Each trial synchronizes itself to VSYNC (FR §7.2 pp39–41).
         const uint8_t boot[] = {
@@ -36,6 +37,15 @@ struct ClassicDiskMachine {
         d.early_ga = d.crtc_type = d.pause = d.filter_request = d.save_req = d.cart_ack = 0;
         d.sna_download = d.load_wr = d.load_addr = d.load_data = 0;
         d.cart_dout = 255;
+    }
+
+    static std::vector<uint8_t> load(const char* path, size_t limit) {
+        std::ifstream file(path, std::ios::binary);
+        if (!file) throw std::runtime_error(path);
+        std::vector<uint8_t> program(limit);
+        file.read(reinterpret_cast<char*>(program.data()), limit);
+        program.resize(file.gcount());
+        return program;
     }
 
     uint8_t byte(unsigned address) const { return ram[base + address]; }
