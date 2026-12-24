@@ -431,7 +431,7 @@ assign snap_printer_data = printer_data;
 );
 
 wire legacy_crtc_hs, legacy_crtc_vs, legacy_crtc_de, legacy_crtc_field;
-wire legacy_crtc_restart, legacy_crtc_frame_field, legacy_cursor;
+wire legacy_crtc_restart, legacy_crtc_frame_field, legacy_crtc_progressive, legacy_cursor;
 wire type2_crtc_hs, type2_crtc_vs, type2_crtc_de;
 wire type4_crtc_hs, type4_crtc_vs, type4_crtc_de, type4_field;
 wire [13:0] legacy_ma, type2_ma;
@@ -504,6 +504,7 @@ CRTC crtc
 	.DE(legacy_crtc_de),
 	.FIELD(legacy_crtc_field),
 	.FRAME_FIELD(legacy_crtc_frame_field),
+	.PROGRESSIVE(legacy_crtc_progressive),
 	.CURSOR(legacy_cursor),
 
 	.MA(legacy_ma),
@@ -1301,9 +1302,8 @@ wire [11:0] selected_source_rgb = plus_mode ? {plus_rgb_r, plus_rgb_g, plus_rgb_
                      2'b00, legacy_dac_pair(type4_rgb_b)} :
     {2'b00, ga_red, 2'b00, ga_green, 2'b00, ga_blue};
 
-// SNAP_REGS continuously exposes the live Type 0 R8 interlace bits.
-wire classic_progressive = !plus_mode && crtc_type == 2'd0 &&
-                           classic_snap_crtc_regs[65:64] == 2'b00;
+// Type 1 uses the same R8 register. Only Type 0 may free-run without sync.
+wire classic_progressive = !plus_mode && crtc_type == 2'd0 && legacy_crtc_progressive;
 
 amstrad_display #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) display (
     .clk(clk), .ce_16(ce_16), .ce_4(phi_en_n),

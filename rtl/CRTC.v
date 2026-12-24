@@ -84,6 +84,7 @@ module CRTC
 	output           DE,
 	output           FIELD,
 	output           FRAME_FIELD,
+	output           PROGRESSIVE, // Stored R8[1:0] is 0
 	output           CURSOR,
 
 	output    [13:0] MA,
@@ -253,6 +254,7 @@ assign SNAP_HSC = CRTC_TYPE ? e1_hsc : e0_hsc;
 assign VSYNC = CRTC_TYPE ? e1_vsync : e0_vsync;
 assign FIELD = CRTC_TYPE ? e1_field : e0_field;
 assign FRAME_FIELD = CRTC_TYPE ? e1_frame_field : e0_frame_field;
+assign PROGRESSIVE = R8_interlace == 2'b00;
 
 assign DE = CRTC_TYPE ? e1_de : e0_de;
 
