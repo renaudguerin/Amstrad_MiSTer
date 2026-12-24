@@ -2271,7 +2271,8 @@ The measurements describe movement of the image on a CTM644, in Mode 2
 dots, positive to the right. The horizontal receiver estimates that motion
 from Gate Array sync. Its coefficients do not identify the circuitry inside
 the monitor. The public tests in `sim/crt_response_test.cpp` drive pulse
-schedules at the receiver inputs. They do not run the original disks.
+schedules at the receiver inputs. They do not run the original disks. Only
+the schedule of PAIR page 06 is checked against its program.
 Unless otherwise stated, the source was the [CPC 6128 with CRTC 1 used
 from 21 December](#machine-identification).
 
@@ -2308,6 +2309,10 @@ from 21 December](#machine-identification).
 - **Simulated, not measured.** The pulse widths and positions come from
   replaying the disk on this core: 256, 197, 133 and 69 clocks for R3=6, 5, 4
   and 3. No oscilloscope trace of the Gate Array output exists.
+  `classic-pair06-pulses-test` runs the loop of page 06 on the board and
+  compares every pulse with those the receiver test drives. The match
+  matters: 70 clocks instead of 69 move the settled picture of page 06 by
+  about 50 dots RMS.
 - **Fitted rule.** Each tip pulls the line. The phase detector has a stable
   zero at lock, where the pull is back toward it, and an unstable one 84
   clocks before half a line, where the pull is away from it. The pull is

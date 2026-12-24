@@ -19,6 +19,22 @@
 // `extras` further pulses of R3 `extra` ride the band lines, 16 us and then
 // 29 us after the primary. The band starts at CRTC 79 and has `lines` lines.
 struct PulsePage { int page, primary, extras, extra, band, lines; double dots[68]; };
+// Pulse width in clocks at the Gate Array pin on CRTC 1. Simulated on this
+// core. No CPC has been traced.
+static inline int ga_width(int r3) { return r3==6 ? 256 : r3==5 ? 197 : r3==4 ? 133 : 69; }
+// The pins on one line of a page. Line 0 starts at the CRTC VSYNC. Offsets are
+// clocks after the primary's place, so the second extra can fall on the next
+// raster. VS hides every pulse of its lines. The receiver bench drives these
+// pins, and classic_pair06_pulses_test.cpp compares page 06 with the board.
+struct GaPulse { int offset, width; };
+struct PageLine { bool vs; int count; GaPulse pulse[3]; };
+static inline PageLine page_line(const PulsePage& p,int f) {
+    PageLine line{f>=(p.primary==6 ? 2 : 1) && f<=5,0,{}};
+    const bool band=f>=151 && f<151+p.lines;
+    if(!band || p.band>=0) line.pulse[line.count++]={0,ga_width(band && p.band ? p.band : p.primary)};
+    for(int k=0;band && k<p.extras;k++) line.pulse[line.count++]={(k ? 29 : 16)*64,ga_width(p.extra)};
+    return line;
+}
 static const PulsePage kPulse[] = {
     {1, 6, 1, 4, 0, 64, {
         0.1, -3, -5.4, -5.9, -6.6, -6.4, -6.4, -6.3, -6.2, -6.3, -6.2, -6.2, -6.2, -6.3, -6.2, -6.2, -6.3,

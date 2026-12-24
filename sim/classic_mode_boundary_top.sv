@@ -59,6 +59,7 @@ module classic_mode_boundary_top (
     output [3:0] hsc,
     output [7:0] seq,
     output raw_hs,
+    output ga_hs, ga_vs,
     output reg [6:0] dbg_char_phase,
     output [4:0] crtc_reg,
     output [7:0] r2_value,
@@ -201,6 +202,9 @@ module classic_mode_boundary_top (
     assign c9 = machine.motherboard.crtc.SNAP_LINE;
     assign hsc = machine.motherboard.crtc.SNAP_HSC;
     assign raw_hs = machine.motherboard.crtc_hs;
+    // The sync pins that amstrad_display.v hands to crt_response.
+    assign ga_hs = machine.motherboard.display.hsync_ga;
+    assign ga_vs = machine.motherboard.display.vsync_ga;
     assign crtc_reg = machine.motherboard.crtc.SNAP_ADDR;
     assign r2_value = machine.motherboard.crtc.SNAP_REGS[23:16];
     assign r3_value = machine.motherboard.crtc.SNAP_REGS[31:24];

@@ -438,7 +438,7 @@ static void primary_lines(Monitor& m,int width,int from,int to) {
 }
 constexpr int kField=312;
 #include "crt_response_d3.h"
-static int ga_width(int r3) { return r3==6 ? 256 : r3==5 ? 197 : r3==4 ? 133 : 69; }
+#include "crt_response_pulse.h"
 // Synthetic D3 stimulus, not the SHAKER program: 312-line fields, GA VS on
 // lines 0..3, the second GA HS on lines 156..219 at R2+2 characters, a fixed
 // 256-clock primary at 4 us and the second at the GA width of the page's R3.
@@ -821,17 +821,13 @@ static void ctm644_p1() {
 // (07). A 197-clock extra counts almost fully, and the monitor holds it at
 // -14.6 dots instead of slewing (04). The stimulus uses the D3 caller schedule.
 // FOLLOWUP.DSK below extends page 04 through 140 lines.
-#include "crt_response_pulse.h"
 static std::vector<int> pulse_page(const PulsePage& p,int fields,int phase=0) {
     Monitor m; m.lines=fields*kField;
     m.vs.assign(m.lines,0);
     for(int n=0;n<m.lines;n++) {
-        const int f=n%kField;
-        const bool band=f>=151 && f<151+p.lines;
-        const long rise=long(n)*4096+512;
-        m.vs[n]=f>=(p.primary==6 ? 2 : 1) && f<=5;
-        if(!band || p.band>=0) m.ga.push_back({rise,ga_width(band && p.band ? p.band : p.primary)});
-        for(int k=0;band && k<p.extras;k++) m.ga.push_back({rise+(k ? 29 : 16)*64,ga_width(p.extra)});
+        const PageLine line=page_line(p,n%kField);
+        m.vs[n]=line.vs;
+        for(int k=0;k<line.count;k++) m.ga.push_back({long(n)*4096+512+line.pulse[k].offset,line.pulse[k].width});
     }
     return displayed(m,phase);
 }

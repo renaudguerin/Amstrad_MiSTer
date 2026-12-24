@@ -110,6 +110,17 @@ classic-rfd-aperture-test: $(RFD_APERTURE_BIN) $(RFD_PROBE).asm
 	cd $(RFD_APERTURE) && shasum -a 256 -c $(abspath $(RFD_PROBE).sha256)
 	$< $(RFD_APERTURE)/RFDTEST.bin $(RFD_APERTURE)/RFD1.bin
 
+# Sync pulses of PAIR.DSK page 06, as the CTM644 receiver bench drives them.
+PAIR06_PROBE := ../scripts/diagnostics/ctm644_pair06.asm
+PAIR06 := $(OBJ_DIR)/classic_pair06_pulses
+PAIR06_BIN := $(PAIR06)/classic_pair06_pulses_tests
+$(eval $(call classic_boundary_bench,$(PAIR06_BIN),classic_pair06_pulses_test.cpp))
+$(PAIR06_BIN): classic_disk_machine.h crt_response_pulse.h crt_response_pair.h
+.PHONY: classic-pair06-pulses-test
+classic-pair06-pulses-test: $(PAIR06_BIN) $(PAIR06_PROBE)
+	sjasmplus --nologo --msg=war --raw=$(PAIR06)/PAIR06.bin $(PAIR06_PROBE)
+	$< $(PAIR06)/PAIR06.bin
+
 # CPC 664 Z8, Z9 and Z9V from PACK.DSK, rebuilt byte for byte.
 PARITY_IVM_SRC := ../scripts/diagnostics
 PARITY_IVM := $(OBJ_DIR)/classic_parity_ivm
