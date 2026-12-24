@@ -45,13 +45,7 @@ assign HDMI_BOB_DEINT = 0;
 // XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXXXXX  XX
 
 `include "build_id.v"
-// Explicit private build profile; disabled builds keep the three-choice OSD
-// and reserved mode3=Full behavior byte-for-byte.
-`ifdef V1_CRT_RESPONSE_PRIVATE
 localparam ENABLE_CRT_RESPONSE = 1;
-`else
-localparam ENABLE_CRT_RESPONSE = 0;
-`endif
 localparam CONF_STR = {
 	"Amstrad;;",
 	// status_menumask bits: rtl/plus/plus_menu_capability_mask.v. H<n> hides
@@ -120,11 +114,7 @@ localparam CONF_STR = {
 
 	"P6,Developer;",
 	"P6-;",
-`ifdef V1_CRT_RESPONSE_PRIVATE
 	"P6O[36:35],Video output,Full,Raw pixels,Raw CRT,CRT response;",
-`else
-	"P6O[36:35],Sync filter,Full,Raw pixels,Raw CRT;",
-`endif
 	"P6O[37],SSM markers,Off,On;",
 	"P6T[38],Save snapshot;",
 

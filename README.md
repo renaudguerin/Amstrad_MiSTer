@@ -84,9 +84,9 @@ hides both. Those media rows and the ROM page follow the running model.
 - **ROMs** loads individual ROMs into classic slots or the shared
   [32-slot Plus board](roms/README.md#plus-upper-roms) on the 6128+ and
   464+. The GX4000 hides this page.
-- **Developer** includes [Sync filter](docs/README.md#sync-filter-and-crt-response),
-  SSM markers and snapshot saving. Experimental builds with CRT response
-  enabled call the same selector **Video output**.
+- **Developer** includes [Video output](docs/README.md#sync-filter-and-crt-response),
+  SSM markers and snapshot saving. Select **CRT response** to try the
+  experimental CTM644 monitor model. **Full** remains the default.
 
 Changes to Plus model, Model, Firmware language, CRTC and Distributor
 take effect when the machine resets. **Reset & apply changes** appears on

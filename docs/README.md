@@ -30,9 +30,8 @@ CTM644 beam would start each line. It shifts the RGB samples inside that
 window. This lets the picture drift and recover while the scaler keeps
 lock. Nothing feeds back into the CPC's timing or interrupts.
 
-Choose a mode under **Developer → Sync filter**. Builds compiled with
-`V1_CRT_RESPONSE_PRIVATE=1` call the selector **Video output** and add
-the fourth choice.
+Choose a mode under **Developer → Video output**. **Full** is the default.
+The first three choices keep their previous **Sync filter** settings.
 
 | Mode | Timing sent to the scaler | Picture |
 |---|---|---|
@@ -47,9 +46,11 @@ The mask is applied after scaling, so when enabled it stays fixed as the
 picture moves across it.
 
 On SHAKER D3, the model reproduces the direction of lock or drift on
-201 of 204 pages. With the narrowest pulses (R3=3), the peak position
-differs from the photographed CTM644 by an average of 51 Mode 2 dots
-in the third field. See [monitor measurements](evidence/classic.md#vid-ctm-track).
+203 of 204 pages. With the narrowest pulses (R3=3), the peak position
+differs from the photographed CTM644 by an average of 7.2 Mode 2 dots
+in the third field. With wide pulses (R3=6) the average is 4.6 dots.
+With two extra narrow pulses on each line (PAIR 06), the model drifts
+about 25 dots too far before clipping. See [monitor measurements](evidence/classic.md#vid-ctm-track).
 
 The horizontal model can shift a line by up to 112 Mode 2 dots in either
 direction. Some sync patterns on
