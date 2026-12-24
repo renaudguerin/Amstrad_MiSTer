@@ -2200,13 +2200,12 @@ to distinguish the two release times.
 
 ### GA-READ-BUS
 
-- **Rule:** The Gate Array does not look at the direction of an I/O cycle. A CPU
-  read at one of its addresses loads the byte that the addressed device puts on
-  the data bus.
+- **Rule:** On a classic 6128 an I/O read that selects both the Gate Array
+  and PPI port C lets the Gate Array take the byte driven by the PPI.
 - **Measured:** GAIN on a CPC 6128 with CRTC 1, 24 December 2026, one photograph.
   The Gate Array marking is unknown. `IN A,(C)` at &76xx selects the Gate Array
-  and PPI port C together. Each row selects the SEL pen, puts the number of the
-  PPI pen in port C, reads, and sends yellow without selecting a pen again.
+  and PPI port C together. Rows C and D put the PPI pen number in port C,
+  select the SEL pen, read, then send yellow without selecting a pen again.
 
   | Row | SEL | PPI |
   |---|---|---|
@@ -2236,8 +2235,9 @@ to distinguish the two release times.
   Type 4 boards keep FF in every case
   ([BOARD-TYPE4-GA-READ](#board-type4-ga-read)). GAIN on such a board would settle
   whether they follow this rule.
-- **Differs from the ACCC:** §4.4.2 p.24 says that a read of the Gate Array is not
-  taken into account.
+- **ACCC:** French §4.4.2 p.24 describes a Gate Array read as having no
+  effect. Here the PPI also answers. The measurement establishes what the
+  Gate Array takes from the bus, without implying it drives the bus.
 
 ## Classic board
 
@@ -2294,8 +2294,10 @@ to distinguish the two release times.
 - **Rule:** On a type 4 board, an I/O read of the Gate Array port presents FF to
   it and keeps the selected ink.
 - **Replayed by:** `crtc4-board-test`.
-- **Open:** This follows the 40226 model of the AmSpirit emulator and the bus
-  convention of the other classic boards. A stock test is needed.
+- **Open:** This follows the 40226 model of the AmSpirit emulator. The
+  [6128 measurement](#ga-read-bus) covers a separate Gate Array. Run GAIN
+  on a Type 4 machine to check whether its integrated part also takes the
+  PPI byte.
 
 ## Filter and presentation
 
