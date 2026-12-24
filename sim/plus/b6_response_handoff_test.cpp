@@ -6,11 +6,15 @@
 namespace {
 constexpr int line = 4096; // R0=63, 64 master clocks/character
 
-void boot(Harness& h, bool plus, unsigned mode, bool loss) {
+void boot(Harness& h, bool plus, unsigned mode, bool loss, uint8_t r8 = 0) {
     h.verify_mutation(0);
     h.dut.production_clocking = 1;
     h.dut.b6_mode = mode;
     auto p = video_program(6, loss);
+    const std::vector<uint8_t> key{1,0,0xbc,0x3e,8,0xed,0x79,1,0,0xbd,0x3e};
+    auto at = std::search(p.code.begin(), p.code.end(), key.begin(), key.end());
+    if (at == p.code.end()) throw AuditFailure("R8 setup absent");
+    at[key.size()] = r8;
     if (loss) {
         // Acquire on B6's 64-line frames. Use unrolled reads like B6 dynamic
         // (the TV80 fixture cannot reliably poll). Then remove only VS.
@@ -207,6 +211,38 @@ bool frame(bool plus, bool leave_at_vs, bool control) {
     return ok;
 }
 
+// Lose VS under the conditions that start free run at 4608 quiet lines on a
+// progressive Type 0. Type 1 and interlaced Type 0 must stay without VS.
+bool no_free_run(unsigned type, uint8_t r8) {
+    Harness h(false, type);
+    boot(h, false, 3, true, r8);
+    auto& d = h.dut;
+    int last_real = 0, last_h = 0, lines = 0, real = 0, selected = 0;
+    bool old_v = false, old_s = false;
+    for (int t = 0; t < 5000*line; ++t) {
+        const bool old = d.b6_full_tuple & 8;
+        h.tick();
+        const bool v = d.dbg_raw_vsync || (d.b6_full_tuple & 4);
+        const bool s = d.dbg_selected_vsync;
+        if (v) last_real = t;
+        real += v && !old_v;
+        // Real pulses leave the receiver within a line of the source.
+        if (t - last_real > 4*line) selected += s && !old_s;
+        old_v = v;
+        old_s = s;
+        if (!old && (d.b6_full_tuple & 8)) {
+            lines = (t - last_h == line) ? lines + 1 : 0;
+            last_h = t;
+        }
+    }
+    if (!real || lines < 4700 || d.b6_applied != 3)
+        throw AuditFailure("VS loss without free run lacks its qualifying conditions");
+    std::cout << (selected ? "FAIL" : "PASS") << " classic" << type << " R8=" << int(r8)
+              << " stays without VS, real=" << real << " HS_lines=" << lines
+              << " synthetic=" << selected << std::endl;
+    return !selected;
+}
+
 // CRTC0 progressive permits free-running synthetic VS after loss of real VS.
 // Ask to leave while the pulse is high and the live raster is already blank.
 // The pulse must survive through presentation without leaking a visible row.
@@ -266,15 +302,18 @@ int main(int argc, char** argv) {
     try {
         bool ok = true;
         std::string which = argc > 1 ? argv[1] : "all";
-        if (which != "all" && which != "normal" && which != "control" && which != "loss")
-            throw AuditFailure("expected all, normal, control or loss");
-        if (which != "loss") {
+        if (which != "all" && which != "normal" && which != "control" && which != "loss" &&
+            which != "type1" && which != "interlace")
+            throw AuditFailure("expected all, normal, control, loss, type1 or interlace");
+        if (which == "all" || which == "normal" || which == "control") {
             for (bool plus : {false, true}) {
                 std::cout << (plus ? "Plus" : "classic1") << " control=" << (which == "control") << std::endl;
                 for (bool leave : {false, true}) ok &= frame(plus, leave, which == "control");
             }
         }
         if (which == "all" || which == "loss") ok &= synthetic();
+        if (which == "all" || which == "type1") ok &= no_free_run(1, 0);
+        if (which == "all" || which == "interlace") ok &= no_free_run(0, 1);
         return ok ? 0 : 1;
     } catch (const std::exception& e) {
         std::cerr << "B6 handoff: " << e.what() << std::endl;
