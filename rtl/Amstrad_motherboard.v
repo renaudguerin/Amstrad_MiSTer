@@ -462,7 +462,11 @@ wire  [7:0] crtc_dout_sel = plus_mode ? plus_crtc_dout :
                             classic_crtc4 ? type4_crtc_dout : crtc_dout;
 
 wire classic_crtc_enable = (io_rd | io_wr) & ~crtc_wr_deferred;
-wire [7:0] classic_crtc_di = ~RD_n ? 8'hFF : D;
+// HARDWARE VERIFIED [BOARD-CRTC-READ-BUS] [GA-READ-BUS]: the discrete CRTCs and the
+// Gate Array cannot see RD, so an I/O read at one of their write addresses loads the
+// byte that the CPU reads (measured against ACCC §4.4.2 pp.24-25).
+// MODEL LIMIT [BOARD-CRTC-READ-BUS]: a Type 4 board keeps FF, which is unmeasured.
+wire [7:0] classic_io_data = RD_n ? D : integrated_timing ? 8'hFF : cpu_data_bus;
 // B0.0 stores logical VSYNC. Only Type 0 interlace uses PPI B.0 to
 // restore the delayed pin taps. A direct R7 write also precedes pin
 // publication, but v3 has no transport history. Seed that path from B0.0.
@@ -480,7 +484,7 @@ CRTC crtc
 	.nCS(A[14]),
 	.R_nW(A[9]),
 	.RS(A[8]),
-	.DI(classic_crtc_di),
+	.DI(classic_io_data),
 	.DO(legacy_crtc_dout),
 
 	.SNA_LOAD(sna_load),
@@ -535,7 +539,7 @@ crtc_type2 crtc2 (
 	.nCS(A[14]),
 	.R_nW(A[9]),
 	.RS(A[8]),
-	.DI(classic_crtc_di),
+	.DI(classic_io_data),
 	.SNA_LOAD(sna_load),
 	.SNA_ADDR(sna_crtc_addr),
 	.SNA_REGS(sna_crtc_regs),
@@ -660,7 +664,7 @@ asic_ga_timing asic_ga
 	// MODEL LIMIT [BOARD-TYPE4-GA-READ]: an I/O read of the Gate Array port
 	// on a Type 4 board presents FF and keeps the selected ink. The rule
 	// follows an emulator and the classic bus convention.
-	.D(classic_crtc4 ? classic_crtc_di : plus_io_data),
+	.D(classic_crtc4 ? classic_io_data : plus_io_data),
 	.MREQ_N(MREQ_n),
 	.M1_N(M1_n),
 	.RD_N(RD_n),
@@ -835,7 +839,7 @@ crtc_type34 #(.ASIC_40226(1'b1)) crtc4 (
 	.nCS(A[14]),
 	.R_nW(A[9]),
 	.RS(A[8]),
-	.DI(classic_crtc_di),
+	.DI(classic_io_data),
 	.DO(type4_crtc_dout),
 	.HSYNC(type4_crtc_hs),
 	.HSYNC_WRAP_REARM(),
@@ -1274,9 +1278,7 @@ wire ga_cpu_n, ga_ras_n, ga_cas_n;
 wire cpu_n = integrated_timing ? plus_cpu_n : ga_cpu_n;
 wire ras_n = integrated_timing ? plus_ras_n : ga_ras_n;
 wire cas_n = integrated_timing ? plus_cas_n : ga_cas_n;
-// HARDWARE VERIFIED [GA-READ-BUS]: the Gate Array register select ignores RD, so
-// an I/O read at its address loads the byte that the addressed device returns.
-wire [7:0] ga_din = e244_n ? vram_d : RD_n ? D : cpu_data_bus;
+wire [7:0] ga_din = e244_n ? vram_d : classic_io_data;
 wire ga_ready_o;
 wire ready = integrated_timing ? plus_ready : ga_ready_o;
 wire ga_romen_n;
