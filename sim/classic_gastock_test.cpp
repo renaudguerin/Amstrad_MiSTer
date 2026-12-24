@@ -1,5 +1,5 @@
 // HARDWARE VERIFIED [GA-BLANK-RELEASE]: GASTOCK.BIN, the program photographed on a
-// CPC 664 (CRTC 0), a CPC 6128 (CRTC 1) and a CPC 464 (CRTC 0) on 24 December 2026,
+// CPC 664 and 464 (CRTC 0) and two CPC 6128s (CRTC 0 and 1) on 24 December 2026,
 // replayed on the production T80 and board. gastock.py rebuilds it and explains the
 // screen. No Gate Array marking has been read. The 464 is replayed on the early
 // model, which its other screens need (GA-EARLY-SERIALIZER), the others on the 40010.
@@ -34,10 +34,8 @@ constexpr int FIRST_STEP = 6, STEPS = 7, STEP_LINES = 5, BAR_LINES = 14, GUIDE =
 struct Band {
     const char* name;
     int top;
-    // Steps 6 to 12: '#' lit, '.' dark. Two kinds of step are lit in part. 'r' is red
-    // only, at 0.20 to 0.55 of a full step against at most 0.06 in green. 'p' has
-    // 0.31 to 0.53 in red and green alike. The core has no such dot, so there it may
-    // be lit or dark. Empty for a mode bar.
+    // Steps 6 to 12: '#' lit, '.' dark, 'p' partial or shimmering. A whole-dot
+    // output can round a partial step either way. Empty for a mode bar.
     std::string steps;
     std::string core_steps = {};  // MODEL LIMIT [GA-BLANK-RELEASE]
 };
@@ -51,20 +49,24 @@ struct Line {
     std::string core = {};        // MODEL LIMIT [GA-BLANK-RELEASE]
 };
 
+// The 664 and the Type 0 6128 use the same core settings. Grade one replay
+// against both sets of measurements, which differ by a dot in every band.
+enum Setup { TYPE0, TYPE1, EARLY, SETUPS };
+
 struct Machine {
     const char* name;
-    bool crtc_type, early_ga;
+    Setup setup;
     std::array<Band, 6> bands;
     Line line;
     // First steps of bands 1 and 2, which are equal on every machine.
     std::string core_ini;         // MODEL LIMIT [GA-BLANK-RELEASE]
 };
 
-const std::array<Machine, 3> MACHINES = {{
+const std::array<Machine, 4> MACHINES = {{
     // IMG_5274 and the close-up IMG_5276. Lit steps have 0.83 to 1.31 of the light
     // of step 12, dark ones at most 0.06. Step 6 is the first on the screen, so
     // after OUT the picture may return earlier still.
-    {"CPC 664, CRTC 0", false, false,
+    {"CPC 664, CRTC 0", TYPE0,
      {{{"1 SHUT INI", 16, "....###", "...####"},
        {"2 OPEN INI", 54, "....###", ".....##"},
        {"3 SHUT OUT", 92, "#######", ".######"},
@@ -75,13 +77,25 @@ const std::array<Machine, 3> MACHINES = {{
      // photograph gives 3.0 to 5.1.
      {4, 4, {-59.7, -58.4}, 1},
      "9 and 11"},
-    // IMG_5268 and the close-up IMG_5269. Lit steps have 0.90 to 1.28 of the light
-    // of step 12, dark ones at most 0.02.
-    {"CPC 6128, CRTC 1", true, false,
-     {{{"1 SHUT INI", 16, ".....r#", "...####"},
-       {"2 OPEN INI", 54, ".....r#"},
-       {"3 SHUT OUT", 92, ".r#####"},
-       {"4 OPEN OUT", 130, ".r#####"},
+    // IMG_5303 and IMG_5304. Steady, with 0.77 to 1.21 of the light of step 12
+    // on lit steps and at most 0.04 on dark ones.
+    {"CPC 6128, CRTC 0", TYPE0,
+     {{{"1 SHUT INI", 16, ".....##", "...####"},
+       {"2 OPEN INI", 54, ".....##"},
+       {"3 SHUT OUT", 92, ".######"},
+       {"4 OPEN OUT", 130, ".######"},
+       {"5 SHUT", 168, ""},
+       {"6 OPEN", 184, ""}}},
+     // Width estimates from the guide and the integrated light disagree.
+     {1, 5, {-59.0, -59.2}, 1},
+     "9 and 11"},
+    // IMG_5268, IMG_5269 and IMG_5298 to IMG_5301. The first step changes
+    // colour during the run. The next step stays fully lit.
+    {"CPC 6128, CRTC 1", TYPE1,
+     {{{"1 SHUT INI", 16, ".....p#", "...####"},
+       {"2 OPEN INI", 54, ".....p#"},
+       {"3 SHUT OUT", 92, ".p#####"},
+       {"4 OPEN OUT", 130, ".p#####"},
        {"5 SHUT", 168, ""},
        {"6 OPEN", 184, ""}}},
      // 0.25 to 0.32 dot of light, in band 4. Seen in bands 2 and 6. The core can
@@ -90,7 +104,7 @@ const std::array<Machine, 3> MACHINES = {{
      "9 and 11"},
     // HD6845SP, board MC0002B. IMG_5286 and the close-up IMG_5287. Full steps have
     // 0.98 to 1.65 of the light of step 12, dark ones at most 0.06.
-    {"CPC 464, CRTC 0, early", false, true,
+    {"CPC 464, CRTC 0, early", EARLY,
      {{{"1 SHUT INI", 16, ".....p#", "...####"},
        {"2 OPEN INI", 54, ".....p#"},
        {"3 SHUT OUT", 92, ".p#####"},
@@ -143,11 +157,11 @@ std::string read_header(const ClassicDiskMachine& m, const std::vector<uint8_t>&
 
 // Two frames in a row, from the second VSYNC after the raster has started. The
 // program writes &9E to the Gate Array once per frame from then on.
-Picture replay(const std::string& folder, const Machine& machine) {
+Picture replay(const std::string& folder, Setup setup) {
     const auto digits = ClassicDiskMachine::load((folder + "/digits.bin").c_str(), 128);
     ClassicDiskMachine m((folder + "/GASTOCK.BIN").c_str(), 0x1000);
-    m.d.crtc_type = machine.crtc_type;
-    m.d.early_ga = machine.early_ga;
+    m.d.crtc_type = setup == TYPE1;
+    m.d.early_ga = setup == EARLY;
     std::array<std::string, 200> frames[2];
     int frame = 0, old_y = 0;
     for (bool armed = false; m.tick < 20'000'000;) {
@@ -199,7 +213,7 @@ std::string stairs(const Picture& picture, const Band& band) {
 
 bool stairs_agree(const std::string& seen, const std::string& measured) {
     for (int i = 0; i < STEPS; ++i)
-        if (measured[i] == 'r' || measured[i] == 'p' ? seen[i] == '?' : seen[i] != measured[i])
+        if (measured[i] == 'p' ? seen[i] == '?' : seen[i] != measured[i])
             return false;
     return true;
 }
@@ -310,24 +324,25 @@ int main(int argc, char** argv) {
     if (argc != 2) return 2;
     const char* setting = std::getenv("GASTOCK_STRICT");
     const bool strict = setting && std::string(setting) == "1";
-    std::array<Picture, MACHINES.size()> pictures;
-    std::array<std::string, MACHINES.size()> errors;
+    std::array<Picture, SETUPS> pictures;
+    std::array<std::string, SETUPS> errors;
     std::vector<std::thread> runs;
-    for (size_t i = 0; i < MACHINES.size(); ++i)
-        runs.emplace_back([&, i] {
+    for (Setup setup : {TYPE0, TYPE1, EARLY})
+        runs.emplace_back([&, setup] {
             try {
-                pictures[i] = replay(argv[1], MACHINES[i]);
+                pictures[setup] = replay(argv[1], setup);
             } catch (const std::exception& error) {
-                errors[i] = error.what();
+                errors[setup] = error.what();
             }
         });
     for (auto& run : runs) run.join();
     Score score;
-    for (size_t i = 0; i < MACHINES.size(); ++i) {
-        if (errors[i].empty()) {
-            grade(MACHINES[i], pictures[i], score);
+    for (const Machine& machine : MACHINES) {
+        const auto& error = errors[machine.setup];
+        if (error.empty()) {
+            grade(machine, pictures[machine.setup], score);
         } else {
-            std::printf("%s: %s\n", MACHINES[i].name, errors[i].c_str());
+            std::printf("%s: %s\n", machine.name, error.c_str());
             ++score.wrong;
         }
     }

@@ -1,5 +1,5 @@
 ; GAIN: what does a classic Gate Array do with an I/O read at one of its addresses?
-; Photographed on a CPC 6128 with CRTC 1 on 24 December 2026 (GA-READ-BUS).
+; Photographed on a CPC 6128 (CRTC 1) and a CPC 464 (CRTC 0) on 24 December 2026 (GA-READ-BUS).
 ; Replayed by sim/classic_ga_read_test.cpp. gain.sha256 holds the digest of the
 ; program that ran.
 ;

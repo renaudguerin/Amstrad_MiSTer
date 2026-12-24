@@ -2115,39 +2115,52 @@ timing, independently of that display policy.
 **Measured on 24 December 2026.** GASTOCK cuts a long HSYNC by changing
 R3. SHUT lets the Gate Array finish its own sync first. OPEN starts a
 second sync before the cut. The following numbers give the first lit
-step relative to the white guide in each band. All three machines light
+step relative to the white guide in each band. All four machines light
 the same step in SHUT and OPEN.
 
 | Machine | INI SHUT | INI OPEN | OUT SHUT | OUT OPEN |
 | --- | ---: | ---: | ---: | ---: |
 | CPC 664, CRTC 0 | 10 | 10 | 6 | 6 |
-| CPC 6128, CRTC 1 | 11, red only | 11, red only | 7, red only | 7, red only |
+| CPC 6128, CRTC 0 | 11 | 11 | 7 | 7 |
+| CPC 6128, CRTC 1 | 11, variable | 11, variable | 7, variable | 7, variable |
 | CPC 464, CRTC 0 | 11, half lit | 11, half lit | 7, half lit | 7, half lit |
 | Core at 06f3b8e1, 40010, either CRTC | 9 | 11 | 7 | 7 |
 | Core at 06f3b8e1, early, CRTC 0 | 9 | 11 | 8 | 8 |
 
 Step 6 is the first step drawn. On the 664 the OUT release can therefore
-be earlier. The first step of the 6128 has 0.20 to 0.55 of the light of a
-full step in red and at most 0.06 in green. That of the 464 has 0.31 to
-0.53 in red and green alike. The next step is fully lit on both. The
-replay lets a partial step be lit or dark and requires both bands to
-agree. The mode bars are white then yellow on all three.
+be earlier. The Type 0 6128 had steady, fully lit first steps. Its dark
+steps give at most 0.04 of step 12 in either red or green, and its lit
+steps give 0.77 to 1.21. A rule based on CRTC type alone cannot explain
+the difference from the 664.
+
+On the Type 1 6128 the first steps shimmered between dark green and
+red-brown, settling to red-brown after a few minutes. The initial
+photograph IMG_5269 shows 0.20 to 0.55 of a full step in red and at most
+0.06 in green. IMG_5299 shows more green. The colour varies at the same
+step. On the 464 the first steps give 0.31 to 0.53 in red and green alike.
+The next step is fully lit on both. The replay lets a partial step be lit
+or dark and requires both bands to agree. The mode bars are white then
+yellow on all four.
 
 OPEN bands show a line inside the black. The photographs give 3.0 to
 5.1 dots of width on the 664 and about 4 to 6 on the 464. The core shows
-4 on Type 0. On the 6128 the line has about 0.3 dot of light, and the
-core shows none on Type 1. The replay accepts a centre up to 3 dots away
+4 on Type 0. On the Type 0 6128, bands 2 and 4 put the centre at
+−59.0 and −59.2 dots. Width estimates from the guide and integrated
+light span about 1 to 5 dots. On the Type 1 6128 the line has about
+0.3 dot of light in IMG_5269. The core shows none on Type 1.
+The replay accepts a centre up to 3 dots away
 on the 464, against 1 dot on the others: its close-up puts the line at
 dot -56, and the photograph of the whole screen at -59 to -61. The core
 puts it at -59.
 
 **Replayed by** `classic-gastock-test` with the production T80, on the
-40010 model for the 664 and the 6128 and on the early model for the 464.
+40010 model for the 664 and both 6128s and on the early model for the 464.
 The 464 is the HD6845SP machine of
-[GA-EARLY-SERIALIZER](#ga-early-serializer), board MC0002B. All three
-package markings are unread. GASTOCK does not tell the two models apart:
-the half-lit step 7 allows the 8 of one and the 7 of the other. See
-`IMG_5274` and `IMG_5276` (664), `IMG_5268` and `IMG_5269` (6128),
+[GA-EARLY-SERIALIZER](#ga-early-serializer), board MC0002B. All four
+Gate Array markings are unconfirmed. On the 464, GASTOCK alone cannot
+distinguish the two models. The half-lit step allows both 7 and 8. See
+`IMG_5274` and `IMG_5276` (664), `IMG_5268` and `IMG_5269` plus `IMG_5298` to
+`IMG_5301` (Type 1 6128), `IMG_5303` and `IMG_5304` (Type 0 6128), and
 `IMG_5286` and `IMG_5287` (464) in `local/captures/cpc-m4-20261224/`.
 The photographs constrain the return of light. They do not time the raw
 HSYNC fall, explain the partial steps or test Fast.
@@ -2184,10 +2197,10 @@ Replacing `INI` with `IN A,(C)` gives a +17 fall and white at +28 either way.
 
 French ACCC v1.11 §4.4.2 p.25 explains why a CPU read of a CRTC write
 port sends data to the CRTC. It describes bus data for `IN A,(C)` and
-the accumulator for `IN A,(n)`. The motherboard model drives FFh into
-the CRTC independently of the byte the CPU reads. GASTOCK writes 5A
+the accumulator for `IN A,(n)`. At BD03h the PPI is absent.
+Both the CPU and the CRTC see FFh in the motherboard model. GASTOCK writes 5A
 and A5 to R15 and reads both back correctly. After each of 256
-`INI` reads of BD03h with R15 selected, R15 reads FF on all three CPCs.
+`INI` reads of BD03h with R15 selected, R15 reads FF on all four CPCs.
 The screen shows the AND and OR of the readings, both FF.
 
 `ga40010-test` checks the six colour pins after restore and uses direct
@@ -2200,10 +2213,11 @@ to distinguish the two release times.
 
 ### GA-READ-BUS
 
-- **Rule:** On a classic 6128 an I/O read that selects both the Gate Array
+- **Rule:** On the tested 6128 and 464 an I/O read that selects both the Gate Array
   and PPI port C lets the Gate Array take the byte driven by the PPI.
-- **Measured:** GAIN on a CPC 6128 with CRTC 1, 24 December 2026, one photograph.
-  The Gate Array marking is unknown. `IN A,(C)` at &76xx selects the Gate Array
+- **Measured:** GAIN on a CPC 6128 with CRTC 1 and a CPC 464 with CRTC 0 on
+  24 December 2026. Both showed the same page. Neither Gate Array marking
+  is confirmed. `IN A,(C)` at &76xx selects the Gate Array
   and PPI port C together. Rows C and D put the PPI pen number in port C,
   select the SEL pen, read, then send yellow without selecting a pen again.
 
@@ -2221,12 +2235,11 @@ to distinguish the two release times.
   ignores the read. E excludes the byte &76, which T80 holds on its output during
   this instruction and which would turn the SEL pen green.
 - **Replayed by:** `classic-ga-read-test`, the same program on the production T80.
-  It also runs Fast, and CRTC 0 with the early Gate Array. No machine has shown
-  those two.
+  The 464 uses the early Gate Array model. Fast remains an inference.
 - **Seen in:** Madness Demo reads port C at &760A, &7609 and &7608 while it plays
   music. While the core gave the Gate Array &76 there, it showed pens 10, 9 and 8
   of the Gozeur logo in green.
-- **Source:** `IMG_5297` in `local/captures/cpc-m4-20261224/`.
+- **Source:** `IMG_5297` (6128) and `IMG_5306` (464) in `local/captures/cpc-m4-20261224/`.
 - **Circuit:** The register select of [ga40010.sv](../../rtl/GA40010/ga40010.sv)
   has no RD term. Only the byte on its pins was wrong.
 - **Open:** PPI port C is the only device measured. The core passes on any byte

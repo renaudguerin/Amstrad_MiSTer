@@ -1,5 +1,5 @@
 // HARDWARE VERIFIED [GA-READ-BUS]: GAIN.BIN, the program photographed on a CPC 6128
-// (CRTC 1) on 24 December 2026, replayed on the production T80 and board.
+// (CRTC 1) and a CPC 464 (CRTC 0) on 24 December 2026, replayed on the production T80.
 // scripts/diagnostics/gain.asm explains each row.
 //
 // Each row selects the SEL pen through &74xx and puts the number of the PPI pen in
@@ -8,9 +8,8 @@
 // Array took the byte on the data bus. Row E does the read alone: green there would
 // be &76, the T80 output during IN A,(C).
 //
-// The expected colours and bytes are those of the photograph. It covers the first run
-// only. The others apply the same board rule to configurations no machine has shown:
-// Fast, where the Gate Array latches through the whole I/O slot, and the early part.
+// Both machines showed the same colours and bytes. Fast applies the same board
+// rule where the Gate Array latches through the whole I/O slot.
 #include "Vb18_snapshot_top.h"
 #include "verilated.h"
 
@@ -58,7 +57,7 @@ struct Setup {
 constexpr std::array<Setup, 3> SETUPS = {{
     {"CPC 6128, CRTC 1 (photographed)", 1, false, false},
     {"CRTC 1, Fast (board rule)", 1, false, true},
-    {"CRTC 0, early Gate Array (board rule)", 0, true, false},
+    {"CPC 464, CRTC 0, early Gate Array (photographed)", 0, true, false},
 }};
 
 const char* ink_name(uint8_t ink) {

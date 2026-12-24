@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Rebuild GASTOCK.BIN, photographed on a CPC 464, 664 and 6128 on 24 December 2026.
+"""Rebuild GASTOCK.BIN, photographed on a CPC 464, a 664 and two 6128s on 24 December 2026.
 
     python3 scripts/diagnostics/gastock.py OUTPUT_DIRECTORY
 
 Writes GASTOCK.BIN for sim/classic_gastock_test.cpp, and the digits.bin that the
 program prints with. gastock.sha256 holds the digest of the program that ran on
-the three machines. Requires sjasmplus.
+the four machines. Requires sjasmplus.
 
 Bands 1 to 4 are stairs. Each step is one white Mode 2 dot, five lines high, and
 moves one dot to the right. The first step that shows is where the picture returns
