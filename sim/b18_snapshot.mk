@@ -200,6 +200,19 @@ crtc4-board-test: $(CRTC4_BOARD_BIN)
 
 $(eval $(call b18_video_ram_bench,$(CRTC4_BOARD_BIN),crtc4_board_test.cpp))
 
+# GAIN.BIN of the CPC 6128, rebuilt byte for byte: a Gate Array address read
+# while the PPI drives the data bus.
+GA_READ_SRC := ../scripts/diagnostics
+GA_READ := $(OBJ_DIR)/classic_ga_read
+GA_READ_BIN := $(GA_READ)/classic_ga_read_tests
+.PHONY: classic-ga-read-test
+classic-ga-read-test: $(GA_READ_BIN)
+	sjasmplus --nologo --msg=war --raw=$(GA_READ)/GAIN.BIN $(GA_READ_SRC)/gain.asm
+	cd $(GA_READ) && shasum -a 256 -c $(abspath $(GA_READ_SRC)/gain.sha256)
+	$< $(GA_READ)/GAIN.BIN
+
+$(eval $(call b18_video_ram_bench,$(GA_READ_BIN),classic_ga_read_test.cpp))
+
 # Same real CPU/motherboard/SNA owners, with Plus selected at elaboration.
 # This fixture parameter leaves all classic B18 runs unchanged by default.
 .PHONY: asic-r0-terminal-test

@@ -1274,7 +1274,9 @@ wire ga_cpu_n, ga_ras_n, ga_cas_n;
 wire cpu_n = integrated_timing ? plus_cpu_n : ga_cpu_n;
 wire ras_n = integrated_timing ? plus_ras_n : ga_ras_n;
 wire cas_n = integrated_timing ? plus_cas_n : ga_cas_n;
-wire [7:0] ga_din = e244_n ? vram_d : D;
+// HARDWARE VERIFIED [GA-READ-BUS]: the Gate Array register select ignores RD, so
+// an I/O read at its address loads the byte that the addressed device returns.
+wire [7:0] ga_din = e244_n ? vram_d : RD_n ? D : cpu_data_bus;
 wire ga_ready_o;
 wire ready = integrated_timing ? plus_ready : ga_ready_o;
 wire ga_romen_n;

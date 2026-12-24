@@ -53,6 +53,14 @@ the test compare the first visible step even when the band moves. The
 also cover the R15 readback, two mode bars and light at a sync restart.
 Set `GASTOCK_STRICT=1` to fail on known differences.
 
+## GAIN, a read at a Gate Array address
+
+`make -C sim classic-ga-read-test` assembles [gain.asm](gain.asm) with sjasmplus
+and checks it against the digest of the program photographed on a CPC 6128. The
+production T80 reads PPI port C at &76xx, which also selects the Gate Array. The
+inks show which byte the Gate Array took. See
+[GA-READ-BUS](../../docs/evidence/classic.md#ga-read-bus).
+
 ## CRTC 0 and CRTC 1 open questions on one disk
 
 ```sh

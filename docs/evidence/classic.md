@@ -2198,6 +2198,47 @@ To separate CRTC timing from Gate Array timing, capture RGB, HS,
 C-SYNC, CCLK, CPU PHI and 16 MHz together on marked 37AA and 36AA chips
 to distinguish the two release times.
 
+### GA-READ-BUS
+
+- **Rule:** The Gate Array does not look at the direction of an I/O cycle. A CPU
+  read at one of its addresses loads the byte that the addressed device puts on
+  the data bus.
+- **Measured:** GAIN on a CPC 6128 with CRTC 1, 24 December 2026, one photograph.
+  The Gate Array marking is unknown. `IN A,(C)` at &76xx selects the Gate Array
+  and PPI port C together. Each row selects the SEL pen, puts the number of the
+  PPI pen in port C, reads, and sends yellow without selecting a pen again.
+
+  | Row | SEL | PPI |
+  |---|---|---|
+  | A: no read | yellow | blue |
+  | B: read at &F6xx, Gate Array not selected | yellow | blue |
+  | C: read at &76xx, port C = 3 | blue | yellow |
+  | D: read at &76xx, port C = 8 | blue | yellow |
+  | E: read at &76xx, no yellow sent | blue | blue |
+  | KEY: &76 written on purpose, then yellow | green | yellow |
+  | OTHER: unused pens | blue | blue |
+
+  The CPU read `01 03 08`, the bytes in port C. C and D exclude a Gate Array that
+  ignores the read. E excludes the byte &76, which T80 holds on its output during
+  this instruction and which would turn the SEL pen green.
+- **Replayed by:** `classic-ga-read-test`, the same program on the production T80.
+  It also runs Fast, and CRTC 0 with the early Gate Array. No machine has shown
+  those two.
+- **Seen in:** Madness Demo reads port C at &760A, &7609 and &7608 while it plays
+  music. While the core gave the Gate Array &76 there, it showed pens 10, 9 and 8
+  of the Gozeur logo in green.
+- **Source:** `IMG_5297` in `local/captures/cpc-m4-20261224/`.
+- **Circuit:** The register select of [ga40010.sv](../../rtl/GA40010/ga40010.sv)
+  has no RD term. Only the byte on its pins was wrong.
+- **Open:** PPI port C is the only device measured. The core passes on any byte
+  that the CPU would read, and an unanswered read gives FF, which selects no
+  Gate Array register. The level of the undriven bus on a CPC is not measured.
+  Type 4 boards keep FF in every case
+  ([BOARD-TYPE4-GA-READ](#board-type4-ga-read)). GAIN on such a board would settle
+  whether they follow this rule.
+- **Differs from the ACCC:** §4.4.2 p.24 says that a read of the Gate Array is not
+  taken into account.
+
 ## Classic board
 
 ### BOARD-IRQ-DELAY
