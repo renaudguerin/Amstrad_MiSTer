@@ -2238,11 +2238,12 @@ from 21 December](#machine-identification).
   its two pulls cancel. The photographs show the equal rates, not the
   cancellation.
 - **Tested by** `crt-response-test` and `crt-response-d3-sweep`.
-  `ctm644_pairs` replays `crt_response_pair.h` within 6 dots RMS, except
-  page 06. The sweep checks first and third fields against
-  `crt_response_d3.h`: 203 of 204 regimes are right, and the mean absolute
-  peak errors at R3=6, 5, 4 and 3 are 4.6, 3.9, 1.0 and 7.2 dots. A fixed
-  256-clock primary checks stability only.
+  `ctm644_pairs` replays `crt_response_pair.h` within 6 dots RMS, except page
+  06. `ctm644_pair06_settled` scores page 06 at field 32, once its picture
+  repeats, and records a known miss. The sweep checks first and third fields
+  against `crt_response_d3.h`: 203 of 204 regimes are right, and the mean
+  absolute peak errors at R3=6, 5, 4 and 3 are 4.6, 3.9, 1.0 and 7.2 dots. A
+  fixed 256-clock primary checks stability only.
 - **MiSTer check, 24 December 2026.** On 2840a68d with CRT response,
   Type 1 and original CPU timing, PAIR 02 and 03 peaked 67 and 66 dots
   left of the page 01 ruler. Pages 04 and 05 peaked 41 and 56 dots left.
@@ -2250,7 +2251,11 @@ from 21 December](#machine-identification).
   On 06 the upper ruler moved 42 dots between its extremes on paper lines
   22–77. The CTM644 photograph shows a steady upper ruler.
 - **Open.** The slopes, limits, antiphase point and loop filter are fitted.
-  - The short test checks fields 1 and 3 of page 06. The model's
+  - Page 06 settles far from the photograph. With both pictures placed on
+    their own upper ruler, the model is 63.6 dots RMS away over paper lines
+    22–214, and its upper ruler moves 42 dots where the photograph's stays
+    within 0.3. The captured MiSTer frame gives the same two figures. The
+    test fails above 65 dots and accepts any better picture. The model's
     unclipped position reaches −165 dots in field 3 and −232 by field 32,
     relative to the wide-pulse origin. These are internal estimates. On
     the captured MiSTer frame the bar reaches the left limit on 131 of

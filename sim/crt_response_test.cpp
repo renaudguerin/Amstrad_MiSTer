@@ -837,13 +837,14 @@ static std::vector<int> pulse_page(const PulsePage& p,int fields,int phase=0) {
 }
 // Display line f shows paper line f-71. Subtract the median of the upper
 // reference on this page, as a narrow primary can shift the whole ruler.
-static std::vector<int> ruler(const std::vector<int>& d,int field,int last) {
+// Lines before `first` keep their raw position.
+static std::vector<int> ruler(const std::vector<int>& d,int field,int last,int first=55) {
     auto start=d.begin()+field*kField+71;
     std::vector<int> paper(start,start+last+1);
-    require(std::find(paper.begin()+55,paper.end(),INT_MIN)==paper.end(),"ruler must be displayed",field);
+    require(std::find(paper.begin()+first,paper.end(),INT_MIN)==paper.end(),"ruler must be displayed",field);
     std::vector<int> ref(paper.begin()+55,paper.begin()+78);
     std::nth_element(ref.begin(),ref.begin()+11,ref.end());
-    for(int y=55;y<=last;y++) paper[y]-=ref[11];
+    for(int y=first;y<=last;y++) paper[y]-=ref[11];
     return paper;
 }
 static void ctm644_pulse_selection() {
@@ -881,7 +882,7 @@ static void ctm644_pairs() {
     constexpr double budget=6;
     // MODEL LIMIT [VID-CTM-TRACK]: with two extras (06) the upper ruler
     // keeps drifting after the first three fields. The budget below covers
-    // the first and third fields only. The photographed upper ruler is steady.
+    // the first and third fields only. ctm644_pair06_settled scores the rest.
     constexpr double overrun=17.5;
     bool passed=true;
     for(const PulsePage& p:kPair) {
@@ -906,6 +907,41 @@ static void ctm644_pairs() {
         }
     }
     require(passed,"PAIR pages follow the measured ruler",0);
+}
+// The settled picture of page 06, which is what the photograph shows.
+// MODEL LIMIT [VID-CTM-TRACK]: a known miss. The upper ruler never comes back
+// to rest and the bar sits at the left limit from the band down. On the CTM644
+// the upper ruler is steady within 0.3 dots and the bar peaks 140 dots left of
+// it. The ceiling stops the miss from growing. Any lower score passes.
+static void ctm644_pair06_settled() {
+    // The model's picture repeats well before field 32, the field that was
+    // compared line by line with the MiSTer capture of the disk.
+    constexpr int fields=32;
+    // One score for the whole picture, relative to its own upper ruler like the
+    // photograph. Separate limits per part would refuse a better model: a
+    // smaller drift can move the upper ruler more while the bar leaves the
+    // limit. A bar stuck at the limit everywhere scores 93.
+    // The model scores 63.6. One line of registration or the other camera
+    // baseline changes that by about a dot at most, so the photograph cannot
+    // justify a finer ceiling.
+    constexpr double ceiling=65, solved=6;
+    const PulsePage& p=kPair[4];
+    require(p.page==6,"PAIR 06 row",p.page);
+    const auto d=pulse_page(p,fields);
+    const auto paper=ruler(d,fields-1,214,22), before=ruler(d,fields-2,214,22);
+    double sum=0;
+    int n=0, low=INT_MAX, high=INT_MIN;
+    auto add=[&](int y,double dots) { sum+=(paper[y]-dots)*(paper[y]-dots); n++; };
+    for(int y=22;y<78;y+=2) add(y,0);
+    for(int i=0;i<68;i++) add(80+2*i,p.dots[i]);
+    for(int y=22;y<78;y++) { low=std::min(low,paper[y]); high=std::max(high,paper[y]); }
+    const double rms=std::sqrt(sum/n);
+    std::printf("%s PAIR 06 field %d: RMS %.2f dots (ceiling %.0f), upper ruler moves %d (measured 0), py88/112/144/176/208 %d %d %d %d %d (measured %.0f %.0f %.0f %.0f %.0f)\n",
+        rms>ceiling ? "FAIL" : rms>solved ? "KNOWN MISS" : "MISS SOLVED, lower the ceiling:",fields,rms,ceiling,high-low,
+        paper[88],paper[112],paper[144],paper[176],paper[208],
+        p.dots[4],p.dots[16],p.dots[32],p.dots[48],p.dots[64]);
+    for(int y=22;y<=214;y++) require(std::abs(paper[y]-before[y])<=1,"PAIR 06 picture has settled, or needs more fields",y);
+    require(rms<=ceiling,"settled PAIR 06 picture is no further from the photograph",fields);
 }
 
 // HARDWARE VERIFIED [VID-CTM-WEAK]: CPC 6128 CRTC 1 + CTM644, COAST.DSK, 2026-12-22.
@@ -1090,6 +1126,7 @@ int main(int argc,char**argv) {
     ctm644_p1();
     ctm644_pulse_selection();
     ctm644_pairs();
+    ctm644_pair06_settled();
     ctm644_hold();
     ctm644_coast();
     ctm644_dense_burst();
