@@ -1,7 +1,8 @@
 // HARDWARE VERIFIED [GA-BLANK-RELEASE]: GASTOCK.BIN, the program photographed on a
-// CPC 664 (CRTC 0) and a CPC 6128 (CRTC 1) on 24 December 2026, replayed on the
-// production T80 and board. gastock.py rebuilds it and explains the screen. The
-// markings of the two Gate Arrays have not been read. The replay uses the 40010.
+// CPC 664 (CRTC 0), a CPC 6128 (CRTC 1) and a CPC 464 (CRTC 0) on 24 December 2026,
+// replayed on the production T80 and board. gastock.py rebuilds it and explains the
+// screen. No Gate Array marking has been read. The 464 is replayed on the early
+// model, which its other screens need (GA-EARLY-SERIALIZER), the others on the 40010.
 //
 // Bands 1 to 4 show the dot on which the picture returns after INI or OUT (C),r
 // to R3 cuts an HSYNC, with the Gate Array's own sync closed (SHUT) or open (OPEN).
@@ -33,9 +34,10 @@ constexpr int FIRST_STEP = 6, STEPS = 7, STEP_LINES = 5, BAR_LINES = 14, GUIDE =
 struct Band {
     const char* name;
     int top;
-    // Steps 6 to 12: '#' lit, '.' dark. 'r' is lit in red only, at 0.20 to 0.55 of a
-    // full step against at most 0.06 in green. The core has no such dot, so there
-    // it may be lit or dark. Empty for a mode bar.
+    // Steps 6 to 12: '#' lit, '.' dark. Two kinds of step are lit in part. 'r' is red
+    // only, at 0.20 to 0.55 of a full step against at most 0.06 in green. 'p' has
+    // 0.31 to 0.53 in red and green alike. The core has no such dot, so there it may
+    // be lit or dark. Empty for a mode bar.
     std::string steps;
     std::string core_steps = {};  // MODEL LIMIT [GA-BLANK-RELEASE]
 };
@@ -43,37 +45,39 @@ struct Band {
 // Light inside the black, 64 to 1 dots before the byte of the cut, in OPEN bands.
 // SHUT bands show none.
 struct Line {
-    int dots;                     // whole dots that hold the light seen
+    int min_dots, max_dots;       // whole dots that hold the light seen
     std::vector<double> centre;   // one reading per band measured
+    double tolerance;             // of the centre, for this photograph
     std::string core = {};        // MODEL LIMIT [GA-BLANK-RELEASE]
 };
 
 struct Machine {
     const char* name;
-    bool crtc_type;
+    bool crtc_type, early_ga;
     std::array<Band, 6> bands;
     Line line;
-    // First steps of bands 1 and 2, which are equal on both machines.
+    // First steps of bands 1 and 2, which are equal on every machine.
     std::string core_ini;         // MODEL LIMIT [GA-BLANK-RELEASE]
 };
 
-const std::array<Machine, 2> MACHINES = {{
+const std::array<Machine, 3> MACHINES = {{
     // IMG_5274 and the close-up IMG_5276. Lit steps have 0.83 to 1.31 of the light
     // of step 12, dark ones at most 0.06. Step 6 is the first on the screen, so
     // after OUT the picture may return earlier still.
-    {"CPC 664, CRTC 0", false,
+    {"CPC 664, CRTC 0", false, false,
      {{{"1 SHUT INI", 16, "....###", "...####"},
        {"2 OPEN INI", 54, "....###", ".....##"},
        {"3 SHUT OUT", 92, "#######", ".######"},
        {"4 OPEN OUT", 130, "#######", ".######"},
        {"5 SHUT", 168, ""},
        {"6 OPEN", 184, ""}}},
-     // 3.4 to 4.2 dots of light, in bands 2 and 4. Seen in band 6.
-     {4, {-59.7, -58.4}},
+     // 3.4 to 4.2 dots of light, in bands 2 and 4. Seen in band 6. Its width on the
+     // photograph gives 3.0 to 5.1.
+     {4, 4, {-59.7, -58.4}, 1},
      "9 and 11"},
     // IMG_5268 and the close-up IMG_5269. Lit steps have 0.90 to 1.28 of the light
     // of step 12, dark ones at most 0.02.
-    {"CPC 6128, CRTC 1", true,
+    {"CPC 6128, CRTC 1", true, false,
      {{{"1 SHUT INI", 16, ".....r#", "...####"},
        {"2 OPEN INI", 54, ".....r#"},
        {"3 SHUT OUT", 92, ".r#####"},
@@ -82,11 +86,25 @@ const std::array<Machine, 2> MACHINES = {{
        {"6 OPEN", 184, ""}}},
      // 0.25 to 0.32 dot of light, in band 4. Seen in bands 2 and 6. The core can
      // show no less than one whole dot. It shows none.
-     {1, {-58.8}, "none"},
+     {1, 1, {-58.8}, 1, "none"},
+     "9 and 11"},
+    // HD6845SP, board MC0002B. IMG_5286 and the close-up IMG_5287. Full steps have
+    // 0.98 to 1.65 of the light of step 12, dark ones at most 0.06.
+    {"CPC 464, CRTC 0, early", false, true,
+     {{{"1 SHUT INI", 16, ".....p#", "...####"},
+       {"2 OPEN INI", 54, ".....p#"},
+       {"3 SHUT OUT", 92, ".p#####"},
+       {"4 OPEN OUT", 130, ".p#####"},
+       {"5 SHUT", 168, ""},
+       {"6 OPEN", 184, ""}}},
+     // Bands 2 and 4, seen in band 6. The close-up takes its scale from dots 12 to
+     // 31, too short a base for a line 90 dots away. On the whole screen, scaled by
+     // the header text, the line is at -59 to -61. That method is good to 2 dots.
+     {4, 6, {-56.5, -56.1}, 3},
      "9 and 11"},
 }};
 
-// Top line of both photographs: R15 after OUT of 5A and A5, then the AND and the
+// Top line of every photograph: R15 after OUT of 5A and A5, then the AND and the
 // OR of 256 values that INI left in it. The read stores a value ending in F, which
 // the INI bands need for their cut.
 const std::string HEADER = "5A A5 FF FF";
@@ -125,10 +143,11 @@ std::string read_header(const ClassicDiskMachine& m, const std::vector<uint8_t>&
 
 // Two frames in a row, from the second VSYNC after the raster has started. The
 // program writes &9E to the Gate Array once per frame from then on.
-Picture replay(const std::string& folder, bool crtc_type) {
+Picture replay(const std::string& folder, const Machine& machine) {
     const auto digits = ClassicDiskMachine::load((folder + "/digits.bin").c_str(), 128);
     ClassicDiskMachine m((folder + "/GASTOCK.BIN").c_str(), 0x1000);
-    m.d.crtc_type = crtc_type;
+    m.d.crtc_type = machine.crtc_type;
+    m.d.early_ga = machine.early_ga;
     std::array<std::string, 200> frames[2];
     int frame = 0, old_y = 0;
     for (bool armed = false; m.tick < 20'000'000;) {
@@ -180,7 +199,8 @@ std::string stairs(const Picture& picture, const Band& band) {
 
 bool stairs_agree(const std::string& seen, const std::string& measured) {
     for (int i = 0; i < STEPS; ++i)
-        if (measured[i] == 'r' ? seen[i] == '?' : seen[i] != measured[i]) return false;
+        if (measured[i] == 'r' || measured[i] == 'p' ? seen[i] == '?' : seen[i] != measured[i])
+            return false;
     return true;
 }
 
@@ -268,19 +288,20 @@ void grade(const Machine& machine, const Picture& picture, Score& score) {
         }
         const Light light = bar ? light_in_black(picture, band, open ? 'y' : 'W', 80, BAR_LINES)
                                 : light_in_black(picture, band, 'W', 16, STEPS * STEP_LINES);
-        bool right = light.dots == (open ? machine.line.dots : 0);
+        const Line& line = machine.line;
+        bool right = open ? light.dots >= line.min_dots && light.dots <= line.max_dots : !light.dots;
         std::string measured = "none";
         if (open) {
             measured = "at";
-            for (double centre : machine.line.centre) {
-                right &= std::abs(light.centre - centre) < 1;
+            for (double centre : line.centre) {
+                right &= std::abs(light.centre - centre) < line.tolerance;
                 char text[16];
                 std::snprintf(text, sizeof text, " %.1f", centre);
                 measured += text;
             }
         }
         score.check(std::string(band.name) + " light in black", measured, light.text, right,
-                    open ? machine.line.core : "");
+                    open ? line.core : "");
     }
 }
 }
@@ -289,13 +310,13 @@ int main(int argc, char** argv) {
     if (argc != 2) return 2;
     const char* setting = std::getenv("GASTOCK_STRICT");
     const bool strict = setting && std::string(setting) == "1";
-    std::array<Picture, 2> pictures;
-    std::array<std::string, 2> errors;
+    std::array<Picture, MACHINES.size()> pictures;
+    std::array<std::string, MACHINES.size()> errors;
     std::vector<std::thread> runs;
     for (size_t i = 0; i < MACHINES.size(); ++i)
         runs.emplace_back([&, i] {
             try {
-                pictures[i] = replay(argv[1], MACHINES[i].crtc_type);
+                pictures[i] = replay(argv[1], MACHINES[i]);
             } catch (const std::exception& error) {
                 errors[i] = error.what();
             }

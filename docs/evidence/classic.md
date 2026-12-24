@@ -2050,6 +2050,10 @@ timing, independently of that display policy.
   bands agree with the 40010 model, including dot 36 in 02 and 12.
   See `IMG_5270`, `IMG_5271` (464) and `IMG_5279`, `IMG_5280` (664)
   in `local/captures/cpc-m4-20261224/`.
+- **GASTOCK, 24 December 2026:** On the same 464, `OUT (C),r` raising R3 from
+  10 to 15 lights the first dot of the next byte about half, and the one after
+  fully ([GA-BLANK-RELEASE](#ga-blank-release)). The model keeps the first dark.
+  A cut from 14 to 2 leaves the same dot dark in B40D 12.
 - **Replayed by:** `classic-ga-464-test`. `classic-mode-boundary-test` checks cuts
   at C3=0 and 1 on CRTC 0 and 1 against the published widths (ACCC §14.5.4.1
   p.141 and §14.5.4.3 p.142), which no photograph covers.
@@ -2065,7 +2069,7 @@ timing, independently of that display policy.
   | Ordinary | +1 CRTC 0, +5 CRTC 1 | +12, +16 | +12, +16 | photographs, CRTC 0 |
   | `OUTI` | +1 CRTC 0, +5 CRTC 1 | +12, +16 | +12, +16 | CRTC 0 photo differs by one dot, CRTC 1 unmeasured |
   | `OUT (C),r` | +17 | +28 | **+32** | photographs, CRTC 0 |
-  | `INI` from BD03 | +26 | +44 | +44 | model |
+  | `INI` from BD03 | +26 | +44 | +44 | GASTOCK, CRTC 0: half lit at +44, full at +48 |
   | `IN A,(n)` from BDFF | +58 | +76 | +76 | model |
   | `OUT (C),r` in Fast mode | +42 | +60 | **+64** | model |
 
@@ -2093,33 +2097,48 @@ timing, independently of that display policy.
 **Measured on 24 December 2026.** GASTOCK cuts a long HSYNC by changing
 R3. SHUT lets the Gate Array finish its own sync first. OPEN starts a
 second sync before the cut. The following numbers give the first lit
-step relative to the white guide in each band. Both machines light
+step relative to the white guide in each band. All three machines light
 the same step in SHUT and OPEN.
 
 | Machine | INI SHUT | INI OPEN | OUT SHUT | OUT OPEN |
 | --- | ---: | ---: | ---: | ---: |
 | CPC 664, CRTC 0 | 10 | 10 | 6 | 6 |
-| CPC 6128, CRTC 1 | 11 | 11 | 7 | 7 |
-| Core at 06f3b8e1, either | 9 | 11 | 7 | 7 |
+| CPC 6128, CRTC 1 | 11, red only | 11, red only | 7, red only | 7, red only |
+| CPC 464, CRTC 0 | 11, half lit | 11, half lit | 7, half lit | 7, half lit |
+| Core at 06f3b8e1, 40010, either CRTC | 9 | 11 | 7 | 7 |
+| Core at 06f3b8e1, early, CRTC 0 | 9 | 11 | 8 | 8 |
 
 Step 6 is the first step drawn. On the 664 the OUT release can therefore
-be earlier. On the 6128 the first step is red only, then white. The
-replay allows either binary value for the red step and requires both
-bands to agree. The mode bars are white then yellow. A line inside
-the black in OPEN is four dots wide on the 664. On the 6128 it has
-about 0.3 dot of light. The core shows none there on Type 1.
+be earlier. The first step of the 6128 has 0.20 to 0.55 of the light of a
+full step in red and at most 0.06 in green. That of the 464 has 0.31 to
+0.53 in red and green alike. The next step is fully lit on both. The
+replay lets a partial step be lit or dark and requires both bands to
+agree. The mode bars are white then yellow on all three.
 
-**Replayed by** `classic-gastock-test` with the production T80 and the
-40010 model. The package markings are unknown. See `IMG_5274` and
-`IMG_5276` (664), `IMG_5268` and `IMG_5269` (6128) in
-`local/captures/cpc-m4-20261224/`. The photographs constrain the
-return of light. They do not time the raw HSYNC fall or test Fast.
+OPEN bands show a line inside the black. The photographs give 3.0 to
+5.1 dots of width on the 664 and about 4 to 6 on the 464. The core shows
+4 on Type 0. On the 6128 the line has about 0.3 dot of light, and the
+core shows none on Type 1. The replay accepts a centre up to 3 dots away
+on the 464, against 1 dot on the others: its close-up puts the line at
+dot -56, and the photograph of the whole screen at -59 to -61. The core
+puts it at -59.
+
+**Replayed by** `classic-gastock-test` with the production T80, on the
+40010 model for the 664 and the 6128 and on the early model for the 464.
+The 464 is the HD6845SP machine of
+[GA-EARLY-SERIALIZER](#ga-early-serializer), board MC0002B. All three
+package markings are unread. GASTOCK does not tell the two models apart:
+the half-lit step 7 allows the 8 of one and the 7 of the other. See
+`IMG_5274` and `IMG_5276` (664), `IMG_5268` and `IMG_5269` (6128),
+`IMG_5286` and `IMG_5287` (464) in `local/captures/cpc-m4-20261224/`.
+The photographs constrain the return of light. They do not time the raw
+HSYNC fall, explain the partial steps or test Fast.
 
 The model keeps both blanking stages black when negative PHI accepts a
 shaped HS fall. This can delay the first visible colour by two dots. The
 CPC 664 SHAKER BI 01E0, 01E4 and 01E5 replays do not exercise this case.
-Removing that delay alone gives step 9 for both INI bands, still too
-early on both machines.
+On the 40010, removing that delay alone gives step 9 for both INI bands,
+too early on every machine.
 
 The first fresh LOAD after a snapshot is a core timing contract. Outside
 blanking, colour reaches the pins three dots after LOAD in Mode 2 and
@@ -2150,7 +2169,7 @@ port sends data to the CRTC. It describes bus data for `IN A,(C)` and
 the accumulator for `IN A,(n)`. The motherboard model drives FFh into
 the CRTC independently of the byte the CPU reads. GASTOCK writes 5A
 and A5 to R15 and reads both back correctly. After each of 256
-`INI` reads of BD03h with R15 selected, R15 reads FF on both CPCs.
+`INI` reads of BD03h with R15 selected, R15 reads FF on all three CPCs.
 The screen shows the AND and OR of the readings, both FF.
 
 `ga40010-test` checks the six colour pins after restore and uses direct

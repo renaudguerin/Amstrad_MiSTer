@@ -1,5 +1,5 @@
-; GASTOCK, photographed on a CPC 664 (CRTC 0) and a CPC 6128 (CRTC 1) on
-; 24 December 2026. Built by gastock.py. 64 KiB, load and run at &1000. One steady
+; GASTOCK, photographed on a CPC 464 and a CPC 664 (CRTC 0) and a CPC 6128 (CRTC 1)
+; on 24 December 2026. Built by gastock.py. 64 KiB, load and run at &1000. One steady
 ; screen in Mode 2, replayed by sim/classic_gastock_test.cpp.
 ;
 ; It shows where the picture returns when INI or OUT (C),r to R3 cuts an HSYNC,

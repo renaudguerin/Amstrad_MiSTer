@@ -43,7 +43,7 @@ and cuts by `OUTI` and `OUT (C),r` on a 464 and a 664. Use
 `GA_464_STRICT=1 make -C sim classic-ga-464-test` to fail on the two known
 [464 differences](../../docs/evidence/classic.md#ga-early-release) as well.
 
-## GASTOCK on the 664 and 6128
+## GASTOCK on the 464, 664 and 6128
 
 `make -C sim classic-gastock-test` rebuilds [GASTOCK](gastock.asm) with
 [gastock.py](gastock.py) and sjasmplus. The same CPU instruction cuts HSYNC

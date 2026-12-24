@@ -252,7 +252,7 @@ classic-ga-464-test: $(GA_464_BIN)
 	python3 classic_l36x.py | tail -c +4353 > $(GA_464)/L36X.BIN
 	$< $(GA_464)
 
-# GASTOCK.BIN of the CPC 664 and the CPC 6128, rebuilt byte for byte.
+# GASTOCK.BIN of the CPC 464, 664 and 6128, rebuilt byte for byte.
 GASTOCK_SRC := ../scripts/diagnostics
 GASTOCK := $(OBJ_DIR)/classic_gastock
 GASTOCK_BIN := $(GASTOCK)/classic_gastock_tests
