@@ -10877,6 +10877,30 @@ void test_type1_terminal_entry_settle(TestBench& test) {
     }
 }
 
+// HARDWARE VERIFIED [C1-PROBE-7] OUTI writes R0=87 at C0=63 of the last raster of a row.
+// Disk 7 times the next VSYNC. The counters here are the rule that gives those times.
+void test_type1_held_r0_line_end(TestBench& test) {
+    struct Case { const char* name; std::uint8_t r5; unsigned line; std::uint8_t c0, c9, c4; };
+    for (const Case& c : {Case{"0C, row end", 0, 7, 64, 8, 1},
+                          Case{"0F, row end before R5", 16, 23, 64, 8, 3}}) {
+        const std::string name = std::string("Disk 7 row ") + c.name;
+        test.prepare_for_reset(1);
+        test.load_snapshot_registers({63, 40, 46, 0x4e, 2, c.r5, 3, 30, 0, 7});
+        test.reset();
+        test.run_characters(c.line * 64);
+        test.run_to_c0(63);
+        test.select_register(0);
+        test.held_write_selected_register(87, 4);
+        test.expect_byte(name + ": C0", c.c0, test.c0());
+        test.expect_line(name + ": C9", c.c9);
+        test.expect_c4(name + ": C4", c.c4);
+        test.run_to_c0(87);
+        test.run_characters(1);
+        test.expect_line(name + ": C9 after R0=87", c.c9 + 1);
+        test.expect_c4(name + ": C4 after R0=87", c.c4);
+    }
+}
+
 // MODEL LIMIT [C1-START-COMPARE] A terminal R5=0 sample from the
 // preceding line must not arm RFD when a later W0 shortens this one.
 void test_type1_shortened_line(TestBench& test) {
@@ -13160,6 +13184,7 @@ int main(int argc, char** argv) {
         {"type1_row_zero_overflow", "C1-MA-SOURCE, French §20.3.2 p.242", test_type1_row_zero_overflow},
         {"type1_terminal_entry_settle", "C1-IVM-STAGE-A-LINE-END, French §§19.5.3,19.8.2 pp.210,226",
          test_type1_terminal_entry_settle},
+        {"type1_held_r0_line_end", "C1-PROBE-7", test_type1_held_r0_line_end},
         {"type1_shortened_line", "C1-START-COMPARE, French §11.6 p.89", test_type1_shortened_line},
         {"type1_legacy_odd_wrap", "French §19.8.2 p.226, CRTC-SNA-LATCHES", test_type1_legacy_odd_wrap},
         {"type1_live_r9", "C1-PROBE-2 V1/V3/V4", test_type1_live_r9},

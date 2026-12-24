@@ -1207,8 +1207,9 @@ common test and the limits of the timing evidence.
   All other 43 passes gave `0001 026F`. There was a 15-minute wait
   before run 03. One start cannot establish a temperature dependence.
 - **Rows 06 and 07** write R0=87 by OUTI at C0=63 on a row's last
-  raster. Both fields give `0003 029F`. The core at 9f9e5be6 gives
-  `0003 026F`, 24 lines earlier. The page does not expose C9 directly.
+  raster. Both fields give `0003 029F`. C4 steps and C9 counts on
+  through 31, which costs 24 lines (C1-HELD-ROLLOVER). The page does not
+  expose C9 directly.
 - **Replayed by** `classic-crtc-probe6-test`. It checks the photographed
   histories against the page checksums, then runs one pass per row and
   both starts of 00. Only the stable result of 05 is required.
@@ -1251,9 +1252,9 @@ common test and the limits of the timing evidence.
 
 - **Replayed by** `classic-crtc-probe7-test`, one pass per row.
 - **Differences at cc4fbd85.** The core ends the row on 00, 03 and 06
-  (`FFFF 026E`, `0000 0270`, `FFFF 026E`). On 0C and 0F it clears C9
-  (`0003 026F`, `FFFF 028F`). On 0D and 0E the frame is 40 µs short
-  (`0003 026F`, `0003 0277`), because line 0 lasts only from C0=64 to 87.
+  (`FFFF 026E`, `0000 0270`, `FFFF 026E`). On 0D and 0E the frame is
+  40 µs short (`0003 026F`, `0003 0277`), because line 0 lasts only from
+  C0=64 to 87.
 
 ### C1-HELD-ROLLOVER
 
@@ -1282,6 +1283,11 @@ common test and the limits of the timing evidence.
   Neither R5 write therefore changes the outgoing vertical decision.
   For 031 the model advances vertical at 63 and 87, 24 µs apart.
   The R6 aperture remains separate from these deadlines.
+- **C9 at a held R0:** At the end of a row, R0=87 by OUTI at C0=63 stops C0 from
+  returning to 0. C4 steps, but C9 counts on through 31. So it does on the row end
+  before the adjustment (rows 06 and 07 of C1-PROBE-6, 0C and 0F of C1-PROBE-7). C9
+  therefore returns to 0 only together with C0. French §13.3 p.115 describes the
+  overflow of C0 and says nothing about C9.
 - **R6 status:** M048–050 give `FFFF 0138`. Bit 5 is already high at
   the first read near C0=20. On 2026-12-23 a CPC 6128 with CRTC 1 ran trials
   004 to 015 of C1-PROBE-3 (D10). They write R6=C4=35 by OUT and
@@ -1318,7 +1324,8 @@ common test and the limits of the timing evidence.
   held 70. At 40 the outgoing address save still uses 40. The chip
   never needs to publish the new register early (§17.1 pp.177–178).
 - **Replayed by:** `classic-rfd-aperture-test`, `classic-crtc-probe2-test`,
-  `crtc-t80-test`. For R0, the short-line and zero-total cases of SHAKER B6.
+  `crtc-t80-test`. For R0, `classic-crtc-probe6-test`, `classic-crtc-probe7-test`,
+  `type1_held_r0_line_end`, and the short-line and zero-total cases of SHAKER B6.
 - **Source:** `IMG_4592.MOV` (5506) and `IMG_4591.MOV` (5505) in
   `local/captures/crtc1-ctm644-20261221/`. For D10, `IMG_5197` and `IMG_5208`
   in `local/captures/crtc-probe-disk-3/6128/`.

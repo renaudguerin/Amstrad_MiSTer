@@ -110,7 +110,7 @@ wire b5 = CLKEN && held[5];
 // UM6845R, French ACCC §§13.3,13.6.2,13.7.1 pp.115,124,126.
 // HARDWARE VERIFIED [C1-HELD-ROLLOVER] In crtc_probe2, trial M031 reads
 // FFFF 0138 after OUTI R0=87 at h=63. M043 and M046 keep the old R5 deadline.
-// MODEL LIMIT [C1-HELD-ROLLOVER] Held R0 (B0) affects only C0 wrap.
+// MODEL LIMIT [C1-HELD-ROLLOVER] Held R0 (B0) affects only `wrap`.
 // Enabled R0 (W0) also sets the vertical deadline. B5 can arm the
 // address reload below (RFD) but only W5 changes the C5 comparison.
 wire [7:0] total = store[0] ? DI : R0_h_total;
@@ -176,7 +176,9 @@ wire start_adj = step && !done && !in_adj && adjust != 0 &&
                  (pair_match || (frame_was_matched && !stage_a));
 wire row_new = step && (ordinary_row_last || frame_new_w);
 wire [6:0] row_next = frame_new_w ? 7'd0 : row + 7'd1;
-wire [4:0] next_base = ordinary_row_last ? {4'd0, count_ivm && base[0]} :
+// HARDWARE VERIFIED [C1-PROBE-6, C1-PROBE-7] C9 returns to 0 only when C0
+// does. If a held R0 stops C0 at a row end, C4 steps and C9 counts on.
+wire [4:0] next_base = ordinary_row_last && wrap ? {4'd0, count_ivm && base[0]} :
                        base + (count_ivm ? 5'd2 : 5'd1);
 wire incoming_odd = frame_new_w ? !odd : odd;
 wire [6:0] incoming_row = row_new ? row_next : row;
