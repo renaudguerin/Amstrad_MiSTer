@@ -222,6 +222,18 @@ classic-mode-boundary-test: $(CLASSIC_MODE_BOUNDARY_BIN) $(CLASSIC_L36X_BIN)
 $(eval $(call classic_boundary_bench,$(CLASSIC_MODE_BOUNDARY_BIN),classic_mode_boundary_test.cpp))
 $(eval $(call classic_boundary_bench,$(CLASSIC_L36X_BIN),classic_l36x.cpp))
 
+# Gate Array screens of the CPC 464 disks, rebuilt byte for byte.
+GA_464_SRC := ../scripts/diagnostics
+GA_464 := $(OBJ_DIR)/classic_ga_464
+GA_464_BIN := $(GA_464)/classic_ga_464_tests
+$(eval $(call classic_boundary_bench,$(GA_464_BIN),classic_ga_464_test.cpp))
+$(GA_464_BIN): classic_disk_machine.h
+.PHONY: classic-ga-464-test
+classic-ga-464-test: $(GA_464_BIN)
+	python3 $(GA_464_SRC)/ga_464.py $(GA_464)
+	cd $(GA_464) && shasum -a 256 -c $(abspath $(GA_464_SRC)/ga_464.sha256)
+	$< $(GA_464)
+
 # Public classic Full rendered-line positioning and context boundaries.
 CLASSIC_R3_POSITION_BIN := $(OBJ_DIR)/classic_r3_position/classic_r3_position_tests
 .PHONY: classic-r3-position-test

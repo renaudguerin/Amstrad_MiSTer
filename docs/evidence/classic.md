@@ -1949,8 +1949,10 @@ timing, independently of that display policy.
 - **Measured:** The L36X probe on the 37AA. The Mode 2 to 0 band rejects using
   the mode of the shift controls for the pen masks. The Mode 1 to 2 bands
   reject a direct lookup from the latch, but would also pass with the mode of
-  the shift controls.
-- **Replayed by:** `classic-mode-boundary-test`.
+  the shift controls. B40D on a CPC 664 (19 December 2026) shows the first dots of
+  eleven ordinary and two shortened syncs, one source bit at a time. All 13 bands
+  give the dot of the core.
+- **Replayed by:** `classic-mode-boundary-test` (L36X), `classic-ga-464-test` (B40D).
 - **Open:** The die does not show propagation times, and no extra storage cell
   is established. The pen masks use the mode one dot after the shift controls,
   to align the FPGA pipeline. The upstream core drives the masks directly. The

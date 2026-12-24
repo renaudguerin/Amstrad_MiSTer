@@ -28,6 +28,16 @@ and both bars on 5/0 (`3028`). RFD1 misses at `C0=62`, so both windows
 stay black (`30a0` then `30c8`). See [C1-RFD-PARITY](../../docs/evidence/classic.md#c1-rfd-parity)
 for the film measurement and the inferred reload timing.
 
+## Gate Array screens B40, B40D and B40P
+
+`make -C sim classic-ga-464-test` runs [ga_464.py](ga_464.py), which assembles
+the three programs from [ga_464.asm](ga_464.asm) with sjasmplus and checks
+them against the digests of the programs photographed on original machines.
+Every line has an extra HSYNC in the middle of the picture, and a mode change
+inside it. The first dots after that pulse show which bits of the byte in
+flight survive the change, and which pen they select. B40 uses coloured inks,
+B40D and B40P light one dot at a time.
+
 ## CRTC 0 and CRTC 1 open questions on one disk
 
 ```sh
