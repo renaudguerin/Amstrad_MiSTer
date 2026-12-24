@@ -166,6 +166,19 @@ int main(int argc,char**argv) {
    b.d.status=classic; b.ticks(); check(b.pending_menu(),"Off plus classic changes pending");
    b.d.status=(2ULL<<33)|classic; b.ticks();
    check(b.reset_menu(),"back on the running Plus model: hidden classic changes are not pending"); }
+ // A Type 4 ignores the Gate Array choice, and its row is grey. The choice can
+ // still change while the menu asks for another CRTC. Back on the running
+ // Type 4, a reset would change nothing. Leaving Type 4 applies the choice.
+ { Bench b; const uint64_t type0=1ULL<<2, type4=3ULL<<2, early=1ULL<<59;
+   b.d.status=type4; b.ticks(); b.reset(); check(b.d.crtc_type==3 && b.reset_menu(),"running Type 4");
+   b.d.status=type0; b.ticks(); check(b.pending_menu(),"another CRTC is pending");
+   b.d.status=type0|early; b.ticks(); check(b.pending_menu(),"with the early Gate Array too");
+   b.d.status=type4|early; b.ticks(); check(b.reset_menu(),"back on Type 4: the grey Gate Array choice is not pending");
+   b.d.status=type0|early; b.ticks(); check(b.pending_menu() && !b.d.early_ga,"leaving Type 4 is pending");
+   b.reset(); check(b.d.crtc_type==0 && b.d.early_ga && b.reset_menu(),"reset applies CRTC and Gate Array together");
+   b.d.status=type4|early; b.ticks(); check(b.pending_menu(),"returning to Type 4 is pending");
+   b.reset(); b.d.status=type4; b.ticks(); check(b.reset_menu(),"40010 behind a running Type 4 is not pending");
+   b.d.status=1ULL<<2; b.ticks(); b.reset(); check(!b.d.early_ga,"and applies with the next CRTC"); }
  // F1 publishes the whole status word; a pending Plus choice must survive it.
  { Bench b; b.reset(); b.d.status=3ULL<<33; b.ticks();
    b.d.fn_toggle=1; b.tick(); b.d.fn_toggle=0; b.ticks();

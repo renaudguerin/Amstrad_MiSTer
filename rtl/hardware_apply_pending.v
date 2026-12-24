@@ -50,12 +50,14 @@ end
 // Plus-model change already counts on its own; switching back to Off shows
 // them again.
 wire classic_requested = plus_model_requested == 2'd0;
+// A Type 4 has its own Gate Array and ignores the choice, whose row is grey.
+wire type4_requested = crtc_requested == 2'd3;
 assign apply_pending = (distributor != distributor_requested) ||
                        (plus_model_applied != plus_model_requested) ||
                        (classic_requested &&
                         ((model != model_requested) ||
                          (crtc_applied != crtc_requested) ||
-                         (early_ga != early_ga_requested) ||
+                         (early_ga != early_ga_requested && !type4_requested) ||
                          (language_applied != language_requested)));
 
 endmodule
