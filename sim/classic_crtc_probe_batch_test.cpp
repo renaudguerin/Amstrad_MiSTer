@@ -1,8 +1,10 @@
 // Replay scripts/diagnostics/crtc_probe_batch.asm on the production T80, CRTC
-// and PPI, and read the values that the program prints. It fails when repeats or
-// the number of rows differ. Each row must give the value measured on the original
-// machine, a CPC 664 for CRTC 0 and a CPC 6128 for CRTC 1, or the exact other
-// value that kKnownMismatch records for a CRTC 0 row.
+// and PPI, and read the values that the program prints. It fails when the number of
+// rows differs. Each row must give the value measured on the original machine, a
+// CPC 664 for CRTC 0 and a CPC 6128 for CRTC 1, or the exact other value that
+// kKnownMismatch records for a CRTC 0 row.
+// The program counts CHANGED REPEATS from its second pass on. The CPCs ran four
+// passes and counted none. With repeats=1 the count is always 0 and proves nothing.
 // Usage: classic_crtc_probe_batch_tests PROGRAM TYPE [first last repeats [writes [reads]]]
 // Without a trial range it runs the disk's own settings. With a sixth argument
 // it traces CRTC writes and VSYNC edges for that range instead of judging it.
@@ -132,6 +134,6 @@ int main(int argc, char** argv) {
         std::fwrite(&m.ram[m.base + 0xc000], 1, 0x4000, f);
         std::fclose(f);
     }
-    std::printf("%s\n", failures ? "FAIL: a repeat changed or a value is wrong" : "PASS");
+    std::printf("%s\n", failures ? "FAIL: a value is wrong or a repeat changed" : "PASS");
     return failures != 0;
 }

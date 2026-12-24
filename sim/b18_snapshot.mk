@@ -128,6 +128,10 @@ classic-parity-ivm-test: $(PARITY_IVM_BIN)
 # CRTC probe disk for original machines. The CRTC 0 pages must give the values of
 # the original CPC 664, except the listed known mismatches. The CRTC 1 page must
 # give the values of the original CPC 6128.
+# All rows run once. Row 44 also runs alone, twice: the first pass meets an odd frame
+# and has to change the parity, the second meets the even frame it wants. The full run
+# meets only the odd one there. On CRTC 1 both passes met the same parity in every
+# short range tried, so a repeat would check nothing new.
 PROBE_BATCH_SRC := ../scripts/diagnostics
 PROBE_BATCH := $(OBJ_DIR)/classic_crtc_probe_batch
 PROBE_BATCH_BIN := $(PROBE_BATCH)/classic_crtc_probe_batch_tests
@@ -138,6 +142,7 @@ $(PROBE_BATCH)/C.BIN: $(wildcard $(PROBE_BATCH_SRC)/crtc_probe_*)
 	cd $(PROBE_BATCH) && shasum -a 256 -c $(abspath $(PROBE_BATCH_SRC)/crtc_probe_batch.sha256)
 .PHONY: classic-crtc-probe-batch-test classic-crtc1-probe-test
 classic-crtc-probe-batch-test: $(PROBE_BATCH_BIN) $(PROBE_BATCH)/C.BIN
+	$< $(PROBE_BATCH)/C.BIN 0 44 44 2
 	$< $(PROBE_BATCH)/C.BIN 0 0 255 1
 classic-crtc1-probe-test: $(PROBE_BATCH_BIN) $(PROBE_BATCH)/C.BIN
 	$< $(PROBE_BATCH)/C.BIN 1 0 255 1
