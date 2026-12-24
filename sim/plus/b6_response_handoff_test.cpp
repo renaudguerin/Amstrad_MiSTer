@@ -10,11 +10,7 @@ void boot(Harness& h, bool plus, unsigned mode, bool loss, uint8_t r8 = 0) {
     h.verify_mutation(0);
     h.dut.production_clocking = 1;
     h.dut.b6_mode = mode;
-    auto p = video_program(6, loss);
-    const std::vector<uint8_t> key{1,0,0xbc,0x3e,8,0xed,0x79,1,0,0xbd,0x3e};
-    auto at = std::search(p.code.begin(), p.code.end(), key.begin(), key.end());
-    if (at == p.code.end()) throw AuditFailure("R8 setup absent");
-    at[key.size()] = r8;
+    auto p = video_program(6, loss, r8);
     if (loss) {
         // Acquire on B6's 64-line frames. Use unrolled reads like B6 dynamic
         // (the TV80 fixture cannot reliably poll). Then remove only VS.
@@ -211,36 +207,41 @@ bool frame(bool plus, bool leave_at_vs, bool control) {
     return ok;
 }
 
-// Lose VS under the conditions that start free run at 4608 quiet lines on a
-// progressive Type 0. Type 1 and interlaced Type 0 must stay without VS.
+// Free run starts after 4608 lines with normal HS, V1 selected and no raw,
+// Gate Array or Full VS. Hold all of that for longer. Type 1 and interlaced
+// Type 0 must still have no VS at the motherboard pins.
 bool no_free_run(unsigned type, uint8_t r8) {
+    constexpr int quiet_lines = 4700;
     Harness h(false, type);
     boot(h, false, 3, true, r8);
     auto& d = h.dut;
-    int last_real = 0, last_h = 0, lines = 0, real = 0, selected = 0;
-    bool old_v = false, old_s = false;
-    for (int t = 0; t < 5000*line; ++t) {
-        const bool old = d.b6_full_tuple & 8;
+    int last_h = 0, quiet = 0, real = 0, synthetic = 0;
+    bool old_source = false, old_selected = false;
+    for (int t = 0; quiet < quiet_lines; ++t) {
+        if (t == 5200*line) {
+            std::cerr << "classic" << type << " R8=" << int(r8) << " real=" << real
+                      << " quiet_lines=" << quiet << std::endl;
+            throw AuditFailure("source never stayed quiet long enough for free run");
+        }
+        const bool old_h = d.b6_full_tuple & 8;
         h.tick();
-        const bool v = d.dbg_raw_vsync || (d.b6_full_tuple & 4);
-        const bool s = d.dbg_selected_vsync;
-        if (v) last_real = t;
-        real += v && !old_v;
-        // Real pulses leave the receiver within a line of the source.
-        if (t - last_real > 4*line) selected += s && !old_s;
-        old_v = v;
-        old_s = s;
-        if (!old && (d.b6_full_tuple & 8)) {
-            lines = (t - last_h == line) ? lines + 1 : 0;
+        const bool source = d.dbg_raw_vsync || ((d.b6_full_tuple | d.b6_raw_tuple) & 4);
+        real += source && !old_source;
+        old_source = source;
+        if (!old_h && (d.b6_full_tuple & 8)) {
+            quiet = t - last_h == line ? quiet + 1 : 0;
             last_h = t;
         }
+        if (source || t - last_h > line || d.b6_applied != 3) quiet = 0;
+        // The last real pulse leaves the receiver within a line of the source.
+        synthetic += quiet > 4 && d.dbg_selected_vsync && !old_selected;
+        old_selected = d.dbg_selected_vsync;
     }
-    if (!real || lines < 4700 || d.b6_applied != 3)
-        throw AuditFailure("VS loss without free run lacks its qualifying conditions");
-    std::cout << (selected ? "FAIL" : "PASS") << " classic" << type << " R8=" << int(r8)
-              << " stays without VS, real=" << real << " HS_lines=" << lines
-              << " synthetic=" << selected << std::endl;
-    return !selected;
+    if (!real) throw AuditFailure("source had no VS to lose");
+    std::cout << (synthetic ? "FAIL" : "PASS") << " classic" << type << " R8=" << int(r8)
+              << " stays without VS, real=" << real << " quiet_lines=" << quiet
+              << " synthetic=" << synthetic << std::endl;
+    return !synthetic;
 }
 
 // CRTC0 progressive permits free-running synthetic VS after loss of real VS.
