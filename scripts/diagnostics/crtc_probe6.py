@@ -10,16 +10,20 @@ from plus_hw_probes import font
 HERE = Path(__file__).resolve().parent
 
 
-def build(out):
+def build(out, number, label):
     out.mkdir(parents=True, exist_ok=True)
     (out / 'session_font.inc').write_text('\n'.join(font()) + '\n')
-    raw = out / 'P6.BIN'
+    raw = out / f'P{number}.BIN'
     subprocess.run(['sjasmplus', '--nologo', '--msg=war', f'--inc={out}', f'--inc={HERE}', f'--raw={raw}',
-                    f'--sym={out / "P6.sym"}', str(HERE / 'crtc_probe6.asm')], check=True)
-    (out / 'PROBE6.DSK').write_bytes(disk(raw.read_bytes(), b'P6      BIN', b'PROBE6 D10'))
+                    f'--sym={out / f"P{number}.sym"}', str(HERE / f'crtc_probe{number}.asm')], check=True)
+    (out / f'PROBE{number}.DSK').write_bytes(disk(raw.read_bytes(), b'P%d      BIN' % number, label))
+
+
+def main(number, label, description):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument('output', type=Path)
+    build(parser.parse_args().output.resolve(), number, label)
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('output', type=Path)
-    build(parser.parse_args().output.resolve())
+    main(6, b'PROBE6 D10', __doc__)

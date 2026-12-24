@@ -4,6 +4,9 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 
 | Hash | Set on | Scope |
 |---|---|---|
+| `0xb515ef481002966d` | 2026-12-24 | Type 1 [row end on entering IVM](../docs/evidence/classic.md#c1-ivm-stage-a-line-end), CPC 6128 disks 3, 6 and 7. The first difference is at character 39, where C4 no longer steps because C9 bit 0 differs from the frame parity. Type 0 is unchanged. See counts below for this and the two changes before it. |
+| `0x1296bc3c5a49668d` | 2026-12-24 | Type 1 [C0 at a frame end under a held R0](../docs/evidence/classic.md#c1-held-rollover), CPC 6128 disk 7. The first difference is at character 130921, where C0 returns to 0 on a new frame although OUTI holds an R0 that would keep it counting. Type 0 is unchanged. |
+| `0x05500fe071c25a75` | 2026-12-24 | Type 1 [C9 at a row end under a held R0](../docs/evidence/classic.md#c1-held-rollover), CPC 6128 disks 6 and 7. The first difference is at character 3896, where C9 goes from 3 to 4 instead of 0 because OUTI holds an R0 that keeps C0 counting. Type 0 is unchanged. |
 | `0xe96423ee4c776c81` | 2026-12-24 | Type 0 [adjustment](../docs/evidence/classic.md#c0-ivm-odd-r9-entry) and [held R3 at a collision](../docs/evidence/classic.md#c0-r3-restart). Against `9d866399` every difference starts with a held R3 at the old width on C0=R2. See counts below. Native and common-image hashes agree. |
 | `0x06f2c8457a076c81` | 2026-12-23 | Type 1 [VSYNC start and duration](../docs/evidence/classic.md#c1-probe-5) and [matches during a pulse](../docs/evidence/classic.md#c1-probe-4). With common v3 images from `e7060302`, Type 1 differs on 3,362,724 clocks. VSYNC differs on 631,900 clocks, logical VSYNC on 631,965 and the snapshot width counter on 3,089,958. These overlap. All Type 0 outputs, other Type 1 outputs and 29,890 CPU reads agree. The common-image hash is `0x05ebea1794876c81`. The native run restores its own VSYNC and width fields. |
 | `0x620c9ad8c3076c81` | 2026-12-23 | Disk 3 V1/V2 and SHAKER AP. [Type 0](../docs/evidence/classic.md#c0-r6-char) changes paper at the next character and [Type 1](../docs/evidence/classic.md#c1-r6-live) before the next even byte. Against `2128ed29` only DE differs, for 1,656 clocks in 55 intervals on Type 0 and 7,911 clocks in 205 intervals on Type 1. All start with an R6 write. No CURSOR or CPU read change in this run. Common and native restore images give the same hash. |
@@ -69,6 +72,26 @@ The fixed seed randomized CRTC soak uses this current expected hash:
 | `0x974e5c048eb7f877` | 2026-11-06 | Current type 0 and type 1 behaviour |
 
 Run `make -C sim soak SOAK_EXPECT=<hash in the top row>` to compare a change. If a behaviour preserving refactor changes the hash, investigate the difference. For an intentional behaviour change, add a new top row with the source or hardware basis and affected behaviour.
+
+## CPC 6128 Disk 7, 24 December 2026
+
+Each change against the revision before it, and all three against
+`cc4fbd85`, with the reference's v3 images. All 154,579,297 Type 0 clocks
+match in every comparison. The table counts Type 1 clocks out of
+154,601,121.
+
+| Change | Clocks that differ | Intervals | C0 | C4 | C9 | MA | VSYNC | DE | HSYNC |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| C9 counts on when a held R0 stops C0 | 5,211,938 | 197 | 0 | 3,341,475 | 3,560,674 | 2,952,320 | 463,266 | 172,415 | 0 |
+| A frame end wraps C0 | 539,968 | 6 | 492,864 | 374,144 | 161,216 | 534,208 | 35,443 | 33,272 | 45,691 |
+| Row end on entering IVM | 2,090,242 | 96 | 9,408 | 1,605,890 | 837,083 | 905,664 | 152,094 | 76,097 | 315 |
+| All three | 7,401,380 | 278 | 485,376 | 5,003,173 | 4,475,517 | 4,046,144 | 595,131 | 263,480 | 45,568 |
+
+The intervals of the first change start on C9 under a held R0 (109), or on
+MA (87) or FIELD (1) after an earlier one. Those of the second all start on
+C0 under a held R0. Those of the third start on C4 (52), or on MA alone (44)
+through private state. CRTC data on the CPU bus follows the counters and
+differs on 1,320, 880, 616 and 1,056 clocks.
 
 ## CPC 664 Disk 6, 24 December 2026
 

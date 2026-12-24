@@ -266,7 +266,8 @@ A range starts elsewhere in the frame than the whole run, which sets three limit
   refused. Only the whole pages compare it.
 - On 032 to 036 of CRTC 1 the two photographs differ, and a range accepts either.
   Only `1:page` holds the RTL to `IMG_5197`. `1:rerun` and `1:rerun+1` hold it to
-  `IMG_5208`, from the two fields that R can start 000 in.
+  `IMG_5208`, from the two fields that R can start 000 in. In the odd one, on
+  `1:rerun`, 000 must give the value of `IMG_5197`.
 - With `--once` a range has no second pass. D is neither printed nor compared.
   Whole pages always make both passes.
 
@@ -275,7 +276,7 @@ or if VSYNC then stays at one level for 60 ms.
 
 Without `--strict` a value passes if it is the measured one, or if it is the
 recorded value of a known mismatch. A recorded value that is no longer needed
-fails: delete it from `kKnownFirst6128`, `kKnownRerun6128` or `Page::rtl`.
+fails: delete it from `kKnownFirst6128` or `Page::rtl`.
 With `--strict` only the measured values pass, so it fails until the RTL is right.
 `--delay US` moves the start of the program within the frame, and `--press US` the
 R key of `1:rerun` and `1:rerun+1`.
@@ -390,9 +391,26 @@ Type 0 and half lines on Type 1.
 
 `make -C sim classic-crtc-probe6-test` checks both file digests and
 replays one pass of each row on the production T80. It runs Type 1
-row 00 twice, one frame apart. Use `PROBE6="--strict 1:06 1:07"` to
-check only rows 06 and 07 against the hardware. Omit the row numbers
-for a strict comparison of both pages.
+row 00 twice, one frame apart. A row passes only with the measured values.
+Use `PROBE6="1:06 1:07"` to run only rows 06 and 07.
+
+## Seventh counter disk for the CPC 6128
+
+Build with `python3 scripts/diagnostics/crtc_probe7.py OUTPUT_DIRECTORY`.
+Mount PROBE7.DSK, type `RUN"P7` and photograph the page. The guest and the
+page are those of the sixth disk ([crtc_row_probe.inc](crtc_row_probe.inc)),
+with 8 passes and only CRTC 1 trials. The results are under
+[C1-PROBE-7](../../docs/evidence/classic.md#c1-probe-7).
+
+| Rows | What they do |
+|---|---|
+| 00 to 0B | R8=3 by OUTI on the raster C9 of an ordinary row, so that the line end is the first one counted in IVM, or on 04 the second. LINE shows whether the row ended there. O and E select odd and even fields |
+| 0C | R0=87 by OUTI on the last character of a row |
+| 0D, 0E | The same on the last character of the frame, with R5=0 and on the last of 4 adjustment lines |
+| 0F, 10 | The same on the last row before 16 adjustment lines, and that frame without the write |
+
+`make -C sim classic-crtc-probe7-test` checks both digests and replays every
+row. `PROBE7` selects rows as `PROBE6` does.
 
 ## CPC 664 interlace parity and IVM entry
 

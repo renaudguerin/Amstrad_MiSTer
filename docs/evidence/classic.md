@@ -1072,20 +1072,18 @@ common test and the limits of the timing evidence.
   one frame later, and must match all 37 rows of that page.
 - **Common readings.** Both runs match trials 001 to 031. The R6 status reads
   are covered by C1-HELD-ROLLOVER and the interlaced VSYNC reads by C1-MID-VSYNC-R8.
-- **Known mismatch, first 6128 page.** Against `IMG_5197` the RTL also differs on
-  000 (`FFFF 0137 0`) and on 032 to 036, where it gives the values of `IMG_5208`.
-  Against `IMG_5208` rows 032 to 036 agree. In the simulation they are the same on
-  both starts, before and after R. Neither field of 000 reproduces `0157`. On 032 to
-  036 either a single step at C0=63 or a single step at C0=87 fits `0139`.
-  To separate them, move the R0 write one line later and read VSYNC 10 µs into
-  the extended line, between the two possible steps. Count each pair of results
-  over repeated trials and record ST before and after R.
-- **Trial 000 takes the field it starts in.** In the RTL, R8=3 at 32/6/62 gives
-  `FFFF 0137` in an odd field and `0000 0137` in an even one, for 16 starts over two
-  frames. Later trials select their field, so the second pass always starts 000 in
-  an odd one. An even start therefore shows `0000 0137 1`, as on `IMG_5208`, and an
-  odd one `FFFF 0137 0`. `1:rerun` lands in the odd field, which is a recorded
-  mismatch, and `1:rerun+1` in the even one. The field on the CPC was not recorded.
+- **Known mismatch, first 6128 page.** Against `IMG_5197` the RTL differs on 032 to
+  036, where it gives the values of `IMG_5208` from both starts, before and after R.
+  `0139` fits a machine that loses one of the two raster steps, at C0=63 or at 87.
+  Row 05 of C1-PROBE-6 repeats 035 and gave the same early value on 5 passes at the
+  start of one run, then `0001 026F` on the other 43. Its rows 06 and 07 would tell
+  the two steps apart, but never varied. The RTL keeps the stable value.
+- **Trial 000 takes the field it starts in.** R8=3 at 32/6/62 is row 00 of
+  C1-PROBE-7 in an odd field and row 01 in an even one (C1-IVM-STAGE-A-LINE-END).
+  Later trials select their field, so the second pass always starts 000 in an odd
+  one. An odd start therefore shows `0000 0157 0`, as on `IMG_5197`, and an even one
+  `0000 0137 1`, as on `IMG_5208`. `1:page` and `1:rerun` land in the odd field and
+  `1:rerun+1` in the even one. The field on the CPC was not recorded.
   A MiSTer has shown both values from cold starts of one build, and the even one
   also after R.
 - **Why the replay changed field.** The guest finds the VSYNC edge in steps of 11 µs,
@@ -1201,17 +1199,66 @@ common test and the limits of the timing evidence.
 - **Row 00** writes R8=3 at C0=62. Starting a frame apart gives
   `0000 02AE` and `0000 026E`. The page does not label which field
   started first. Rows 01 and 02 select the fields explicitly and give
-  those values in that order. At 9f9e5be6 the core gives `FFFF 026E`
-  in place of the first value on 00 and 01.
+  those values in that order (C1-IVM-STAGE-A-LINE-END).
 - **Row 05** gave `0000 0271` on passes 1 to 4 and 6 of run 01.
   All other 43 passes gave `0001 026F`. There was a 15-minute wait
   before run 03. One start cannot establish a temperature dependence.
 - **Rows 06 and 07** write R0=87 by OUTI at C0=63 on a row's last
-  raster. Both fields give `0003 029F`. The core at 9f9e5be6 gives
-  `0003 026F`, 24 lines earlier. The page does not expose C9 directly.
+  raster. Both fields give `0003 029F`. C4 steps and C9 counts on
+  through 31, which costs 24 lines (C1-HELD-ROLLOVER). The page does not
+  expose C9 directly.
 - **Replayed by** `classic-crtc-probe6-test`. It checks the photographed
   histories against the page checksums, then runs one pass per row and
   both starts of 00. Only the stable result of 05 is required.
+
+### C1-PROBE-7
+
+- **Measured** on the CPC 6128 with CRTC 1 of C1-PROBE-6, 24 December
+  2026. One run of 8 passes of
+  [Disk 7](../../scripts/diagnostics/README.md#seventh-counter-disk-for-the-cpc-6128)
+  gave CHECK `243B`. HISTORY, OTHER and SLIP are 0 on every row. See
+  `IMG_5292` in `local/captures/cpc-m4-20261224/`. LINE counts half lines.
+- **Rows 00 to 0B** write R8=3 by OUTI on an ordinary row. At C0=62 the
+  end of that line is the first one counted in IVM, at 61 the second.
+
+  | Row | Field | R9 | C9 | C4 | C0 | CPC 6128 | The row |
+  |---|---|---|---|---|---|---|---|
+  | 00 | odd | 7 | 6 | 32 | 62 | `0000 02AE` | runs on |
+  | 01 | even | 7 | 6 | 32 | 62 | `0000 026E` | ends |
+  | 02 | odd | 7 | 7 | 32 | 62 | `FFFF 026E` | ends |
+  | 03 | even | 7 | 7 | 32 | 62 | `0000 02B0` | runs on |
+  | 04 | odd | 7 | 6 | 32 | 61 | `0000 026E` | ends |
+  | 05 | even | 6 | 6 | 32 | 62 | `0000 026E` | ends |
+  | 06 | odd | 6 | 6 | 32 | 62 | `0000 02AE` | runs on |
+  | 07 | even | 6 | 6 | 33 | 62 | `0000 02AE` | runs on |
+  | 08 | odd | 6 | 6 | 33 | 62 | `0000 02AE` | runs on |
+  | 09 | odd | 6 | 5 | 32 | 62 | `FFFF 026A` | ends |
+  | 0A | even | 6 | 4 | 33 | 62 | `0000 026A` | ends |
+  | 0B | odd | 6 | 7 | 33 | 62 | `FFFF 026E` | ends |
+
+- **Rows 0C to 10** write R0=87 by OUTI at C0=63 on the last raster of a
+  row. In MASK `0003`, C4 has stepped by the next reads of VSYNC.
+
+  | Row | Line of the write | CPC 6128 | What follows |
+  |---|---|---|---|
+  | 0C | end of a row | `0003 029F` | 24 more rasters, the first of 24 µs. C9 did not return to 0 |
+  | 0D | end of the frame, R5=0 | `0003 0270` | the length of a frame without the write |
+  | 0E | last of 4 adjustment lines | `0003 0278` | the same, with 4 lines more |
+  | 0F | last row before R5=16 | `0000 028F` | C4 does not reach 40 in the adjustment |
+  | 10 | none, R5=16 | `FFFF 0290` | control: C4=40 after 8 lines |
+
+- **Replayed by** `classic-crtc-probe7-test`, one pass per row.
+- **MODEL LIMIT [C1-PROBE-7]** A frame end always wraps C0. Rows 0D and 0E
+  measure only that the frame keeps its length. If C0 ran on from 64 to 87
+  as line 0, the frame would be 40 µs shorter. If C9 also counted on, it
+  would be 24 lines longer. So C0, C4 and C9 return to 0 together. French
+  §13.3 p.115 says that C0 can overflow "dans certains cas" and gives no
+  exception. The page does not show the address or the picture of the new
+  frame. In the RTL it loads R12/R13 and opens the display as usual. An
+  additional interlace line is no frame end. A held R0 before it is
+  treated as at a row end, which is not measured.
+- **Rules:** C1-IVM-STAGE-A-LINE-END for the row ends on entry,
+  C1-HELD-ROLLOVER for C9 after a held R0.
 
 ### C1-HELD-ROLLOVER
 
@@ -1240,6 +1287,12 @@ common test and the limits of the timing evidence.
   Neither R5 write therefore changes the outgoing vertical decision.
   For 031 the model advances vertical at 63 and 87, 24 µs apart.
   The R6 aperture remains separate from these deadlines.
+- **C9 at a held R0:** At the end of a row, R0=87 by OUTI at C0=63 stops C0 from
+  returning to 0. C4 steps, but C9 counts on through 31. So it does on the row end
+  before the adjustment (rows 06 and 07 of C1-PROBE-6, 0C and 0F of C1-PROBE-7). C9
+  therefore returns to 0 only together with C0. French §13.3 p.115 describes the
+  overflow of C0 and says nothing about C9. At the end of a frame the same write
+  stops neither (C1-PROBE-7).
 - **R6 status:** M048–050 give `FFFF 0138`. Bit 5 is already high at
   the first read near C0=20. On 2026-12-23 a CPC 6128 with CRTC 1 ran trials
   004 to 015 of C1-PROBE-3 (D10). They write R6=C4=35 by OUT and
@@ -1276,7 +1329,8 @@ common test and the limits of the timing evidence.
   held 70. At 40 the outgoing address save still uses 40. The chip
   never needs to publish the new register early (§17.1 pp.177–178).
 - **Replayed by:** `classic-rfd-aperture-test`, `classic-crtc-probe2-test`,
-  `crtc-t80-test`. For R0, the short-line and zero-total cases of SHAKER B6.
+  `crtc-t80-test`. For R0, `classic-crtc-probe6-test`, `classic-crtc-probe7-test`,
+  `type1_held_r0_line_end`, and the short-line and zero-total cases of SHAKER B6.
 - **Source:** `IMG_4592.MOV` (5506) and `IMG_4591.MOV` (5505) in
   `local/captures/crtc1-ctm644-20261221/`. For D10, `IMG_5197` and `IMG_5208`
   in `local/captures/crtc-probe-disk-3/6128/`.
@@ -1501,22 +1555,34 @@ timing, independently of that display policy.
 - **MODEL LIMIT [C1-IVM-STAGE-A-LINE-END]** On the second edge of entry,
   frame parity and the base low bit both take their logical AND before
   counting. Exit removes the inversion. See C1-RFD-PARITY for V1/V3/V4.
-- **Opening comparison:** Use the same settled raster for the opening
-  frame match and the terminal step. In an even frame with R0=63, R4=2,
-  R5=3 and R9=6, enter IVM at C4/C9/C0=2/5/62. The low bit settles
-  to zero, so the comparison uses 4 and the next line shows 6 outside
-  adjustment. A separate comparison using the outgoing 5 would start
-  adjustment one line earlier. A write at 63 still compares 5 and starts
-  adjustment immediately. With three R5 lines and one added line, the
-  model predicts origins after 25 and 24 lines respectively.
-- **Measured:** A photograph of SHAKER B9 page B on a physical machine shows
-  `FRAME SIZE=#2740` for a toggle at C0=#3F, one line less than `#2780`.
-- **Replayed by:** `crtc-test`, the frame size check of its `t21` vectors,
-  `type1_live_r9`, `type1_terminal_entry_settle` and `type1_legacy_odd_wrap`.
+- **Row end on entry:** If the first edge that sees IVM ends a line, the row
+  ends only if the IVM comparison matches and bit 0 of C9, before the
+  odd-row inversion, equals the frame parity. French §19.8.2 p.226 leaves
+  parity out ("test C9/R9 Hors Parité"). The CPC includes it on this edge.
+  One character later parity has settled and the two bits agree, so the
+  second line end needs no extra term. The RTL limits the term to the entry
+  edge because a v3 snapshot restores C9 and not the frame parity.
+- **Measured:**
+  - A photograph of SHAKER B9 page B on a physical machine shows
+    `FRAME SIZE=#2740` for a toggle at C0=#3F, one line less than `#2780`.
+  - Rows 00 to 0B of C1-PROBE-7, on a CPC 6128. Three other forms were
+    tried: C9 against R9 with its bit 0 replaced by the frame parity, C9
+    with the opposite parity against R9, and the comparison without IVM in
+    odd frames only. They contradict three, seven and seven rows. Row 04
+    shows that parity has settled by the second line end.
+- **MODEL LIMIT [C1-IVM-STAGE-A-LINE-END]** The frame match and the address
+  save at C0=R1 use the same comparison. The rows measured only end
+  ordinary rows. In an even frame with R4=2, R5=3 and R9=6, R8=3 at
+  C4/C9=2/5 therefore starts adjustment one line later for a write at
+  C0=62, where 5 settles to 4, and for one at 63, where bit 0 of 5 differs
+  from the parity.
+- **Replayed by:** `classic-crtc-probe7-test`, `classic-crtc-probe6-test`,
+  `classic-crtc-probe3-test`, and in `crtc-test` `type1_ivm_entry_row_end`, the
+  frame size check of the `t21` vectors, `type1_live_r9`,
+  `type1_terminal_entry_settle` and `type1_legacy_odd_wrap`.
 - **Open:** ACCC §19.5.3 p.210 gives both parity stages and §19.8.2 p.226 counts
   when C0 returns to 0. Neither orders a stage and a line end that coincide, so
-  the mechanism is inferred from the frame length. Measure both 62 and
-  63 on a 6128 to distinguish the opening comparisons.
+  the order is inferred from the frame lengths.
 
 ### C1-ADDED-LINE-COUNT
 
