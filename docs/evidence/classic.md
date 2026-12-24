@@ -2229,11 +2229,38 @@ to distinguish the two release times.
 ### VID-EARLY-RELOCK
 
 - **Rule:** The Full window follows a raw HSYNC that settles at an early
-  position (ACCC §16.6 pp.174-176).
-- **Replayed by:** `crt-filter-blank-test`, from SHAKER B0 00CC, which leaves the
-  raw line origin early after its retrace sequence.
-- **Open:** Recovering this offset is a display policy. No monitor measurement
-  is recorded for it.
+  position (ACCC §16.6 pp.174-176). It stays there while the pulses keep within
+  8 ticks of that position, a tick being a quarter of a character.
+- **Source:** `IMG_5281` to `IMG_5285` in `local/captures/madness-cpc-20261224/`,
+  taken on 24 December 2026. They show the main part of Madness Demo (1994,
+  128K), started with `RUN"MADNESS`, on an original CPC with a CTM. The run
+  instructions ask for a 6128 with CRTC type 0. The photographs identify
+  neither the CRTC nor the Gate Array.
+- HARDWARE VERIFIED [VID-EARLY-RELOCK] for the visible layout only. In all five
+  photographs no band has a black gap in mid-screen, and the top band shows a
+  whole column of names at each side.
+- **Program:** The first HSYNC inside each VSYNC is 23 characters away from the
+  steady ones. In the names band, R2 writes make the line pulse one tick late.
+  Both facts come from the simulated board with the production T80 and CRTC 0,
+  not from a probe on a CPC. Six recordings of the raw pins, four inside the
+  part and two that run into it, repeat the same 83,472-tick frame. Only the
+  width of the fourth pulse varies (20, 21 or 84 ticks).
+- **Replayed by:** `crt-filter-blank-test`. It plays that frame and checks the two
+  facts from the photographs. When a one-tick move released the window, 228 of
+  the 230 lines checked had the gap inside the picture. The bench also replays
+  SHAKER B0 00CC, which leaves the raw line origin early after its retrace
+  sequence. The window must let go when the pulses return by 16 ticks, stop, or
+  move 12 ticks further away. In the last case the Full pulse in progress must
+  still finish.
+- MODEL LIMIT [VID-EARLY-RELOCK]: the way the window recovers its position, and
+  the limit of 8 ticks, are display policy. Madness needs only one tick. Eight is
+  the range the trained position already has. The tests only ask that the window
+  stays for a pulse one tick late and lets go at 12 ticks early or 16 late.
+- **Open:** A CTM follows a moved pulse gradually, while Full keeps one place
+  within the limit, so the picture can sit up to two characters off. To settle
+  the limit, photograph a ruler on a CTM while the line pulse moves by 1, 4, 8
+  and 12 ticks each way in mid-picture, after an odd first pulse like the one in
+  Madness. Nothing here was measured on a Plus.
 
 ### VID-WRAPPED-HSYNC
 

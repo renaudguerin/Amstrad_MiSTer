@@ -70,15 +70,19 @@ reg phase_fall_valid, phase_check_fall, phase_hold_step;
 // at equal periods distinguish a stable displacement from short lines, VSYNC
 // transients and masked edges. The measured period and the vertical line
 // clock do not change.
-// MODEL LIMIT [VID-EARLY-RELOCK]: recovering this offset is a display policy
-// (ACCC §16.6 pp.174-176). No monitor measurement is recorded for it.
-reg signed [10:0] relock_phase, relock_sample, relock_previous;
+// HARDWARE VERIFIED [VID-EARLY-RELOCK]: the CPC shows Madness Demo with both
+// name columns visible and no black gap through the middle of the picture.
+// MODEL LIMIT [VID-EARLY-RELOCK]: how the window gets there, and how far a
+// pulse may then move before it lets go, is a display policy (ACCC §16.6
+// pp.174-176).
+reg signed [10:0] relock_sample, relock_previous;
+reg relock_live;
 reg [8:0] relock_rise_count;
 reg [1:0] relock_complete;
 reg [4:0] relock_pulse_left;
 reg relock_sample_valid, relock_departure, relock_covered;
 initial begin
-    relock_phase = 0;
+    relock_live = 0;
     relock_sample = 0;
     relock_previous = 0;
     relock_rise_count = 0;
@@ -412,7 +416,7 @@ always @(posedge CLK) begin : syncgen
         shadow_start = stretch_pending && !stretch_confirm && admitted_rise &&
                        !old_vs && !HSYNC_O && !legacy_hsync && !hSyncReg &&
                        phase_active == 0 && phase_pending == 0 &&
-                       relock_phase == 0 &&
+                       !relock_live &&
                        relock_pulse_left == 0 && !relock_covered &&
                        (&hSyncCount2x) && hSyncCount >= 9'd24 &&
                        ({1'b0,hSyncCount} + 10'd9 < {1'b0,hSyncSize});
@@ -672,20 +676,22 @@ always @(posedge CLK) begin : syncgen
         relock_source_bad = no_hsync || hSyncSize < 32 || phase_period != hSyncSize;
         relock_ordinary = relock_fall && rgb_meta_open && rgb_meta_real &&
                           rgb_meta_width >= 16 && rgb_meta_width <= 24;
-        // A retained phase belongs to the admitted source and period. One
-        // complete ordinary-width pulse proves that an off-phase rise was a
-        // source departure. An isolated short edge leaves the owner live.
-        relock_release = relock_phase != 0 &&
+        // The recovered origin accepts pulses within 8 ticks, as the trained
+        // one does. In the picture the window stays put. relock_rise_count is
+        // 8 ticks after the origin, so such a pulse rises 0 to 16 ticks before
+        // that count. One complete ordinary-width pulse anywhere else releases
+        // the window. An isolated short edge does not.
+        relock_release = relock_live &&
                          (relock_source_bad || (relock_ordinary && relock_departure));
         relock_regular = (phase_age + 10'd1 == {1'b0,hSyncSize});
         relock_open = !VSYNC_I && VBLANK && !relock_source_bad && syncs == 3;
         relock_acquire = 0;
         if (phase_anchor || relock_release) relock_departure <= 0;
         else if (relock_rise)
-            relock_departure <= relock_phase != 0 && relock_phase != phase_value;
+            relock_departure <= relock_live && relock_rise_count - hSyncCount > 9'd16;
         else if (relock_fall) relock_departure <= 0;
         if (phase_anchor || relock_release) begin
-            relock_phase <= 0;
+            relock_live <= 0;
             relock_complete <= 0;
             relock_sample_valid <= 0;
         end else if (!relock_open) begin
@@ -699,7 +705,7 @@ always @(posedge CLK) begin : syncgen
                     relock_previous == phase_value && !HSYNC_O) begin
                 // A completed sample has phase < -8, so its rise eight counts
                 // ahead comes before the wrap.
-                relock_phase <= phase_value;
+                relock_live <= 1;
                 relock_rise_count <= hSyncCount + 9'd8;
                 relock_acquire = 1;
             end
@@ -728,7 +734,7 @@ always @(posedge CLK) begin : syncgen
         output_rise = (phase_midpoint ? 6'd6 : 6'd8) +
                       {phase_effective[4], phase_effective};
         output_fall = regular_fall;
-        if (relock_phase != 0) begin
+        if (relock_live) begin
             if (hSyncSize <= {3'd0, regular_rise})
                 output_rise = regular_rise - hSyncSize[5:0];
             if (hSyncSize <= {3'd0, regular_fall})
@@ -737,7 +743,7 @@ always @(posedge CLK) begin : syncgen
 
         h_midpoint_busy  = (midpoint_slot_left != 0);
         h_relock_busy    = !h_midpoint_busy && (relock_pulse_left != 0);
-        h_wide_owner     = (relock_phase != 0) && !relock_release;
+        h_wide_owner     = relock_live && !relock_release;
         h_arbitrate_open = !h_midpoint_busy && !h_relock_busy && !relock_acquire;
 
         // Launch and suppression decisions.

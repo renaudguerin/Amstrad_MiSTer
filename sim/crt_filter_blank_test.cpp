@@ -413,7 +413,9 @@ void test_full_mode_baseline() {
 
 // SHAKER B0 00CC leaves equal-period raw HSYNC 16 CE4 ticks early
 // after its short line. Preserve the ordinary selected lag, then release
-// the phase on live return or missing source without another VSYNC.
+// the phase on live return, missing source or a move further away, without
+// another VSYNC. The last case ends its first raw pulse while the recovered
+// Full pulse is high. That pulse must still finish, and only once.
 void test_full_relocks_early_phase_and_releases_without_vsync() {
     constexpr unsigned frame_lines = 312;
     constexpr unsigned ordinary_rise = 160;
@@ -432,7 +434,11 @@ void test_full_relocks_early_phase_and_releases_without_vsync() {
         return rise;
     };
 
-    for (bool lose_source : {false, true}) {
+    struct Departure { const char* name; unsigned rise, width; };
+    for (const auto& departure : {Departure{"live return", ordinary_rise, raw_width},
+                                  Departure{"missing source", ordinary_rise, 0},
+                                  Departure{"move during the Full pulse", early_rise - 12, raw_width}}) {
+        const bool lose_source = departure.width == 0;
         CrtFilterBench tb;
         unsigned ordinary_output = 0, previous = 0;
         for (unsigned frame = 0; frame < 6; ++frame) {
@@ -453,8 +459,7 @@ void test_full_relocks_early_phase_and_releases_without_vsync() {
 
         unsigned observed = 0, handoffs = 0;
         for (unsigned y = 0; y < (lose_source ? 300u : 100u); ++y) {
-            const auto line = tb.run_line_ce(kLineCeTicks, ordinary_rise,
-                                            lose_source ? 0 : raw_width);
+            const auto line = tb.run_line_ce(kLineCeTicks, departure.rise, departure.width);
             if (lose_source && !line.front().no_hsync) continue;
             const auto rise = selected_rise(line);
             if (!lose_source) {
@@ -466,8 +471,7 @@ void test_full_relocks_early_phase_and_releases_without_vsync() {
             previous = rise;
             if ((!lose_source && y < 6)) continue;
             if (rise != ordinary_output)
-                fail(lose_source ? "missing-source Full HSYNC retained the early phase" :
-                                   "Full HSYNC retained the early phase after a live return without VSYNC");
+                fail(std::string("Full HSYNC retained the early phase without VSYNC after ") + departure.name);
             unsigned active = 0;
             for (const auto& sample : line) active += !sample.hblank;
             if (active != kFullActiveTicks) fail("Full phase handoff damaged the active span");
@@ -475,6 +479,100 @@ void test_full_relocks_early_phase_and_releases_without_vsync() {
         }
         if (observed < 30 || (!lose_source && handoffs != 1))
             fail("Full phase handoff was not observed for both stable intervals");
+    }
+}
+
+// VID-EARLY-RELOCK: one frame of Madness Demo (1994, 128K), main part. The raw
+// CRTC pins come from this board with the production T80 and CRTC 0, in CE4
+// ticks. The first HSYNC inside VSYNC is 23 characters away from the others,
+// and R2 writes in the names band make the line pulse one tick late.
+//
+// The expected picture comes from photographs of an original CPC and its CTM
+// (IMG_5281 to IMG_5285). No band has a black gap in mid-screen, and the top
+// band shows a whole column of names at each side. The test asks for those two
+// facts only, and leaves the exact place of the window open.
+void test_full_shows_madness_as_photographed() {
+    constexpr unsigned frame_ticks = 83472, vsync_ticks = 4004, frames = 4;
+    // In the names band two extra HSYNC pulses separate the columns from the
+    // middle. A column is 64 dots wide, four to a tick.
+    constexpr unsigned column_ticks = 16;
+    enum Role { unchecked, line, after_left_column, before_right_column };
+    struct Pulse { unsigned gap, width; Role role; };
+    struct Run { unsigned repeats; std::vector<Pulse> pulses; };
+    // Gaps run from rise to rise. The first rise is 56 ticks before VSYNC.
+    const std::vector<Run> recorded = {
+        {1, {{0, 60, unchecked}}},
+        {1, {{360, 60, unchecked}}},
+        {1, {{164, 60, unchecked}}},
+        {1, {{256, 84, unchecked}}},
+        {51, {{256, 20, unchecked}}},
+        {2, {{128, 20, unchecked}}},
+        {1, {{80, 20, unchecked}}},
+        {63, {{128, 20, before_right_column}, {49, 19, line}, {79, 20, after_left_column}}},  // names
+        {1, {{128, 20, unchecked}}},
+        {1, {{49, 19, unchecked}}},
+        {1, {{127, 20, unchecked}}},
+        {1, {{128, 20, unchecked}}},
+        {67, {{256, 28, line}}},  // middle band
+        {1, {{268, 28, unchecked}}},
+        {1, {{248, 28, unchecked}}},
+        {1, {{256, 28, unchecked}}},
+        {2, {{96, 28, unchecked}}},
+        {2, {{256, 28, unchecked}}},
+        {1, {{1088, 64, unchecked}}},
+        {60, {{256, 64, line}}},  // logos
+        {1, {{256, 56, unchecked}}},
+        {3, {{64, 60, unchecked}}},
+        {1, {{576, 60, unchecked}}},
+        {40, {{256, 60, line}}},  // scroller
+        {24, {{256, 60, unchecked}}},  // below the picture
+    };
+    struct Edge { unsigned rise, width; Role role; };
+    std::vector<Edge> frame;
+    unsigned rise = 0;
+    for (const auto& run : recorded)
+        for (unsigned n = 0; n < run.repeats; ++n)
+            for (const auto& pulse : run.pulses)
+                frame.push_back({rise += pulse.gap, pulse.width, pulse.role});
+    if (frame.size() != 455 || rise + 256 != frame_ticks)
+        fail("the recorded frame lost a pulse or changed its length");
+
+    // Time zero is the first recorded rise. The last frame is observed.
+    CrtFilterBench tb;
+    std::vector<bool> visible;
+    for (unsigned n = 0; n < frames; ++n) {
+        unsigned next = 0;
+        for (unsigned tick = 0; tick < frame_ticks; ++tick) {
+            while (next < frame.size() && tick >= frame[next].rise + frame[next].width) ++next;
+            const bool hs = next < frame.size() && tick >= frame[next].rise;
+            const auto sample = tb.tick_ce(hs, tick >= 56 && tick < 56 + vsync_ticks);
+            if (n + 1 == frames) visible.push_back(!sample.hblank && !sample.vblank);
+        }
+    }
+    const auto lit = [&](unsigned from, unsigned to) {
+        unsigned count = 0;
+        for (unsigned tick = from; tick < to; ++tick) count += visible[tick];
+        return count;
+    };
+    unsigned lines = 0, gaps = 0, partial = 0, left_cut = 0, right_cut = 0;
+    for (const auto& pulse : frame) {
+        const unsigned fall = pulse.rise + pulse.width;
+        if (pulse.role == line) {
+            ++lines;
+            gaps += visible[pulse.rise];
+            partial += lit(pulse.rise, pulse.rise + kLineCeTicks) != kFullActiveTicks;
+        } else if (pulse.role == after_left_column) {
+            left_cut += lit(pulse.rise - column_ticks, fall) != column_ticks + pulse.width;
+        } else if (pulse.role == before_right_column) {
+            right_cut += lit(pulse.rise, fall + column_ticks) != pulse.width + column_ticks;
+        }
+    }
+    if (gaps || partial || left_cut || right_cut) {
+        std::ostringstream out;
+        out << "of " << lines << " lines, " << gaps << " have the HSYNC gap inside the picture and "
+            << partial << " are not one picture wide. Names cut on the left in " << left_cut
+            << " and on the right in " << right_cut << " of 63 lines";
+        fail(out.str());
     }
 }
 
@@ -1059,7 +1157,8 @@ struct TestCase {
     void (*run)();
 };
 
-constexpr std::array<TestCase, 18> kTests = {{
+constexpr std::array<TestCase, 19> kTests = {{
+    {"Full shows Madness Demo as photographed on a CPC", test_full_shows_madness_as_photographed},
     {"Full HSYNC relocks an early step and releases before another VSYNC", test_full_relocks_early_phase_and_releases_without_vsync},
     {"Full keeps the short-pulse midpoint slot through a VSYNC anchor", test_full_keeps_midpoint_slot_through_vsync_anchor},
     {"Full crop preserves the BU fixed monitor-sync grid", test_full_preserves_bu_crop_phase},
