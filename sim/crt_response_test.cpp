@@ -879,9 +879,9 @@ static void ctm644_pairs() {
     // One line of registration error is 5 to 8 dots on the steep parts of
     // 05 and 07, and the baseline is off by up to 8 dots at the bottom.
     constexpr double budget=6;
-    // MODEL LIMIT [VID-CTM-TRACK]: with two extras (06) the receiver runs about 25 dots
-    // too far and has not returned when the next band starts. The photographed
-    // upper ruler is steady.
+    // MODEL LIMIT [VID-CTM-TRACK]: with two extras (06) the upper ruler
+    // keeps drifting after the first three fields. The budget below covers
+    // the first and third fields only. The photographed upper ruler is steady.
     constexpr double overrun=17.5;
     bool passed=true;
     for(const PulsePage& p:kPair) {

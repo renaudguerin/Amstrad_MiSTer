@@ -2250,8 +2250,7 @@ from 21 December](#machine-identification).
   On 06 the upper ruler moved 42 dots between its extremes on paper lines
   22–77. The CTM644 photograph shows a steady upper ruler.
 - **Open.** The slopes, limits, antiphase point and loop filter are fitted.
-  - The 25-dot estimate for page 06 in the RTL comment only describes an
-    early comparison. The short test checks fields 1 and 3. The model's
+  - The short test checks fields 1 and 3 of page 06. The model's
     unclipped position reaches −165 dots in field 3 and −232 by field 32,
     relative to the wide-pulse origin. These are internal estimates. On
     the captured MiSTer frame the bar reaches the left limit on 131 of

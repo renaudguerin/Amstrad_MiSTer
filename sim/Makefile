@@ -569,7 +569,7 @@ $(SNA_CPU_HDR_BIN): $(SNA_CPU_HDR_RTL) sna_cpu_header_test.cpp Makefile
 classic-b25-test: $(CLASSIC_B25_BIN)
 	python3 ../scripts/diagnostics/classic_b25_sim.py $<
 
-# Private V1 standalone receiver/renderer contract.
+# Standalone CTM-644 receiver and renderer.
 
 CRT_VERTICAL_BIN := $(OBJ_DIR)/crt_vertical/Vcrt_response_vertical
 .PHONY: crt-vertical-test

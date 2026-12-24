@@ -304,7 +304,7 @@ module crt_response (
     // MODEL LIMIT [VID-CTM-TRACK] Pulls add, so the pair's primary and extra cancel.
     // HARDWARE VERIFIED [VID-CTM-GAP] The D8 ruler drifts 0.9 to 1.0 dot left per missing line.
     // MODEL LIMIT [VID-CTM-TRACK] The slopes, limits, antiphase point and filter constants are fitted.
-    // MODEL LIMIT [VID-CTM-TRACK] Two extras on each line drift 25 dots too far (PAIR 06).
+    // MODEL LIMIT [VID-CTM-TRACK] The picture fails to settle between bands with two extras per line (PAIR 06).
     // MODEL LIMIT [VID-CTM-TRACK] Antiphase follows half the learned period on other line lengths.
     // Units: x, phase and pulls are Q8 dots, positive rightward (1 clock = 64),
     // and v is Q12 dots per line. Phase is that of the tip's midpoint.

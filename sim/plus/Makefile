@@ -933,7 +933,7 @@ motherboard-lint:
 		-Wno-SYNCASYNCNET -Wno-WIDTHTRUNC \
 		$(SIMILAR_NAME_WAIVERS) $(MBOARD_LINT_RTL)
 
-lint: motherboard-lint
+lint: motherboard-lint motherboard-response-lint
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module $(ASIC_TOP) -Wall $(ASIC_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 \
