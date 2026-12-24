@@ -42,7 +42,7 @@ assign HDMI_BOB_DEINT = 0;
 // 0         1         2         3          4         5         6
 // 01234567890123456789012345678901 23456789012345678901234567890123
 // 0123456789ABCDEFGHIJKLMNOPQRSTUV 0123456789ABCDEFGHIJKLMNOPQRSTUV
-// XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXXXXX  XX
+// XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXXXXXX XX
 
 `include "build_id.v"
 localparam ENABLE_CRT_RESPONSE = 1;
@@ -67,6 +67,7 @@ localparam CONF_STR = {
 	"hCP1O[5:4],Model,CPC 6128,CPC 664,CPC 464;",
 	"hCP1O[40:39],Firmware language,English,French,Spanish,Danish;",
 	"hCP1O[3:2],CRTC,Type 1,Type 0,Type 2 (experimental),Type 4 (experimental);",
+	"hCDDP1O[59],Gate Array,40010,Early (exp.);",
 	"H8P1oAC,Distributor,Amstrad,Orion,Schneider,Awa,Solavox,Saisho,Triumph,Isp;",
 	"h7P1R0,Reset & apply changes;",
 	"P1-;",
@@ -433,6 +434,7 @@ endfunction
 // Applied at reset_apply by hardware_apply_pending (instanced beside reset_apply).
 wire [1:0] applied_model;
 wire [2:0] applied_distributor;
+wire       early_ga;
 wire [1:0] menu_model = valid_model(applied_model);
 
 // Z80, PPI, PSG, RAM configuration, memory size and machine type fields
@@ -908,6 +910,8 @@ hardware_apply_pending hardware_apply
 	.distributor_requested(status[44:42]),
 	.model(applied_model),
 	.distributor(applied_distributor),
+	.early_ga_requested(status[59]),
+	.early_ga(early_ga),
 	.crtc_requested(status[3:2]),
 	.crtc_applied(classic_crtc_applied),
 	.plus_model_requested(plus_model_requested),
@@ -1359,6 +1363,7 @@ plus_menu_capability_mask menu_capability_mask
 	.dandanator_attached(dan_eeprom_loaded),
 	.classic_requested(plus_model_requested == 2'd0),
 	.gx4000_requested(plus_model_requested == 2'd1),
+	.type4_requested(status[3:2] == 2'd3),
 	.sync_filter_requested(status[36:35]),
 	.status_menumask(status_menumask)
 );
@@ -1580,7 +1585,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.no_wait(status[6] & ~tape_motor & ~(plus_mode & tape_running)),
 	.ppi_jumpers({1'b1, ~applied_distributor}),
 	.crtc_type(classic_crtc_type),
-	.early_ga(1'b0),
+	.early_ga(early_ga),
 	// 0 Full, 1 Raw pixels, 2 Raw CRT, 3 CRT response (CTM-644 simulation
 	// in the menu).
 	// Raw pixels keeps the whole Full acquisition tuple and changes only the

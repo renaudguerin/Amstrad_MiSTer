@@ -23,6 +23,8 @@ module hardware_apply_pending
 	input      [2:0] distributor_requested,  // status[44:42]
 	output reg [1:0] model = 2'd0,
 	output reg [2:0] distributor = 3'd0,
+	input            early_ga_requested,     // status[59]
+	output reg       early_ga = 1'b0,
 
 	// Latched by their owners.
 	input      [1:0] crtc_requested,
@@ -39,10 +41,11 @@ always @(posedge clk) begin
 	if (reset_apply) begin
 		model       <= model_requested;
 		distributor <= distributor_requested;
+		early_ga    <= early_ga_requested;
 	end
 end
 
-// Model, CRTC and language are classic-only and hidden (hC) unless the next
+// Model, CRTC, Gate Array and language are classic-only and hidden (hC) unless the next
 // reset starts a classic machine, so they count only then. A Plus-model change
 // already counts on its own; switching back to Off shows them again.
 wire classic_requested = plus_model_requested == 2'd0;
@@ -51,6 +54,7 @@ assign apply_pending = (distributor != distributor_requested) ||
                        (classic_requested &&
                         ((model != model_requested) ||
                          (crtc_applied != crtc_requested) ||
+                         (early_ga != early_ga_requested) ||
                          (language_applied != language_requested)));
 
 endmodule

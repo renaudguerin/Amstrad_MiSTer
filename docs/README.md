@@ -70,7 +70,8 @@ still uses the same receiver.
 Use **Load snapshot** to read an SNA file. On a running classic CPC, a v3
 snapshot identifying a Plus computer or GX4000 selects that model. A
 running Plus machine keeps its model. Apply the intended classic CRTC
-before restoring a classic image. Supply the same firmware and expansion
+and Gate Array before restoring a classic image. The file does not record
+the Gate Array. Supply the same firmware and expansion
 ROMs. For a Plus image, apply its model and load its cartridge first.
 
 **Developer → Save snapshot** publishes a v3 image to DDR3. The

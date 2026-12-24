@@ -1,7 +1,7 @@
-// HARDWARE VERIFIED [GA-PEN-DELAY] [GA-EARLY-SERIALIZER] [GA-EARLY-RELEASE]: Gate
-// Array screens replayed on the production T80 and board, then compared with pictures of
-// original machines. ga_464.py and classic_l36x.py rebuild the programs. CRTC 0
-// on every machine.
+// HARDWARE VERIFIED [GA-PEN-DELAY] [GA-EARLY-SERIALIZER] [GA-EARLY-RELEASE]:
+// Gate Array screens replayed on the production T80 and board, then compared
+// with pictures of original machines. ga_464.py and classic_l36x.py rebuild the
+// programs. CRTC 0 on every machine.
 //
 // Dots are numbered on the Mode 2 grid from the wide white guide of the same
 // band, as on the pictures. The guide starts at dot 64, or 65 when the new mode
