@@ -96,20 +96,13 @@ module asic_regs
 	input        dma_exec,     // DCSR bit 3 (asic_dma execute cycle)
 
 	// ---- Sprite services for asic_sprites ----
-	// Registered second read of the sprite RAM. A CPU page read has priority.
-	// ADDR = {sprite[3:0], row[3:0], byte[2:0]}. DATA returns the two
-	// consecutive nibbles of that byte position as {odd, even}. ACK pulses one
-	// clock after each granted edge.
-	input               sprq_req,
-	input        [10:0] sprq_addr,
-	output       [7:0]  sprq_data,
-	output reg          sprq_ack,
-
 	// Pixel-data access: high while the CPU reads or writes any byte of a
 	// sprite's 256-byte image. IDX is the sprite. Sprite register accesses
 	// (&6000) do not assert it and do not blank the sprite ([ARNOLD §2.1]).
 	output              spr_acc_en,
 	output       [3:0]  spr_acc_idx,
+	// Pixel writes stored on this clock, from the CPU or a snapshot. The
+	// engine keeps its own copy of the pixels to read during display.
 	output              spr_wr_en,
 	output       [11:0] spr_wr_addr,
 	output       [3:0]  spr_wr_data,
@@ -122,6 +115,10 @@ module asic_regs
 	output   [6:0] snap_dcsr,    // DCSR without bit 3 (dma_exec)
 
 	output [159:0] spr_x_view,   // sprite n X[9:0] at [n*10 +: 10]
+	// Pulses on the first clock of a new X. Writing the value already held is
+	// not a move.
+	output reg       spr_x_moved,
+	output reg [3:0] spr_x_moved_idx,
 	output [143:0] spr_y_view,   // sprite n Y[8:0] at [n*9 +: 9]
 	output  [63:0] spr_mag_view, // sprite n magnification at [n*4 +: 4]
 
@@ -170,7 +167,6 @@ module asic_regs
 
 	// Sprite pixel RAM: 16 sprites x 256 bytes, low nibble used
 	wire [3:0] spr_host_rdata;
-	wire [7:0] spr_video_rdata;
 
 	// Sprite attribute registers ([ARNOLD App.1]):
 	//   &6000 + 8*n: X low  8 bits
@@ -616,14 +612,7 @@ module asic_regs
 
 	//------------------------------------------------------------------
 	// Sprite services
-	//
-	// Row fetch: a registered read of plus_sprite_ram. A CPU read has
-	// priority. The refused request gets no ACK, and the engine holds REQ
-	// until it is served.
 	//------------------------------------------------------------------
-	wire sprq_grant = sprq_req && !(asic_cs && mem_rd);
-
-	wire spr_host_wr = !reset && spr_wr_en;
 	wire spr_host_rd = asic_cs && mem_rd && (wsel == 2'b00);
 
 	wire [7:0] snap_spr_read;
@@ -635,33 +624,29 @@ module asic_regs
 		.clk        (clk),
 		.reset      (reset),
 		.host_rd    (spr_host_rd),
-		.host_wr    (spr_host_wr),
+		.host_wr    (spr_wr_en),
 		.host_addr  (eff_addr[11:0]),
 		.host_wdata (eff_data[3:0]),
 		.host_rdata (spr_host_rdata),
 		.snap_rd    (snap_spr_rd),
 		.snap_addr  (snap_spr_addr),
-		.snap_rdata (snap_spr_read),
-		.video_rd   (sprq_req),
-		.video_addr (sprq_addr),
-		.video_rdata(spr_video_rdata)
+		.snap_rdata (snap_spr_read)
 	);
 
-	assign sprq_data = spr_video_rdata;
-
+	// Compare before the write lands. A strobe held for several clocks finds
+	// its own value from the second one, so each move gives one pulse.
+	wire [3:0] spr_n = eff_addr[6:3];
+	wire spr_x_differs = (eff_addr[2:0] == 3'd0) ? (spr_x_lo[spr_n] != eff_data) :
+	                     (eff_addr[2:0] == 3'd1) && (spr_x_hi[spr_n] != eff_data[1:0]);
 	always @(posedge clk) begin
-		if (reset) begin
-			sprq_ack  <= 1'b0;
-		end
-		else begin
-			sprq_ack  <= sprq_grant;
-		end
+		spr_x_moved <= !reset && eff_cs && r_sprreg && spr_x_differs;
+		if (r_sprreg && eff_cs) spr_x_moved_idx <= spr_n;
 	end
 
 	// Any CPU cycle inside the sprite images (&4000-&4FFF), read or write
 	assign spr_acc_en   = asic_cs && (mem_rd || mem_wr) && (wsel == 2'b00);
 	assign spr_acc_idx  = A[11:8];
-	assign spr_wr_en    = eff_cs && (wsel == 2'b00);
+	assign spr_wr_en    = !reset && eff_cs && (wsel == 2'b00);
 	assign spr_wr_addr  = eff_addr[11:0];
 	assign spr_wr_data  = eff_data[3:0];
 
