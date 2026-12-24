@@ -107,8 +107,7 @@ number of rows or a value differs from the original machine. The match letter on
 the screen always refers to the two recorded RTL versions.
 
 - `make -C sim classic-crtc-probe-batch-test` runs the CRTC 0 pages, measured on a
-  CPC 664. A row listed as a known mismatch may instead give the wrong value
-  recorded for it.
+  CPC 664.
 - `make -C sim classic-crtc1-probe-test` runs the CRTC 1 page, measured on a CPC
   6128.
 

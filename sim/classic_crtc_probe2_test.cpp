@@ -1,14 +1,11 @@
 // Replay scripts/diagnostics/crtc_probe2.asm on the production T80, CRTC, PPI
 // and Gate Array. The text pages must print the values that a CPC 664 (CRTC 0)
 // and a CPC 6128 (CRTC 1) printed, and the picture pages must show the bars that
-// their screens showed. For text trial 040 on Type 0, the test records the value
-// it gives instead: any other value fails, and so does a record that is no
-// longer needed. See C0-PROBE-2 and C1-PROBE-2 in docs/evidence/classic.md.
+// their screens showed. See C0-PROBE-2 and C1-PROBE-2 in docs/evidence/classic.md.
 // Usage: classic_crtc_probe2_tests PROGRAM SYMBOLS
 #include "classic_disk_machine.h"
 #include <cstdio>
 #include <future>
-#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <string>
@@ -89,19 +86,12 @@ constexpr Reading kMeasured1[] = {
     {0x0000, 0x0140}, {0x0000, 0x0140}, {0x0000, 0x0140}, {0x0000, 0x0140},  // J 062
 };
 
-// The rows where the RTL differs from the machine, with the value it gives.
-struct Mismatch { int row; Reading rtl; };
-constexpr std::initializer_list<Mismatch> kKnownMismatch0 = {
-    {40, {0x0000, 0x0168}},
-};
-
 struct Chip {
     const Reading* measured;
     int rows;
-    std::initializer_list<Mismatch> known;
 } constexpr chips[] = {
-    {kMeasured0, std::size(kMeasured0), kKnownMismatch0},
-    {kMeasured1, std::size(kMeasured1), {}},
+    {kMeasured0, std::size(kMeasured0)},
+    {kMeasured1, std::size(kMeasured1)},
 };
 
 // What the screen shows on lines `first` to `last` after the start of VSYNC. "5:"
@@ -142,13 +132,6 @@ constexpr Page kPages[] = {
      "8:0*246 9:135 10:0*246 0:11*234567 1:01*234567"},
 };
 
-// `recorded` says that an RTL value is on file, `as_recorded` that this is it.
-struct Verdict { bool ok; const char* text; };
-Verdict judge(bool right, bool recorded, bool as_recorded) {
-    if (right) return {!recorded, recorded ? " NOW RIGHT, remove the recorded RTL value" : ""};
-    return {as_recorded, as_recorded ? " KNOWN MISMATCH" : " WRONG"};
-}
-
 bool replay(const char* path, int chip, int first, int last) {
     const Chip& expected = chips[chip];
     ClassicDiskMachine m(path, 0x1000);
@@ -168,16 +151,11 @@ bool replay(const char* path, int chip, int first, int last) {
     bool ok = true;
     for (int i = first; i <= last; ++i) {
         const unsigned at = 0x8100 + 8 * i, changed = m.byte(at + 4);
-        const auto gives = [&](const Reading& v) {
-            return m.word(at) == v[0] && m.word(at + 2) == v[1];
-        };
-        const Mismatch* known = nullptr;
-        for (const Mismatch& k : expected.known)
-            if (k.row == i) known = &k;
-        const Verdict v = judge(gives(expected.measured[i]), known, known && gives(known->rtl));
+        const Reading& measured = expected.measured[i];
+        const bool right = m.word(at) == measured[0] && m.word(at + 2) == measured[1];
         std::printf("CRTC %d %03d %04X %04X measured %04X %04X changed=%u%s\n", chip, i, m.word(at),
-                    m.word(at + 2), expected.measured[i][0], expected.measured[i][1], changed, v.text);
-        ok &= !changed && v.ok;
+                    m.word(at + 2), measured[0], measured[1], changed, right ? "" : " WRONG");
+        ok &= !changed && right;
     }
     return ok;
 }

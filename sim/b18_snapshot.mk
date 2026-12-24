@@ -137,8 +137,7 @@ classic-parity-ivm-test: $(PARITY_IVM_BIN)
 	$< $(PARITY_IVM)/Z8.bin $(PARITY_IVM)/Z9.bin $(PARITY_IVM)/Z9V.bin
 
 # CRTC probe disk for original machines. The CRTC 0 pages must give the values of
-# the original CPC 664, except the listed known mismatches. The CRTC 1 page must
-# give the values of the original CPC 6128.
+# the original CPC 664, the CRTC 1 page those of the original CPC 6128.
 # All rows run once. Row 44 also runs alone, twice: the first pass meets an odd frame
 # and has to change the parity, the second meets the even frame it wants. The full run
 # meets only the odd one there. On CRTC 1 both passes met the same parity in every

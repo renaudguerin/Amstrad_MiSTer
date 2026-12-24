@@ -38,7 +38,7 @@ struct Row { int number; const char* name; Reading cpc; std::optional<Reading> r
 // HARDWARE VERIFIED [C0-PROBE-6]: CPC 664, CRTC 0, 2026-12-24. IMG_5272 and IMG_5273 are
 // two runs of 16 passes. Every pass gave these values.
 constexpr Row kType0[] = {
-    {0x0, "E R9=6 AT 1",           {0x0000, 0x150}, Reading{0x0000, 0x168}},
+    {0x0, "E R9=6 AT 1",           {0x0000, 0x150}},
     {0x1, "E R9=6 AT 2",           {0x0000, 0x168}},
     {0x2, "O R9=5 AT 1",           {0x0000, 0x168}},
     {0x3, "O R9=5 AFTER IVM AT 1", {0x0000, 0x168}},

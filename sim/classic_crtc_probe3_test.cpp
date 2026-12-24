@@ -92,7 +92,7 @@ constexpr Reading kRerun6128[] = {
 // The trials where the RTL differs from the machine, with what it gives.
 struct Known { int trial; Reading rtl; };
 constexpr std::initializer_list<Known> kKnown664 = {
-    {0, {0x0000, 0x168, 0}}, {22, {0x0000, 0x138, 0}},
+    {22, {0x0000, 0x138, 0}},
 };
 // Only against IMG_5197. The RTL gives the values of IMG_5208 on 032 to 036 from
 // either start. 000 is the first trial and depends on the field it starts in.

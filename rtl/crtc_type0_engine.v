@@ -169,7 +169,12 @@ wire opening = hcc < 2;
 wire [6:0] last_row = r4_release ? r4_data : (opening && r4_data_pending) ? DI[6:0] : R4_v_total;
 wire equal4 = row == last_row;
 wire pair_match = equal4 && raster_match;
-wire arm = (hcc != 0 && armed) || (opening && pair_match);
+// HARDWARE VERIFIED [C0-PROBE-6] In an even frame with even R9 and C9=R9+1,
+// R8=3 landing on C0=1 of a last row arms adjustment but does not reset C9.
+// MODEL LIMIT [C0-IVM-ODD-R9-ENTRY] In IVM, arming ignores bit 0 of an even
+// R9. The bits differ only on that entry: C9 is raw, against live parity.
+wire even_match = ivm && !limit[0] && raster[4:1] == limit[4:1];
+wire arm = (hcc != 0 && armed) || (opening && equal4 && (raster_match || even_match));
 wire running = in_adj || arm;
 wire selected = !running || equal4;
 wire [4:0] increment = line + 5'd1;

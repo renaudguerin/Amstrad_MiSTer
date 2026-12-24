@@ -261,9 +261,9 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **Q6** tests entering IVM late in the row (C0-IVM-ODD-R9-ENTRY).
   Row 39, C9=6 in an odd frame with R8=3 at C0=12, gives `0000 0137`
   on both the machine and the RTL. Trial 002 of C0-PROBE-2 repeats it.
-- **Known mismatch** in row 50 only. At C9=7 in an even frame with
-  R8=3 at C0=1 the machine gives `0000 0150` and the RTL gives
-  `0000 0168`. Trial 040 of C0-PROBE-2 repeats it.
+- **Row 50**, C9=7 in an even frame with R8=3 at C0=1, gives `0000 0150`.
+  Trial 040 of C0-PROBE-2, trial 000 of C0-PROBE-3 and row 00 of C0-PROBE-6
+  repeat it (C0-IVM-ODD-R9-ENTRY).
 - **Source:** `IMG_5089.jpeg` (Q1 to Q5) and `IMG_5090.jpeg` (the rest) in
   `local/captures/crtc-probe-batch-20261222/`.
 
@@ -279,9 +279,6 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   of the bars were fitted to a grid of lines: no bar is more than 0.2 line away.
 - **Replayed by:** `classic-crtc-probe2-test`, which holds all 155 values and the
   lines of the five pages.
-- **Known mismatch** in trial 040 only. The CPC 664 gives `0000 0150` and
-  the RTL gives `0000 0168`. This repeats trial 50 of C0-PROBE-BATCH.
-  The other 154 rows and all five pictures match.
 - **Measurement guide** for the counter and address rules.
 
   | Group | Rows | What the machine does | Entry |
@@ -299,7 +296,6 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   | V4 | from line 150 | No additional line in IVM with R9=7 and R4=8 | C0-ADD-LINE-DECISION |
 - **Source:** `IMG_5163` to `IMG_5177` in
   `local/captures/crtc-probe-disk-2/664/`.
-- **Open** for 040. See C0-IVM-ODD-R9-ENTRY for the two histories to separate.
 
 ### C0-PROBE-3
 
@@ -313,12 +309,8 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **Replayed by:** `classic-crtc-probe3-test`, which holds all 46 rows and both
   pages. The values the RTL gives instead are listed there apart from the measured
   ones.
-- **Known mismatches** remain on two trials. Both pictures match.
-
-  | Trial | CPC 664 | RTL | Entry |
-  |---|---|---|---|
-  | 000 | `0000 0150` | `0000 0168` | C0-IVM-ODD-R9-ENTRY |
-  | 022 | `0001 0138` | `0000 0138` | CRTC-HS-WINDOW |
+- **Known mismatch** on trial 022 only. The CPC 664 gives `0001 0138` and
+  the RTL gives `0000 0138` (CRTC-HS-WINDOW).
 
 - **Measured, R6 cut.** V1 writes R6=12 on raster 1 of row 12, at C0=20 by
   `OUT (C),r8`. V2 does it by OUTI. The white band stops on that line and does not
@@ -343,13 +335,15 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **Replayed by** `classic-crtc-probe6-test`. Each row must lock to
   VSYNC. Rows 00 to 06 show a VSYNC mask and rows 07 to 0D show
   the interrupt bit. LINE counts whole lines.
-- **Differences at 9f9e5be6.** Row 00 repeats Disk 2 trial 040 and
-  D10 trial 000. R8=3 at C0=1 with R9=6 gives `0000 0150` on the CPC
-  and `0000 0168` in the core. At C0=2 both give `0000 0168`. The
-  odd R9 controls still agree after a preceding interlace interval.
-  Rows 08 and 09 change R3 as the old width expires at the new R2
-  position. The CPC gives `0001 0138` and the core gives `0000 0138`.
-  The page measures the interrupt, not the sub-character HSYNC edges.
+- **Rows 00 to 06** enter IVM at C0=1 or 2 of the last row. Row 00
+  repeats Disk 2 trial 040 and D10 trial 000. R8=3 at C0=1 with R9=6
+  and C9=7 gives `0000 0150`, at C0=2 `0000 0168`. Rows 02 to 06 do the
+  same with odd R9, with and without an IVM line just before. None of
+  them arms adjustment. See C0-IVM-ODD-R9-ENTRY.
+- **Difference at 9f9e5be6.** Rows 08 and 09 change R3 as the old width
+  expires at the new R2 position. The CPC gives `0001 0138` and the core
+  gives `0000 0138`. The page measures the interrupt, not the
+  sub-character HSYNC edges.
 
 ### C0-R0-LATE-WRITE
 
@@ -531,6 +525,14 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **MODEL LIMIT [C0-IVM-ODD-R9-ENTRY]** With odd R9 and even ParityC9,
   a match at line end defers the row step for one raster. Changing R9
   after missing the lower address cannot create that deferred match.
+- **Arming:** With even R9, C9=R9+1 and C4=R4 in an even frame, R8=3
+  landing on C0=1 arms adjustment but does not reset C9. With R5=0 the
+  frame then ends when C9 wraps. The ACCC does not describe this case. On the
+  line of the R8 write p.220 compares C9 with `R9 or ParitéFrame`, here 7 with 6.
+- **MODEL LIMIT [C0-IVM-ODD-R9-ENTRY]** In IVM the arming test ignores
+  bit 0 of an even R9. The C9 reset and the R5 test keep the full
+  comparison. On a line that starts in IVM both sides carry the same
+  parity, so only an entry at C0=1 can show the difference. No state is needed.
 - **Measured:** CPC 664, CRTC 0.
   - Programs Z9 and Z9V, 2026-12-19: R9=5 at C0=0 to 3, followed by R8=3, gives
     `0001/7F80` across the fields, with one hold at row 6 and one advance.
@@ -544,12 +546,20 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
     (`7FFF`) and after row 37 in the odd one (`FFFF`), and not in the two other cases
     (`0000`). ParityFrame alone cannot give this, ParityC9 does.
   - The stock SHAKER B1 test with R9E57 covers the later write at C0=21.
-- **Replayed by:** `classic-crtc-probe3-test`, `classic-parity-ivm-test`, `classic-crtc-probe-batch-test`,
-  `classic-crtc-probe2-test`,
+  - Arming, C9=7 with R9=6 in an even frame, after IVM on lines 68 to 70: R8=3 at
+    C0=1 gives `0000 0150` on four disks (row 50 of C0-PROBE-BATCH, trial 040 of
+    C0-PROBE-2, trial 000 of C0-PROBE-3, row 00 of C0-PROBE-6). Without that write
+    (038 of C0-PROBE-2), or with it at C0=0 or 2 (039, 041), the result is `0000 0168`.
+    So it is in 001 of C0-PROBE-3, which holds R9=8 until C0=18.
+  - Odd R9 does not arm there. R9=5 with C9=4 in an odd frame gives `0000 0168` and
+    R9=7 with C9=6 in an even one `0000 0148`, also just after an IVM line (rows 02 to
+    06 of C0-PROBE-6). So an IVM line before the write is not the cause on its own.
+- **Replayed by:** `classic-crtc-probe6-test`, `classic-crtc-probe3-test`, `classic-parity-ivm-test`,
+  `classic-crtc-probe-batch-test`, `classic-crtc-probe2-test`,
   `t29d_type0_odd_r9_switch_line`, the `b1_type0` entry vectors.
 - **Source:** `IMG_4558.HEIC` and `IMG_4574.MOV` in
   `local/captures/hardware-session-2026-12-19/664/phone/`, `IMG_5090.jpeg`
-  (C0-PROBE-BATCH), and C0-PROBE-2.
+  (C0-PROBE-BATCH), C0-PROBE-2, C0-PROBE-3 and C0-PROBE-6.
 - **Open:**
   - The program shows where rows and frames end. The comparisons that lead there
     are a model.
@@ -560,18 +570,10 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
     (008 to 011), which points to ParityR6. Nor does it with R9=5 or 7 at C0=2 or 15.
     C4 is still 38 on that line (022, 023). On page V1, with the last row at 8, it
     shows RA 7 and already the first memory row of the next frame (line 143).
-  - Known mismatch, C9=7 with even R9=6 in an even frame (row 50 of C0-PROBE-BATCH,
-    trial 040 of C0-PROBE-2). `0000 0150` fits a frame that ends at the wrap of C9. It
-    comes only with R8=3 at C0=1 and a stay in IVM that ended on the line before.
-    Without the last write (038) or at C0=0 or 2 (039, 041) the result is `0000 0168`,
-    as in 042 to 045 without the earlier stay. Those four also hold R9=8 until C0=18 of
-    the line, so the two causes are not separated.
-  - Trial 000 of C0-PROBE-3 repeats 040 and gives `0000 0150` again. Trial 001 has the
-    same earlier stay and last write but holds R9=8 until C0=18, and gives `0000 0168`.
-    So the earlier stay alone is not enough. Both trials in an odd frame with R9=5 and
-    C9=4 (002, 003) give `0000 0168`, as in the RTL.
-  - To separate the histories in 040, cross entry at C0=0, 1 and 2 with
-    and without the earlier stay while keeping the R9 write identical.
+  - Every arming case with even R9 also follows an IVM line. A rule that needs
+    both fits too. Without that line, R9 would have to become 6 between the row test
+    of the line before and C0=1, just ahead of the R8 write. No program that does it
+    is known.
 
 ### C0-IVM-PARITY-SEED
 
