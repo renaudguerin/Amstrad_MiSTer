@@ -1972,6 +1972,9 @@ timing, independently of that display policy.
   - B40P 03, 07 and 10: the new pen masks already apply on the first dot.
 - **Replayed by:** `classic-ga-464-test`, with the 40010 of a CPC 664 as control on
   B40D. The photographs give lit against dark, and place a dot to about half a dot.
+  A thread is one dot wide. In B40D, B40P and L36X at least one picture gives
+  each thread at most 1.2 times the light of a steady one-dot Mode 2 band. The
+  only thread of B40 repeats B40D 02. The L36X bars give 3.4 dots or more.
 - **Source:** `IMG_5224` to `IMG_5232` in the `captures` folders of
   `local/probes/ga-464-20261223/`.
 - **Divergence from the 40010 circuit:** Same mode latch and same LOAD. The SHIFT,

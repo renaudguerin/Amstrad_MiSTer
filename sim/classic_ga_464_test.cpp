@@ -21,7 +21,7 @@
 namespace {
 enum Kind {
     DARK,    // nothing lit up to the end of the window
-    THREAD,  // one white run, by the dot where it starts
+    THREAD,  // one white dot, by its position
     BAR,     // one white run three to five dots wide, by its centre
     COLOURS  // these inks in order. Their widths are below the photo resolution.
 };
@@ -139,6 +139,7 @@ bool matches(const std::string& dots, const Band& band) {
         return inks == band.inks;
     }
     if (lit != std::string(lit.size(), 'W')) return false;
+    if (band.kind == THREAD && lit.size() != 1) return false;
     if (band.kind == BAR && (lit.size() < 3 || lit.size() > 5)) return false;
     const double seen = 32.0 + first + (band.kind == BAR ? lit.size() / 2.0 : 0);
     for (double at : band.at)
