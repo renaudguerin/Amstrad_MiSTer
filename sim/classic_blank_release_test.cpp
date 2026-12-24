@@ -1,7 +1,8 @@
 // When white returns after an HSYNC, on both Gate Arrays, for the stock
 // instructions that can end one on the production T80. The ordinary end and the
-// OUT (C),r cut agree with photographs of both parts on CRTC 0. The other rows
-// have no photograph of the early part and show what the model gives.
+// OUT (C),r cut agree with photographs of both parts on CRTC 0. This bench
+// records model timing. classic-ga-464-test checks the OUTI photographs,
+// where the early part stays black one dot longer than the core.
 // MODEL LIMIT [GA-EARLY-RELEASE] [GA-BLANK-RELEASE].
 //
 // Times are 64 MHz clocks from the character edge, four per dot. +12 is dot 4

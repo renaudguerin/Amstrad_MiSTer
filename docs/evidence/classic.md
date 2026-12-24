@@ -1954,7 +1954,12 @@ timing, independently of that display policy.
   the shift controls. B40D on a CPC 664 (19 December 2026) shows the first dots of
   eleven ordinary and two shortened syncs, one source bit at a time. All 13 bands
   give the dot of the core.
-- **Replayed by:** `classic-mode-boundary-test` (L36X), `classic-ga-464-test` (B40D).
+- **Control:** On 24 December 2026 a second CPC 664 with CRTC 0 matched
+  the 40010 model in all 13 B40P bands. Bands 05 and 08 light dot 36
+  on this machine and dot 39 on the [464](#ga-early-serializer).
+  The package marking on this 664 is unknown. See `IMG_5277` and
+  `IMG_5278` in `local/captures/cpc-m4-20261224/`.
+- **Replayed by:** `classic-mode-boundary-test` (L36X), `classic-ga-464-test` (B40D, B40P).
 - **Open:** The die does not show propagation times, and no extra storage cell
   is established. The pen masks use the mode one dot after the shift controls,
   to align the FPGA pipeline. The upstream core drives the masks directly. The
@@ -1991,24 +1996,35 @@ timing, independently of that display policy.
 
 ### GA-EARLY-RELEASE
 
-- **Rule:** On the early part, black after a sync cut by `OUT (C),r` to R3 lasts one
-  dot longer than on the 40010. An ordinary sync ends on the same dot on both.
+- **Rule:** On the measured 464, cutting a sync by writing R3 with
+  `OUT (C),r` or `OUTI` keeps the picture black one dot longer than on
+  the 664. An ordinary end or rewriting the same width gives the same
+  first dot on both machines.
 - **Measured:** The CPC 464 of [GA-EARLY-SERIALIZER](#ga-early-serializer), CRTC 0,
   R3 cut by `OUT (C),r` at C3=2. Dot 40 is dark in B40 09 to 13 and B40D 12, and
   dot 41 is lit in B40D 13. The 40010 of a CPC 664 lights dot 40 in B40D 12. After
   ordinary syncs both machines light dot 36.
+- **OUTI, 24 December 2026:** On the same 464, bands 02 and 12 cut R3
+  from 14 to 2 and lose dot 36. Band 04 still lights dot 37. Band 01
+  ends normally and bands 03 and 11 write 2 over 2. All three light
+  dot 36. On the second 664 of [GA-PEN-DELAY](#ga-pen-delay) all 13
+  bands agree with the 40010 model, including dot 36 in 02 and 12.
+  See `IMG_5270`, `IMG_5271` (464) and `IMG_5279`, `IMG_5280` (664)
+  in `local/captures/cpc-m4-20261224/`.
 - **Replayed by:** `classic-ga-464-test`. `classic-mode-boundary-test` checks cuts
   at C3=0 and 1 on CRTC 0 and 1 against the published widths (ACCC §14.5.4.1
   p.141 and §14.5.4.3 p.142), which no photograph covers.
-- **Model:** A dot that loads a byte cannot end the black. The table shows what
-  follows with CRTC 0 and 1, in 64 MHz clocks from the character edge, four per
+- **Model limit:** Early prevents a dot that loads a byte from ending the
+  black. This exposes dot 36 one dot too soon on 464 OUTI bands 02 and
+  12. The table shows what the current core produces
+  with CRTC 0 and 1, in 64 MHz clocks from the character edge, four per
   dot. `classic-blank-release-test` runs every row but Fast on the production T80.
   `ga40010-test` writes R3 directly for +17, +26, +42 and +58.
 
   | End of the sync | Raw fall | White, 40010 | White, early | Early part known from |
   |---|---|---|---|---|
   | Ordinary | +1 CRTC 0, +5 CRTC 1 | +12, +16 | +12, +16 | photographs, CRTC 0 |
-  | `OUTI` | +1 CRTC 0, +5 CRTC 1 | +12, +16 | +12, +16 | model |
+  | `OUTI` | +1 CRTC 0, +5 CRTC 1 | +12, +16 | +12, +16 | CRTC 0 photo differs by one dot, CRTC 1 unmeasured |
   | `OUT (C),r` | +17 | +28 | **+32** | photographs, CRTC 0 |
   | `INI` from BD03 | +26 | +44 | +44 | model |
   | `IN A,(n)` from BDFF | +58 | +76 | +76 | model |
@@ -2023,16 +2039,15 @@ timing, independently of that display policy.
   could miss an edge that an ordinary end still meets. The core puts both falls
   on the same quarter of a dot and cannot express that, so the byte position
   stands in for it.
-- **Open:** Every row marked model. Capture RGB, raw HSYNC, CCLK and 16 MHz on this
-  board for an ordinary end, then for cuts by `OUT (C),r`, `OUTI` and `INI`. The
+- **Open:** Capture RGB, raw HSYNC, CCLK and 16 MHz on the 464 for
+  OUTI bands 02 and 03. They run the same write with different initial
+  widths. The core gives both the same raw fall. A trace would show
+  whether the two falls straddle a sampling edge on the CPC. The
   colours of dot 40, and the pens just after a cut, are unmeasured.
 - **Differs from the ACCC:** §14.5.4 p.140 makes every HSYNC one dot longer on a
   40007 or 40008. The figures on pp.141-142 show the extra dot after `OUT (C),r`
-  and after `OUTI`. The photographs agree for `OUT (C),r` and disagree for an
-  ordinary end. `OUTI` has not been photographed. The core treats it as an
-  ordinary end because both fall at the same clock, and p.140 also ends both on
-  the same dot. A photograph with the extra dot after `OUTI` would refute the
-  loading-dot rule.
+  and after `OUTI`. The photographs agree for both cuts and disagree for an
+  ordinary end.
 
 ### GA-BLANK-RELEASE
 

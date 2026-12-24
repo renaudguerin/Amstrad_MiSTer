@@ -1,18 +1,27 @@
 // HARDWARE VERIFIED [GA-PEN-DELAY] [GA-EARLY-SERIALIZER] [GA-EARLY-RELEASE]:
 // Gate Array screens replayed on the production T80 and board, then compared
 // with pictures of original machines. ga_464.py and classic_l36x.py rebuild the
-// programs. CRTC 0 on every machine.
+// programs. CRTC 0 on every machine. "early" and "40010" name the model replayed:
+// only the 37AA has had its marking read.
 //
 // Dots are numbered on the Mode 2 grid from the wide white guide of the same
 // band, as on the pictures. The guide starts at dot 64, or 65 when the new mode
 // is not Mode 2. No expected value comes from the core.
 //
+// Two bands of OUTI on the CPC 464 are known to differ, see core_dot. They are
+// reported as KNOWN and fail once the core shows anything else, the right
+// picture included, so that the mark goes with the fault. To fail on them too:
+//
+//     GA_464_STRICT=1 make -C sim classic-ga-464-test
+//
 // Technical information sourced from the "Amstrad CPC CRTC Compendium"
-// by Longshot (CC BY-NC-ND 4.0), French v1.11 §§9.3.4.2-4 pp.55-68.
+// by Longshot (CC BY-NC-ND 4.0), French v1.11 §§9.3.4.2-4 pp.55-68 and
+// §14.5.4 pp.140-142.
 #include "classic_disk_machine.h"
 
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <regex>
 #include <string>
@@ -31,6 +40,10 @@ struct Band {
     Kind kind = DARK;
     std::vector<double> at = {};   // one reading per picture
     std::string inks = {};
+    // MODEL LIMIT [GA-EARLY-RELEASE]: the one dot the core lights in a band that is
+    // dark on the machine. The core ends an OUTI cut and an ordinary sync on the
+    // same clock, so black ends one dot early after the cut. 0: no known fault.
+    int core_dot = 0;
 };
 struct Screen {
     const char *machine, *program;
@@ -82,6 +95,33 @@ const std::vector<Screen> SCREENS = {
         {"1>2 44", 2, THREAD, {38.87, 38.75}}, {"1>2 44", 2, THREAD, {38.97, 38.91}},
         {"1>2 04", 2, THREAD, {39.15, 39.03}}, {"1>2 40", 2},
         {"PRE 40", 0, BAR, {55.12, 55.01}}, {"IN 40", 0, BAR, {55.11, 55.13}}}},
+
+    // The same CPC 464, 24 December 2026, IMG_5271/5270. In 02 and 12 dot 36 has
+    // at most 0.007 of the light of the guide. The faintest lit band has 0.126.
+    {"CPC 464 early", "OUTI", true, 14, 46, {
+        {"2>2 08", 2, THREAD, {36.17, 35.91}}, {"OUTI 2>2 08", 2, DARK, {}, {}, 36},
+        {"SAME 2>2 08", 2, THREAD, {35.52, 35.43}}, {"OUTI 2>2 04", 2, THREAD, {37.53, 36.92}},
+        {"2>2 04", 2, THREAD, {37.67, 37.35}}, {"SAME 2>2 04", 2, THREAD, {37.56, 37.21}},
+        {"OUTI 2>2 10", 2}, {"SAME 2>2 10", 2}, {"J 2>2 00/80", 2},
+        {"J 2>2 00/40", 2, THREAD, {40.34, 40.37}}, {"SAME 2>2 08", 2, THREAD, {35.56, 35.39}},
+        {"OUTI 2>2 08", 2, DARK, {}, {}, 36}, {"OUTI 2>2 00", 2}}},
+
+    // CPC 664, 24 December 2026, IMG_5280/5279 and 5278/5277. Not the 664 with the
+    // 40010 37AA above. The marking has not been read. B40P behaves as a 40010:
+    // the early part would show 02, 05, 08 and 12 at 36, 39, 39 and 38.
+    {"CPC 664 unread GA", "OUTI", false, 14, 46, {
+        {"2>2 08", 2, THREAD, {36.59, 35.91}}, {"OUTI 2>2 08", 2, THREAD, {35.85, 35.52}},
+        {"SAME 2>2 08", 2, THREAD, {35.71, 35.54}}, {"OUTI 2>2 04", 2, THREAD, {36.68, 36.96}},
+        {"2>2 04", 2, THREAD, {36.41, 37.04}}, {"SAME 2>2 04", 2, THREAD, {36.13, 36.92}},
+        {"OUTI 2>2 10", 2}, {"SAME 2>2 10", 2}, {"J 2>2 00/80", 2, THREAD, {39.27, 39.93}},
+        {"J 2>2 00/40", 2, THREAD, {40.39, 40.94}}, {"SAME 2>2 08", 2, THREAD, {36.27, 36.39}},
+        {"OUTI 2>2 08", 2, THREAD, {36.15, 36.38}}, {"OUTI 2>2 00", 2}}},
+    {"CPC 664 unread GA", "B40P", false, 14, 46, {
+        {"2>2 08", 2, THREAD, {36.72, 36.10}}, {"3>2 40", 2, THREAD, {37.59, 37.75}},
+        {"3>2 04", 2}, {"3>2 00", 2}, {"3>2 0C", 2, THREAD, {35.52, 36.23}},
+        {"1>2 20", 2, THREAD, {36.21, 37.05}}, {"1>2 02", 2},
+        {"1>2 06", 2, THREAD, {35.04, 35.85}}, {"0>2 40", 2, THREAD, {36.61, 37.15}},
+        {"0>2 04", 2}, {"0>2 01", 2}, {"0>2 10", 2, THREAD, {39.27, 39.11}}, {"0>2 00", 2}}},
 };
 
 char ink(unsigned rgb) {
@@ -147,29 +187,41 @@ bool matches(const std::string& dots, const Band& band) {
     return true;
 }
 
-bool grade(const Screen& screen, const std::array<std::string, 200>& lines) {
-    bool good = true;
+struct Score {
+    int wrong = 0, known = 0;
+};
+
+void grade(const Screen& screen, const std::array<std::string, 200>& lines, Score& score) {
     std::cout << screen.machine << ", " << screen.program << ", dots 32 to " << screen.end - 1 << '\n';
     for (unsigned i = 0; i < screen.bands.size(); ++i) {
         const Band& band = screen.bands[i];
         const int top = 16 + screen.band_lines * i;
         const std::string dots = window(lines[top], screen, band);
-        bool ok = matches(dots, band);
-        for (int y = top; y < top + screen.band_lines; ++y) ok &= window(lines[y], screen, band) == dots;
-        std::cout << (ok ? "  ok   " : "  FAIL ") << (i < 9 ? "0" : "") << i + 1 << ' ' << dots
-                  << "  " << band.label << ", measured ";
+        bool steady = true;
+        for (int y = top; y < top + screen.band_lines; ++y)
+            steady &= window(lines[y], screen, band) == dots;
+        const bool right = steady && matches(dots, band);
+        const bool known = steady && band.core_dot &&
+                           matches(dots, {band.label, band.mode, THREAD, {double(band.core_dot)}});
+        const bool repaired = right && band.core_dot;
+        score.known += known;
+        score.wrong += !known && (!right || repaired);
+        std::cout << (known ? "  KNOWN " : right && !repaired ? "  ok    " : "  FAIL  ")
+                  << (i < 9 ? "0" : "") << i + 1 << ' ' << dots << "  " << band.label << ", measured ";
         if (band.kind == DARK) std::cout << "dark";
         std::cout << band.inks;
         for (double at : band.at) std::cout << at << ' ';
+        if (known) std::cout << ", core lights " << band.core_dot << " (GA-EARLY-RELEASE)";
+        if (repaired) std::cout << ", now right: remove its core_dot";
         std::cout << '\n';
-        good &= ok;
     }
-    return good;
 }
 }
 
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
+    const char* setting = std::getenv("GA_464_STRICT");
+    const bool strict = setting && std::string(setting) == "1";
     std::vector<std::array<std::string, 200>> pictures(SCREENS.size());
     std::vector<std::string> errors(SCREENS.size());
     std::vector<std::thread> runs;
@@ -183,11 +235,17 @@ int main(int argc, char** argv) {
             }
         });
     for (auto& run : runs) run.join();
-    bool good = true;
+    Score score;
     for (unsigned i = 0; i < SCREENS.size(); ++i) {
-        if (!errors[i].empty()) std::cerr << errors[i] << '\n';
-        good &= errors[i].empty() && grade(SCREENS[i], pictures[i]);
+        if (errors[i].empty()) {
+            grade(SCREENS[i], pictures[i], score);
+        } else {
+            std::cerr << errors[i] << '\n';
+            ++score.wrong;
+        }
     }
-    std::cout << (good ? "PASS" : "FAIL") << ": Gate Array screens\n";
+    const bool good = !score.wrong && !(strict && score.known);
+    std::cout << (good ? "PASS" : "FAIL") << ": Gate Array screens, " << score.wrong << " wrong, "
+              << score.known << " known differences from hardware" << (strict ? ", strict" : "") << '\n';
     return good ? 0 : 1;
 }
