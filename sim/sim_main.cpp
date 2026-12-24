@@ -2071,6 +2071,126 @@ void test_type1_mid_sample(TestBench& test, std::uint8_t r7, std::uint8_t index,
     }
 }
 
+// Trials of disks 4 and 5 as the CRTC pins see them. `cpc` is what the CPC 6128
+// printed for PPI port B bit 0, first read in bit 15. Never edit it to follow the RTL.
+// Times are characters from the start of row 1. Before its first write each trial
+// has 64-character lines, as on the disk. The port was read once per character, so
+// a dip between two reads would pass, on the CPC and here.
+struct VsyncProbeWrite {
+    unsigned at;
+    std::uint8_t index, value;
+};
+struct VsyncProbeTrial {
+    const char* name;
+    bool odd;
+    std::uint8_t r7, r8, r9;
+    std::vector<VsyncProbeWrite> writes;
+    unsigned first, second, step;  // two groups of eight reads
+    unsigned cpc;
+};
+
+unsigned read_type1_vsync_probe(TestBench& test, const VsyncProbeTrial& trial) {
+    constexpr unsigned clocks = kClassicCharacterClocks;
+    // OUT (C),r drives the pins from clock 9 for 88 clocks (sim/README.md). A port B
+    // read still sees a pulse that starts on kMidLast, five clocks before the pin.
+    constexpr unsigned strobe = 9, strobe_end = strobe + 88, read = kMidLast + 5;
+    test.use_board_clock();
+    test.set_crtc_type(1);
+    test.reset();
+    // The frame after reset is even. An odd trial lets that frame end after row 0 and
+    // its additional line (French ACCC v1.11 §19.6.2 p.217).
+    const std::array<std::uint8_t, 10> regs = {
+        63, 40, 46, 0x8e, std::uint8_t(trial.odd ? 0 : 127), 0, 25, trial.r7, trial.r8, trial.r9};
+    for (unsigned i = 0; i < regs.size(); ++i) test.write_register(i, regs[i]);
+    test.reset();
+    unsigned lead = (64 * (trial.r9 + 1) - 1) * clocks;
+    if (trial.odd) {
+        test.run_characters(2 * 64);
+        test.write_register(4, 127);
+        lead -= 2;
+    }
+    test.select_register(trial.writes.front().index);
+    test.run_clock_ticks(lead - 1);
+
+    unsigned bits = 0;
+    const unsigned end = (trial.second + 7 * trial.step + 1) * clocks;
+    for (unsigned tick = 0; tick < end; ++tick) {
+        for (const auto& w : trial.writes) {
+            // Select four characters before the data, except for the first write.
+            const unsigned data = w.at * clocks, select = data - 4 * clocks;
+            if (&w != &trial.writes.front() && tick == select + strobe) test.begin_bus_write(false, w.index);
+            if (&w != &trial.writes.front() && tick == select + strobe_end) test.end_bus_write();
+            if (tick == data + strobe) test.begin_bus_write(true, w.value);
+            if (tick == data + strobe_end) test.end_bus_write();
+        }
+        test.run_clock_ticks(1);
+        if (tick == 0) {
+            test.expect_c4(std::string(trial.name) + ", start of row 1", 1);
+            test.expect_byte(std::string(trial.name) + ", C0 at the start", 0, test.c0());
+        }
+        if (tick % clocks != read) continue;
+        for (unsigned from : {trial.first, trial.second}) {
+            const unsigned c = tick / clocks;
+            if (c >= from && c < from + 8 * trial.step && (c - from) % trial.step == 0)
+                bits = bits << 1 | test.published_vsync();
+        }
+    }
+    return bits;
+}
+
+// HARDWARE VERIFIED [C1-PROBE-4, C1-PROBE-5] CPC 6128, CRTC 1, 2026-12-23.
+void test_type1_vsync_probes(TestBench& test) {
+    // Disk 5: R0 changes at the start of row 1, R7 again 28 characters later.
+    const auto burst = [](const char* name, bool odd, std::uint8_t r8, std::uint8_t r0,
+                          std::uint8_t r7, std::uint8_t again, unsigned second, unsigned cpc) {
+        return VsyncProbeTrial{name, odd, r7, r8, 0, {{0, 0, r0}, {28, 7, again}}, 10, second, 1, cpc};
+    };
+    // Disk 4: R8=0 near the matching row at R0=0, then two lines to return to R0=63.
+    const auto leave = [](const char* name, bool odd, unsigned row, unsigned cpc) {
+        return VsyncProbeTrial{name, odd, 30, 1, 0,
+            {{0, 0, 0}, {row - 1, 8, 0}, {50, 0, 13}, {66, 0, 63}}, 148, 148 + 8 * 32, 32, cpc};
+    };
+    // Disk 4: R0=63. The even pulse starts in row 1 and ends in the first line of
+    // row 3. R8=0 halfway, then R7=3 on that line.
+    const auto last = [](const char* name, unsigned c0, unsigned cpc) {
+        return VsyncProbeTrial{name, false, 1, 1, 7, {{8 * 64 + 12, 8, 0}, {16 * 64 + c0, 7, 3}},
+            17 * 64 + 20, 17 * 64 + 20 + 8 * 32, 32, cpc};
+    };
+    const VsyncProbeTrial trials[] = {
+        burst("disk 5 trial 00, R0=0 even",       false, 1, 0, 13, 120, 42, 0x1ff0),
+        burst("disk 5 trial 01, R0=0 odd",        true,  1, 0, 13, 120, 42, 0x3fe0),
+        burst("disk 5 trial 02, R0=0 even, R8=0", false, 0, 0, 13, 120, 42, 0x3fe0),
+        burst("disk 5 trial 03, R0=1 even",       false, 1, 1, 7, 120, 42, 0x1ff0),
+        burst("disk 5 trial 05, R0=2 even",       false, 1, 2, 5, 120, 58, 0x0ff8),
+        burst("disk 5 trial 06, R0=2 odd",        true,  1, 2, 5, 120, 58, 0x3fc0),
+        burst("disk 5 trial 07, R0=3 even",       false, 1, 3, 4, 120, 74, 0x0ff0),
+        burst("disk 5 trial 08, R0=3 odd",        true,  1, 3, 4, 120, 74, 0x3fc0),
+        burst("disk 5 trial 09, R0=0 even, R7+33", false, 1, 0, 13, 46, 42, 0x1ff0),
+        burst("disk 5 trial 10, R0=0 even, R7+34", false, 1, 0, 13, 47, 42, 0x1fff),
+        burst("disk 5 trial 11, R0=0 even, R7+35", false, 1, 0, 13, 48, 42, 0x1ff3),
+        burst("disk 5 trial 12, R0=0 odd, R7+33",  true,  1, 0, 13, 46, 42, 0x3fff),
+        burst("disk 5 trial 13, R0=0 odd, R7+34",  true,  1, 0, 13, 47, 42, 0x3fef),
+        burst("disk 5 trial 14, R0=42 even",      false, 1, 42, 2, 2, 62, 0x001f),
+        burst("disk 5 trial 15, R0=43 even",      false, 1, 43, 2, 2, 62, 0x000f),
+        burst("disk 5 trial 16, R0=43 odd",       true,  1, 43, 2, 2, 42, 0x003f),
+        leave("disk 4 trial 10, even, R8=0 on row 29", false, 29, 0xff00),
+        leave("disk 4 trial 11, even, R8=0 on row 30", false, 30, 0xff00),
+        leave("disk 4 trial 12, even, R8=0 on row 31", false, 31, 0x0000),
+        leave("disk 4 trial 13, odd, R8=0 on row 29",  true,  29, 0xff00),
+        leave("disk 4 trial 14, odd, R8=0 on row 30",  true,  30, 0xff00),
+        leave("disk 4 trial 15, odd, R8=0 on row 31",  true,  31, 0xff00),
+        last("disk 4 trial 25, R7=C4 at C0=31",   31, 0x0000),
+        last("disk 4 trial 26, R7=C4 at C0=32",   32, 0xffff),
+    };
+    std::ostringstream wrong;
+    for (const auto& trial : trials) {
+        const unsigned got = read_type1_vsync_probe(test, trial);
+        if (got != trial.cpc)
+            wrong << "\n        " << trial.name << std::hex << ": CPC " << trial.cpc << ", got " << got;
+    }
+    if (!wrong.str().empty()) throw TestFailure("port B differs from the CPC 6128" + wrong.str());
+}
+
 void configure_vsync_reentrancy_fixture(TestBench& test,
                                         unsigned type,
                                         unsigned vertical_total,
@@ -12490,6 +12610,8 @@ int main(int argc, char** argv) {
          [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {{0, 33, 0}}, MidStart{MidStart::middle, 0}); }},
         {"type1_mid_ordinary", "C1-MID-VSYNC-R8, uninterrupted row match, D10 025",
          [](TestBench& t) { test_type1_mid_sample(t, 3, 8, {}, MidStart{MidStart::middle, 0}); }},
+        {"type1_vsync_probes", "C1-PROBE-4, C1-PROBE-5, photographed port B reads on short and ordinary lines",
+         test_type1_vsync_probes},
         {"t03a_vsync_compare_lock_and_rearm", "French ACCC v1.11 sections 16.3/16.4.1.1 pp169-170; AI/0091; Type1 legacy unverified",
          test_vsync_compare_lock_and_rearm},
         {"t03b_vsync_reentrancy_bypass", "ACCC v1.10 section 16.3; F11b",
