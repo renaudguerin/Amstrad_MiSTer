@@ -1072,20 +1072,18 @@ common test and the limits of the timing evidence.
   one frame later, and must match all 37 rows of that page.
 - **Common readings.** Both runs match trials 001 to 031. The R6 status reads
   are covered by C1-HELD-ROLLOVER and the interlaced VSYNC reads by C1-MID-VSYNC-R8.
-- **Known mismatch, first 6128 page.** Against `IMG_5197` the RTL also differs on
-  000 (`FFFF 0137 0`) and on 032 to 036, where it gives the values of `IMG_5208`.
-  Against `IMG_5208` rows 032 to 036 agree. In the simulation they are the same on
-  both starts, before and after R. Neither field of 000 reproduces `0157`. On 032 to
-  036 either a single step at C0=63 or a single step at C0=87 fits `0139`.
-  To separate them, move the R0 write one line later and read VSYNC 10 µs into
-  the extended line, between the two possible steps. Count each pair of results
-  over repeated trials and record ST before and after R.
-- **Trial 000 takes the field it starts in.** In the RTL, R8=3 at 32/6/62 gives
-  `FFFF 0137` in an odd field and `0000 0137` in an even one, for 16 starts over two
-  frames. Later trials select their field, so the second pass always starts 000 in
-  an odd one. An even start therefore shows `0000 0137 1`, as on `IMG_5208`, and an
-  odd one `FFFF 0137 0`. `1:rerun` lands in the odd field, which is a recorded
-  mismatch, and `1:rerun+1` in the even one. The field on the CPC was not recorded.
+- **Known mismatch, first 6128 page.** Against `IMG_5197` the RTL differs on 032 to
+  036, where it gives the values of `IMG_5208` from both starts, before and after R.
+  `0139` fits a machine that loses one of the two raster steps, at C0=63 or at 87.
+  Row 05 of C1-PROBE-6 repeats 035 and gave the same early value on 5 passes at the
+  start of one run, then `0001 026F` on the other 43. Its rows 06 and 07 would tell
+  the two steps apart, but never varied. The RTL keeps the stable value.
+- **Trial 000 takes the field it starts in.** R8=3 at 32/6/62 is row 00 of
+  C1-PROBE-7 in an odd field and row 01 in an even one (C1-IVM-STAGE-A-LINE-END).
+  Later trials select their field, so the second pass always starts 000 in an odd
+  one. An odd start therefore shows `0000 0157 0`, as on `IMG_5197`, and an even one
+  `0000 0137 1`, as on `IMG_5208`. `1:page` and `1:rerun` land in the odd field and
+  `1:rerun+1` in the even one. The field on the CPC was not recorded.
   A MiSTer has shown both values from cold starts of one build, and the even one
   also after R.
 - **Why the replay changed field.** The guest finds the VSYNC edge in steps of 11 µs,
@@ -1201,8 +1199,7 @@ common test and the limits of the timing evidence.
 - **Row 00** writes R8=3 at C0=62. Starting a frame apart gives
   `0000 02AE` and `0000 026E`. The page does not label which field
   started first. Rows 01 and 02 select the fields explicitly and give
-  those values in that order. At 9f9e5be6 the core gives `FFFF 026E`
-  in place of the first value on 00 and 01.
+  those values in that order (C1-IVM-STAGE-A-LINE-END).
 - **Row 05** gave `0000 0271` on passes 1 to 4 and 6 of run 01.
   All other 43 passes gave `0001 026F`. There was a 15-minute wait
   before run 03. One start cannot establish a temperature dependence.
@@ -1260,8 +1257,8 @@ common test and the limits of the timing evidence.
   frame. In the RTL it loads R12/R13 and opens the display as usual. An
   additional interlace line is no frame end. A held R0 before it is
   treated as at a row end, which is not measured.
-- **Differences at cc4fbd85.** The core ends the row on 00, 03 and 06
-  (`FFFF 026E`, `0000 0270`, `FFFF 026E`).
+- **Rules:** C1-IVM-STAGE-A-LINE-END for the row ends on entry,
+  C1-HELD-ROLLOVER for C9 after a held R0.
 
 ### C1-HELD-ROLLOVER
 
@@ -1558,22 +1555,34 @@ timing, independently of that display policy.
 - **MODEL LIMIT [C1-IVM-STAGE-A-LINE-END]** On the second edge of entry,
   frame parity and the base low bit both take their logical AND before
   counting. Exit removes the inversion. See C1-RFD-PARITY for V1/V3/V4.
-- **Opening comparison:** Use the same settled raster for the opening
-  frame match and the terminal step. In an even frame with R0=63, R4=2,
-  R5=3 and R9=6, enter IVM at C4/C9/C0=2/5/62. The low bit settles
-  to zero, so the comparison uses 4 and the next line shows 6 outside
-  adjustment. A separate comparison using the outgoing 5 would start
-  adjustment one line earlier. A write at 63 still compares 5 and starts
-  adjustment immediately. With three R5 lines and one added line, the
-  model predicts origins after 25 and 24 lines respectively.
-- **Measured:** A photograph of SHAKER B9 page B on a physical machine shows
-  `FRAME SIZE=#2740` for a toggle at C0=#3F, one line less than `#2780`.
-- **Replayed by:** `crtc-test`, the frame size check of its `t21` vectors,
-  `type1_live_r9`, `type1_terminal_entry_settle` and `type1_legacy_odd_wrap`.
+- **Row end on entry:** If the first edge that sees IVM ends a line, the row
+  ends only if the IVM comparison matches and bit 0 of C9, before the
+  odd-row inversion, equals the frame parity. French §19.8.2 p.226 leaves
+  parity out ("test C9/R9 Hors Parité"). The CPC includes it on this edge.
+  One character later parity has settled and the two bits agree, so the
+  second line end needs no extra term. The RTL limits the term to the entry
+  edge because a v3 snapshot restores C9 and not the frame parity.
+- **Measured:**
+  - A photograph of SHAKER B9 page B on a physical machine shows
+    `FRAME SIZE=#2740` for a toggle at C0=#3F, one line less than `#2780`.
+  - Rows 00 to 0B of C1-PROBE-7, on a CPC 6128. Three other forms were
+    tried: C9 against R9 with its bit 0 replaced by the frame parity, C9
+    with the opposite parity against R9, and the comparison without IVM in
+    odd frames only. They contradict three, seven and seven rows. Row 04
+    shows that parity has settled by the second line end.
+- **MODEL LIMIT [C1-IVM-STAGE-A-LINE-END]** The frame match and the address
+  save at C0=R1 use the same comparison. The rows measured only end
+  ordinary rows. In an even frame with R4=2, R5=3 and R9=6, R8=3 at
+  C4/C9=2/5 therefore starts adjustment one line later for a write at
+  C0=62, where 5 settles to 4, and for one at 63, where bit 0 of 5 differs
+  from the parity.
+- **Replayed by:** `classic-crtc-probe7-test`, `classic-crtc-probe6-test`,
+  `classic-crtc-probe3-test`, and in `crtc-test` `type1_ivm_entry_row_end`, the
+  frame size check of the `t21` vectors, `type1_live_r9`,
+  `type1_terminal_entry_settle` and `type1_legacy_odd_wrap`.
 - **Open:** ACCC §19.5.3 p.210 gives both parity stages and §19.8.2 p.226 counts
   when C0 returns to 0. Neither orders a stage and a line end that coincide, so
-  the mechanism is inferred from the frame length. Measure both 62 and
-  63 on a 6128 to distinguish the opening comparisons.
+  the order is inferred from the frame lengths.
 
 ### C1-ADDED-LINE-COUNT
 

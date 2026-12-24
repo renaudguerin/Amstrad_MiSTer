@@ -10,13 +10,13 @@ using namespace row_probe;
 // HARDWARE VERIFIED [C1-PROBE-7]: CPC 6128, CRTC 1, 2026-12-24. IMG_5292 is one run of 8
 // passes. Every pass gave these values.
 constexpr Row kType1[] = {
-    {0x00, "O R9=7 C9=6 AT 62",     {0x0000, 0x2ae}, Reading{0xffff, 0x26e}},
+    {0x00, "O R9=7 C9=6 AT 62",     {0x0000, 0x2ae}},
     {0x01, "E R9=7 C9=6 AT 62",     {0x0000, 0x26e}},
     {0x02, "O R9=7 C9=7 AT 62",     {0xffff, 0x26e}},
-    {0x03, "E R9=7 C9=7 AT 62",     {0x0000, 0x2b0}, Reading{0x0000, 0x270}},
+    {0x03, "E R9=7 C9=7 AT 62",     {0x0000, 0x2b0}},
     {0x04, "O R9=7 C9=6 AT 61",     {0x0000, 0x26e}},
     {0x05, "E R9=6 C9=6 C4 EVEN",   {0x0000, 0x26e}},
-    {0x06, "O R9=6 C9=6 C4 EVEN",   {0x0000, 0x2ae}, Reading{0xffff, 0x26e}},
+    {0x06, "O R9=6 C9=6 C4 EVEN",   {0x0000, 0x2ae}},
     {0x07, "E R9=6 C9=6 C4 ODD",    {0x0000, 0x2ae}},
     {0x08, "O R9=6 C9=6 C4 ODD",    {0x0000, 0x2ae}},
     {0x09, "O R9=6 C9=5 C4 EVEN",   {0xffff, 0x26a}},

@@ -30,9 +30,9 @@ constexpr Row kType0[] = {
 // three runs of 16 passes. Row 00 alternates between two values, one for each field. The
 // page does not name the field. Rows 01 and 02 make the same write in a chosen one.
 constexpr Row kType1[] = {
-    {0x0, "R8=3 AT 62, one field", {0x0000, 0x2ae}, Reading{0xffff, 0x26e}},
+    {0x0, "R8=3 AT 62, one field", {0x0000, 0x2ae}},
     {0x0, "R8=3 AT 62, the other", {0x0000, 0x26e}},
-    {0x1, "O R8=3 AT 62",          {0x0000, 0x2ae}, Reading{0xffff, 0x26e}},
+    {0x1, "O R8=3 AT 62",          {0x0000, 0x2ae}},
     {0x2, "E R8=3 AT 62",          {0x0000, 0x26e}},
     {0x3, "O R8=3 AT 63",          {0xffff, 0x270}},
     {0x4, "E R8=3 AT 63",          {0x3fff, 0x272}},

@@ -1,11 +1,9 @@
 // Replay a text page of Disk 6 or 7 (crtc_row_probe.inc) on the production T80, CRTC, PPI
 // and Gate Array, against what a CPC showed. A bench supplies its Pages and calls run_page.
 //
-// Row::cpc comes from the photographs only. Row::rtl is what this RTL gives where it
-// differs. Any third value fails, and so does an `rtl` value that is no longer needed:
-// delete it. --strict ignores `rtl`, so it passes only when every row is as measured.
+// Row::cpc comes from the photographs only. A row passes only with the measured values.
 //
-// Usage: BENCH PROGRAM SYMBOLS [--strict] [--delay UNITS] [JOB...]
+// Usage: BENCH PROGRAM SYMBOLS [--delay UNITS] [JOB...]
 //   0 or 1   every row of that CRTC type
 //   0:0A     one row, numbered in hexadecimal as on the page
 //   (none)   everything
@@ -23,7 +21,6 @@
 #include <cstring>
 #include <initializer_list>
 #include <map>
-#include <optional>
 #include <string>
 #include <thread>
 
@@ -34,7 +31,7 @@ struct Reading { int mask, line; };
 constexpr bool operator==(const Reading& a, const Reading& b) {
     return a.mask == b.mask && a.line == b.line;
 }
-struct Row { int number; const char* name; Reading cpc; std::optional<Reading> rtl = {}; };
+struct Row { int number; const char* name; Reading cpc; };
 struct Page { int chip; const Row* begin; const Row* end; };
 
 // CHECK on each page is a sum over every value, HISTORY included, so a wrong digit in
@@ -137,13 +134,11 @@ inline int run_pages(std::initializer_list<Page> pages, int argc, char** argv) {
     unsigned address;
     while (file >> label >> equ >> std::hex >> address) symbols[label.substr(0, label.size() - 1)] = address;
 
-    bool strict = false;
     unsigned delay = 0;
     std::vector<std::string> wanted;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--strict") strict = true;
-        else if (a == "--delay" && i + 1 < argc) delay = std::atoi(argv[++i]);
+        if (a == "--delay" && i + 1 < argc) delay = std::atoi(argv[++i]);
         else wanted.push_back(a);
     }
     for (const std::string& job : wanted) {
@@ -181,21 +176,16 @@ inline int run_pages(std::initializer_list<Page> pages, int argc, char** argv) {
     for (size_t i = 1; i < jobs.size(); ++i)
         if (again(i) && jobs[i - 1].got == jobs[i].row->cpc) std::swap(jobs[i - 1].got, jobs[i].got);
 
-    int right = 0, recorded = 0, wrong = 0;
+    size_t wrong = 0;
     for (const Job& job : jobs) {
         const Row& row = *job.row;
-        const char* verdict = "";
-        if (!job.error.empty()) verdict = " WRONG", ++wrong;
-        else if (job.got == row.cpc && (strict || !row.rtl)) ++right;
-        else if (job.got == row.cpc) verdict = " NOW RIGHT, remove the recorded RTL value", ++wrong;
-        else if (!strict && row.rtl && job.got == *row.rtl) verdict = " KNOWN MISMATCH", ++recorded;
-        else verdict = " WRONG", ++wrong;
+        const bool ok = job.error.empty() && job.got == row.cpc;
+        wrong += !ok;
         std::printf("CRTC %d %02X %-22s %04X %04X measured %04X %04X%s%s%s\n", job.chip, row.number, row.name,
-                    job.got.mask, job.got.line, row.cpc.mask, row.cpc.line, verdict,
+                    job.got.mask, job.got.line, row.cpc.mask, row.cpc.line, ok ? "" : " WRONG",
                     job.error.empty() ? "" : ": ", job.error.c_str());
     }
-    std::printf("%d as measured, %d known mismatches, %d wrong\n%s\n", right, recorded, wrong,
-                wrong ? "FAIL" : "PASS");
+    std::printf("%zu as measured, %zu wrong\n%s\n", jobs.size() - wrong, wrong, wrong ? "FAIL" : "PASS");
     return wrong != 0;
 }
 }

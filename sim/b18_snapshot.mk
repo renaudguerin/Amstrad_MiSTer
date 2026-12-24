@@ -374,8 +374,8 @@ classic-crtc-probe3-test classic-crtc-probe3-quick: $(PROBE3_BIN)
 	$< $(PROBE3_DIR)/C.BIN $(PROBE3_DIR)/C.sym $(PROBE3)
 
 # Sixth and seventh probe disks, replayed against the CPC 664 and the CPC 6128. PROBE6 and
-# PROBE7 select rows and options, e.g. PROBE6="--strict 0" or PROBE7="1:0D 1:0E". The usage
-# is at the top of classic_row_probe.h.
+# PROBE7 select rows, e.g. PROBE6="0" or PROBE7="1:0D 1:0E". The usage is at the top of
+# classic_row_probe.h.
 define row_probe_bench
 $(call classic_boundary_bench,$(OBJ_DIR)/classic_crtc_probe$(1)/classic_crtc_probe$(1)_tests,classic_crtc_probe$(1)_test.cpp)
 $(OBJ_DIR)/classic_crtc_probe$(1)/classic_crtc_probe$(1)_tests: classic_row_probe.h classic_disk_machine.h

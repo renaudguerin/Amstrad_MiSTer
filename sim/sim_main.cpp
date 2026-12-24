@@ -10847,9 +10847,46 @@ void test_type1_live_r9(TestBench& test) {
     test.expect_ra("first progressive increment repeats RA=3", 3);
 }
 
-// MODEL LIMIT [C1-IVM-STAGE-A-LINE-END] In the even frame, entering
-// at 62 lets raster 5 settle to 4 for the comparison at 63. A write
-// at 63 instead compares 5 immediately and starts adjustment one line sooner.
+// HARDWARE VERIFIED [C1-PROBE-7] Disk 7 rows 00 to 0B. OUTI writes R8=3 on raster C9 of
+// an ordinary row. At C0=62 the end of that line is the first one counted in IVM, at 61
+// the second. The page shows whether the row ended there.
+void test_type1_ivm_entry_row_end(TestBench& test) {
+    struct Case { bool odd; std::uint8_t r9, c9; bool odd_row; std::uint8_t c0; bool ends; };
+    constexpr Case kRows[] = {
+        {true,  7, 6, false, 62, false},  // 00
+        {false, 7, 6, false, 62, true},
+        {true,  7, 7, false, 62, true},
+        {false, 7, 7, false, 62, false},
+        {true,  7, 6, false, 61, true},   // 04
+        {false, 6, 6, false, 62, true},
+        {true,  6, 6, false, 62, false},
+        {false, 6, 6, true,  62, false},
+        {true,  6, 6, true,  62, false},  // 08
+        {true,  6, 5, false, 62, true},
+        {false, 6, 4, true,  62, true},
+        {true,  6, 7, true,  62, true},
+    };
+    for (unsigned i = 0; i < std::size(kRows); ++i) {
+        const Case& c = kRows[i];
+        test.prepare_for_reset(1);
+        test.load_snapshot_registers({63, 40, 46, 0x4e, 3, 0, 4, 30, 0, 7});
+        test.reset();
+        // The first frame after a reset is even. Each one lasts 32 lines.
+        const unsigned row = c.odd_row ? 1 : 2;
+        test.run_characters(((c.odd ? 32 : 0) + 8 * row + c.c9) * 64);
+        test.run_to_c0(8);
+        test.write_register(9, c.r9);
+        test.run_to_c0(c.c0);
+        test.select_register(8);
+        test.held_write_selected_register(3, 4);
+        test.run_to_c0(0);
+        test.expect_c4("C4 after Disk 7 row " + std::to_string(i), c.ends ? row + 1 : row);
+    }
+}
+
+// MODEL LIMIT [C1-IVM-STAGE-A-LINE-END] The frame match uses the comparison of a row
+// end. In an even frame raster 5 misses R9=6 both ways: settled to 4 after a write at 62,
+// and with C9 bit 0 against the frame parity after one at 63.
 void test_type1_terminal_entry_settle(TestBench& test) {
     for (const unsigned h : {62u, 63u}) {
         test.prepare_for_reset(1);
@@ -10860,12 +10897,10 @@ void test_type1_terminal_entry_settle(TestBench& test) {
         test.expect_c4("entry row", 2);
         test.expect_line("entry raster", 5);
         test.write_register(8, 3);
-        test.run_to_c0(0);
-        if (h == 62) {
-            test.expect_adjustment_inactive("settled raster misses R9");
-            test.expect_line("raster advances to 6 before adjustment", 6);
-            test.run_characters(64);
-        }
+        test.run_to_c0(1);
+        test.expect_adjustment_inactive("raster 5 misses R9");
+        test.expect_line("raster advances to 6 before adjustment", 6);
+        test.run_characters(64);
         test.expect_adjustment_active("first of three R5 lines");
         test.expect_c4("adjustment follows the last row", 3);
         test.run_characters(3 * 64);
@@ -13186,6 +13221,7 @@ int main(int argc, char** argv) {
         {"type1_row_zero_overflow", "C1-MA-SOURCE, French §20.3.2 p.242", test_type1_row_zero_overflow},
         {"type1_terminal_entry_settle", "C1-IVM-STAGE-A-LINE-END, French §§19.5.3,19.8.2 pp.210,226",
          test_type1_terminal_entry_settle},
+        {"type1_ivm_entry_row_end", "C1-PROBE-7", test_type1_ivm_entry_row_end},
         {"type1_held_r0_line_end", "C1-PROBE-7", test_type1_held_r0_line_end},
         {"type1_shortened_line", "C1-START-COMPARE, French §11.6 p.89", test_type1_shortened_line},
         {"type1_legacy_odd_wrap", "French §19.8.2 p.226, CRTC-SNA-LATCHES", test_type1_legacy_odd_wrap},

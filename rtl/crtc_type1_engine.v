@@ -139,7 +139,12 @@ wire odd = parity_frame && (!settle || base_raster[0]);
 wire [4:0] base = {base_raster[4:1], settle ? odd : base_raster[0]};
 wire [4:0] decoded = {base[4:1], base[0] ^ (count_ivm && row[0] && !limit[0])};
 wire [4:0] compared = decoded + {4'd0, !limit[0]};
-wire ordinary_row_last = count_ivm ? compared[4:1] == limit[4:1] : base == limit;
+// HARDWARE VERIFIED [C1-PROBE-6, C1-PROBE-7] On the character that enters
+// IVM, C9 bit 0 must also equal the frame parity, although p.226 compares
+// "hors parité". Later the two bits agree, except after a v3 load, which
+// does not restore the parity. So the term needs stage_a.
+wire ordinary_row_last = count_ivm ? compared[4:1] == limit[4:1] && (!stage_a || base[0] == odd)
+                                   : base == limit;
 wire row_last_w = row == r4_now;
 wire pair_match = row_last_w && ordinary_row_last;
 

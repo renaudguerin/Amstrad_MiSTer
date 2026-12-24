@@ -250,7 +250,8 @@ A range starts elsewhere in the frame than the whole run, which sets three limit
   refused. Only the whole pages compare it.
 - On 032 to 036 of CRTC 1 the two photographs differ, and a range accepts either.
   Only `1:page` holds the RTL to `IMG_5197`. `1:rerun` and `1:rerun+1` hold it to
-  `IMG_5208`, from the two fields that R can start 000 in.
+  `IMG_5208`, from the two fields that R can start 000 in. In the odd one, on
+  `1:rerun`, 000 must give the value of `IMG_5197`.
 - With `--once` a range has no second pass. D is neither printed nor compared.
   Whole pages always make both passes.
 
@@ -259,7 +260,7 @@ or if VSYNC then stays at one level for 60 ms.
 
 Without `--strict` a value passes if it is the measured one, or if it is the
 recorded value of a known mismatch. A recorded value that is no longer needed
-fails: delete it from `kKnownFirst6128`, `kKnownRerun6128` or `Page::rtl`.
+fails: delete it from `kKnownFirst6128` or `Page::rtl`.
 With `--strict` only the measured values pass, so it fails until the RTL is right.
 `--delay US` moves the start of the program within the frame, and `--press US` the
 R key of `1:rerun` and `1:rerun+1`.
@@ -374,9 +375,8 @@ Type 0 and half lines on Type 1.
 
 `make -C sim classic-crtc-probe6-test` checks both file digests and
 replays one pass of each row on the production T80. It runs Type 1
-row 00 twice, one frame apart. Use `PROBE6="--strict 1:06 1:07"` to
-check only rows 06 and 07 against the hardware. Omit the row numbers
-for a strict comparison of both pages.
+row 00 twice, one frame apart. A row passes only with the measured values.
+Use `PROBE6="1:06 1:07"` to run only rows 06 and 07.
 
 ## Seventh counter disk for the CPC 6128
 
@@ -394,7 +394,7 @@ with 8 passes and only CRTC 1 trials. The results are under
 | 0F, 10 | The same on the last row before 16 adjustment lines, and that frame without the write |
 
 `make -C sim classic-crtc-probe7-test` checks both digests and replays every
-row. `PROBE7` takes the same options as `PROBE6`.
+row. `PROBE7` selects rows as `PROBE6` does.
 
 ## CPC 664 interlace parity and IVM entry
 

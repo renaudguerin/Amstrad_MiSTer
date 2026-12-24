@@ -92,18 +92,10 @@ constexpr Reading kRerun6128[] = {
 // The trials where the RTL differs from the machine, with what it gives.
 struct Known { int trial; Reading rtl; };
 // Only against IMG_5197. The RTL gives the values of IMG_5208 on 032 to 036 from
-// either start. 000 is the first trial and depends on the field it starts in.
+// either start. C1-PROBE-6 has the same early values on one more run.
 constexpr std::initializer_list<Known> kKnownFirst6128 = {
-    {0, {0xffff, 0x137, 0}},
     {32, {0x0000, 0x138, 0}}, {33, {0x0000, 0x138, 0}}, {34, {0x0001, 0x138, 0}},
     {35, {0x0001, 0x138, 0}}, {36, {0x0001, 0x138, 0}},
-};
-
-// Only for 1:rerun. Trial 000 takes the field it starts in, and there it starts in
-// the odd one, which gives the other value. 1:rerun+1 starts it in the even one and
-// has no record: all 37 rows must be those of IMG_5208.
-constexpr std::initializer_list<Known> kKnownRerun6128 = {
-    {0, {0xffff, 0x137, 0}},
 };
 
 enum Photo { IMG_5194, IMG_5197, IMG_5208 };
@@ -122,9 +114,8 @@ const Known* find(std::initializer_list<Known> list, int trial) {
 // How a whole page is reached: from the start, or from R on the first page, taken
 // at once or after one more frame.
 enum Run { kFirstPage, kRerun, kRerunNextFrame };
-const Known* known(Photo photo, Run run, int trial) {
-    if (photo == IMG_5197) return find(kKnownFirst6128, trial);
-    return photo == IMG_5208 && run == kRerun ? find(kKnownRerun6128, trial) : nullptr;
+const Known* known(Photo photo, int trial) {
+    return photo == IMG_5197 ? find(kKnownFirst6128, trial) : nullptr;
 }
 constexpr int kTrials[] = {46, 37};
 static_assert(std::size(kMeasured664) == 46 && std::size(kMeasured6128) == 31);
@@ -325,7 +316,12 @@ Report whole_page(const Options& o, int chip, Run run) {
         if (!taken) r.fail("R was not taken WRONG\n");
         if (!r.ok || !page(run == kRerun ? "second page" : "second page, R one frame later")) return r;
     }
-    for (int i = 0; i < kTrials[chip]; ++i) compare(m, o, r, chip, i, {photo}, known(photo, run, i), true);
+    for (int i = 0; i < kTrials[chip]; ++i) {
+        // Trial 000 takes the field it starts in. In the odd one it gives the value of
+        // IMG_5197, in the even one that of IMG_5208. 1:rerun starts it in the odd one.
+        const Photo shown = run == kRerun && !i ? IMG_5197 : photo;
+        compare(m, o, r, chip, i, {shown}, known(shown, i), true);
+    }
     return r;
 }
 
