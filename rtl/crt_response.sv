@@ -38,7 +38,7 @@ module crt_response (
     // original single-edge receiver.
     // Bits that mark something valid power up low, here and in the back, so
     // no event exists before the first reset has passed through the pipeline.
-    logic primed_q=0, have_hs_q=0, pulse_open_q=0, wait_low_q, pulse_bad_q;
+    logic primed_q, have_hs_q, pulse_open_q, wait_low_q, pulse_bad_q;
     logic primed, have_hs, pulse_open, wait_low, pulse_bad;
     // Ages valid for the current edge: tick-last_hs, tick-rise_tick and, per
     // window, tick-base and tick-deadline. All modulo 2^16: every
@@ -253,7 +253,7 @@ module crt_response (
         end
     end
 
-    always_ff @(posedge clk) begin
+    always @(posedge clk) begin
         primed_q<=primed; have_hs_q<=have_hs; pulse_open_q<=pulse_open;
         wait_low_q<=wait_low; pulse_bad_q<=pulse_bad;
         period_nominal_q<=period_nominal; half_up_q<=half_up; coordinate_q<=coordinate;
@@ -339,7 +339,7 @@ module crt_response (
     logic [13:0] sep_peak;        // loss of the held peak, 1/64 units
 
     // r0: the front's record for edge t.
-    logic r0_clr=0, r0_pulse=0, r0_fin=0, r0_vs;
+    logic r0_clr, r0_pulse, r0_fin, r0_vs;
     logic signed [15:0] r0_off;
     logic [8:0] r0_width;
     logic [5:0] r0_level;
@@ -348,7 +348,7 @@ module crt_response (
     // window accumulators at stage 6. The first pulse that can follow a
     // finalization falls 8 clocks after it (a rise on the deadline), so it
     // reads the x and peak that finalization writes by t+9.
-    logic [5:1] s_v=0;
+    logic [5:1] s_v;
     logic signed [22:0] s1_phase, s2_phase, s3_dist, s4_pull;
     logic signed [19:0] s5_pull;
     logic [7:0] s1_over;
@@ -361,11 +361,11 @@ module crt_response (
     logic acc_has;                // a tip got through
     // Finalization path: F0 at t+7 reads the accumulators, F1 adds the bias,
     // F2 writes x and v at t+9.
-    logic [6:1] fin_d=0, fin_vs_d;
-    logic g_v=0, h_v=0;
+    logic [6:1] fin_d, fin_vs_d;
+    logic g_v, h_v;
     logic signed [11:0] g_pull, h_u;
     // Clear applies at t+9, behind every earlier event.
-    logic [8:1] clr_d=0;
+    logic [8:1] clr_d;
 
     logic [7:0] b_loss;
     logic signed [8:0] b_below;
@@ -375,6 +375,12 @@ module crt_response (
     logic b_hold;
     logic [13:0] b_strongest, b_release, b_rise, b_peak;
     logic signed [18:0] b_x;
+
+    initial begin
+        primed_q=0; have_hs_q=0; pulse_open_q=0;
+        r0_clr=0; r0_pulse=0; r0_fin=0;
+        s_v=0; fin_d=0; clr_d=0; g_v=0; h_v=0;
+    end
 
     always_comb begin
         // Stage 1: weight of the tip against the held peak.
@@ -404,7 +410,7 @@ module crt_response (
         b_x = 19'(afc_x)+19'(h_u)+19'(afc_v>>>4);
     end
 
-    always_ff @(posedge clk) begin
+    always @(posedge clk) begin
         r0_clr<=did_clear; r0_pulse<=f_pulse; r0_fin<=f_fin; r0_vs<=f_vs;
         r0_off<=f_off; r0_width<=f_width; r0_level<=f_level;
 
@@ -455,7 +461,7 @@ module crt_response (
             if(b_x < X_MIN) afc_x<=X_MIN[16:0];
             else if(b_x > X_MAX) afc_x<=X_MAX[16:0];
             else afc_x<=b_x[16:0];
-            afc_v<=afc_v+16'(((14'(h_u)<<<1)+14'(h_u))>>>4)-16'(((18'(afc_v)<<<1)+18'(afc_v))>>>6);
+            afc_v<=afc_v+16'(((16'(h_u)<<<1)+16'(h_u))>>>4)-16'(((18'(afc_v)<<<1)+18'(afc_v))>>>6);
         end
 
         clr_d<={clr_d[7:1],r0_clr};
@@ -471,9 +477,10 @@ module crt_response (
     localparam int PUB_READ = 9;
     logic signed [9:0] pub_coord;
     logic signed [18:0] pub_sum;
-    logic pub_go=0;
+    logic pub_go;
     logic signed [7:0] pub_disp;
-    always_ff @(posedge clk) begin
+    initial pub_go=0;
+    always @(posedge clk) begin
         // Two primed HS never fall within PREP clocks (+/-192 step bound).
         if(hs_rise && !invalidate_pixels && primed) pub_coord<=coordinate;
         pub_go<=prep[PUB_READ-1][1] && prep[PUB_READ-1][0];
@@ -485,8 +492,9 @@ module crt_response (
     end
     // synthesis translate_off
     // Latency proof: every primed HS publishes before PREP consumes it.
-    logic [PREP-1:0] pub_due=0;
-    always_ff @(posedge clk) begin
+    logic [PREP-1:0] pub_due;
+    initial pub_due=0;
+    always @(posedge clk) begin
         if(pub_go && !pub_due[PUB_READ]) $fatal(1,"publication without its primed HS");
         if(prep[PREP-1][1] && prep[PREP-1][0] && pub_due[PREP-1])
             $fatal(1,"primed HS consumed before its publication");
