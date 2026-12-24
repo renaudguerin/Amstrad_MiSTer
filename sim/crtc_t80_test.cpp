@@ -635,11 +635,14 @@ void test_outi_zero(bool type1) {
   b.check(!high_ticks && after == before, "OUTI must suppress HSYNC and its R52 count");
 }
 
-// R0=7 brings C0 back to R2 while C3=8. A held extension to 11
-// precedes the terminal comparison. A direct Type 1 cut to 8 instead
-// creates a collision after it. French ACCC §15.3 pp.150–152 describes
-// the collision, not this write phase. MODEL LIMIT [C1-HSYNC-RESTART]
-// and [CRTC-HS-WINDOW]. Count the GA pulse independently of raw falls.
+// HARDWARE VERIFIED [C0-PROBE-6] Type 0 counts a second pulse when OUTI
+// extends 13 or 14 to 15 at a collision. MODEL LIMIT [C0-R3-RESTART]
+// Apply the same rule to 8 to 11 here. R0=7 brings C0 back to R2 at C3=8.
+// C3 keeps counting through the restart (French ACCC §15.3.3 p.151). On Type 1 the
+// extension precedes the terminal comparison, and a direct cut to 8 creates
+// a collision after it. ACCC §15.3.4 p.152 describes the collision, not this
+// write phase. MODEL LIMIT [C1-HSYNC-RESTART] and [CRTC-HS-WINDOW]. Count the
+// GA pulse independently of raw falls.
 void test_r3_collision(bool type1, bool held) {
   Bench b(type1, 3, 7, 25, 38, 30, 7, 6, held ? 8 : 14);
   auto &d = b.d;
@@ -668,9 +671,10 @@ void test_r3_collision(bool type1, bool held) {
           d.c0 == (held ? 5 : 6) && d.c3 == (held ? 7 : 8) && d.raw_hs && !d.monitor_hs,
           "wrong R3 collision phase");
   const unsigned before = d.ga_intcnt;
+  const bool restarts = held && !type1;
   unsigned monitor_clocks = 0;
   b.until([&] {
-    b.check(d.raw_hs && d.ga_intcnt == before, "collision counted a spurious fall");
+    b.check(restarts || (d.raw_hs && d.ga_intcnt == before), "collision counted a spurious fall");
     // Both matches are on C0=6, eight characters apart. The GA
     // should start both monitor pulses at the same point in the line.
     if (!held && d.monitor_hs)
@@ -680,9 +684,10 @@ void test_r3_collision(bool type1, bool held) {
     return d.c0 == (held ? 1 : 5) && d.c3 == (held ? 11 : 15);
   });
   if (held) {
-    b.check(!monitor_clocks, "held extension restarted monitor sync");
+    b.check(d.raw_hs && d.ga_intcnt == before + restarts, "wrong number of falls at the collision");
+    b.check(bool(monitor_clocks) == restarts, "monitor sync must restart with a new pulse only");
     b.run(16);
-    b.check(!d.raw_hs && d.ga_intcnt == before + 1, "extended pulse must end once at C3=11");
+    b.check(!d.raw_hs && d.ga_intcnt == before + restarts + 1, "the pulse must end once at C3=11");
   } else {
     b.check(monitor_clocks == 4 * 64, "late match must restart one full monitor pulse");
   }

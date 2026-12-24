@@ -126,9 +126,17 @@ wire r4_data_pending = r4_strobe_d && enabled[4] && !SNA_LOAD;
 // HARDWARE VERIFIED [CRTC-R2-HELD-WRITE]: moving R2 away can cancel the pulse.
 // Store R3 atomically. The vertical counter still sees the old byte on this edge.
 // MODEL LIMIT [CRTC-HS-WINDOW]: held R3l also changes an old terminal.
+// HARDWARE VERIFIED [C0-PROBE-6]: it cannot save a pulse whose old width
+// ends on C0=R2. That pulse falls and a new one starts (§15.3.3 p.151).
+// MODEL LIMIT [C0-R3-RESTART]: only there, R3 waits for the repeated store.
+wire [7:0] hcc_next = hcc == R0_h_total ? 8'd0 : hcc + 8'd1;
+wire hs_collision = HSYNC && hsc + 4'd1 == R3_h_sync_width && hcc_next == R2_h_sync_pos;
 always @* begin
 	store = enabled;
-	if (CLKEN) store[3:2] = enabled[3:2] | held[3:2];
+	if (CLKEN) begin
+		store[2] = enabled[2] || held[2];
+		store[3] = enabled[3] || (held[3] && !hs_collision);
+	end
 	store[4] = r4_release;
 	if (SNA_LOAD) store = 16'd0;
 end
@@ -200,7 +208,6 @@ wire widen_now = store[0] && hcc == 1 && R0_h_total == 1 && DI > 1 &&
                  !in_adj && adjust == 0 && mode == 0 && (armed || line == limit);
 wire r0_frozen = hcc == 0 && R0_h_total == 0;
 wire line_new = hcc == R0_h_total && hcc != 0;
-wire [7:0] hcc_next = hcc == R0_h_total ? 8'd0 : hcc + 8'd1;
 wire freeze_step = r0_frozen && !frozen && !in_adj && line == limit;
 wire carry = freeze_step || widen;
 

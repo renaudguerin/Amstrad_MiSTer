@@ -216,18 +216,16 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   incoming comparison. The VSYNC counter on that edge sees the old R3.
   See CRTC-R2-HELD-WRITE and C1-R3-ZERO for the hardware observations.
   The model extends this ordering to a held change at the old width.
-  With R0=7 and R2=6, OUTI 8 to 11 on the second visit continues the
-  pulse to C3=11 without a fall or a second monitor pulse on either
-  chip. The two held extension cases in `crtc-t80-test` exercise this.
-  This is an inference even on Type 0, where the French ACCC describes
-  a fall and restart at a collision (see C0-R3-RESTART). The same store
-  ordering affects ordinary ends away from R2. Probe the 8 to 11 case,
-  a held zero and an extension away from R2 on a CPC. Compare raw sync,
+  Away from R2 the CPC 664 sees the new width. OUTI changes 11 to 15
+  and 12 to 0 in C0-PROBE-3 trials 035 and 036, and 15 to 14 in
+  C0-PROBE-6 row 0C. None ends the pulse at the old width. On C0=R2
+  Type 0 is the exception, and the old width still ends the pulse
+  (C0-R3-RESTART). On Type 1 this is an inference. With R0=7 and R2=6,
+  OUTI 8 to 11 on the second visit continues the pulse to C3=11 without
+  a fall or a second monitor pulse, as a case in `crtc-t80-test` checks.
+  Probe that case and a held zero on a CPC with CRTC 1. Compare raw sync,
   monitor sync and the interrupt count to distinguish an extra fall
   from a monitor restart with the pin still high.
-  Trial 022 of C0-PROBE-3 moves R2 to the last character of a pulse and writes R3=15
-  by OUTI at C0=59, across that character. The CPC 664 counts one more HSYNC (`0001`),
-  the RTL does not. OUTI at 58 and 60 and OUT at 60 agree.
 - **Late stores** take effect at the next sample. Fast captures at +25
   and +41 therefore take effect at +26 and +42. A +57 capture is held.
   See `crtc-cpu-phase-test` and the held turnover in `t33c`.
@@ -307,11 +305,7 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **Measured:** CPC 664, CRTC 0, 2026-12-23, one run. D is 0 on every row. Trials
   004, 005 and 014 to 019 print no mask.
 - **Replayed by:** `classic-crtc-probe3-test`, which holds all 46 rows and both
-  pages. The values the RTL gives instead are listed there apart from the measured
-  ones.
-- **Known mismatch** on trial 022 only. The CPC 664 gives `0001 0138` and
-  the RTL gives `0000 0138` (CRTC-HS-WINDOW).
-
+  pages.
 - **Measured, R6 cut.** V1 writes R6=12 on raster 1 of row 12, at C0=20 by
   `OUT (C),r8`. V2 does it by OUTI. The white band stops on that line and does not
   come back below it. It stops at byte 42.0 on V1 and 44.0 on V2. On the CPC 6128 the
@@ -340,10 +334,12 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   and C9=7 gives `0000 0150`, at C0=2 `0000 0168`. Rows 02 to 06 do the
   same with odd R9, with and without an IVM line just before. None of
   them arms adjustment. See C0-IVM-ODD-R9-ENTRY.
-- **Difference at 9f9e5be6.** Rows 08 and 09 change R3 as the old width
-  expires at the new R2 position. The CPC gives `0001 0138` and the core
-  gives `0000 0138`. The page measures the interrupt, not the
-  sub-character HSYNC edges.
+- **Rows 07 to 0D** change R3 by OUTI around the end of a pulse. Rows 08
+  and 09 do it as the old width expires on C0=R2, and give `0001 0138`:
+  the interrupt counts one more HSYNC. Row 08 repeats D10 trial 022. Rows
+  07, 0A and 0C each miss one of the conditions and count none. Rows 0B
+  and 0D are controls. See C0-R3-RESTART. The page measures the
+  interrupt, not the sub-character HSYNC edges.
 
 ### C0-R0-LATE-WRITE
 
@@ -845,19 +841,39 @@ common test and the limits of the timing evidence.
 - **Rule:** In the French ACCC §15.3.3 p.151 example, R2 moves from 11
   to 21. At C0=21, C3 reaches the old width of 10. Changing R3 to 1
   gives a fall and a restart about 3.5 Mode 2 dots later, retaining C3.
-  The direct OUT in `t33a` arrives after the fall.
-- **Held OUTI** is unresolved. The text gives no exception for this
-  instruction and the diagram does not resolve the store against the
-  terminal comparison. The model applies a held store before comparison.
-  A held width change can therefore suppress the old fall and the restart
-  described on p.151. See CRTC-HS-WINDOW for the proposed measurement.
-- **Replayed by:** `t33a_type0_r3_terminal_write_preserves_c3_overflow`,
+  The direct OUT in `t33a` arrives after the fall. An OUTI whose write
+  crosses into that character gives the same result, although a held
+  store is otherwise seen by the comparison (CRTC-HS-WINDOW).
+- **Measured, OUTI:** CPC 664, C0-PROBE-6, 24 December 2026, and trial 022 of
+  C0-PROBE-3. C is the character in which the new width arrives. The 664 counts
+  one more HSYNC only if the old width ends there and C is R2.
+
+  | Row | R2 | R3 | C | C3 in C | One more HSYNC |
+  |---|---|---|---|---|---|
+  | 07 | 60 | 14 to 15 | 59 | 13 | no |
+  | 08, trial 022 | 60 | 14 to 15 | 60 | 14 | yes |
+  | 09 | 59 | 13 to 15 | 59 | 13 | yes |
+  | 0A | 59 | 14 to 15 | 59 | 13 | no |
+
+- **MODEL LIMIT [C0-R3-RESTART]** At that collision the held R3 waits for the
+  board's repeated store, one clock after CLKEN. The first sample then sees the
+  old width and the late sample the new one, as after an OUT. No state is needed.
+  Making every held R3 wait on C0=R2 during a pulse fits the rows too. It would
+  only delay the fall when the new width equals C3 there.
+- **Replayed by:** `classic-crtc-probe6-test`, `classic-crtc-probe3-test`,
+  `t33a_type0_r3_terminal_write_preserves_c3_overflow`,
   `t33b_type0_r3_terminal_write_earliest_restart_phase`,
   `t33c_type0_r3_terminal_restart_lifecycle`, `crtc-cpu-phase-test`.
+  The held 8 to 11 case of `crtc-t80-test` applies the same rule with
+  R0=7 and R2=6. This particular width and the monitor pulse it
+  produces are model predictions.
 - **Open:** The SHAKER DH 0307 OUT arrives after the old fall. The
   AmSpirit RGB trace constrains the gap to 15–18 clocks. The ordinary
   and late samples give 16 clocks. The exact window on a CPC needs a
-  scope trace of the pin and the write strobe.
+  scope trace of the pin and the write strobe. The disks count the pulses
+  after an OUTI and do not time that gap. A held R3 of 0 or below C3 at
+  the collision is not measured. The model ends the pulse, and restarts it
+  unless R3 is 0.
 
 ### C0-R7-JIT
 

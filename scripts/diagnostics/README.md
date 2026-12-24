@@ -259,7 +259,7 @@ or if VSYNC then stays at one level for 60 ms.
 
 Without `--strict` a value passes if it is the measured one, or if it is the
 recorded value of a known mismatch. A recorded value that is no longer needed
-fails: delete it from `kKnown664`, `kKnownFirst6128`, `kKnownRerun6128` or `Page::rtl`.
+fails: delete it from `kKnownFirst6128`, `kKnownRerun6128` or `Page::rtl`.
 With `--strict` only the measured values pass, so it fails until the RTL is right.
 `--delay US` moves the start of the program within the frame, and `--press US` the
 R key of `1:rerun` and `1:rerun+1`.
@@ -270,7 +270,7 @@ R key of `1:rerun` and `1:rerun+1`.
 |---|---|
 | 000, 001 | IVM on lines 68 to 70, then R8=3 at C0=1 of line 71 with C9=7. 000 repeats trial 040 of the second disk with R9=6. 001 holds R9=8 until C0=18 |
 | 002, 003 | No earlier IVM. R9=5, C9=4, odd field, R8=3 at C0=1 or 2 |
-| 004, 005 | R5=8 armed, R8=3 at C0=1 or 2 of line 70, then R4 no longer equal. `0148` if the adjustment had started |
+| 004, 005 | Set R5=8, write R8=3 at C0=1 or 2 of line 70, then move R4 away. `0148` means the adjustment had yet to start |
 | 006 to 013 | R8=3 at C0=12 of the last line, for R4=37 or 38, R9=7 or 6, both fields. One more line shows as a count one higher |
 | 014, 015 | The same R4 with IVM held from row 33 to the end |
 | 016 to 019 | R8 bit 0 set or cleared at C0=63 of the last line, or at C0=0 of the next (64) |
