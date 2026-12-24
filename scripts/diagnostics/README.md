@@ -61,6 +61,14 @@ and a CPC 464. The production T80 reads PPI port C at &76xx, which also selects 
 inks show which byte the Gate Array took. See
 [GA-READ-BUS](../../docs/evidence/classic.md#ga-read-bus).
 
+## CRTCIN, reads at the CRTC's write ports
+
+`make -C sim classic-crtc-read-test` assembles [crtcin.asm](crtcin.asm) with
+sjasmplus and checks it against the digest of the program photographed on two CPC
+6128s. The production T80 reads &B4xx, &B5xx and &BDxx, then reads back the CRTC
+register to show which byte the chip took. See
+[BOARD-CRTC-READ-BUS](../../docs/evidence/classic.md#board-crtc-read-bus).
+
 ## CRTC 0 and CRTC 1 open questions on one disk
 
 ```sh

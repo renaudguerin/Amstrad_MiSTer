@@ -213,6 +213,19 @@ classic-ga-read-test: $(GA_READ_BIN)
 
 $(eval $(call b18_video_ram_bench,$(GA_READ_BIN),classic_ga_read_test.cpp))
 
+# CRTCIN.BIN of the CPC 6128 with CRTC 0 and with CRTC 1, rebuilt byte for byte:
+# reads at the CRTC's two write ports.
+CRTC_READ_SRC := ../scripts/diagnostics
+CRTC_READ := $(OBJ_DIR)/classic_crtc_read
+CRTC_READ_BIN := $(CRTC_READ)/classic_crtc_read_tests
+.PHONY: classic-crtc-read-test
+classic-crtc-read-test: $(CRTC_READ_BIN)
+	sjasmplus --nologo --msg=war --raw=$(CRTC_READ)/CRTCIN.BIN $(CRTC_READ_SRC)/crtcin.asm
+	cd $(CRTC_READ) && shasum -a 256 -c $(abspath $(CRTC_READ_SRC)/crtcin.sha256)
+	$< $(CRTC_READ)/CRTCIN.BIN
+
+$(eval $(call b18_video_ram_bench,$(CRTC_READ_BIN),classic_crtc_read_test.cpp))
+
 # Same real CPU/motherboard/SNA owners, with Plus selected at elaboration.
 # This fixture parameter leaves all classic B18 runs unchanged by default.
 .PHONY: asic-r0-terminal-test

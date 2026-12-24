@@ -2305,6 +2305,51 @@ to distinguish the two release times.
   OUTD, OTIR, OTDR and `OUT (n),A` share this phase (§4.4.4 Diagrams A p.30 and
   B p.31). `OUT (C),r` is held only with no_wait.
 
+### BOARD-CRTC-READ-BUS
+
+- **Rule:** The CRTC cannot see RD. An I/O read at one of its two write ports
+  stores the byte that the CPU reads. The CRTC itself does not drive the bus
+  there, because A9 puts its R/W pin on write.
+- **Measured:** CRTCIN on two CPC 6128s, one with CRTC 0 and one with CRTC 1,
+  24 December 2026, one photograph each. The program puts 15 in R14 and 33 in
+  R15, makes one access, then reads the selected register at &BFxx. All numbers
+  are hexadecimal. Both machines give the same table. No bit changed in 64 passes.
+
+  | Row | CPU got | Register |
+  |---|---|---|
+  | 1: select 14 | | 15 |
+  | 2: select 15 | | 33 |
+  | 3: 14 selected, `OUT` 0F to &B4 | | 33 |
+  | 4: 14 selected, `IN` &F4, port A = 0F | 0F | 15 |
+  | **5: 14 selected, `IN` &B4, port A = 0F** | 0F | **33** |
+  | **6: 15 selected, `IN` &B4, port A = 0E** | 0E | **15** |
+  | **7: as 5, `IN A,(n)`** | 0F | **33** |
+  | 8: 15 selected, `IN` &F5 | 5E | 33 |
+  | **9: 15 selected, `IN` &B5** | 5E | **5E** |
+  | **10: as 9, `IN A,(n)`** | 5E | **5E** |
+  | 11: 15 selected, `IN` &BD, no device answers | FF | FF |
+  | 12: as 11, `IN A,(n)` | FF | FF |
+
+  R12 reads 30 on the first machine and 00 on the second. Rows 5 to 7 select the
+  register numbered by port A, so the CRTC took the PPI byte. It also left the
+  bus alone: a CRTC 1 driving its status there would have cleared the low bits
+  that the CPU got.
+- **Replayed by:** `classic-crtc-read-test`, the same program on the production
+  T80, with every line of the page compared. Port B reads F4 in that fixture, for
+  reasons outside the CRTC: tape input, /EXP and brand links. Bit 6 is 1 and
+  VSYNC 0 on both.
+- **Source:** `IMG_5305` (CRTC 0) and `IMG_5302` (CRTC 1) in
+  `local/captures/cpc-m4-20261224/`.
+- **Differs from the ACCC:** French §4.4.2 p.25 says that `IN A,(C)` sends the
+  byte on the bus, as measured, but that `IN A,(n)` sends A. Rows 7, 10 and 12
+  put B4, B5 and BD in A, and the CRTC took the bus byte or FF.
+- **Model limit:** An unanswered read gives FF in the core. Both machines agree,
+  but other expansions could leave another level on the bus. CRTC 2 and Fast mode
+  follow the same rule unmeasured. On a Type 4 board both the CRTC and the Gate
+  Array keep taking FF. The discrete CRTC that runs unseen in Plus mode does too,
+  so its cursor output to PlayCity is unchanged. CRTCIN on a CPC with CRTC 2 and
+  on one with CRTC 4 would settle those two.
+
 ### BOARD-TYPE4-GA-READ
 
 - **Rule:** On a type 4 board, an I/O read of the Gate Array port presents FF to
