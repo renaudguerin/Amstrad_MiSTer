@@ -178,6 +178,31 @@ bool check_output_menu(Vb6_menu_mask_test_top& dut) {
     return passed;
 }
 
+// The Gate Array choice belongs to classic machines. It is grey for a Type 4,
+// whose 40226 has its own Gate Array, and works with every other CRTC.
+bool check_gate_array_row(Vb6_menu_mask_test_top& dut) {
+    bool passed = true;
+    const std::string menu = read_menu();
+    for (unsigned model = 0; model < 4; ++model)
+    for (unsigned crtc = 0; crtc < 4; ++crtc) {
+        dut.plus_model = model;
+        dut.crtc_request = crtc;
+        dut.eval();
+        std::string shown;
+        for (const Row& row : option_rows(menu, '1', dut.status_menumask))
+            if (row.bits == "[59]") shown += row.text + (row.disabled ? "(grey)" : "");
+        const std::string grey = crtc == 3 ? "(grey)" : "";
+        const std::string expected = model ? "" :
+            " Gate Array:           40010" + grey + " Gate Array:    Early (exp.)" + grey;
+        if (shown == expected) continue;
+        std::cerr << "FAIL: Gate Array row, model " << model << ", CRTC choice " << crtc
+                  << ": expected '" << expected << "', actual '" << shown << "'\n";
+        passed = false;
+    }
+    dut.crtc_request = 0;
+    return passed;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -208,6 +233,7 @@ int main(int argc, char** argv) {
 
     dut.en270p = 0;
     passed &= check_output_menu(dut);
+    passed &= check_gate_array_row(dut);
 
     auto tick = [&] {
         dut.clk = 1;

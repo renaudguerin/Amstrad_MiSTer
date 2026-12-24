@@ -58,6 +58,7 @@ struct TestCase {
     bool same_mode_jit = false;
     bool short_r3_jit = false;
     bool sync_only = false;
+    bool early = false;  // early Gate Array
 };
 
 // French ACCC §§14.5.1–2 pp.137–138. Move R2 to 18 so the same OUT
@@ -116,6 +117,13 @@ const std::vector<TestCase> ALL_CASES = {
     {"jit-short-r3-one-type0", false, false, 14, 21, 1, 2, 2, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true},
     {"jit-short-r3-zero-type1", false, false, 14, 22, 0, 2, 2, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true},
     {"jit-short-r3-one-type1", false, false, 14, 21, 1, 2, 2, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true},
+
+    // French ACCC v1.11 §14.5.4.1 p.141 and §14.5.4.3 p.142, 40007/40008 rows: the
+    // black after these cuts ends one Pixel-M2 later than on the 40010.
+    {"jit-short-r3-zero-type0-early", false, false, 14, 22, 0, 2, 2, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true, false, true},
+    {"jit-short-r3-one-type0-early", false, false, 14, 21, 1, 2, 2, 0, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true, false, true},
+    {"jit-short-r3-zero-type1-early", false, false, 14, 22, 0, 2, 2, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true, false, true},
+    {"jit-short-r3-one-type1-early", false, false, 14, 21, 1, 2, 2, 1, {{182, 109, 227, 156, 93, 166}}, {{0, 4, 6, 31, 1, 2, 3, 5, 7, 8, 10, 11, 12, 13, 14, 15}}, false, true, false, true},
 
     sync_four("preset-r3-four-type0", 0, true, 18),
     sync_four("preset-r3-four-type1", 1, true, 18),
@@ -287,6 +295,7 @@ CaseResult run_case(const TestCase& c) {
     d.filter_request = c.sync_only ? 2 : 0;
     d.save_req = 0; d.cart_dout = 0xff; d.cart_ack = 0;
     d.crtc_type = c.type;
+    d.early_ga = c.early;
     d.pause = 1;
     d.reset_btn = 1;
     for (int i = 0; i < 1024; ++i) tick();
@@ -382,10 +391,11 @@ CaseResult run_case(const TestCase& c) {
         // fall may land anywhere from the last black sample up to (but
         // excluding) the first lit sample. No sub-dot phase is measured.
         const unsigned first_lit_sample = end_blank - 8;
+        const unsigned end_black = end_blank + (c.early ? 4 : 0);
         res.hs_fall_bad = fall_tick < first_lit_sample - 4 || fall_tick >= first_lit_sample;
         unsigned black_clocks = 0;
-        for (unsigned tick = first_blank - 4; tick < end_blank + 4; ++tick) {
-            const bool expected_black = tick >= first_blank && tick < end_blank;
+        for (unsigned tick = first_blank - 4; tick < end_black + 4; ++tick) {
+            const bool expected_black = tick >= first_blank && tick < end_black;
             ++res.blank_constraints;
             black_clocks += recorded_rgb[tick] == 0;
             res.blank_bad += ((recorded_rgb[tick] == 0) != expected_black);
@@ -394,7 +404,7 @@ CaseResult run_case(const TestCase& c) {
             std::cerr << c.name << " raw HS [" << rise_tick << "," << fall_tick
                       << "), expected fall [" << first_lit_sample - 4 << "," << first_lit_sample
                       << "), black M2 dots " << black_clocks / 4.0 << " expected "
-                      << (end_blank - first_blank) / 4 << "\n";
+                      << (end_black - first_blank) / 4 << "\n";
     } else if (c.same_mode_jit) {
         // Same-mode JIT controls: independently qualified fixed 192-clock sequence masked by JIT black
         // French ACCC v1.11 §9.3.4 pp56-57 (table); fixed Mode 3 French §9.1 p47, §9.3.4.3.4 p63.

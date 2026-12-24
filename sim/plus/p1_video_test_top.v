@@ -305,7 +305,7 @@ module p1_video_test_top (
 	end
 
 	ga40010 c_ga (
-		.clk(clk), .cen_16(cen_16), .fast(fast), .RESET_N(RESET_N),
+		.clk(clk), .cen_16(cen_16), .fast(fast), .EARLY(1'b0), .RESET_N(RESET_N),
 		.A(ga_addr[15:14]), .D(c_ga_din),
 		.MREQ_N(1'b1), .M1_N(ga_m1_n), .RD_N(1'b1), .IORQ_N(ga_iorq_n),
 		.HSYNC_I(c_crtc_hs), .HSYNC_RESTART_I(c_crtc_hsync_restart), .VSYNC_I(c_crtc_vs), .DISPEN(c_crtc_de),

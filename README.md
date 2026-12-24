@@ -75,8 +75,8 @@ machine. Classic models show both disk drives and the tape loader. The
 6128+ shows the drives, the 464+ shows the tape loader, and the GX4000
 hides both. Those media rows and the ROM page follow the running model.
 
-- **Hardware**: Plus model, Model, Firmware language, CRTC, Distributor,
-  FDC and CPU timings.
+- **Hardware**: Plus model, Model, Firmware language, CRTC, Gate Array,
+  Distributor, FDC and CPU timings.
 - **Expansions**: Playcity, Multiface 2 (on by default), mice, and the
   Dandanator loader (classic machines only).
 - **Audio & Video**: picture, display, stereo and tape sound settings.
@@ -88,12 +88,12 @@ hides both. Those media rows and the ROM page follow the running model.
   SSM markers and snapshot saving. Select **CTM-644 simulation** to try
   the experimental monitor timing. **Full** remains the default.
 
-Changes to Plus model, Model, Firmware language, CRTC and Distributor
-take effect when the machine resets. **Reset & apply changes** appears on
+Changes to Plus model, Model, Firmware language, CRTC, Gate Array and
+Distributor take effect when the machine resets. **Reset & apply changes** appears on
 the Hardware page when changes are pending. **Reset** on the main menu
 also applies them. Saved settings apply at the next core launch.
-Model, Firmware language and CRTC appear when the requested Plus model is
-**Off**. Distributor is hidden when the requested model is **GX4000**.
+Model, Firmware language, CRTC and Gate Array appear when the requested Plus
+model is **Off**. Distributor is hidden when the requested model is **GX4000**.
 These Hardware rows can change while the current machine keeps running.
 **Reset & detach Dandanator** appears under Expansions while a Dandanator
 ROM is loaded.
@@ -120,6 +120,18 @@ All CRTC types support snapshot loading and saving. Type 4 uses classic
 CPC snapshots. For the closest video timing, select and apply the same
 classic CRTC before restoring a snapshot made by the core. See
 [snapshot format and restore behaviour](docs/README.md#snapshots).
+
+### Classic Gate Array selection
+
+**Hardware → Gate Array** offers the **40010** (the default) and an experimental
+**Early** part, as found in one CPC 464. They can differ in the first pixels after
+a program changes the screen mode in the middle of a line, or cuts the horizontal
+sync short. Software that does neither looks the same on both. The choice is
+independent of Model and CRTC. Type 4 has its own Gate Array, so it greys this
+row and ignores the choice. Snapshots do not record it.
+
+The early part follows photographs of a single machine whose Gate Array is
+reported as a 40007. See [the measurements](docs/evidence/classic.md#ga-early-serializer).
 
 ### Display
 

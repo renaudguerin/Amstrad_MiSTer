@@ -26,6 +26,7 @@ module ga40010 (
 	input  wire        clk,
 	input  wire        cen_16,
 	input  wire        fast,
+	input  wire        EARLY,
 	input  wire        RESET_N,
 	input  wire [15:14] A,
 	input  wire [7:0]  D,

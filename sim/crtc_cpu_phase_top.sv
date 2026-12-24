@@ -70,7 +70,7 @@ module crtc_cpu_phase_top(
  assign in_adj=crtc.SNAP_IN_ADJ;
  assign de_out=de;
  ga40010 ga(
-   .clk(clk), .cen_16(ce_16), .fast(1'b0), .RESET_N(~reset),
+   .clk(clk), .cen_16(ce_16), .fast(1'b0), .EARLY(1'b0), .RESET_N(~reset),
    .A(2'b10), .D(video_enable ? video_data : selected_data),
    .MREQ_N(1'b1), .M1_N(1'b1),
    .RD_N(1'b1), .IORQ_N(~selected_write),

@@ -5,7 +5,8 @@
 // Bit 3 enables its classic rows and Dandanator. Bits 4 and 5 enable disk
 // and tape controls. Bit 11 enables the Plus board rows. These follow the
 // running model. Bit 12 follows the requested model so Model, Firmware
-// language and CRTC appear as soon as Plus model is set to Off.
+// language, CRTC and Gate Array appear as soon as Plus model is set to Off.
+// Bit 13 greys Gate Array while CRTC asks for a Type 4, whose 40226 has its own.
 // Bit 8 follows the requested model too. It hides Distributor for the
 // GX4000, which has no firmware to read the jumpers.
 // Bit 6 is set while Output asks for CTM-644 simulation, which ignores Border,
@@ -26,11 +27,13 @@ module plus_menu_capability_mask
 	input  dandanator_attached,
 	input  classic_requested,
 	input  gx4000_requested,
+	input  type4_requested,
 	input  [1:0] sync_filter_requested,
 	output [15:0] status_menumask
 );
 
-assign status_menumask = {3'b0,
+assign status_menumask = {2'b0,
+	type4_requested,
 	classic_requested,
 	plus_computer,
 	(!plus_mode || plus_computer),

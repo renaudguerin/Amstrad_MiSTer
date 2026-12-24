@@ -26,6 +26,7 @@ module ga40010 (
 	input  clk,
 	input  cen_16,
 	input fast, // CPU won't WAIT
+	input EARLY, // serializer of the early CPC 464 part, see video.sv
 `ifdef VERILATOR
 	input  clk_16,
 `endif
@@ -284,6 +285,7 @@ video video_sync(
 	.SNA_SEED(SNA_LOAD), .SNA_MODE(SNA_CONFIG[1:0]),
 	.clk(clk),
 	.cen_16(cen_16),
+	.EARLY(EARLY),
 	.S(S),
 	.DISPEN_BUF(DISPEN_BUF),
 	.PHI_N(PHI_N),

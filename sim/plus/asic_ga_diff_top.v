@@ -85,6 +85,7 @@ module asic_ga_diff_top (
 		.clk(clk),
 		.cen_16(cen_16),
 		.fast(fast),
+		.EARLY(1'b0),
 `ifdef VERILATOR
 		// Only exists when the reference's shadow domain is compiled in;
 		// this bench deliberately undefines VERILATOR (see Makefile).

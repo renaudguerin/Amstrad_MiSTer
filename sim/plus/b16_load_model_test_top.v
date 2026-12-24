@@ -1,5 +1,5 @@
 // Production menu-to-hardware apply path: status -> reset_apply latches
-// (Plus model, classic CRTC, model, distributor) -> apply_pending -> OSD mask,
+// (Plus model, classic CRTC, Gate Array, model, distributor) -> apply_pending -> OSD mask,
 // with CPR/SNA load selection and the Dandanator attachment beside it.
 module b16_load_model_test_top (
  input clk,
@@ -18,6 +18,7 @@ module b16_load_model_test_top (
  output [1:0] crtc_type,
  output [1:0] model,
  output [2:0] distributor,
+ output early_ga,
  output apply_pending,
  output [15:0] status_menumask
 );
@@ -69,6 +70,7 @@ module b16_load_model_test_top (
   .clk(clk), .reset_apply(reset_apply),
   .model_requested(status[5:4]), .distributor_requested(status[44:42]),
   .model(model), .distributor(distributor),
+  .early_ga_requested(status[59]), .early_ga(early_ga),
   .crtc_requested(status[3:2]), .crtc_applied(crtc_applied),
   .plus_model_requested(plus_model_requested), .plus_model_applied(plus_model),
   .language_requested(status[40:39]), .language_applied(language_applied),
@@ -87,6 +89,7 @@ module b16_load_model_test_top (
   .classic_requested(plus_model_requested == 2'd0),
   .plus_computer(plus_model[1]),
   .gx4000_requested(plus_model_requested == 2'd1),
+  .type4_requested(status[3:2] == 2'd3),
   .sync_filter_requested(status[36:35]),
   .status_menumask(status_menumask)
  );

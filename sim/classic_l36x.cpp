@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
         std::cerr << "L36X missing snapshot\n";
         return 2;
     }
-    d.crtc_type = d.filter_request = d.cart_ack = d.save_req = 0;
+    d.early_ga = d.crtc_type = d.filter_request = d.cart_ack = d.save_req = 0;
     d.sna_download = d.load_wr = d.load_addr = d.load_data = 0;
     d.video_word = 0;
     d.mem_din = d.cart_dout = 255;

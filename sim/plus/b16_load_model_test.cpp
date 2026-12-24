@@ -131,19 +131,20 @@ int main(int argc,char**argv) {
  struct Field { uint64_t bits; const char* name; };
  for (Field f : {Field{2ULL<<33,"Plus model"}, Field{1ULL<<2,"CRTC"},
                  Field{2ULL<<4,"Model"}, Field{5ULL<<42,"Distributor"},
-                 Field{1ULL<<39,"Firmware language"}}) {
+                 Field{1ULL<<39,"Firmware language"}, Field{1ULL<<59,"Gate Array"}}) {
   Bench b; b.reset();
   check(b.reset_menu(),"no change offers plain Reset");
-  check(b.d.plus_model==0 && b.d.crtc_type==1 && b.d.model==0 && b.d.distributor==0,"applied defaults");
+  check(b.d.plus_model==0 && b.d.crtc_type==1 && b.d.model==0 && b.d.distributor==0 && !b.d.early_ga,"applied defaults");
   b.d.status=f.bits; b.ticks();
-  check(b.d.plus_model==0 && b.d.crtc_type==1 && b.d.model==0 && b.d.distributor==0,f.name);
+  check(b.d.plus_model==0 && b.d.crtc_type==1 && b.d.model==0 && b.d.distributor==0 && !b.d.early_ga,f.name);
   check(b.pending_menu(),"changed field offers Reset & apply changes");
   check(b.d.status_menumask>>3 & 1,"classic-only entries follow the running machine");
   b.d.status=0; b.ticks();
   check(b.reset_menu(),"reverting the menu clears the pending change");
   b.d.status=f.bits; b.ticks(); b.reset();
   check(b.d.plus_model==(f.bits>>33 & 3) && b.d.model==(f.bits>>4 & 3) &&
-        b.d.distributor==(f.bits>>42 & 7) && b.d.crtc_type==(f.bits==(1ULL<<2)?0:1),f.name);
+        b.d.distributor==(f.bits>>42 & 7) && b.d.crtc_type==(f.bits==(1ULL<<2)?0:1) &&
+        b.d.early_ga==(f.bits>>59 & 1),f.name);
   check(b.reset_menu(),"reset applies the change");
  }
  // Plus -> classic in one menu visit: Model and CRTC (hC) follow the machine
@@ -158,12 +159,26 @@ int main(int argc,char**argv) {
    b.reset();
    check(!(b.d.status_menumask & 0xc00),"applied GX hides the ROM menu"); }
  // Hidden classic fields don't hold Reset & apply changes: running Plus, a
- // Model/CRTC change made while Off was shown, then the running Plus model
+ // Model/CRTC/Gate Array change made while Off was shown, then the running Plus model
  // chosen again, leaves nothing visible to apply.
  { Bench b; b.d.status=2ULL<<33; b.ticks(); b.reset();
-   b.d.status=(2ULL<<4)|(1ULL<<2); b.ticks(); check(b.pending_menu(),"Off plus classic changes pending");
-   b.d.status=(2ULL<<33)|(2ULL<<4)|(1ULL<<2); b.ticks();
+   const uint64_t classic=(2ULL<<4)|(1ULL<<2)|(1ULL<<59);
+   b.d.status=classic; b.ticks(); check(b.pending_menu(),"Off plus classic changes pending");
+   b.d.status=(2ULL<<33)|classic; b.ticks();
    check(b.reset_menu(),"back on the running Plus model: hidden classic changes are not pending"); }
+ // A Type 4 ignores the Gate Array choice, and its row is grey. The choice can
+ // still change while the menu asks for another CRTC. Back on the running
+ // Type 4, a reset would change nothing. Leaving Type 4 applies the choice.
+ { Bench b; const uint64_t type0=1ULL<<2, type4=3ULL<<2, early=1ULL<<59;
+   b.d.status=type4; b.ticks(); b.reset(); check(b.d.crtc_type==3 && b.reset_menu(),"running Type 4");
+   b.d.status=type0; b.ticks(); check(b.pending_menu(),"another CRTC is pending");
+   b.d.status=type0|early; b.ticks(); check(b.pending_menu(),"with the early Gate Array too");
+   b.d.status=type4|early; b.ticks(); check(b.reset_menu(),"back on Type 4: the grey Gate Array choice is not pending");
+   b.d.status=type0|early; b.ticks(); check(b.pending_menu() && !b.d.early_ga,"leaving Type 4 is pending");
+   b.reset(); check(b.d.crtc_type==0 && b.d.early_ga && b.reset_menu(),"reset applies CRTC and Gate Array together");
+   b.d.status=type4|early; b.ticks(); check(b.pending_menu(),"returning to Type 4 is pending");
+   b.reset(); b.d.status=type4; b.ticks(); check(b.reset_menu(),"40010 behind a running Type 4 is not pending");
+   b.d.status=1ULL<<2; b.ticks(); b.reset(); check(!b.d.early_ga,"and applies with the next CRTC"); }
  // F1 publishes the whole status word; a pending Plus choice must survive it.
  { Bench b; b.reset(); b.d.status=3ULL<<33; b.ticks();
    b.d.fn_toggle=1; b.tick(); b.d.fn_toggle=0; b.ticks();

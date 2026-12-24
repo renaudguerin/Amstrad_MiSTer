@@ -30,7 +30,7 @@ struct R1Sample {
 
 class Bench {
 public:
-    explicit Bench(bool crtc_type)
+    explicit Bench(bool crtc_type, bool early = false)
         : context_(std::make_unique<VerilatedContext>()),
           dut_(std::make_unique<Vga40010_test>(context_.get())) {
         dut_->clk = 0;
@@ -45,6 +45,7 @@ public:
         dut_->WR_N = 1;
         dut_->IORQ_N = 1;
         dut_->CRTC_TYPE = crtc_type;
+        dut_->EARLY = early;
         eval();
         for (unsigned cycle = 0; cycle < 8; ++cycle) {
             clock();
@@ -210,7 +211,7 @@ public:
                   << " mode=" << mode << " border=" << border << " ink=" << ink << " delta=11\n";
     }
 
-    // GA-BLANK-RELEASE. Reproduce the HS falls from the board traces
+    // GA-BLANK-RELEASE and GA-EARLY-RELEASE. Reproduce the HS falls from the board traces
     // with a direct R3 write. The CPU read data is a separate question.
     void check_blank_release(unsigned write, unsigned fall, unsigned white) {
         configure(22, 0x8e);
@@ -1085,13 +1086,17 @@ int main(int argc, char** argv) {
         }
         if(argc==2 && std::string(argv[1])=="--palette-only") return 0;
         for (bool type : {false, true}) {
-            // Master clocks from C0=24 to write, HS fall and first white.
-            Bench(type).check_blank_release(9, 17, 28);
-            Bench(type).check_blank_release(25, 26, 44);
-            Bench(type).check_blank_release(41, 42, 60);
-            Bench(type).check_blank_release(57, 58, 76);
+            // Master clocks from C0=24 to write, HS fall and first white. The
+            // extra dot at +17 is photographed, the one at +42 follows from the
+            // model (GA-EARLY-RELEASE).
+            for (bool early : {false, true}) {
+                Bench(type, early).check_blank_release(9, 17, early ? 32 : 28);
+                Bench(type, early).check_blank_release(25, 26, 44);
+                Bench(type, early).check_blank_release(41, 42, early ? 64 : 60);
+                Bench(type, early).check_blank_release(57, 58, 76);
+            }
         }
-        std::cout << "PASS  GA-BLANK-RELEASE on CRTC 0 and 1\n";
+        std::cout << "PASS  GA-BLANK-RELEASE and GA-EARLY-RELEASE on CRTC 0 and 1\n";
         check_type0_r6_origin_display();
         source_byte_windows();
         // Capture at +9 and clock through +10. Six more clocks put

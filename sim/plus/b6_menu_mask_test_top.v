@@ -72,6 +72,7 @@ plus_menu_capability_mask menu_decode
 	.classic_requested(plus_model == 2'd0),
 	.plus_computer(plus_model[1]),
 	.gx4000_requested(plus_model == 2'd1),
+	.type4_requested(crtc_request == 2'd3),
 	.sync_filter_requested(sync_filter_requested),
 	.status_menumask(status_menumask)
 );
