@@ -36,7 +36,9 @@ module crt_response (
     // Registered front state carries a _q suffix. The combinational pass
     // below works on same-named copies, so the event tasks read as the
     // original single-edge receiver.
-    logic primed_q, have_hs_q, pulse_open_q, wait_low_q, pulse_bad_q;
+    // Bits that mark something valid power up low, here and in the back, so
+    // no event exists before the first reset has passed through the pipeline.
+    logic primed_q=0, have_hs_q=0, pulse_open_q=0, wait_low_q, pulse_bad_q;
     logic primed, have_hs, pulse_open, wait_low, pulse_bad;
     // Ages valid for the current edge: tick-last_hs, tick-rise_tick and, per
     // window, tick-base and tick-deadline. All modulo 2^16: every
@@ -212,7 +214,7 @@ module crt_response (
                 if(primed) begin
                     step=17'(p)-17'(period_nominal);
                     moved=18'(coordinate)+18'(step);
-                    if(step>17'sd192 || step<-17'sd192 || moved>18'sd192 || moved<-18'sd192) clear_receiver();
+                    if(step>17'sd192 || step < -17'sd192 || moved>18'sd192 || moved < -18'sd192) clear_receiver();
                     else coordinate=moved[9:0];
                 end
                 if(!primed && have_hs) begin
@@ -310,8 +312,9 @@ module crt_response (
     localparam int ANTIPHASE = 84*64; // the unstable zero, before half a line
     localparam int WIDTH_MIN = 21;   // clocks; a narrower tip pulls nothing
     localparam int BIAS = 226;       // free run; x rests 0.1 dot left of 0
-    localparam int PULL_MAX = 1664;
-    localparam int X_MAX = 255*256;  // beyond the renderer's reach
+    localparam logic signed [19:0] PULL_MAX = 20'sd1664, PULL_MIN = -20'sd1664;
+    // +/-255 dots, beyond the renderer's reach.
+    localparam logic signed [18:0] X_MAX = 19'sd65280, X_MIN = -19'sd65280;
     // Sync separator. A tip counts by how its level at the fall compares with
     // a held peak: full weight at or above the peak, one 64th less per loss
     // unit below it, nothing from 64 units (27% down). The peak follows a
@@ -336,7 +339,7 @@ module crt_response (
     logic [13:0] sep_peak;        // loss of the held peak, 1/64 units
 
     // r0: the front's record for edge t.
-    logic r0_clr, r0_pulse, r0_fin, r0_vs;
+    logic r0_clr=0, r0_pulse=0, r0_fin=0, r0_vs;
     logic signed [15:0] r0_off;
     logic [8:0] r0_width;
     logic [5:0] r0_level;
@@ -345,7 +348,7 @@ module crt_response (
     // window accumulators at stage 6. The first pulse that can follow a
     // finalization falls 8 clocks after it (a rise on the deadline), so it
     // reads the x and peak that finalization writes by t+9.
-    logic [5:1] s_v;
+    logic [5:1] s_v=0;
     logic signed [22:0] s1_phase, s2_phase, s3_dist, s4_pull;
     logic signed [19:0] s5_pull;
     logic [7:0] s1_over;
@@ -358,11 +361,11 @@ module crt_response (
     logic acc_has;                // a tip got through
     // Finalization path: F0 at t+7 reads the accumulators, F1 adds the bias,
     // F2 writes x and v at t+9.
-    logic [6:1] fin_d, fin_vs_d;
-    logic g_v, h_v;
+    logic [6:1] fin_d=0, fin_vs_d;
+    logic g_v=0, h_v=0;
     logic signed [11:0] g_pull, h_u;
     // Clear applies at t+9, behind every earlier event.
-    logic [8:1] clr_d;
+    logic [8:1] clr_d=0;
 
     logic [7:0] b_loss;
     logic signed [8:0] b_below;
@@ -417,9 +420,9 @@ module crt_response (
         if(s_v[1] && s1_weight!=0) acc_has<=1;
         // Stage 3: signed distance from the zero that governs the tip. The two
         // ranges meet a quarter line from lock.
-        s3_far<=s2_phase<-(b_half>>>1) || s2_phase>=(b_half>>>1);
+        s3_far<=s2_phase < -(b_half>>>1) || s2_phase>=(b_half>>>1);
         s3_dist<=s2_phase;
-        if(s2_phase<-(b_half>>>1)) s3_dist<=s2_phase+b_half+23'(ANTIPHASE);
+        if(s2_phase < -(b_half>>>1)) s3_dist<=s2_phase+b_half+23'(ANTIPHASE);
         else if(s2_phase>=(b_half>>>1)) s3_dist<=s2_phase-b_half+23'(ANTIPHASE);
         s3_limit<=s2_limit;
         // Stage 4: 3/8 of the distance, back toward lock, or 5/32 of it with
@@ -427,7 +430,7 @@ module crt_response (
         s4_pull<=s3_far ? ((26'(s3_dist)<<<2)+26'(s3_dist))>>>5 : -(((26'(s3_dist)<<<1)+26'(s3_dist))>>>3);
         s4_limit<=s3_limit;
         // Stage 5.
-        s5_pull<=20'(s4_pull<-b_limit ? -b_limit : (s4_pull>b_limit ? b_limit : s4_pull));
+        s5_pull<=20'(s4_pull < -b_limit ? -b_limit : (s4_pull>b_limit ? b_limit : s4_pull));
         // Stage 6.
         if(s_v[5]) acc_pull<=acc_pull+s5_pull;
 
@@ -436,8 +439,9 @@ module crt_response (
         g_v<=fin_d[6] && !b_hold;
         if(fin_d[6]) begin
             if(!b_hold) sep_peak<=b_peak;
-            g_pull<=acc_pull<-20'(PULL_MAX) ? -12'(PULL_MAX) :
-                    (acc_pull>20'(PULL_MAX) ? 12'(PULL_MAX) : 12'(acc_pull));
+            if(acc_pull < PULL_MIN) g_pull<=PULL_MIN[11:0];
+            else if(acc_pull > PULL_MAX) g_pull<=PULL_MAX[11:0];
+            else g_pull<=acc_pull[11:0];
             acc_pull<=0; acc_loss<=8'd255; acc_has<=0;
             // synthesis translate_off
             if(s_v!=0) $fatal(1,"pulse in flight on its window's finalization");
@@ -448,7 +452,9 @@ module crt_response (
         h_v<=g_v; h_u<=g_pull-12'(BIAS);
         // F2.
         if(h_v) begin
-            afc_x<=b_x<-19'(X_MAX) ? -17'(X_MAX) : (b_x>19'(X_MAX) ? 17'(X_MAX) : 17'(b_x));
+            if(b_x < X_MIN) afc_x<=X_MIN[16:0];
+            else if(b_x > X_MAX) afc_x<=X_MAX[16:0];
+            else afc_x<=b_x[16:0];
             afc_v<=afc_v+16'(((14'(h_u)<<<1)+14'(h_u))>>>4)-16'(((18'(afc_v)<<<1)+18'(afc_v))>>>6);
         end
 
@@ -465,21 +471,21 @@ module crt_response (
     localparam int PUB_READ = 9;
     logic signed [9:0] pub_coord;
     logic signed [18:0] pub_sum;
-    logic pub_go;
+    logic pub_go=0;
     logic signed [7:0] pub_disp;
     always_ff @(posedge clk) begin
         // Two primed HS never fall within PREP clocks (+/-192 step bound).
         if(hs_rise && !invalidate_pixels && primed) pub_coord<=coordinate;
         pub_go<=prep[PUB_READ-1][1] && prep[PUB_READ-1][0];
         pub_sum<=19'(afc_x)+(19'(pub_coord)<<<6)+19'sd128;
-        if(pub_go) pub_disp<=(pub_sum>>>8)<-19'sd112 ? -8'sd112 :
+        if(pub_go) pub_disp<=(pub_sum>>>8) < -19'sd112 ? -8'sd112 :
                              ((pub_sum>>>8)>19'sd112 ? 8'sd112 : 8'(pub_sum>>>8));
         // Lines sampled before an invalidation are still in the back.
         if(invalidate_pixels) begin pub_go<=0; pub_disp<=0; end
     end
     // synthesis translate_off
     // Latency proof: every primed HS publishes before PREP consumes it.
-    logic [PREP-1:0] pub_due;
+    logic [PREP-1:0] pub_due=0;
     always_ff @(posedge clk) begin
         if(pub_go && !pub_due[PUB_READ]) $fatal(1,"publication without its primed HS");
         if(prep[PREP-1][1] && prep[PREP-1][0] && pub_due[PREP-1])
