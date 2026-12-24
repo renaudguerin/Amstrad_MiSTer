@@ -1575,7 +1575,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.no_wait(status[6] & ~tape_motor & ~(plus_mode & tape_running)),
 	.ppi_jumpers({1'b1, ~applied_distributor}),
 	.crtc_type(classic_crtc_type),
-	// 0 Full, 1 Raw pixels, 2 Raw CRT; private3 only when explicitly compiled.
+	// 0 Full, 1 Raw pixels, 2 Raw CRT, 3 CRT response.
 	// Raw pixels keeps the whole Full acquisition tuple and changes only the
 	// pixels; Raw CRT is the user-approved exception that sends raw geometry
 	// to the single core video stream, so HDMI acquisition can become

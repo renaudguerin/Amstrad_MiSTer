@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Provisional loss-of-lock presentation for the private V1 mode. Original
+// Provisional loss-of-lock presentation for CRT response. Original
 // B4 019A retains 1024-dot HS and source RGB without a VS pulse. AmSpirit
 // Lite 1.18.3 completes 350-line displays with rows 55..325 visible.
 // MODEL LIMIT [VID-CTM-VERTICAL] Free-run uses a 350-line raster after sustained loss of usable VS.
