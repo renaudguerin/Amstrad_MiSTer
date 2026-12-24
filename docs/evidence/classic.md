@@ -1251,10 +1251,17 @@ common test and the limits of the timing evidence.
   | 10 | none, R5=16 | `FFFF 0290` | control: C4=40 after 8 lines |
 
 - **Replayed by** `classic-crtc-probe7-test`, one pass per row.
+- **MODEL LIMIT [C1-PROBE-7]** A frame end always wraps C0. Rows 0D and 0E
+  measure only that the frame keeps its length. If C0 ran on from 64 to 87
+  as line 0, the frame would be 40 µs shorter. If C9 also counted on, it
+  would be 24 lines longer. So C0, C4 and C9 return to 0 together. French
+  §13.3 p.115 says that C0 can overflow "dans certains cas" and gives no
+  exception. The page does not show the address or the picture of the new
+  frame. In the RTL it loads R12/R13 and opens the display as usual. An
+  additional interlace line is no frame end. A held R0 before it is
+  treated as at a row end, which is not measured.
 - **Differences at cc4fbd85.** The core ends the row on 00, 03 and 06
-  (`FFFF 026E`, `0000 0270`, `FFFF 026E`). On 0D and 0E the frame is
-  40 µs short (`0003 026F`, `0003 0277`), because line 0 lasts only from
-  C0=64 to 87.
+  (`FFFF 026E`, `0000 0270`, `FFFF 026E`).
 
 ### C1-HELD-ROLLOVER
 
@@ -1287,7 +1294,8 @@ common test and the limits of the timing evidence.
   returning to 0. C4 steps, but C9 counts on through 31. So it does on the row end
   before the adjustment (rows 06 and 07 of C1-PROBE-6, 0C and 0F of C1-PROBE-7). C9
   therefore returns to 0 only together with C0. French §13.3 p.115 describes the
-  overflow of C0 and says nothing about C9.
+  overflow of C0 and says nothing about C9. At the end of a frame the same write
+  stops neither (C1-PROBE-7).
 - **R6 status:** M048–050 give `FFFF 0138`. Bit 5 is already high at
   the first read near C0=20. On 2026-12-23 a CPC 6128 with CRTC 1 ran trials
   004 to 015 of C1-PROBE-3 (D10). They write R6=C4=35 by OUT and

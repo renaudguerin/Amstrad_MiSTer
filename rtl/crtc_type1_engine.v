@@ -115,8 +115,6 @@ wire b5 = CLKEN && held[5];
 // address reload below (RFD) but only W5 changes the C5 comparison.
 wire [7:0] total = store[0] ? DI : R0_h_total;
 wire step = hcc == total;
-wire wrap = hcc == (b0 ? DI : total);
-wire [7:0] hcc_next = wrap ? 8'd0 : hcc + 8'd1;
 wire [6:0] r4_now = store[4] ? DI[6:0] : R4_v_total;
 wire [4:0] adjust = store[5] ? DI[4:0] : R5_v_total_adj;
 wire [4:0] limit = store[9] ? DI[4:0] : R9_v_max_line;
@@ -172,6 +170,12 @@ wire [4:0] next_c5 = c5 + 5'd1;
 wire done = in_extra_line || (adjust == 0 ? pair_match : in_adj && next_c5 == adjust);
 wire add_line = step && done && !in_extra_line && mode[0] && !odd;
 wire frame_new_w = step && done && !add_line;
+
+// French ACCC §13.3 p.115: a held R0 can stop C0 returning to 0 "dans
+// certains cas". HARDWARE VERIFIED [C1-PROBE-7] At the end of a frame it does
+// not change the frame length. MODEL LIMIT [C1-PROBE-7] A frame end wraps C0.
+wire wrap = frame_new_w || hcc == (b0 ? DI : total);
+wire [7:0] hcc_next = wrap ? 8'd0 : hcc + 8'd1;
 wire start_adj = step && !done && !in_adj && adjust != 0 &&
                  (pair_match || (frame_was_matched && !stage_a));
 wire row_new = step && (ordinary_row_last || frame_new_w);

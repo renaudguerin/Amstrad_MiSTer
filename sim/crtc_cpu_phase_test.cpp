@@ -174,13 +174,13 @@ void r0_type1(Strobe phase, bool cancel) {
   b.seam();
   // French §13.7.1.2 p126: widening true last line retains a window;
   // only a cancelled R9/R4 equality at the actual extended end arms RFD.
-  // MODEL LIMIT [C1-HELD-ROLLOVER] M031 separates the deadlines.
-  // B0 extends C0 but the old total still clocks the vertical counters.
-  b.check(b.d.c0 == 16 && b.d.row == (phase.held() ? 0 : 3) &&
+  // HARDWARE VERIFIED [C1-PROBE-7] A held R0 does not stop a frame end.
+  // MODEL LIMIT [C1-PROBE-7] C0 returns to 0 with C4 and C9, and MA reloads.
+  b.check(b.d.c0 == (phase.held() ? 0 : 16) && b.d.row == (phase.held() ? 0 : 3) &&
               b.d.line == (phase.held() ? 0 : 3),
           "R0 extension missed the vertical deadline");
   if (phase.held())
-    b.check(b.d.ma == 0x125c, "MA must continue up to horizontal wrap");
+    b.check(b.d.ma == 0x1234, "the new frame must load the start address");
   b.wait_release();
   if (cancel) {
     b.write(phase, 9, false);

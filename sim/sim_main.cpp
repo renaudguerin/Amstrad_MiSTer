@@ -10882,6 +10882,8 @@ void test_type1_terminal_entry_settle(TestBench& test) {
 void test_type1_held_r0_line_end(TestBench& test) {
     struct Case { const char* name; std::uint8_t r5; unsigned line; std::uint8_t c0, c9, c4; };
     for (const Case& c : {Case{"0C, row end", 0, 7, 64, 8, 1},
+                          Case{"0D, frame end", 0, 23, 0, 0, 0},
+                          Case{"0E, last of 4 R5 lines", 4, 27, 0, 0, 0},
                           Case{"0F, row end before R5", 16, 23, 64, 8, 3}}) {
         const std::string name = std::string("Disk 7 row ") + c.name;
         test.prepare_for_reset(1);
