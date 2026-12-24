@@ -1115,7 +1115,8 @@ common test and the limits of the timing evidence.
 - **Replayed by** `classic-crtc-probe4-test`. P4.BIN on the production
   T80 at 1820deb7 agreed on 17, 20, 21, 24, 25, 27 and 28 only.
   The [revised count](#c1-vsync-r0-zero) and [end of pulse](#c1-mid-vsync-r8)
-  reproduce all 29 trials.
+  reproduce all 29 trials. The fast `type1_vsync_probes` test checks the
+  same port B readings at the VSYNC pin for trials 10–15, 25 and 26.
 
 ### C1-PROBE-5
 
@@ -1152,7 +1153,8 @@ common test and the limits of the timing evidence.
 - **Replayed by** `classic-crtc-probe5-test`. P5.BIN on the production
   T80 and both runs of the fitted core at 3c142228 gave `9FA2`, with
   differences on 13 trials. The revised timing reproduces all 20
-  trials on the T80.
+  trials on the T80. The fast `type1_vsync_probes` test also checks the
+  VSYNC pin for trials 00–03 and 05–16 at the photographed read positions.
 
 ### C1-HELD-ROLLOVER
 
