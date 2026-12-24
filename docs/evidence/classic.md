@@ -2243,10 +2243,20 @@ from 21 December](#machine-identification).
   `crt_response_d3.h`: 203 of 204 regimes are right, and the mean absolute
   peak errors at R3=6, 5, 4 and 3 are 4.6, 3.9, 1.0 and 7.2 dots. A fixed
   256-clock primary checks stability only.
+- **MiSTer check, 24 December 2026.** On 2840a68d with CRT response,
+  Type 1 and original CPU timing, PAIR 02 and 03 peaked 67 and 66 dots
+  left of the page 01 ruler. Pages 04 and 05 peaked 41 and 56 dots left.
+  Page 07 reached the 112-dot limit relative to its wide-pulse baseline.
+  On 06 the upper ruler moved 42 dots between its extremes on paper lines
+  22–77. The CTM644 photograph shows a steady upper ruler.
 - **Open.** The slopes, limits, antiphase point and loop filter are fitted.
-  - Page 06 runs to about −165 dots before the renderer's clip and has not
-    returned when the next band starts. The photograph shows a steady upper
-    ruler. The second extra appears weaker than the first. A sweep of one
+  - The 25-dot estimate for page 06 in the RTL comment only describes an
+    early comparison. The short test checks fields 1 and 3. The model's
+    unclipped position reaches −165 dots in field 3 and −232 by field 32,
+    relative to the wide-pulse origin. These are internal estimates. On
+    the captured MiSTer frame the bar reaches the left limit on 131 of
+    216 lines. The model with clipping matches all 216 positions at field
+    32. The second extra may pull less on the CTM644. A sweep of one
     extra's position without a primary would show whether position or order
     weakens it.
   - The ramp ends too sharply near antiphase: R2=0B and 0C at R3=3 are 12

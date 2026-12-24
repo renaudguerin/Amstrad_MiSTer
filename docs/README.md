@@ -49,8 +49,9 @@ On SHAKER D3, the model reproduces the direction of lock or drift on
 203 of 204 pages. With the narrowest pulses (R3=3), the peak position
 differs from the photographed CTM644 by an average of 7.2 Mode 2 dots
 in the third field. With wide pulses (R3=6) the average is 4.6 dots.
-With two extra narrow pulses on each line (PAIR 06), the model drifts
-about 25 dots too far before clipping. See [monitor measurements](evidence/classic.md#vid-ctm-track).
+With two extra narrow pulses on each line of the test band (PAIR 06),
+the model fails to recover before the next field. The top of the ruler
+bends on MiSTer and stays straight on the CTM644. See [monitor measurements](evidence/classic.md#vid-ctm-track).
 
 The horizontal model can shift a line by up to 112 Mode 2 dots in either
 direction. Some sync patterns on
