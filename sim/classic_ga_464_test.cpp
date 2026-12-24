@@ -1,5 +1,5 @@
-// HARDWARE VERIFIED [GA-PEN-DELAY] [GA-EARLY-SERIALIZER]: Gate Array screens
-// replayed on the production T80 and board, then compared with pictures of
+// HARDWARE VERIFIED [GA-PEN-DELAY] [GA-EARLY-SERIALIZER] [GA-EARLY-RELEASE]: Gate
+// Array screens replayed on the production T80 and board, then compared with pictures of
 // original machines. ga_464.py and classic_l36x.py rebuild the programs. CRTC 0
 // on every machine.
 //
@@ -23,8 +23,7 @@ enum Kind {
     DARK,    // nothing lit up to the end of the window
     THREAD,  // one white run, by the dot where it starts
     BAR,     // one white run three to five dots wide, by its centre
-    COLOURS, // these inks in order. Their widths are below the photo resolution.
-    OPEN     // dark on the photos. The end of a shortened sync is not modelled yet.
+    COLOURS  // these inks in order. Their widths are below the photo resolution.
 };
 struct Band {
     const char* label;             // source>destination mode, bytes
@@ -57,14 +56,14 @@ const std::vector<Screen> SCREENS = {
         {"3>2 08", 2, THREAD, {38.66, 38.14}}, {"3>2 80", 2}, {"3>2 00", 2},
         {"2>0 55", 0, COLOURS, {}, "WM"}, {"2>1 55", 1, COLOURS, {}, "WRG"},
         {"2>3 55", 3, COLOURS, {}, "WR"}, {"2>2 55", 2, COLOURS, {}, "W"},
-        {"1>0 55", 0, COLOURS, {}, "GC"}, {"J 2>0 55", 0, OPEN}, {"J 2>1 55", 1, OPEN},
-        {"J 2>3 55", 3, OPEN}, {"J 2>2 55", 2, OPEN}, {"J 1>0 55", 0, OPEN}}},
+        {"1>0 55", 0, COLOURS, {}, "GC"}, {"J 2>0 55", 0}, {"J 2>1 55", 1},
+        {"J 2>3 55", 3}, {"J 2>2 55", 2}, {"J 1>0 55", 0}}},
     {"CPC 464 early", "B40D", true, 14, 46, {
         {"3>3 80", 3, THREAD, {36.44, 35.84}}, {"3>2 08", 2, THREAD, {38.96, 38.95}},
         {"3>2 80", 2}, {"3>2 88", 2, THREAD, {39.16, 38.96}}, {"3>2 00", 2},
         {"3>2 40", 2, THREAD, {35.67, 35.55}}, {"1>2 40", 2},
         {"2>2 08", 2, THREAD, {35.44, 35.34}}, {"2>2 04", 2, THREAD, {36.90, 36.76}},
-        {"2>0 10", 0, THREAD, {36.57, 36.41}}, {"2>0 08", 0}, {"J 2>2 00/80", 2, OPEN},
+        {"2>0 10", 0, THREAD, {36.57, 36.41}}, {"2>0 08", 0}, {"J 2>2 00/80", 2},
         {"J 2>2 00/40", 2, THREAD, {40.93}}}},
     {"CPC 464 early", "B40P", true, 14, 46, {
         {"2>2 08", 2, THREAD, {36.58, 36.18}}, {"3>2 40", 2, THREAD, {35.56, 35.63}},
@@ -156,10 +155,9 @@ bool grade(const Screen& screen, const std::array<std::string, 200>& lines) {
         const std::string dots = window(lines[top], screen, band);
         bool ok = matches(dots, band);
         for (int y = top; y < top + screen.band_lines; ++y) ok &= window(lines[y], screen, band) == dots;
-        ok |= band.kind == OPEN;
-        std::cout << (band.kind == OPEN ? "  open " : ok ? "  ok   " : "  FAIL ") << (i < 9 ? "0" : "") << i + 1 << ' ' << dots
+        std::cout << (ok ? "  ok   " : "  FAIL ") << (i < 9 ? "0" : "") << i + 1 << ' ' << dots
                   << "  " << band.label << ", measured ";
-        if (band.kind == DARK || band.kind == OPEN) std::cout << "dark";
+        if (band.kind == DARK) std::cout << "dark";
         std::cout << band.inks;
         for (double at : band.at) std::cout << at << ' ';
         std::cout << '\n';

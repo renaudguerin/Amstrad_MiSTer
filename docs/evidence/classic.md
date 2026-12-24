@@ -1972,7 +1972,8 @@ timing, independently of that display policy.
   - B40P 03, 07 and 10: the new pen masks already apply on the first dot.
 - **Replayed by:** `classic-ga-464-test`, with the 40010 of a CPC 664 as control on
   B40D. The photographs give lit against dark, and place a dot to about half a dot.
-- **Source:** `IMG_5224` to `IMG_5232` in `local/probes/ga-464-20261223/captures/`.
+- **Source:** `IMG_5224` to `IMG_5232` in the `captures` folders of
+  `local/probes/ga-464-20261223/`.
 - **Divergence from the 40010 circuit:** Same mode latch and same LOAD. The SHIFT,
   KEEP and refresh decode takes the new mode one dot sooner. The next difference
   is the serial input of the shifter (U1101), which V03 ties to ground.
@@ -1982,6 +1983,33 @@ timing, independently of that display policy.
 - **Differs from the ACCC:** The figures for the early parts (§9.3.4.3 pp.62-64)
   put the first visible bit of 0>2, 1>2 and 3>2 at another dot. The text of p.46,
   1/16 µs ahead when processing bits, agrees with the photographs.
+
+### GA-EARLY-RELEASE
+
+- **Rule:** On the early part, black after a sync cut short by an R3 write lasts one
+  dot longer than on the 40010. An ordinary sync ends on the same dot on both.
+- **Measured:** The CPC 464 of [GA-EARLY-SERIALIZER](#ga-early-serializer), R3 cut
+  by `OUT (C),r` at C3=2. Dot 40 is dark in B40 09 to 13 and B40D 12, and dot 41
+  is lit in B40D 13. The 40010 of a CPC 664 lights dot 40 in B40D 12. After
+  ordinary syncs both machines light dot 36.
+- **Replayed by:** `classic-ga-464-test`. `classic-mode-boundary-test` checks cuts
+  at C3=0 and 1 on CRTC 0 and 1 against the published widths (ACCC §14.5.4.1
+  p.141 and §14.5.4.3 p.142), which no photograph covers.
+- **Model:** A dot that loads a byte cannot end the black. In the core the raw sync
+  of these cuts falls 15 to 18 clocks after the character edge, just before such
+  a dot. An ordinary sync falls inside the byte.
+- **Likely cause:** In the 40010 circuit, U1801 clears the colour flip-flops while
+  raw HSYNC is high, so the picture returns on the first 16 MHz edge after it
+  falls. If the early part releases them a little later, a cut timed by the CPU
+  could miss an edge that an ordinary end still meets. The core puts both falls
+  on the same quarter of a dot and cannot express that.
+- **Open:** The byte position stands in for that margin. Falls at other positions,
+  such as the +26 fall of [GA-BLANK-RELEASE](#ga-blank-release), may also end one
+  dot later. Capture RGB, raw HSYNC, CCLK and 16 MHz on this board for an ordinary
+  end and an R3 cut, then repeat the cut with `INI`. The colours of dot 40, and
+  the pens just after a cut, are unmeasured.
+- **Differs from the ACCC:** §14.5.4 pp.140-142 gives the extra dot to every sync
+  end on a 40007 or 40008, ordinary ends included.
 
 ### GA-BLANK-RELEASE
 

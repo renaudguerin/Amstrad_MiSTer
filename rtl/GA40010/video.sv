@@ -165,6 +165,11 @@ reg blank_stage1 = 1, blank_stage2 = 1;
 wire flush = PHASE_N && mode_pending;
 wire grant = byte_valid && !flush && (previous_byte_valid || mode_is_2);
 
+// MODEL LIMIT [GA-EARLY-RELEASE]: on the early part a LOAD dot cannot end the
+// black. A sync cut by an R3 write falls there and gains one black dot, as
+// photographed. An ordinary sync falls inside the byte and ends as on the 40010.
+wire hold_black = EARLY && load && blank_stage1;
+
 always @(posedge clk) begin
     if (MODEL_RESET || SNA_SEED) begin
         byte_valid <= 0;
@@ -174,7 +179,7 @@ always @(posedge clk) begin
     end else if (cen_16) begin
         if (load) byte_valid <= VIDEO_VALID;
         previous_byte_valid <= byte_valid;
-        blank_stage1 <= FORCE_BLANK || !grant;
+        blank_stage1 <= FORCE_BLANK || !grant || hold_black;
         blank_stage2 <= flush || blank_stage1;
     end
 end
