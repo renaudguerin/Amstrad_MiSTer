@@ -917,7 +917,8 @@ $(SPRREGS_OBJ_DIR): | $(OBJ_DIR)
 # 5.050 rejects unknown rule names inside control files even with -Wfuture.
 # Load the five exact file/message waivers only on 5.052 or newer; older
 # versions do not emit this style warning and keep their existing lint policy.
-VERILATOR_HAS_SIMILARNAME := $(shell $(VERILATOR) --version | awk '{split($$2,v,"."); if (v[1] > 5 || (v[1] == 5 && v[2] >= 52)) print "yes"}')
+VERILATOR_VERSION := $(word 2,$(shell $(VERILATOR) --version))
+VERILATOR_HAS_SIMILARNAME := $(shell echo "$(VERILATOR_VERSION)" | awk '{split($$1,v,"."); if (v[1] > 5 || (v[1] == 5 && v[2] >= 52)) print "yes"}')
 SIMILAR_NAME_WAIVERS :=
 ifeq ($(VERILATOR_HAS_SIMILARNAME),yes)
 SIMILAR_NAME_WAIVERS := $(abspath legacy-similar-names.vlt)
@@ -1230,8 +1231,11 @@ $(B6_RESPONSE_SYNC_FIX): $(abspath ../../sys/sys_top.v) $(abspath ../../sys/scan
 .PHONY: b6-response-consumer motherboard-response-lint
 b6-response-consumer: $(B6_RESPONSE_BIN)
 	./$(B6_RESPONSE_BIN)
+ifeq ($(VERILATOR_VERSION),5.052)
+CRT_TASK_RULES := $(abspath crt-tasks-5.052.vlt)
+endif
 motherboard-response-lint:
-	"$(MAKE)" motherboard-lint MBOARD_LINT_FLAGS="$(MBOARD_LINT_FLAGS) -GENABLE_CRT_RESPONSE=1"
+	"$(MAKE)" motherboard-lint MBOARD_LINT_FLAGS="$(MBOARD_LINT_FLAGS) -GENABLE_CRT_RESPONSE=1 $(CRT_TASK_RULES)"
 $(B6_RESPONSE_BIN): $(P10BOOT_TEST_TOP) $(B6_RESPONSE_RTL) $(B6_VIDEO_RTL) $(B6_RESPONSE_BRIDGE_RTL) b6_response_consumer_test.cpp b6_video_boundary_test.cpp $(B7_TEST_SRC) Makefile
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --exe --build -j 4 +1364-2001ext+.v +1800-2017ext+.sv \
