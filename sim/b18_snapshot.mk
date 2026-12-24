@@ -374,6 +374,20 @@ classic-crtc-probe3-test classic-crtc-probe3-quick: $(PROBE3_BIN)
 	cd $(PROBE3_DIR) && shasum -a 256 -c $(abspath $(PROBE_BATCH_SRC)/crtc_probe3.sha256)
 	$< $(PROBE3_DIR)/C.BIN $(PROBE3_DIR)/C.sym $(PROBE3)
 
+# Sixth probe disk, replayed against the CPC 664 and the CPC 6128. PROBE6 selects
+# rows and options, e.g. PROBE6="--strict 0" or PROBE6="1:06 1:07". The usage is at
+# the top of the test.
+PROBE6 ?=
+PROBE6_DIR := $(OBJ_DIR)/classic_crtc_probe6
+PROBE6_BIN := $(PROBE6_DIR)/classic_crtc_probe6_tests
+$(eval $(call classic_boundary_bench,$(PROBE6_BIN),classic_crtc_probe6_test.cpp))
+$(PROBE6_BIN): classic_disk_machine.h
+.PHONY: classic-crtc-probe6-test
+classic-crtc-probe6-test: $(PROBE6_BIN)
+	python3 $(PROBE_BATCH_SRC)/crtc_probe6.py $(PROBE6_DIR)
+	cd $(PROBE6_DIR) && shasum -a 256 -c $(abspath $(PROBE_BATCH_SRC)/crtc_probe6.sha256)
+	$< $(PROBE6_DIR)/P6.BIN $(PROBE6_DIR)/P6.sym $(PROBE6)
+
 # Fourth and fifth probe disks, Type 1 VSYNC on short lines, replayed against the CPC
 # 6128. PROBE4 and PROBE5 select rows and options, e.g. PROBE4="0 26". The
 # usage is at the top of classic_vsync_probe.h.

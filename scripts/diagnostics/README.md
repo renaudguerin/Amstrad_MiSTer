@@ -358,6 +358,27 @@ make -C sim classic-crtc-probe4-test PROBE4="whole"         # all rows in one ru
 
 A row passes only if it gives the measured values, with no change between passes.
 
+## Sixth counter and sync disk for the CPC 664 and 6128
+
+Build with `python3 scripts/diagnostics/crtc_probe6.py OUTPUT_DIRECTORY`.
+Mount PROBE6.DSK and type `RUN"P6`. Photograph the full page including
+CHECK. R repeats the run. Each row shows the first result A, the first
+different result B if any, and a 16-bit history. A set bit marks a pass
+different from A, starting at bit 15. OTHER counts results outside A and
+B. SLIP counts losses of lock.
+
+On the [664](../../docs/evidence/classic.md#c0-probe-6) the disk tests entry
+into interlace video mode on the last row and changes to R3 as HSYNC ends.
+On the [6128](../../docs/evidence/classic.md#c1-probe-6) it moves the R8
+and R0 writes around the end of a line. LINE counts whole lines on
+Type 0 and half lines on Type 1.
+
+`make -C sim classic-crtc-probe6-test` checks both file digests and
+replays one pass of each row on the production T80. It runs Type 1
+row 00 twice, one frame apart. Use `PROBE6="--strict 1:06 1:07"` to
+check only rows 06 and 07 against the hardware. Omit the row numbers
+for a strict comparison of both pages.
+
 ## CPC 664 interlace parity and IVM entry
 
 `make -C sim classic-parity-ivm-test` assembles Z8 from

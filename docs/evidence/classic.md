@@ -334,6 +334,23 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 - **Source:** `IMG_5194` (rows), `IMG_5195` (V1) and `IMG_5196` (V2) in
   `local/captures/crtc-probe-disk-3/664/`.
 
+### C0-PROBE-6
+
+- **Measured** on a CPC 664 with CRTC 0, 24 December 2026. Two runs
+  of [Disk 6](../../scripts/diagnostics/README.md#sixth-counter-and-sync-disk-for-the-cpc-664-and-6128)
+  gave CHECK `AB92`. All 16 passes of each run agreed on all 14 rows.
+  See `IMG_5272` and `IMG_5273` in `local/captures/cpc-m4-20261224/`.
+- **Replayed by** `classic-crtc-probe6-test`. Each row must lock to
+  VSYNC. Rows 00 to 06 show a VSYNC mask and rows 07 to 0D show
+  the interrupt bit. LINE counts whole lines.
+- **Differences at 9f9e5be6.** Row 00 repeats Disk 2 trial 040 and
+  D10 trial 000. R8=3 at C0=1 with R9=6 gives `0000 0150` on the CPC
+  and `0000 0168` in the core. At C0=2 both give `0000 0168`. The
+  odd R9 controls still agree after a preceding interlace interval.
+  Rows 08 and 09 change R3 as the old width expires at the new R2
+  position. The CPC gives `0001 0138` and the core gives `0000 0138`.
+  The page measures the interrupt, not the sub-character HSYNC edges.
+
 ### C0-R0-LATE-WRITE
 
 - **Rule:** A late R0 update does not cancel a C0=R0 equality that was already
@@ -1155,6 +1172,28 @@ common test and the limits of the timing evidence.
   differences on 13 trials. The revised timing reproduces all 20
   trials on the T80. The fast `type1_vsync_probes` test also checks the
   VSYNC pin for trials 00–03 and 05–16 at the photographed read positions.
+
+### C1-PROBE-6
+
+- **Measured** on a CPC 6128 with CRTC 1, 24 December 2026. Three
+  [Disk 6](../../scripts/diagnostics/README.md#sixth-counter-and-sync-disk-for-the-cpc-664-and-6128)
+  runs of 16 passes gave CHECK `78E6`, `B1D3` and `6A12`. No loss
+  of lock or third value was reported. See `IMG_5265` to `IMG_5267`
+  in `local/captures/cpc-m4-20261224/`. LINE counts half lines.
+- **Row 00** writes R8=3 at C0=62. Starting a frame apart gives
+  `0000 02AE` and `0000 026E`. The page does not label which field
+  started first. Rows 01 and 02 select the fields explicitly and give
+  those values in that order. At 9f9e5be6 the core gives `FFFF 026E`
+  in place of the first value on 00 and 01.
+- **Row 05** gave `0000 0271` on passes 1 to 4 and 6 of run 01.
+  All other 43 passes gave `0001 026F`. There was a 15-minute wait
+  before run 03. One start cannot establish a temperature dependence.
+- **Rows 06 and 07** write R0=87 by OUTI at C0=63 on a row's last
+  raster. Both fields give `0003 029F`. The core at 9f9e5be6 gives
+  `0003 026F`, 24 lines earlier. The page does not expose C9 directly.
+- **Replayed by** `classic-crtc-probe6-test`. It checks the photographed
+  histories against the page checksums, then runs one pass per row and
+  both starts of 00. Only the stable result of 05 is required.
 
 ### C1-HELD-ROLLOVER
 
