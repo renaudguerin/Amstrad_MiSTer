@@ -1213,6 +1213,48 @@ common test and the limits of the timing evidence.
   histories against the page checksums, then runs one pass per row and
   both starts of 00. Only the stable result of 05 is required.
 
+### C1-PROBE-7
+
+- **Measured** on the CPC 6128 with CRTC 1 of C1-PROBE-6, 24 December
+  2026. One run of 8 passes of
+  [Disk 7](../../scripts/diagnostics/README.md#seventh-counter-disk-for-the-cpc-6128)
+  gave CHECK `243B`. HISTORY, OTHER and SLIP are 0 on every row. See
+  `IMG_5292` in `local/captures/cpc-m4-20261224/`. LINE counts half lines.
+- **Rows 00 to 0B** write R8=3 by OUTI on an ordinary row. At C0=62 the
+  end of that line is the first one counted in IVM, at 61 the second.
+
+  | Row | Field | R9 | C9 | C4 | C0 | CPC 6128 | The row |
+  |---|---|---|---|---|---|---|---|
+  | 00 | odd | 7 | 6 | 32 | 62 | `0000 02AE` | runs on |
+  | 01 | even | 7 | 6 | 32 | 62 | `0000 026E` | ends |
+  | 02 | odd | 7 | 7 | 32 | 62 | `FFFF 026E` | ends |
+  | 03 | even | 7 | 7 | 32 | 62 | `0000 02B0` | runs on |
+  | 04 | odd | 7 | 6 | 32 | 61 | `0000 026E` | ends |
+  | 05 | even | 6 | 6 | 32 | 62 | `0000 026E` | ends |
+  | 06 | odd | 6 | 6 | 32 | 62 | `0000 02AE` | runs on |
+  | 07 | even | 6 | 6 | 33 | 62 | `0000 02AE` | runs on |
+  | 08 | odd | 6 | 6 | 33 | 62 | `0000 02AE` | runs on |
+  | 09 | odd | 6 | 5 | 32 | 62 | `FFFF 026A` | ends |
+  | 0A | even | 6 | 4 | 33 | 62 | `0000 026A` | ends |
+  | 0B | odd | 6 | 7 | 33 | 62 | `FFFF 026E` | ends |
+
+- **Rows 0C to 10** write R0=87 by OUTI at C0=63 on the last raster of a
+  row. In MASK `0003`, C4 has stepped by the next reads of VSYNC.
+
+  | Row | Line of the write | CPC 6128 | What follows |
+  |---|---|---|---|
+  | 0C | end of a row | `0003 029F` | 24 more rasters, the first of 24 µs. C9 did not return to 0 |
+  | 0D | end of the frame, R5=0 | `0003 0270` | the length of a frame without the write |
+  | 0E | last of 4 adjustment lines | `0003 0278` | the same, with 4 lines more |
+  | 0F | last row before R5=16 | `0000 028F` | C4 does not reach 40 in the adjustment |
+  | 10 | none, R5=16 | `FFFF 0290` | control: C4=40 after 8 lines |
+
+- **Replayed by** `classic-crtc-probe7-test`, one pass per row.
+- **Differences at cc4fbd85.** The core ends the row on 00, 03 and 06
+  (`FFFF 026E`, `0000 0270`, `FFFF 026E`). On 0C and 0F it clears C9
+  (`0003 026F`, `FFFF 028F`). On 0D and 0E the frame is 40 µs short
+  (`0003 026F`, `0003 0277`), because line 0 lasts only from C0=64 to 87.
+
 ### C1-HELD-ROLLOVER
 
 - **MODEL LIMIT [C1-HELD-ROLLOVER]** On C0=R0 the held R0 feeds
