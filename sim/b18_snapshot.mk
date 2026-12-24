@@ -252,6 +252,18 @@ classic-ga-464-test: $(GA_464_BIN)
 	python3 classic_l36x.py | tail -c +4353 > $(GA_464)/L36X.BIN
 	$< $(GA_464)
 
+# GASTOCK.BIN of the CPC 664 and the CPC 6128, rebuilt byte for byte.
+GASTOCK_SRC := ../scripts/diagnostics
+GASTOCK := $(OBJ_DIR)/classic_gastock
+GASTOCK_BIN := $(GASTOCK)/classic_gastock_tests
+$(eval $(call classic_boundary_bench,$(GASTOCK_BIN),classic_gastock_test.cpp))
+$(GASTOCK_BIN): classic_disk_machine.h
+.PHONY: classic-gastock-test
+classic-gastock-test: $(GASTOCK_BIN)
+	python3 $(GASTOCK_SRC)/gastock.py $(GASTOCK)
+	cd $(GASTOCK) && shasum -a 256 -c $(abspath $(GASTOCK_SRC)/gastock.sha256)
+	$< $(GASTOCK)
+
 # End of black after a stock OUT, OUTI or INI cut, on both Gate Arrays.
 CLASSIC_BLANK_RELEASE_BIN := $(OBJ_DIR)/classic_blank_release/classic_blank_release_tests
 $(eval $(call classic_boundary_bench,$(CLASSIC_BLANK_RELEASE_BIN),classic_blank_release_test.cpp))

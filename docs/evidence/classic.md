@@ -2051,9 +2051,36 @@ timing, independently of that display policy.
 
 ### GA-BLANK-RELEASE
 
+**Measured on 24 December 2026.** GASTOCK cuts a long HSYNC by changing
+R3. SHUT lets the Gate Array finish its own sync first. OPEN starts a
+second sync before the cut. The following numbers give the first lit
+step relative to the white guide in each band. Both machines light
+the same step in SHUT and OPEN.
+
+| Machine | INI SHUT | INI OPEN | OUT SHUT | OUT OPEN |
+| --- | ---: | ---: | ---: | ---: |
+| CPC 664, CRTC 0 | 10 | 10 | 6 | 6 |
+| CPC 6128, CRTC 1 | 11 | 11 | 7 | 7 |
+| Core at 06f3b8e1, either | 9 | 11 | 7 | 7 |
+
+Step 6 is the first step drawn. On the 664 the OUT release can therefore
+be earlier. On the 6128 the first step is red only, then white. The
+replay allows either binary value for the red step and requires both
+bands to agree. The mode bars are white then yellow. A line inside
+the black in OPEN is four dots wide on the 664. On the 6128 it has
+about 0.3 dot of light. The core shows none there on Type 1.
+
+**Replayed by** `classic-gastock-test` with the production T80 and the
+40010 model. The package markings are unknown. See `IMG_5274` and
+`IMG_5276` (664), `IMG_5268` and `IMG_5269` (6128) in
+`local/captures/cpc-m4-20261224/`. The photographs constrain the
+return of light. They do not time the raw HSYNC fall or test Fast.
+
 The model keeps both blanking stages black when negative PHI accepts a
 shaped HS fall. This can delay the first visible colour by two dots. The
 CPC 664 SHAKER BI 01E0, 01E4 and 01E5 replays do not exercise this case.
+Removing that delay alone gives step 9 for both INI bands, still too
+early on both machines.
 
 The first fresh LOAD after a snapshot is a core timing contract. Outside
 blanking, colour reaches the pins three dots after LOAD in Mode 2 and
@@ -2082,17 +2109,16 @@ Replacing `INI` with `IN A,(C)` gives a +17 fall and white at +28 either way.
 French ACCC v1.11 §4.4.2 p.25 explains why a CPU read of a CRTC write
 port sends data to the CRTC. It describes bus data for `IN A,(C)` and
 the accumulator for `IN A,(n)`. The motherboard model drives FFh into
-the CRTC independently of the byte the CPU reads. The value seen by
-the CRTC during `INI` on an original machine remains unverified.
+the CRTC independently of the byte the CPU reads. GASTOCK writes 5A
+and A5 to R15 and reads both back correctly. After each of 256
+`INI` reads of BD03h with R15 selected, R15 reads FF on both CPCs.
+The screen shows the AND and OR of the readings, both FF.
 
 `ga40010-test` checks the six colour pins after restore and uses direct
 R3 writes to reproduce the +17, +26, +42 and +58 falls on both CRTC types
 and both Gate Arrays. `classic-blank-release-test` runs the stock `INI` case,
 and `IN A,(n)` at +58, on the production T80.
-On an original CPC, first check what the CRTC stores during the read by
-repeating it with R15 selected and reading R15 back. The byte stored by
-`INI` in RAM cannot establish that. Confirm the second shaped pulse in
-C-SYNC and the same raw HS cut, especially on Type 1. Capture RGB, HS,
+To separate CRTC timing from Gate Array timing, capture RGB, HS,
 C-SYNC, CCLK, CPU PHI and 16 MHz together on marked 37AA and 36AA chips
 to distinguish the two release times.
 

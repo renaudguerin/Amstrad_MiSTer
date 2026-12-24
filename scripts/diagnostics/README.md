@@ -43,6 +43,16 @@ and cuts by `OUTI` and `OUT (C),r` on a 464 and a 664. Use
 `GA_464_STRICT=1 make -C sim classic-ga-464-test` to fail on the two known
 [464 differences](../../docs/evidence/classic.md#ga-early-release) as well.
 
+## GASTOCK on the 664 and 6128
+
+`make -C sim classic-gastock-test` rebuilds [GASTOCK](gastock.asm) with
+[gastock.py](gastock.py) and sjasmplus. The same CPU instruction cuts HSYNC
+with the Gate Array sync closed and open. A white guide in each band lets
+the test compare the first visible step even when the band moves. The
+[hardware readings](../../docs/evidence/classic.md#ga-blank-release)
+also cover the R15 readback, two mode bars and light at a sync restart.
+Set `GASTOCK_STRICT=1` to fail on known differences.
+
 ## CRTC 0 and CRTC 1 open questions on one disk
 
 ```sh
