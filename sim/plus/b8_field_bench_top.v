@@ -83,6 +83,7 @@ module b8_field_bench_top (
 
 		.ppi_jumpers(4'd0),
 		.crtc_type(2'd0),
+		.early_ga(1'b0),
 		.sync_filter(sync_filter_i),
 		.no_wait(1'b0),
 

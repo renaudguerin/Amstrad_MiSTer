@@ -140,6 +140,7 @@ ga40010 ga (
 	.clk(clk),
 	.cen_16(ce_16),
 	.fast(1'b0),
+	.EARLY(1'b0),
 	.RESET_N(~reset),
 	.A(A[15:14]),
 	.D(DO),

@@ -33,7 +33,7 @@ struct ClassicDiskMachine {
         };
         std::copy_n(boot, sizeof boot, ram.begin());
         std::copy_n(boot, sizeof boot, ram.begin() + base);
-        d.crtc_type = d.pause = d.filter_request = d.save_req = d.cart_ack = 0;
+        d.early_ga = d.crtc_type = d.pause = d.filter_request = d.save_req = d.cart_ack = 0;
         d.sna_download = d.load_wr = d.load_addr = d.load_data = 0;
         d.cart_dout = 255;
     }

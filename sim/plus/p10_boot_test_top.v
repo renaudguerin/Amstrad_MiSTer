@@ -525,6 +525,7 @@ module p10_boot_test_top #(
 		.Fn(),
 		.no_wait(1'b1),
 		.ppi_jumpers(4'd0),
+		.early_ga(1'b0),
 		.crtc_type(
 `ifdef B7_DARK_SILICON_MUTATION
 			{1'b0, b7_crtc_type}

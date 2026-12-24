@@ -1926,7 +1926,7 @@ timing, independently of that display policy.
   One 64 MHz clock is the minimum. The output delay of the MC6845 is not
   measured.
 
-## Gate Array 40010
+## Classic Gate Array
 
 ### GA-MODE-LATCH
 
@@ -1958,6 +1958,30 @@ timing, independently of that display policy.
   to align the FPGA pipeline. The upstream core drives the masks directly. The
   ink transients of the L36C, M, B and D probes are unresolved; see
   [the Gate Array notes](../ga40010.md).
+
+### GA-EARLY-SERIALIZER
+
+- **Rule:** The early part decodes a new mode one dot sooner than the 40010, for
+  the shifter and the pen masks alike. It shifts ones into the byte.
+- **Measured:** One CPC 464, board MC0002B, HD6845SP, 23 and 24 December 2026. B40,
+  B40D, B40P and L36X, two photographs of each. All 53 bands after an ordinary
+  sync agree, over the changes 2>0, 2>1, 2>3, 1>0, 0>2, 1>2 and 3>2 and unchanged
+  Modes 2 and 3. The 40010 model misses 30 of them.
+  - B40D 03 and 11, L36X 01 and 16: a bit that the 40010 still shows is gone.
+  - L36X 04 and 05: the bits after the byte are ones.
+  - B40P 03, 07 and 10: the new pen masks already apply on the first dot.
+- **Replayed by:** `classic-ga-464-test`, with the 40010 of a CPC 664 as control on
+  B40D. The photographs give lit against dark, and place a dot to about half a dot.
+- **Source:** `IMG_5224` to `IMG_5232` in `local/probes/ga-464-20261223/captures/`.
+- **Divergence from the 40010 circuit:** Same mode latch and same LOAD. The SHIFT,
+  KEEP and refresh decode takes the new mode one dot sooner. The next difference
+  is the serial input of the shifter (U1101), which V03 ties to ground.
+- **Open:** The part. The operator reports a 40007, but no photograph shows the
+  marking, and nothing here separates a 40007 from a 40008. Read the last line of
+  the package. No early part has been photographed with CRTC 1 or 2.
+- **Differs from the ACCC:** The figures for the early parts (§9.3.4.3 pp.62-64)
+  put the first visible bit of 0>2, 1>2 and 3>2 at another dot. The text of p.46,
+  1/16 µs ahead when processing bits, agrees with the photographs.
 
 ### GA-BLANK-RELEASE
 

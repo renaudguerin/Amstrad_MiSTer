@@ -1580,6 +1580,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.no_wait(status[6] & ~tape_motor & ~(plus_mode & tape_running)),
 	.ppi_jumpers({1'b1, ~applied_distributor}),
 	.crtc_type(classic_crtc_type),
+	.early_ga(1'b0),
 	// 0 Full, 1 Raw pixels, 2 Raw CRT, 3 CRT response (CTM-644 simulation
 	// in the menu).
 	// Raw pixels keeps the whole Full acquisition tuple and changes only the

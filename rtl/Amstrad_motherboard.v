@@ -58,6 +58,7 @@ module Amstrad_motherboard #(
 
 	input   [3:0] ppi_jumpers,
 	input   [1:0] crtc_type, // Classic owner: 0=Type 0, 1=Type 1, 2=Type 2, 3=Type 4
+	input         early_ga,  // Classic Gate Array: 0=40010, 1=early serializer
 	input   [1:0] sync_filter,
 	input         no_wait,
 
@@ -1338,6 +1339,7 @@ ga40010 GateArray (
 	.clk(clk),
 	.cen_16(ce_16),
 	.fast(no_wait),
+	.EARLY(early_ga),
 	.RESET_N(~reset),
 	.A(A[15:14]),
 	.D(ga_din),

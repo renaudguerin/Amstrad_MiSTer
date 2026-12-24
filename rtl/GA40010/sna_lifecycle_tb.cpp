@@ -10,6 +10,7 @@
 #include <vector>
 #include <array>
 #include <stdexcept>
+static bool early;  // Gate Array under test. A steady mode shows the same picture on both.
 struct Sample{unsigned tick,rgb,req,active;bool ce,load,event;};
 static unsigned restored_mode_contract(){unsigned failed=0;
  const std::array<unsigned,16>inks={0,4,6,31,1,2,3,5,7,8,10,11,12,13,14,15};
@@ -17,7 +18,7 @@ static unsigned restored_mode_contract(){unsigned failed=0;
  for(unsigned target=0;target<4;target++)for(unsigned held:{1u,9u}){
   auto ctx=std::make_unique<VerilatedContext>();auto d=std::make_unique<Vsna_lifecycle_top>(ctx.get());
   unsigned tick=0,events=0;std::vector<Sample> samples;
-  d->display=1;d->clk=0;d->reset_n=0;d->raw_hs=0;d->sna_load=0;d->sna_mode=0;d->ram_byte=0xb6;
+  d->display=1;d->early=early;d->clk=0;d->reset_n=0;d->raw_hs=0;d->sna_load=0;d->sna_mode=0;d->ram_byte=0xb6;
   for(unsigned i=0;i<5;i++)d->palette[i]=0;
   for(unsigned i=0;i<16;i++)d->palette[i/4]|=inks[i]<<((i%4)*8);
   d->palette[4]=4;
@@ -52,7 +53,7 @@ static unsigned fresh_byte_contract(){unsigned failed=0;
  const std::array<unsigned,16>inks={0,4,6,31,1,2,3,5,7,8,10,11,12,13,14,15};
  for(unsigned offset=0;offset<32;offset++)for(unsigned held:{1u,9u}){
   auto ctx=std::make_unique<VerilatedContext>();auto d=std::make_unique<Vsna_lifecycle_top>(ctx.get());
-  d->display=1;d->clk=0;d->reset_n=0;d->raw_hs=0;d->sna_load=0;d->sna_mode=0;d->ram_byte=0xff;
+  d->display=1;d->early=early;d->clk=0;d->reset_n=0;d->raw_hs=0;d->sna_load=0;d->sna_mode=0;d->ram_byte=0xff;
   for(unsigned i=0;i<5;i++)d->palette[i]=0;
   for(unsigned i=0;i<16;i++)d->palette[i/4]|=inks[i]<<((i%4)*8);d->palette[4]=4;
   unsigned tick=0;
@@ -90,7 +91,7 @@ static unsigned display_edge_contract(){
  for(unsigned mode=0;mode<4;++mode)for(unsigned initial:{0u,1u}){
   auto ctx=std::make_unique<VerilatedContext>();auto d=std::make_unique<Vsna_lifecycle_top>(ctx.get());
   unsigned tick=0;std::vector<E> samples;
-  d->display=initial;d->clk=0;d->reset_n=0;d->raw_hs=0;d->sna_load=0;d->sna_mode=0;d->ram_byte=0xff;
+  d->display=initial;d->early=early;d->clk=0;d->reset_n=0;d->raw_hs=0;d->sna_load=0;d->sna_mode=0;d->ram_byte=0xff;
   for(unsigned i=0;i<5;i++)d->palette[i]=0;
   for(unsigned i=0;i<16;i++)d->palette[i/4]|=inks[i]<<((i%4)*8);d->palette[4]=border_ink;
   auto clock=[&](bool capture=false){
@@ -152,4 +153,15 @@ static unsigned display_edge_contract(){
  std::cout<<"DISPLAY_EDGE_CONTRACT: "<<(failed?"MISMATCH":"PASS")<<" failing_cases="<<failed<<"/8\n";return failed;
 }
 
-int main(int argc,char**argv){Verilated::commandArgs(argc,argv);if(argc==2&&std::string(argv[1])=="--display-edge-only")return display_edge_contract()?1:0;unsigned failed=restored_mode_contract();failed+=fresh_byte_contract();failed+=display_edge_contract();return failed?1:0;}
+int main(int argc,char**argv){
+ Verilated::commandArgs(argc,argv);
+ const bool edge_only=argc==2&&std::string(argv[1])=="--display-edge-only";
+ unsigned failed=0;
+ for(bool part:{false,true}){
+  early=part;
+  std::cout<<(early?"Early Gate Array\n":"40010\n");
+  if(!edge_only){failed+=restored_mode_contract();failed+=fresh_byte_contract();}
+  failed+=display_edge_contract();
+ }
+ return failed?1:0;
+}

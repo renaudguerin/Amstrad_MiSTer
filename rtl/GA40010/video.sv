@@ -30,7 +30,7 @@
 // fall of the shaped sync is a separate event, used only by the blank
 // validity model.
 module video (
- input clk, cen_16, input [7:0] S, input DISPEN_BUF, PHI_N,
+ input clk, cen_16, input EARLY, input [7:0] S, input DISPEN_BUF, PHI_N,
  input [1:0] MODE, input SHAPED_HSYNC, MODE_SYNC_EN,
  input [7:0] VIDEO, input [4:0] BORDER, input [4:0] INKR[16],
  input FORCE_BLANK, input MODEL_RESET, PHASE_P, PHASE_N,
@@ -50,21 +50,26 @@ module video (
 // decoded beside it. CRTC 0 and 2 require the old mode on the first exposed
 // dot (ACCC §9.3.4.3 p.58). pen_mode aligns the FPGA pipeline and does not
 // claim an extra storage cell on the die.
-reg [1:0] mode_hold = 0, colour_mode = 0, pen_mode = 0;
+//
+// HARDWARE VERIFIED [GA-EARLY-SERIALIZER]: the early part of a CPC 464 decodes a
+// new mode one dot sooner, for the shifter and the pen masks alike, and shifts
+// ones into the byte. EARLY skips the first of the two delays.
+reg [1:0] mode_hold = 0, late_mode = 0, pen_mode = 0;
 wire [1:0] latch_mode = SHAPED_HSYNC ? MODE : mode_hold;
+wire [1:0] colour_mode = EARLY ? latch_mode : late_mode;
 always @(posedge clk) begin
     if (MODEL_RESET) begin
         mode_hold <= 0;
-        colour_mode <= 0;
+        late_mode <= 0;
         pen_mode <= 0;
     end else if (SNA_SEED) begin
         mode_hold <= SNA_MODE;
-        colour_mode <= SNA_MODE;
+        late_mode <= SNA_MODE;
         pen_mode <= SNA_MODE;
     end else begin
         if (SHAPED_HSYNC) mode_hold <= MODE;
         if (cen_16) begin
-            colour_mode <= latch_mode;
+            late_mode <= latch_mode;
             pen_mode <= colour_mode;
         end
     end
@@ -98,7 +103,7 @@ end
 
 // A mode change cannot bring back a bit already shifted out.
 reg [7:0] shift_reg = 0;
-wire [7:0] shift_out = {shift_reg[6:0], 1'b0};
+wire [7:0] shift_out = {shift_reg[6:0], EARLY};
 wire [7:0] shift_inp = ({8{shift}} & shift_out) |
                        ({8{load}}  & VIDEO) |
                        ({8{keep}}  & shift_reg);
