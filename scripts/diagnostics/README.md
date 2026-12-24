@@ -43,7 +43,7 @@ and cuts by `OUTI` and `OUT (C),r` on a 464 and a 664. Use
 `GA_464_STRICT=1 make -C sim classic-ga-464-test` to fail on the two known
 [464 differences](../../docs/evidence/classic.md#ga-early-release) as well.
 
-## GASTOCK on the 464, 664 and 6128
+## GASTOCK on the 464, 664 and two 6128s
 
 `make -C sim classic-gastock-test` rebuilds [GASTOCK](gastock.asm) with
 [gastock.py](gastock.py) and sjasmplus. The same CPU instruction cuts HSYNC
@@ -56,8 +56,8 @@ Set `GASTOCK_STRICT=1` to fail on known differences.
 ## GAIN, a read at a Gate Array address
 
 `make -C sim classic-ga-read-test` assembles [gain.asm](gain.asm) with sjasmplus
-and checks it against the digest of the program photographed on a CPC 6128. The
-production T80 reads PPI port C at &76xx, which also selects the Gate Array. The
+and checks it against the digest of the program photographed on a CPC 6128
+and a CPC 464. The production T80 reads PPI port C at &76xx, which also selects the Gate Array. The
 inks show which byte the Gate Array took. See
 [GA-READ-BUS](../../docs/evidence/classic.md#ga-read-bus).
 

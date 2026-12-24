@@ -2147,11 +2147,14 @@ OPEN bands show a line inside the black. The photographs give 3.0 to
 4 on Type 0. On the Type 0 6128, bands 2 and 4 put the centre at
 −59.0 and −59.2 dots. Width estimates from the guide and integrated
 light span about 1 to 5 dots. On the Type 1 6128 the line has about
-0.3 dot of light in IMG_5269. The core shows none on Type 1.
-The replay accepts a centre up to 3 dots away
-on the 464, against 1 dot on the others: its close-up puts the line at
-dot -56, and the photograph of the whole screen at -59 to -61. The core
-puts it at -59.
+0.3 dot of light in IMG_5269. IMG_5299 gives 0.13 in red and 0.17 to
+0.26 in green. The core shows none on Type 1.
+
+The Type 1 centre is at −58.8 in IMG_5269 and −60.5 and −60.3 in
+IMG_5299. The replay requires a centre within 2 dots of all three
+estimates. It allows 1 dot for the 664 and Type 0 6128 and 3 for
+the 464. The 464 close-up puts the line at −56, the whole screen at
+−59 to −61 and the core at −59.
 
 **Replayed by** `classic-gastock-test` with the production T80, on the
 40010 model for the 664 and both 6128s and on the early model for the 464.

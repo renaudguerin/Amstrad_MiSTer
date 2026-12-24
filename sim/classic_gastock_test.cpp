@@ -98,9 +98,9 @@ const std::array<Machine, 4> MACHINES = {{
        {"4 OPEN OUT", 130, ".p#####"},
        {"5 SHUT", 168, ""},
        {"6 OPEN", 184, ""}}},
-     // 0.25 to 0.32 dot of light, in band 4. Seen in bands 2 and 6. The core can
-     // show no less than one whole dot. It shows none.
-     {1, 1, {-58.8}, 1, "none"},
+     // Less than one dot of light. IMG_5269 gives band 4, IMG_5299 bands 2
+     // and 4. Their centres differ by up to 1.7 dots. Also seen in band 6.
+     {1, 1, {-58.8, -60.5, -60.3}, 2, "none"},
      "9 and 11"},
     // HD6845SP, board MC0002B. IMG_5286 and the close-up IMG_5287. Full steps have
     // 0.98 to 1.65 of the light of step 12, dark ones at most 0.06.
