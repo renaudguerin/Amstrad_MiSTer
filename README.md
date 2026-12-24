@@ -84,9 +84,9 @@ hides both. Those media rows and the ROM page follow the running model.
 - **ROMs** loads individual ROMs into classic slots or the shared
   [32-slot Plus board](roms/README.md#plus-upper-roms) on the 6128+ and
   464+. The GX4000 hides this page.
-- **Developer** includes [Video output](docs/README.md#sync-filter-and-crt-response),
-  SSM markers and snapshot saving. Select **CRT response** to try the
-  experimental CTM644 monitor model. **Full** remains the default.
+- **Developer** includes [Output](docs/README.md#sync-filter-and-crt-response),
+  SSM markers and snapshot saving. Select **CTM-644 simulation** to try
+  the experimental monitor timing. **Full** remains the default.
 
 Changes to Plus model, Model, Firmware language, CRTC and Distributor
 take effect when the machine resets. **Reset & apply changes** appears on
@@ -144,9 +144,9 @@ Modes 0 and 1. Mode 2 starts one dot earlier, so **None** cuts its first
 dot and shows one border dot on the right. Overscan software loses its edges in both Narrow and
 None, so use **Full** for titles that draw in the border or move the picture.
 Both crops take precedence over Vertical crop. Direct Video and Raw CRT keep
-the full raster. **CRT response** also ignores **Border**, HQ2x and the
-Adaptive pixel clock. **Vertical crop** still works in CRT response when
-the output supports it. An unscaled analog output blanks the cropped area
+the full raster. **CTM-644 simulation** greys out **Border** and **Pixel
+clock** and disables HQ2x. **Vertical crop** still works when the output
+supports it. An unscaled analog output blanks the cropped area
 without enlarging the picture.
 
 ## Features

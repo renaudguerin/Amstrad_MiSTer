@@ -4,7 +4,11 @@
 
 #include <array>
 #include <cstdint>
+#include <fstream>
 #include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -57,6 +61,123 @@ bool check_ram(const char* name, std::uint8_t actual, std::uint8_t expected) {
     return false;
 }
 
+// Main's Generic menu (menu.cpp, MENU_GENERIC_MAIN2): H/D act on a set mask
+// bit, h/d on a clear one. A disabled row is drawn grey and ignores input. An
+// option row is " " + label + ":" + padding + value in 28 columns, and Main
+// cuts the label when both do not fit.
+struct Row {
+    std::string bits, text;
+    unsigned value;
+    bool disabled;
+};
+
+std::vector<std::string> split(const std::string& text, char separator) {
+    std::vector<std::string> out;
+    std::stringstream in(text);
+    for (std::string item; std::getline(in, item, separator);) out.push_back(item);
+    return out;
+}
+
+std::string read_menu() {
+    std::ifstream file("../../Amstrad.sv");
+    std::stringstream text;
+    text << file.rdbuf();
+    const std::string source = text.str();
+    const auto begin = source.find("localparam CONF_STR");
+    const auto end = source.find("`BUILD_DATE", begin);
+    std::string menu;
+    if (begin == std::string::npos || end == std::string::npos) return menu;
+    std::stringstream lines(source.substr(begin, end - begin));
+    for (std::string line; std::getline(lines, line);) {
+        const auto open = line.find_first_not_of(" \t");
+        if (open == std::string::npos || line[open] != '"') continue;
+        menu += line.substr(open + 1, line.find('"', open + 1) - open - 1);
+    }
+    return menu;
+}
+
+// Every visible option row of a page, one per value it can show.
+std::vector<Row> option_rows(const std::string& menu, char page, std::uint16_t mask) {
+    std::vector<Row> rows;
+    for (std::string entry : split(menu, ';')) {
+        bool hidden = false, disabled = false;
+        while (entry.size() > 2 && std::string("HhDd").find(entry[0]) != std::string::npos) {
+            const bool set = mask >> std::stoi(entry.substr(1, 1), nullptr, 16) & 1;
+            const bool acts = (entry[0] == 'H' || entry[0] == 'D') ? set : !set;
+            (entry[0] == 'H' || entry[0] == 'h' ? hidden : disabled) |= acts;
+            entry.erase(0, 2);
+        }
+        if (hidden || entry.size() < 3 || entry[0] != 'P' || entry[1] != page || entry[2] != 'O') continue;
+        const auto fields = split(entry.substr(3), ',');
+        for (unsigned value = 0; value + 2 < fields.size(); ++value) {
+            const std::string& shown = fields[value + 2];
+            std::string text = " " + fields[1];
+            if (text.size() + shown.size() > 27) text.resize(27 - shown.size());
+            text += ":";
+            text.append(28 - text.size() - shown.size(), ' ');
+            rows.push_back({fields[0], text + shown, value, disabled});
+        }
+    }
+    return rows;
+}
+
+// Settings that CTM-644 simulation ignores are grey in that mode only. The
+// scanline choices share a field with HQ2x and still work, so that row stays
+// live. It must keep one position and one encoding in both forms.
+bool check_output_menu(Vb6_menu_mask_test_top& dut) {
+    bool passed = true;
+    auto expect = [&](const std::string& what, const std::string& actual, const std::string& expected) {
+        if (actual == expected) return;
+        std::cerr << "FAIL: " << what << ": expected '" << expected << "', actual '" << actual << "'\n";
+        passed = false;
+    };
+    const std::string menu = read_menu();
+    const char* const outputs[] = {
+        " Output:                Full", " Output:          Raw pixels",
+        " Output:             Raw CRT", " Output:  CTM-644 simulation"};
+    const char* const normal[] = {
+        " Scandoubler Fx:        None", " Scandoubler Fx:        HQ2x",
+        " Scandoubler Fx:     CRT 25%", " Scandoubler Fx:     CRT 50%"};
+    const char* const simulated[] = {
+        " Effects:               None", " Effects: HQ2x (unavailable)",
+        " Effects:            CRT 25%", " Effects:            CRT 50%"};
+
+    for (unsigned model = 0; model < 4; ++model)
+    for (unsigned output = 0; output < 4; ++output) {
+        dut.plus_model = model;
+        dut.sync_filter_requested = output;
+        dut.eval();
+        const bool simulation = output == 3;
+        const std::string where = "model " + std::to_string(model) + ", output " + std::to_string(output);
+
+        std::string choice;
+        for (const Row& row : option_rows(menu, '6', dut.status_menumask))
+            if (row.bits == "[36:35]" && row.value == output) choice += row.text;
+        expect(where + " choice", choice, outputs[output]);
+
+        // Fields in screen order, without repeats for each value.
+        std::string order, grey;
+        std::vector<std::string> effects;
+        for (const Row& row : option_rows(menu, '3', dut.status_menumask)) {
+            if (row.value == 0) {
+                order += row.bits + " ";
+                if (row.disabled) grey += row.bits + " ";
+            }
+            if (row.bits == "9A") effects.push_back(row.text);
+        }
+        expect(where + " effect count", std::to_string(effects.size()), "4");
+        if (effects.size() == 4)
+            for (unsigned i = 0; i < 4; ++i)
+                expect(where + " effects", effects[i], (simulation ? simulated : normal)[i]);
+        const std::string display = model ? "[58:56] " : "BD ";
+        const std::string tape = (model == 0 || model == 3) ? "K " : "";
+        expect(where + " rows", order, "PQ ST [50:49] 9A U " + display + "V 78 " + tape);
+        expect(where + " grey rows", grey, simulation ? "[50:49] U " : "");
+    }
+    dut.sync_filter_requested = 0;
+    return passed;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -84,6 +205,9 @@ int main(int argc, char** argv) {
         passed &= check(model.name, (dut.status_menumask >> 10) & 3, model.rom_menu);
         passed &= check_ram(model.name, dut.ram_128k, model.ram_128k);
     }
+
+    dut.en270p = 0;
+    passed &= check_output_menu(dut);
 
     auto tick = [&] {
         dut.clk = 1;
@@ -194,6 +318,6 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    std::cout << "PASS: B6 menu mask, CRTC selection and snapshot restore\n";
+    std::cout << "PASS: B6 menu mask, output menu, CRTC selection and snapshot restore\n";
     return 0;
 }

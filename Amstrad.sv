@@ -50,7 +50,9 @@ localparam CONF_STR = {
 	"Amstrad;;",
 	// status_menumask bits: rtl/plus/plus_menu_capability_mask.v. H<n> hides
 	// an entry while bit n is set, h<n> while it is clear; hidden entries take
-	// no row. Hardware options apply only at reset (hardware_apply_pending).
+	// no row. D<n> greys an entry while bit n is set. Main cuts a label that
+	// does not fit in 28 columns with its value. Hardware options apply only
+	// at reset (hardware_apply_pending).
 	"h4S0,DSK,Mount A:;",
 	"h4S1,DSK,Mount B:;",
 	"h5F4,CDT,Load tape;",
@@ -85,10 +87,12 @@ localparam CONF_STR = {
 	"P3-;",
 	"P3OPQ,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"P3OST,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
-	"P3O[50:49],Border,Full,Narrow,None;",
+	"D6P3O[50:49],Border,Full,Narrow,None;",
 	"h1P3OR,Vertical crop,No,Yes;",
-	"P3O9A,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%;",
-	"P3OU,Pixel clock,16MHz,Adaptive;",
+	// One setting, two forms: CTM-644 simulation has no HQ2x.
+	"H6P3O9A,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%;",
+	"h6P3O9A,Effects,None,HQ2x (unavailable),CRT 25%,CRT 50%;",
+	"D6P3OU,Pixel clock,16MHz,Adaptive;",
 	"H2P3OBD,Display,Color (GA),Color (ASIC),Green (GT-65),Amber,Cyan,White;",
 	"H3P3O[58:56],Display,Color,Green,Amber,Cyan,White (MM-12);",
 	"P3OV,Tape progressbar,Off,On;",
@@ -114,7 +118,7 @@ localparam CONF_STR = {
 
 	"P6,Developer;",
 	"P6-;",
-	"P6O[36:35],Video output,Full,Raw pixels,Raw CRT,CRT response;",
+	"P6O[36:35],Output,Full,Raw pixels,Raw CRT,CTM-644 simulation;",
 	"P6O[37],SSM markers,Off,On;",
 	"P6T[38],Save snapshot;",
 
@@ -1355,6 +1359,7 @@ plus_menu_capability_mask menu_capability_mask
 	.dandanator_attached(dan_eeprom_loaded),
 	.classic_requested(plus_model_requested == 2'd0),
 	.gx4000_requested(plus_model_requested == 2'd1),
+	.sync_filter_requested(status[36:35]),
 	.status_menumask(status_menumask)
 );
 
@@ -1575,7 +1580,8 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.no_wait(status[6] & ~tape_motor & ~(plus_mode & tape_running)),
 	.ppi_jumpers({1'b1, ~applied_distributor}),
 	.crtc_type(classic_crtc_type),
-	// 0 Full, 1 Raw pixels, 2 Raw CRT, 3 CRT response.
+	// 0 Full, 1 Raw pixels, 2 Raw CRT, 3 CRT response (CTM-644 simulation
+	// in the menu).
 	// Raw pixels keeps the whole Full acquisition tuple and changes only the
 	// pixels; Raw CRT is the user-approved exception that sends raw geometry
 	// to the single core video stream, so HDMI acquisition can become

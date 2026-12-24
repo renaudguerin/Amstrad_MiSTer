@@ -87,6 +87,7 @@ module b16_load_model_test_top (
   .classic_requested(plus_model_requested == 2'd0),
   .plus_computer(plus_model[1]),
   .gx4000_requested(plus_model_requested == 2'd1),
+  .sync_filter_requested(status[36:35]),
   .status_menumask(status_menumask)
  );
 endmodule

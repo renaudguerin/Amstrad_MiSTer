@@ -22,7 +22,7 @@ On a real monitor, a vertical line can bend sideways and take several
 scanlines to straighten again. Sending those pulses directly to a modern
 scaler risks losing the picture altogether.
 
-The experimental **CRT response** mode (V1) uses two timing signals in
+The experimental **CTM-644 simulation** mode (V1) uses two timing signals in
 parallel. The [sync filter](../rtl/crt_filter.v) supplies regular horizontal
 timing and a capture window for MiSTer. The [monitor model](../rtl/crt_response.sv)
 listens to the Gate Array's original sync pulses and estimates where the
@@ -30,17 +30,23 @@ CTM644 beam would start each line. It shifts the RGB samples inside that
 window. This lets the picture drift and recover while the scaler keeps
 lock. Nothing feeds back into the CPC's timing or interrupts.
 
-Choose a mode under **Developer → Video output**. **Full** is the default.
+Choose a mode under **Developer → Output**. **Full** is the default.
 The first three choices keep their previous **Sync filter** settings.
+The fourth models the monitor's response to sync pulses. The optional
+HDMI filters for the phosphor pattern and beam shape are separate.
 
 | Mode | Timing sent to the scaler | Picture |
 |---|---|---|
 | Full | Filtered | Standard pixel timing corrections |
 | Raw pixels | Same capture window as Full | Native pixel order and Gate Array vertical blanking |
 | Raw CRT | Gate Array sync and raw blanking | For a physical CRT or diagnostics. HDMI may lose lock |
-| CRT response | Delayed filtered timing with experimental vertical recovery | Native dot cadence with simulated line displacement |
+| CTM-644 simulation | Delayed filtered timing with experimental vertical recovery | Native dot cadence with simulated line displacement |
 
-For a comparison, switch between **Raw pixels** and **CRT response** on
+In **CTM-644 simulation**, **Border** and **Pixel clock** are greyed out.
+**HQ2x (unavailable)** keeps the saved HQ2x choice for other output modes.
+The two scanline settings still work.
+
+For a comparison, switch between **Raw pixels** and **CTM-644 simulation** on
 the same scene. Leave scanlines and the HDMI shadow mask off at first.
 The mask is applied after scaling, so when enabled it stays fixed as the
 picture moves across it.
