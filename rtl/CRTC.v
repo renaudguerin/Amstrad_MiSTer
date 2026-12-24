@@ -128,7 +128,9 @@ reg [7:0] R15_cursor_l;
 reg [4:0] addr;
 
 wire [7:0] e0_do, e1_do;
-assign DO = ENABLE && !nCS ? (CRTC_TYPE ? e1_do : e0_do) : 8'hff;
+// HARDWARE VERIFIED [BOARD-CRTC-READ-BUS]: the chip leaves the bus alone while R/W
+// selects a write, even when the CPU is reading.
+assign DO = ENABLE && !nCS && R_nW ? (CRTC_TYPE ? e1_do : e0_do) : 8'hff;
 
 // Wn means an enabled data write to Rn. Bn means the same write
 // held off ENABLE. R16–31 decode to zero. The selected chip decides
