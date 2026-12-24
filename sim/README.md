@@ -4,6 +4,11 @@ The repository has Verilator benches for the classic CRTC, Gate Array, Plus ASIC
 
 Requirements: Verilator 5+, GNU Make and a C++17 compiler. On macOS, `brew install verilator` provides Verilator.
 
+Run `make -C sim check-verilator-version` to compare your local release with
+the CI pin. Lint also warns on a mismatch. To update CI, change the release
+and its peeled Git commit together in [the installer](../scripts/ci/install-verilator.sh).
+Both hosted jobs use that pin. Changing the installer invalidates their cache.
+
 ```sh
 python3 sim/select_tests.py --check  # validate the test index
 python3 sim/select_tests.py --run    # run benches selected by changed files

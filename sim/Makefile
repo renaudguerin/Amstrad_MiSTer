@@ -223,7 +223,16 @@ emu-lint: $(SIM_VIDEO_MIXER)
 		|| { cat "$(EMU_LINT_DIR)/lint.log"; exit 1; }
 	@echo "PASS emu elaboration and net checks"
 
-lint: emu-lint
+# Warn on a local upgrade before diagnosing tool-specific lint failures.
+.PHONY: check-verilator-version
+check-verilator-version:
+	@pin=$$(../scripts/ci/install-verilator.sh --print-version) || exit 1; \
+	installed=$$($(VERILATOR) --version | awk '{print $$2}'); \
+	if [ "$$installed" != "$$pin" ]; then \
+		printf 'Warning: local Verilator %s differs from CI %s. See sim/README.md.\n' "$$installed" "$$pin" >&2; \
+	fi
+
+lint: check-verilator-version emu-lint
 	$(VERILATOR) --lint-only --top-module ssm_marker -Wall -Wno-fatal -Wno-PROCASSINIT $(SSM_RTL)
 	$(VERILATOR) --lint-only --top-module amstrad_video_output \
 		-Wall -Wno-fatal $(VIDEO_OUTPUT_SRC)

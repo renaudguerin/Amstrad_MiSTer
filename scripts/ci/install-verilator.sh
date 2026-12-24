@@ -6,8 +6,8 @@ set -euo pipefail
 # VERILATOR_INSTALL_PREFIX.  The exact upstream commit keeps hosted CI and the
 # local Quartus VM on the same reproducible simulator rather than their older
 # distribution packages.
-readonly verilator_version="5.052"
-readonly verilator_commit="ea338be98e1e838d3518809ce8899f85a009963c"
+readonly verilator_version="5.054"
+readonly verilator_commit="bbb60a403932a9f695cb6ff001ceb73de6ad9234"
 readonly verilator_repo="https://github.com/verilator/verilator.git"
 install_prefix="${VERILATOR_INSTALL_PREFIX:-/usr/local}"
 install_marker="$install_prefix/.verilator-source-$verilator_commit"
@@ -17,6 +17,13 @@ if [[ -n "${VERILATOR_EXPECTED_COMMIT:-}" &&
 	printf 'Verilator pin mismatch: script=%s caller=%s\n' \
 		"$verilator_commit" "$VERILATOR_EXPECTED_COMMIT" >&2
 	exit 1
+fi
+
+# Local packages use a different prefix and have no CI source marker.
+# Expose the release for comparison without installing or trusting a binary.
+if [[ $# == 1 && "$1" == "--print-version" ]]; then
+	printf '%s\n' "$verilator_version"
+	exit 0
 fi
 
 version_matches() {
@@ -37,7 +44,7 @@ fi
 if [[ "${1:-}" == "--check" ]]; then
 	exit 1
 elif [[ $# -ne 0 ]]; then
-	printf 'usage: %s [--check]\n' "$0" >&2
+	printf 'usage: %s [--check|--print-version]\n' "$0" >&2
 	exit 2
 fi
 
