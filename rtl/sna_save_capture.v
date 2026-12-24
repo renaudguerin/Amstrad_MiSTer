@@ -9,7 +9,8 @@
 //  M1/T1 entry. This follows CPCSE's convention of live post-tick counters at an
 //  instruction boundary. An instruction whose predecessor ends with an
 //  internal tail (ADD HL,BC, INC HL) enters T1 up to 56 clocks before that
-//  edge, so T2 can still fall in the previous character.
+//  edge, so T2 can still fall in the previous character. The sync flags and
+//  Gate Array counts are read a few clocks later, once the pins have moved.
 //============================================================================
 
 module sna_save_capture
@@ -57,15 +58,18 @@ module sna_save_capture
 	wire integrated = crtc_type == 3 || crtc_type == 4;
 	wire hs = dyn_live[(8'hB0 - DYN_LO)*8 + 1];
 	reg m1_d, edge_d, hs_d, sampled, wait_hs;
-	reg [1:0] settle;
+	reg [2:0] settle;
 	wire launch = m1 && !m1_d;
 	wire sample_valid = sampled && !wait_hs && settle == 0;
 
-	// B0 low means the loader will not see this HSYNC fall again. Let
-	// the GA count it before freezing B2-B4, or the next IRQ slips a line.
-	// Type 2 publishes the pin one clock after the logical fall, then the
-	// GA counts it. Types 3/4 first delay the pin by one whole character.
-	// With B0 high the fall is still ahead and belongs to the replay.
+	// B0 and B2-B4 must agree about every sync edge. The Gate Array has
+	// counted each edge that B0 shows, and the replay produces all the others.
+	// So read both after the edges of this character have settled. Type 0
+	// moves its pins one clock after the tick and Type 1 five clocks after it.
+	// The Gate Array count is readable two clocks later, seven after the tick.
+	// Types 3/4 move their pins on the tick, but their Gate Array counts an
+	// HSYNC fall one character later. Keep B0 and wait for that count, or the
+	// next IRQ slips a line.
 	always @(posedge clk) begin
 		m1_d   <= m1;
 		edge_d <= char_edge;
@@ -75,12 +79,14 @@ module sna_save_capture
 			sampled    <= 1'b1;
 			dyn_sample <= dyn_live;
 			wait_hs    <= integrated && hs_d && !hs;
-			settle     <= hs ? 2'd0 : 2'd2;
+			settle     <= 3'd6;
 		end else if (wait_hs) begin
 			if (char_edge) wait_hs <= 1'b0;
 		end else if (settle != 0) begin
 			settle <= settle - 1'd1;
 			dyn_sample[(8'hB2 - DYN_LO)*8 +: 24] <= dyn_live[(8'hB2 - DYN_LO)*8 +: 24];
+			if (!integrated)
+				dyn_sample[(8'hB0 - DYN_LO)*8 +: 8] <= dyn_live[(8'hB0 - DYN_LO)*8 +: 8];
 		end
 	end
 
@@ -238,7 +244,7 @@ module sna_save_capture
 		hs_d         = 1'b0;
 		sampled      = 1'b0;
 		wait_hs      = 1'b0;
-		settle       = 2'd0;
+		settle       = 3'd0;
 		dyn_sample   = {8*DYN_BYTES{1'b0}};
 	end
 

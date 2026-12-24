@@ -78,6 +78,12 @@ replay uses the 40010 RTL, that identifies the simulation model.
   shows it later (C0-VSYNC-PIN-DELAY), so the pin, its delayed copies and the
   edge detector of the Gate Array restart from PPI port B, bit 0 of header 57h.
   A save between the two keeps the VSYNC interrupt in an even frame.
+- **Sync edges at the save:** The Gate Array has already counted every sync edge
+  that B0 shows, in B2–B4. The restored machine produces the others. The save
+  therefore reads B0 and B2–B4 together, after the pins that move at the start
+  of that character have settled (`rtl/sna_save_capture.v`). Otherwise a save as
+  VSYNC starts loses its interrupt. The check is `vsync-entry` in
+  `sim/sna_round_trip_test.cpp`, against uninterrupted execution.
 - **Open:** The state of these latches at the moment of saving is not in the
   file. A restored run can differ from an uninterrupted one:
   - With R8=1 or 3 and an unknown field, the restored run can start with the
@@ -115,6 +121,9 @@ replay uses the 40010 RTL, that identifies the simulation model.
     come. Type 0 cannot recover a partial first line.
   - R4, R5 or R9 written after C0=1 of the saved line: the comparisons use the
     registers as saved, not the ones that decided at C0<2.
+  - The Gate Array of types 3 and 4 counts an HSYNC fall one character after the
+    pin. A save on that fall already holds the later count. If the fall raises
+    an interrupt, the restored run takes it 1 µs early, once.
 - **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`,
   `type0_line_end_snapshot`, `type1_legacy_odd_wrap`.
 - **Derived controls.** `type1_v3_active_half_line` saves at C0=31, 32, 33

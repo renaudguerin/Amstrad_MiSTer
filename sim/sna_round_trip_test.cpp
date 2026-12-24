@@ -16,6 +16,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -605,6 +606,98 @@ bool check_vsync_match(VsyncSave point) {
     return first_vs == window && first_irq == window;
 }
 
+// The Gate Array raises an interrupt on the second HSYNC fall after a VSYNC
+// rise. The save must assign each of these edges to the file or to the replay
+// [CRTC-SNA-LATCHES]. An edge that both count, or neither, moves or loses the
+// interrupt. With R3=14, HSYNC falls before the VSYNC rise at R2=46, with it
+// at R2=50 and after it at R2=55. At R2=0 both pulses start together.
+// The guest logs PPI port B and the interrupted address, which advances by one
+// NOP per microsecond. Compare that log with uninterrupted execution.
+bool check_vsync_entry(bool plus, unsigned type) {
+    constexpr unsigned line = 64, row_start = 8 * line, handler_log = 0x3f80;
+    constexpr uint64_t window = 60 * line * clocks_per_character; // two interrupts
+    bool ok = true;
+    for (const unsigned r2 : {46u, 50u, 55u, 0u}) {
+        // Type 2 hides a VSYNC that starts during HSYNC (ACCC §15.6 p.157).
+        if (type == 2 && (r2 == 50 || r2 == 55)) continue;
+        // The Plus save waits for the DMA fetches that follow an HSYNC rise.
+        if (plus && r2 == 0) continue;
+        Program p(plus, type);
+        const uint8_t regs[] = {63, 40, uint8_t(r2), 0x8e, 38, 0, 25, 30, 0, 7};
+        std::copy(std::begin(regs), std::end(regs), p.header.begin() + 0x43);
+        p.header[0xab] = 29;                 // one row before VSYNC
+        p.header[0xb3] = 24;                 // past 32 lines at the resynchronisation
+        p.header[0x15] = handler_log & 255;  // DE
+        p.header[0x16] = handler_log >> 8;
+        std::fill(p.ram.begin() + 0x8000, p.ram.end(), 0);
+        p.org(0x8000);
+        p.db({0xed, 0x56, 0xfb});            // IM 1; EI; NOPs
+        p.org(0x38);
+        p.db({0xe1,                          // POP HL
+              0x01, 0x00, 0xf5, 0xed, 0x78,  // LD BC,F500; IN A,(C)
+              0x12, 0x13,                    // LD (DE),A; INC DE
+              0x7d, 0x12, 0x13,              // LD A,L; LD (DE),A; INC DE
+              0x7c, 0x12, 0x13,              // LD A,H; LD (DE),A; INC DE
+              0xfb, 0xe9});                  // EI; JP (HL)
+        auto log_of = [](const Bench& b) {
+            return std::vector<uint8_t>(b.ram.begin() + handler_log, b.ram.begin() + handler_log + 16);
+        };
+        auto text = [](const std::vector<uint8_t>& log) {
+            std::string s;
+            for (unsigned i = 0; i + 2 < log.size(); i += 3)
+                if (log[i + 1] | log[i + 2])
+                    s += (s.empty() ? "" : " ") + hex(log[i + 1] | (log[i + 2] << 8)) + (log[i] & 1 ? "/VS" : "");
+            return s.empty() ? std::string("none") : s;
+        };
+
+        // Characters from row entry. Also save where HSYNC falls on the first
+        // two lines of the pulse, the second of which raises the interrupt.
+        // Types 3/4 count that fall one character later, so a save on it
+        // restores the interrupt 1 us early.
+        const int fall = (r2 + 14) % line;
+        std::set<int> offsets = {-1, 0, 1, fall};
+        if (type <= 2) offsets.insert(fall + int(line));
+        std::map<uint64_t, std::pair<int, Saved>> saves;
+        for (const int offset : offsets) {
+            const unsigned at = row_start + offset; // from C4=29, C9=0, C0=0
+            const unsigned c0 = at % line, c9 = at / line % 8, c4 = 29 + at / line / 8;
+            const SavePoint sp = {"VSYNC entry, R2=" + std::to_string(r2), 0,
+                [=](const Bench& b, bool, const Program&) {
+                    return (b.obs.crtc & 0xfffff) == ((c9 << 15) | (c4 << 8) | c0);
+                },
+                [=](const std::vector<uint8_t>& s) {
+                    return s[0xa9] == c0 && s[0xab] == c4 && s[0xac] == c9 ? std::string() :
+                           "saved at C4=" + std::to_string(s[0xab]) + " C9=" + std::to_string(s[0xac]);
+                }};
+            const Saved s = save(plus, type, p, sp);
+            saves[s.edge] = {offset, s};
+        }
+        // One uninterrupted run covers every save point of this R2.
+        Bench reference(plus, type);
+        start(reference, p);
+        uint64_t now = 0;
+        for (const auto& point : saves) {
+            const int offset = point.second.first;
+            const auto& image = point.second.second.image;
+            while (now < point.first + window) { reference.tick(); ++now; }
+            Bench restored(plus, type);
+            restored.load(image, 64);
+            restored.until([&] { return restored.dut.sna_load; }, 4096, "VSYNC entry apply");
+            restored.tick();
+            restored.tick_many(window);
+            const auto want = log_of(reference), got = log_of(restored);
+            require(want[0] & 1, "the uninterrupted guest must take an interrupt during VSYNC");
+            if (want == got) continue;
+            ok = false;
+            std::cout << "  R2=" << r2 << " save at VSYNC" << std::showpos << offset << std::noshowpos
+                      << " B0=" << hex(image[0xb0]) << " B2-B4=" << unsigned(image[0xb2]) << ','
+                      << unsigned(image[0xb3]) << ',' << unsigned(image[0xb4]) << ": interrupts at "
+                      << text(want) << ", restored " << text(got) << '\n';
+        }
+    }
+    return ok;
+}
+
 // A v1/v2 register file still programs R0. V3 counters must not affect it.
 void check_legacy(bool plus, unsigned type, const Saved& saved) {
     for (unsigned version : {1u, 2u}) {
@@ -642,6 +735,12 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
                 if (!check_vsync_match(point)) ++failures;
         } else if (!check_vsync_match(VsyncSave::BeforeMid)) ++failures;
         std::cout << (failures ? "FAIL " : "PASS ") << machine << " vsync-match" << std::endl;
+        if (points.empty()) return failures ? 1 : 0;
+    }
+    if (only.empty() || std::find(only.begin(), only.end(), "vsync-entry") != only.end()) {
+        const bool ok = check_vsync_entry(plus, type);
+        failures += !ok;
+        std::cout << (ok ? "PASS " : "FAIL ") << machine << " vsync-entry" << std::endl;
         if (points.empty()) return failures ? 1 : 0;
     }
     require(!points.empty(), "no matching save points");

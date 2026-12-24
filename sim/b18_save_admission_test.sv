@@ -127,9 +127,9 @@ module b18_save_admission_test;
     endtask
 
     initial begin
-        // M1 and the character edge are tied active. Allow the first
-        // post-tick sample and both GA clocks before testing admission.
-        repeat (4) step();
+        // M1 and the character edge are tied active, so the first sample
+        // starts here. Let it settle well within one 64-clock character.
+        repeat (32) step();
         // A normal empty classic machine remains eligible and captures at the
         // next instruction boundary.
         request_save();

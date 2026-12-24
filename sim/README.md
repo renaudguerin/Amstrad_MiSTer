@@ -55,8 +55,9 @@ clock and place the direct R3 store at +9.
 
 Both legacy register-only loads and v3 restores follow owner reset and
 apply on CLKEN (rtl/sna_apply.v). For v3, take the reference chip’s
-post-tick snapshot outputs as in rtl/sna_save_capture.v and replay the
-same image on both chips. The single-model hash uses its own outputs.
+post-tick snapshot outputs and replay the same image on both chips. The
+single-model hash uses its own outputs. A production save reads the sync
+flags a few clocks later (rtl/sna_save_capture.v).
 Header AD holds the adjustment raster on Type 0 and C5 on Type 1.
 The Type 0 interlace VSYNC pin comes from PPI B separately from the
 logical pulse. This checks agreement across revisions. The directed
