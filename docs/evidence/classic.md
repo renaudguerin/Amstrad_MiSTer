@@ -2204,30 +2204,68 @@ from 21 December](#machine-identification).
   about eight dots, a plateau near +12 and a brief exit spike near +18.
   Full SHIFT P1 (IMG_4594–4596) moves +6.2, +8.1 and −14.9 dots when R3
   steps from 6 to 5 to 4 and back to 6.
-- **Tested by** `crt-response-test` and `crt-response-d3-sweep`. The latter
-  checks first and third fields against `crt_response_d3.h`. The original
-  fit used a fixed 256-clock primary. That synthetic case checks stability.
-  With both widths varied, the third field gets 201 of 204 regimes right
-  but the R3=3 mean absolute peak error is 51 dots. The ceilings record
-  regression limits. The D4 dip and spike are about a line early.
-- **Open.** The phase detector, gain bands and recharge thresholds are
-  inferred. Resolve the narrow-pulse response with matched primary and
-  secondary sweeps. The two-window collector accepts periods 641–16383
-  clocks to bound overlapping pulses and signed ages. The forward-trace
-  fit assumes nominal 64 µs lines and requires disjoint timing windows.
-  Neither bound is a measured limit of the monitor. The synthetic D3 fit
-  favoured an eight-count threshold for entering a higher gain band. The
-  measured responses do not settle the width of this hysteresis.
+- **Measured on 23 December 2026.** PAIR.DSK 01–07 on the same 6128
+  (IMG_5216–5222) changes the pulses on a band of lines. The table gives the
+  R3 values that the program sets. Rates and peaks are read from the
+  photographs, in dots, over the band.
+
+  | Page | R3 before and after | Primary in the band | Extra in the band | Band lines | Rate per line | Peak |
+  |---|---|---|---|---|---|---|
+  | 02 | 3 | 3 | 3 | 64 | −1.1 | −67 |
+  | 03 | 3 | none | none | 64 | −1.1 | −67 |
+  | 04 | 3 | none | 3 | 16 | −2.4 | −38 |
+  | 05 | 3 | 3 | 4 | 16 | −3.7 | −59 |
+  | 06 | 3 | 3 | 3 and 3 | 64 | −2.3 | −140 |
+  | 07 | 6 | none | 6 | 16 | −8 | −118 |
+
+  An equal narrow pair (02) drifts like missing sync (03). Its extra alone
+  (04) drifts faster, and so does a pair with a wider extra (05). Page 07
+  follows wide primaries where 04 follows narrow ones, so the two differ in
+  the preceding pulses as well as in the extra, and their difference cannot
+  be put down to the extra's width alone. Pages 02–06 return slowly and
+  speed up. Page 07 returns at about five dots per line. Positions come from
+  registering the printed raster code. They are good to about one line, and
+  to 1.5 dots at paper line 144 or 1–8 dots at 228.
+- **Simulated, not measured.** The pulse widths and positions come from
+  replaying the disk on this core: 256, 197, 133 and 69 clocks for R3=6, 5, 4
+  and 3. No oscilloscope trace of the Gate Array output exists.
+- **Fitted rule.** Each tip pulls the line. The phase detector has a stable
+  zero at lock, where the pull is back toward it, and an unstable one 84
+  clocks before half a line, where the pull is away from it. The pull is
+  linear in the distance from that zero, up to a limit proportional to the
+  tip's width above 21 clocks. Pulls add, and a constant bias gives the
+  free-run drift. In this rule the pair of page 02 drifts freely because
+  its two pulls cancel. The photographs show the equal rates, not the
+  cancellation.
+- **Tested by** `crt-response-test` and `crt-response-d3-sweep`.
+  `ctm644_pairs` replays `crt_response_pair.h` within 6 dots RMS, except
+  page 06. The sweep checks first and third fields against
+  `crt_response_d3.h`: 203 of 204 regimes are right, and the mean absolute
+  peak errors at R3=6, 5, 4 and 3 are 4.6, 3.9, 1.0 and 7.2 dots. A fixed
+  256-clock primary checks stability only.
+- **Open.** The slopes, limits, antiphase point and loop filter are fitted.
+  - Page 06 runs to about −165 dots before the renderer's clip and has not
+    returned when the next band starts. The photograph shows a steady upper
+    ruler. The second extra appears weaker than the first. A sweep of one
+    extra's position without a primary would show whether position or order
+    weakens it.
+  - The ramp ends too sharply near antiphase: R2=0B and 0C at R3=3 are 12
+    and 30 dots off, and 0C at R3=4 ramps where the monitor locks.
+  - R3=5 and 4 return up to six lines early, and the D4 exit undershoot of
+    one dot stays below half a dot.
+  - Antiphase follows half the learned period on other line lengths. No
+    measurement covers one. The two-window collector accepts periods of
+    641–16383 clocks to bound overlapping pulses and signed ages.
 
 ### VID-CTM-GAP
 
 - **Measured on 21 December 2026.** SHAKER D8 (IMG_4599–4604) removes HS
-  for six intervals from 8 through 64 lines. The ruler moves left by about
-  0.95 dots per missing line, then returns.
+  for six intervals from 8 through 64 lines. The ruler moves left by 0.88
+  dots per missing line over 8 lines and 1.0 over 64, then returns.
 - **Tested by** `ctm644_missing_hsync` using `crt_response_d8.h` and
   `ctm644_vs_hold`. A window masked by VS cannot establish missing HS.
-- **Open.** Coincidence discharge rates of six and seven fit these gaps.
-  Measure every return line after gaps of 18–22 and 28–32 lines.
+- **Open.** The gap ends follow the ruler within 2 dots. The faster drift of
+  long gaps comes from the loop filter, whose constants are fitted.
 
 ### VID-CTM-WEAK
 
@@ -2244,9 +2282,8 @@ from 21 December](#machine-identification).
   about −10, −20 and −40 dots. All four settled pages return right by 208.
 - **Tested by** `ctm644_pulse_selection`, `ctm644_hold` and `ctm644_coast`
   with the sampled curves in `crt_response_pulse.h` and `crt_response_hold.h`.
-- **Open.** The separator time constant, peak attack and decay, coincidence
-  penalty, half-weight cutoff and tracking span are fitted. Spans of 15.5
-  through 18 dots can all account for page 04. PULSE 07 and
+- **Open.** The separator time constant and the peak's attack and release are
+  fitted. PULSE 07 and
   settled COAST 01 give the same pulses but different absolute positions at
   line 208. Repeat both with one camera position and a common reference.
   The launch image (IMG_5151) lacks an undisturbed upper reference.

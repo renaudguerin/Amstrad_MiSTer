@@ -12,8 +12,9 @@
 // drifted line (paper line 81+gap); t=1 is the first line corrected by the
 // first returning HSYNC. t=6 and t=14 fall on blank rasters between rows.
 // Registration: about one dot on clean features, more during steep changes;
-// not a confidence interval. These values are distinct from the older
-// left/right glyph-edge estimates of the gap end kept in the bench.
+// not a confidence interval. They replace older glyph-edge estimates of
+// the gap end (-19.1, -45.2 and -58.7 dots at 24, 48 and 64 lines), which
+// disagree with this ruler by more than their own tolerance.
 static constexpr double kBlank = NAN;
 struct D8Ruler { int gap; double dots[17]; };
 static const D8Ruler kD8Ruler[] = {

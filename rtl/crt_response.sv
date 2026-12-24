@@ -14,8 +14,8 @@
 //    clock, so no decision waits for a timestamp subtraction. Its next state
 //    is one combinational pass over the registered state, in event order;
 //  - the BACK runs the monitor's horizontal AFC. A fixed-latency pipeline
-//    accumulates every qualified GA pulse of a window, updates phase,
-//    velocity and charge once per finalized window, and publishes one
+//    adds up the pulls of every GA pulse of a window, updates phase and
+//    velocity once per finalized window, and publishes one
 //    displacement per acquisition HS from the phase strictly before it.
 //    Nothing in the front reads back state;
 //  - the RENDERER transports the timing tuple through 512 clocks and reads
@@ -76,15 +76,15 @@ module crt_response (
     // Sync separator input: one pole on the GA pin. The level a tip reaches
     // grows with its width, and a tip that follows another closely starts
     // from the charge left behind. The back decides what the level is worth.
-    // MODEL LIMIT [VID-CTM-WEAK] The separator time constant is about 85 clocks (1.3 us).
+    // MODEL LIMIT [VID-CTM-WEAK] The separator time constant is about 64 clocks (1 us).
     localparam logic signed [17:0] SEP_FULL = 18'sd65520;
     logic [15:0] sep_q;
     logic signed [17:0] sep_gap;
     logic [5:0] line_level_q, line_level;
     assign sep_gap = (ga_hs ? SEP_FULL : 18'sd0) - $signed({2'b00,sep_q});
-    always_ff @(posedge clk) // step gap*3/256
+    always_ff @(posedge clk) // step gap/64
         if(reset) sep_q <= 0;
-        else sep_q <= 16'($signed({2'b00,sep_q}) + 18'((20'(sep_gap)+(20'(sep_gap)<<<1))>>>8));
+        else sep_q <= 16'($signed({2'b00,sep_q}) + (sep_gap>>>6));
 
     task automatic clear_receiver;
         begin
@@ -286,99 +286,54 @@ module crt_response (
 
     // ----------------------------------------------------------------- back
     // Horizontal AFC of the CTM644 monitor, one update per finalized window.
-    // HARDWARE VERIFIED [VID-CTM-TRACK] Changing pulse placement can switch D3 from drift to lock.
-    // MODEL LIMIT [VID-CTM-TRACK] The fixed-primary fit misses narrow equal-pulse peaks by up to 54 dots.
-    // Units: x is Q8.8 dots, positive rightward. Pulse phase is Q4 dots
-    // (1 clock = 4) from the nominal primary start: a 256-clock primary on
-    // its learned rise has start -512 and midpoint 0. Areas count whole
-    // dots of the measured width, w>>2.
-    localparam int REF_START = 512;    // reference primary: 256 clocks
-    localparam int PRIM_EARLY = 1440;  // primary window: -1440 <= mid <= 512
-    localparam int PRIM_LATE = 512;    // coincidence gate is mid < 512
-    localparam int CLIFF_A = 7297;     // forward-trace Regime A below this
-    localparam int CLIFF_B = 7936;     // ... Regime B from this start
-    localparam int FLIP = 7328;        // cliff transition zero crossing
-    localparam int CLIFF_SPAN = 640;
-    // An empty calibrated window outside VS discharges the coincidence
-    // charge by CD_MISS, so a long missing-HSYNC gap returns in a faster band.
-    // HARDWARE VERIFIED [VID-CTM-GAP] The D8 ruler drifts 0.95 dots left per missing line.
-    // MODEL LIMIT [VID-CTM-GAP] Each missing line outside VS removes six counts of charge.
-    localparam int CD_EARLY = 76, CD_LATE = 52, CD_BIAS = 20, CD_MISS = 6;
-    localparam int FREE_RUN = -243;    // D8: -0.9492 dots per missing line
-    localparam int X_MAX = 28672;      // +/-112 dots
-    localparam int TAPER_SPAN = 1280, LO_SPAN = 2816;
-    localparam int DX_MIN = -1792, DX_FLOOR = -356;
+    // Every tip that passes the sync separator pulls the line. The phase
+    // detector has two zeros. Lock is stable: the pull is back toward it.
+    // Antiphase, just before half a line, is unstable: the pull is away from
+    // it, on toward the lock point on that side. Either pull grows with the
+    // distance from its zero, up to a limit set by the tip's width. The pulls
+    // of a window add up, a constant leftward bias stands for the
+    // free-running oscillator, and the loop filter integrates the result,
+    // with x and u in Q8 dots and v in Q12:
+    //   u = clamp(sum of pulls) - BIAS
+    //   x += u + (v>>>4);  v += (3*u>>>4) - (3*v>>>6)
+    // A window without a tip is a missing line and leaves u = -BIAS, unless
+    // VS covered it: then the whole state holds.
+    // HARDWARE VERIFIED [VID-CTM-TRACK] An equal narrow pair drifts like missing sync, its extra alone faster.
+    // MODEL LIMIT [VID-CTM-TRACK] Pulls add, so the pair's primary and extra cancel.
+    // HARDWARE VERIFIED [VID-CTM-GAP] The D8 ruler drifts 0.9 to 1.0 dot left per missing line.
+    // MODEL LIMIT [VID-CTM-TRACK] The slopes, limits, antiphase point and filter constants are fitted.
+    // MODEL LIMIT [VID-CTM-TRACK] Two extras on each line drift 25 dots too far (PAIR 06).
+    // MODEL LIMIT [VID-CTM-TRACK] Antiphase follows half the learned period on other line lengths.
+    // Units: x, phase and pulls are Q8 dots, positive rightward (1 clock = 64),
+    // and v is Q12 dots per line. Phase is that of the tip's midpoint.
+    localparam int REST = 274;       // half clocks: a 256-clock tip + 9 clocks
+    localparam int ANTIPHASE = 84*64; // the unstable zero, before half a line
+    localparam int WIDTH_MIN = 21;   // clocks; a narrower tip pulls nothing
+    localparam int BIAS = 226;       // free run; x rests 0.1 dot left of 0
+    localparam int PULL_MAX = 1664;
+    localparam int X_MAX = 255*256;  // beyond the renderer's reach
     // Sync separator. A tip counts by how its level at the fall compares with
     // a held peak: full weight at or above the peak, one 64th less per loss
-    // unit below it, nothing from 64 units (30% down). The peak follows a
-    // stronger window quickly and forgets 14/64 of a
-    // unit per window, 26/64 when no tip gets through. Below full weight
-    // a tip acts as a shorter one. At zero weight it is absent, and a
-    // window left empty is a missing line.
+    // unit below it, nothing from 64 units (27% down). The peak follows a
+    // stronger window quickly and forgets 18/64 of a unit per window, 80/64
+    // when no tip gets through.
     // HARDWARE VERIFIED [VID-CTM-WEAK] A narrow extra has little effect beside a strong primary.
     // HARDWARE VERIFIED [VID-CTM-WEAK] A lone weak primary initially drifts like missing sync.
     // HARDWARE VERIFIED [VID-CTM-WEAK] All four settled COAST rulers return right after the burst.
-    // MODEL LIMIT [VID-CTM-WEAK] Peak tracking and residual drift persist through empty VS windows.
-    // Loss is -176*ln(level), level in 64ths, entry 63 first.
+    // MODEL LIMIT [VID-CTM-WEAK] The peak's attack and release rates are fitted.
+    // Loss is -204*ln(level), level in 64ths, entry 63 first.
     localparam logic [63:0][7:0] SEP_LOSS = {
-        8'd1,8'd4,8'd7,8'd10,8'd13,8'd16,8'd19,8'd22,8'd25,8'd28,8'd32,8'd35,8'd38,8'd42,8'd45,8'd49,
-        8'd52,8'd56,8'd60,8'd64,8'd68,8'd72,8'd76,8'd81,8'd85,8'd89,8'd94,8'd99,8'd104,8'd109,8'd114,8'd119,
-        8'd125,8'd130,8'd136,8'd142,8'd149,8'd155,8'd162,8'd169,8'd176,8'd184,8'd192,8'd200,8'd209,8'd218,8'd228,8'd239,
-        8'd250,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255};
+        8'd2,8'd5,8'd8,8'd11,8'd15,8'd18,8'd22,8'd25,8'd29,8'd33,8'd37,8'd40,8'd44,8'd48,8'd52,8'd57,
+        8'd61,8'd65,8'd70,8'd74,8'd79,8'd84,8'd88,8'd93,8'd98,8'd104,8'd109,8'd115,8'd120,8'd126,8'd132,8'd138,
+        8'd145,8'd151,8'd158,8'd165,8'd172,8'd180,8'd188,8'd196,8'd204,8'd213,8'd223,8'd232,8'd242,8'd253,8'd255,8'd255,
+        8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255};
     localparam logic [13:0] PEAK_NONE = {8'd255,6'd0}; // admits any tip
-    localparam logic [13:0] PEAK_RELEASE = 14'd14, EMPTY_RELEASE = 14'd26;
-    localparam logic [13:0] PEAK_ATTACK = 14'd64, ATTACK_KNEE = 14'd2048;
-    localparam logic [6:0] HALF_WEIGHT = 7'd32;
-    localparam int DRIFT_LIMIT = (-FREE_RUN)/2;
-    // MODEL LIMIT [VID-CTM-TRACK] Use forward-trace terms only when their window cannot overlap flyback.
-    localparam int CAL_PERIOD = (CLIFF_B + PRIM_EARLY) / 4;  // 2344 clocks
+    localparam logic [13:0] PEAK_RELEASE = 14'd18, EMPTY_RELEASE = 14'd80;
+    localparam logic [13:0] PEAK_ATTACK = 14'd80, ATTACK_KNEE = 14'd3584;
 
-    // Per gain band, mode 0..3: deep fast-catch .. slow lock.
-    // Linear span of the phase detector on the early side, Q4 dots. Beyond it
-    // the primary's pull stops growing, and once the line itself is displaced
-    // further than the span the soft lower frequency limit applies. The two
-    // tracking bands hold a larger phase error than the two catching bands.
-    // HARDWARE VERIFIED [VID-CTM-WEAK] PULSE 04 holds the ruler 14.6 dots left for 64 lines.
-    // MODEL LIMIT [VID-CTM-WEAK] The tracking bands tolerate a larger phase error.
-    function automatic logic signed [11:0] span_m(input logic [1:0] m);
-        span_m = m>=2'd2 ? 12'sd256 : 12'sd192;
-    endfunction
-    function automatic logic signed [11:0] sat_m(input logic [1:0] m);
-        case(m) 2'd0: sat_m=12'sd212; 2'd1: sat_m=12'sd152; 2'd2: sat_m=12'sd82; default: sat_m=12'sd20; endcase
-    endfunction
-    function automatic logic signed [11:0] knee_m(input logic [1:0] m);
-        case(m) 2'd0: knee_m=-12'sd324; 2'd1: knee_m=-12'sd296; 2'd2: knee_m=-12'sd244; default: knee_m=-12'sd184; endcase
-    endfunction
-    function automatic logic signed [11:0] dx_max_m(input logic [1:0] m);
-        dx_max_m = m==2'd0 ? 12'sd1600 : (m==2'd1 ? 12'sd1152 : 12'sd1280);
-    endfunction
-    function automatic logic [3:0] ki_m(input logic [1:0] m);
-        ki_m = m==2'd3 ? 4'd10 : (m==2'd2 ? 4'd5 : 4'd4);
-    endfunction
-    function automatic logic [2:0] vdec_m(input logic [1:0] m);
-        vdec_m = m==2'd3 ? 3'd4 : 3'd3;
-    endfunction
-    function automatic logic signed [9:0] vmax_m(input logic [1:0] m);
-        case(m) 2'd0: vmax_m=10'sd200; 2'd1: vmax_m=10'sd176; 2'd2: vmax_m=10'sd144; default: vmax_m=10'sd16; endcase
-    endfunction
-
-    // AFC state: phase, loop-filter velocity, coincidence charge and the
-    // gain band it selects. The band follows cd[7:6] with uniform
-    // hysteresis: falling charge drops to its band at once, rising charge
-    // enters the next band 8 counts above its boundary.
-    // MODEL LIMIT [VID-CTM-TRACK] Only the synthetic D3 fit supports the eight-count hysteresis.
-    logic signed [15:0] afc_x;
-    logic signed [9:0] afc_v;
-    logic [7:0] afc_cd;
-    logic [1:0] afc_mode;
+    logic signed [16:0] afc_x;    // phase
+    logic signed [15:0] afc_v;    // loop-filter velocity
     logic [13:0] sep_peak;        // loss of the held peak, 1/64 units
-    logic [6:0] afc_drift;        // residual leftward bias, Q8 dots/line
-    logic calibrated;
-    // c is cd in steps of 8 counts.
-    function automatic logic [1:0] next_mode(input logic [1:0] m, input logic [4:0] c);
-        next_mode = c[4:3]<m || (c[4:3]>m && c[2:0]!=3'd0) ? c[4:3] : m;
-    endfunction
-    assign calibrated = period_nominal_q > 16'(CAL_PERIOD);
 
     // r0: the front's record for edge t.
     logic r0_clr, r0_pulse, r0_fin, r0_vs;
@@ -389,236 +344,118 @@ module crt_response (
     // Pulse path. Stage k registers at t+k. x enters at stage 2 and the
     // window accumulators at stage 6. The first pulse that can follow a
     // finalization falls 8 clocks after it (a rise on the deadline), so it
-    // reads the x and charge that finalization writes at t+9.
-    localparam logic [2:0] K_NONE = 3'd0, K_EARLY = 3'd1, K_LATE = 3'd2,
-                           K_CLIFF = 3'd3, K_A = 3'd4, K_B = 3'd5;
-    logic s1_v; logic signed [19:0] s1_ts, s1_tsp, s1_tc, s1_te, s1_tep, s1_ts8; logic [6:0] s1_wd, s1_a; logic [7:0] s1_loss;
-    logic s2_v; logic signed [19:0] s2_tc, s2_tsw, s2_tew, s2_sd; logic [6:0] s2_wd, s2_a;
-    logic s3_v; logic [2:0] s3_kind; logic signed [11:0] s3_m, s3_const;
-    logic s3_gate, s3_ext; logic signed [19:0] s3_lo, s3_hi; logic [12:0] s3_dist, s3_tsa; logic [6:0] s3_wd;
-    logic s4_v; logic [2:0] s4_kind; logic signed [19:0] s4_lo_pp, s4_hi_pp; logic signed [11:0] s4_const;
-    logic s4_gate, s4_ext; logic [6:0] s4_ov, s4_wd; logic [12:0] s4_dist, s4_tsa;
-    logic s5_v, s5_sub, s5_a, s5_gate, s5_ext; logic signed [19:0] s5_add; logic [6:0] s5_ov, s5_wd;
-    logic [12:0] s5_dist, s5_tsa;
-    // Window accumulators. Widths hold a legal line of 9-clock tips.
-    logic signed [23:0] acc_q;
-    logic signed [11:0] acc_bal;     // coincidence: inside minus outside
-    logic [13:0] acc_ext;            // dots of non-coincident pulses
-    logic [12:0] acc_dist, acc_tsa;  // Regime A minima
-    logic [6:0] acc_regw;            // Regime A dots, saturating
-    logic acc_has, acc_strong;
-    logic [7:0] acc_loss;            // loss of the strongest tip
-    logic acc_weak;                  // primary tip below half weight
-    // Finalization path: F0 at t+7 reads the accumulators, F1 the
-    // velocity, F2 writes x, v and charge at t+9.
+    // reads the x and peak that finalization writes by t+9.
+    logic [5:1] s_v;
+    logic signed [22:0] s1_phase, s2_phase, s3_dist, s4_pull;
+    logic signed [19:0] s5_pull;
+    logic [7:0] s1_over;
+    logic [6:0] s1_weight;
+    logic [7:0] s2_limit, s3_limit, s4_limit; // width in effect, clocks
+    logic s3_far;
+    // Window accumulators. A legal line of back-to-back tips stays below 2^17.
+    logic signed [19:0] acc_pull;
+    logic [7:0] acc_loss;         // loss of the strongest tip
+    logic acc_has;                // a tip got through
+    // Finalization path: F0 at t+7 reads the accumulators, F1 adds the bias,
+    // F2 writes x and v at t+9.
     logic [6:1] fin_d, fin_vs_d;
-    logic g_v, g_hold, g_empty, g_weak; logic [1:0] g_mode;
-    logic signed [23:0] g_raw; logic signed [11:0] g_knee; logic signed [15:0] g_cdd;
-    logic h_v, h_empty; logic [1:0] h_mode; logic signed [11:0] h_dx; logic [7:0] h_cd;
+    logic g_v, h_v;
+    logic signed [11:0] g_pull, h_u;
     // Clear applies at t+9, behind every earlier event.
     logic [8:1] clr_d;
 
-    logic signed [19:0] b_ts, b_sd, b_sd_end, b_tsw, b_tew, b_mag, b_diff, b_p, b_s;
-    logic signed [11:0] b_err, b_span;
-    logic [2:0] b_kind;
-    logic b_primary, b_hold;
     logic [7:0] b_loss;
     logic signed [8:0] b_below;
-    logic [6:0] b_a;
-    logic [12:0] b_wa;
-    logic [11:0] b_base;
-    logic [13:0] b_strongest, b_peak, b_release, b_rise;
-    logic signed [15:0] b_margin, b_penalty;
-    logic signed [11:0] b_m, b_const;
-    logic signed [19:0] b_lo_pp, b_hi_pp;
-    logic [6:0] b_ov;
-    logic [7:0] b_taper;
-    logic [6:0] b_tlo;
-    logic signed [23:0] b_knee_dx;
-    logic signed [11:0] b_dx;
-    logic signed [11:0] b_cd;
-    logic signed [16:0] b_x;
-    logic signed [11:0] b_vn;
+    logic [6:0] b_weight;
+    logic [14:0] b_product;
+    logic signed [22:0] b_half, b_limit;
+    logic b_hold;
+    logic [13:0] b_strongest, b_release, b_rise, b_peak;
+    logic signed [18:0] b_x;
 
     always_comb begin
         // Stage 1: weight of the tip against the held peak.
         b_loss = SEP_LOSS[r0_level];
         b_below = $signed({1'b0,b_loss})-$signed({1'b0,sep_peak[13:6]});
-        b_a = b_below<=0 ? 7'd64 : (b_below>=9'sd64 ? 7'd0 : 7'd64-7'(b_below));
-        // Stage 2: weighted dots, as shift/add partial products.
-        b_wa = 0;
-        for(int k=0;k<7;k++) if(s1_a[k]) b_wa = b_wa + (13'(s1_wd)<<k);
-        // Stage 2: apply x. One wrap by the learned period puts a pulse
-        // that precedes the nominal primary on the previous forward trace.
-        b_ts = s1_ts + 20'(afc_x>>>4);
-        b_sd = (s1_ts8 + 20'(afc_x>>>4))>>>4;
-        b_tsw = b_ts<0 ? s1_tsp + 20'(afc_x>>>4) : b_ts;
-        b_tew = b_ts<0 ? s1_tep + 20'(afc_x>>>4) : s1_te + 20'(afc_x>>>4);
-        // Stage 3: classify by midpoint, then by effective forward-trace
-        // phase. Old charge selects the early-side saturation.
-        // Early side: linear span, then the band's saturation: deep
-        // fast-catch saturates, the others taper back toward it.
-        b_mag = -s2_tc;
-        b_span = span_m(afc_mode);
-        if(b_mag<=20'(b_span)) b_err = 12'(b_mag);
-        else if(sat_m(afc_mode)>=b_span) b_err = b_mag<20'(sat_m(afc_mode)) ? 12'(b_mag) : sat_m(afc_mode);
-        else b_err = (20'(b_span)<<<1)-b_mag>20'(sat_m(afc_mode)) ? 12'((20'(b_span)<<<1)-b_mag) : sat_m(afc_mode);
-        b_sd_end = s2_sd + 20'($signed({1'b0,s2_wd}));
-        b_diff = s2_tsw-20'(FLIP);
-        b_diff = b_diff<-(20'(CLIFF_SPAN)) ? -(20'(CLIFF_SPAN)) : (b_diff>20'(CLIFF_SPAN) ? 20'(CLIFF_SPAN) : b_diff);
-        b_kind = K_NONE; b_m = 0;
-        b_primary = s2_tc>=-(20'(PRIM_EARLY)) && s2_tc<=20'(PRIM_LATE);
-        if(s2_a==0) b_kind = K_NONE;
-        else if(b_primary) begin
-            b_kind = s2_tc>=0 ? K_LATE : K_EARLY;
-            b_m = s2_tc>=0 ? 12'(s2_tc) : b_err;
-        end else if(calibrated) begin
-            if(s2_tew<20'(CLIFF_A)) b_kind = K_A;
-            else if(s2_tsw<20'(CLIFF_B)) begin b_kind = K_CLIFF; b_m = 12'(b_diff); end
-            else b_kind = K_B;
-        end
-        // Regime A pulls 928 + 16 per dot at full weight, the base scaling
-        // as 29/2 per 64th. Regime B pushes 28 per dot, 32w - 4w.
-        b_base = (12'(s2_a)<<5)-(12'(s2_a)<<1)-12'(s2_a);
-        b_const = b_kind==K_A ? -(12'(b_base>>1))-12'({s2_wd,4'b0}) : 12'({s2_wd,5'b0})-12'({s2_wd,2'b0});
-        // Stage 4: area products as two shift/add partial sums.
-        b_lo_pp = 0; b_hi_pp = 0;
-        for(int k=0;k<4;k++) if(s3_wd[k]) b_lo_pp = b_lo_pp + (20'(s3_m)<<<k);
-        for(int k=4;k<7;k++) if(s3_wd[k]) b_hi_pp = b_hi_pp + (20'(s3_m)<<<(k-4));
-        b_ov = s3_hi>s3_lo ? 7'(s3_hi-s3_lo) : 7'd0;
-        // Stage 5: gains (3/64 on the cliff, 3/32 elsewhere).
-        b_p = s4_lo_pp + (s4_hi_pp<<<4);
-        b_s = s4_kind==K_CLIFF ? (b_p>>>5)+(b_p>>>6) : (b_p>>>4)+(b_p>>>5);
-        // F0: a current-limited attack of one loss unit per window
-        // near the peak, plus 1/4 of any overdrive beyond 32 units.
-        // Clip both attack and release at the strongest tip.
-        b_hold = !acc_has && (fin_vs_d[6] || !calibrated);
+        b_weight = b_below<=0 ? 7'd64 : (b_below>=9'sd64 ? 7'd0 : 7'd64-7'(b_below));
+        // Stage 2: weighted width, as shift/add partial products.
+        b_product = 0;
+        for(int k=0;k<7;k++) if(s1_weight[k]) b_product = b_product + (15'(s1_over)<<k);
+        // Stage 3: half a line, 32 per clock of the learned period.
+        b_half = 23'(period_nominal_q)<<<5;
+        // Stage 5: 8 per clock of weighted width.
+        b_limit = 23'({s4_limit,3'b0});
+        // F0: a current-limited attack near the peak, plus 1/8 of any
+        // overdrive beyond 56 units. Both directions stop at the strongest tip.
+        b_hold = !acc_has && fin_vs_d[6];
         b_release = acc_has ? PEAK_RELEASE : EMPTY_RELEASE;
         b_strongest = {acc_loss,6'd0};
         b_rise = sep_peak-b_strongest;
         if(b_strongest>=sep_peak)
             b_peak = b_strongest-sep_peak>b_release ? sep_peak+b_release : b_strongest;
         else if(b_rise>ATTACK_KNEE)
-            b_peak = sep_peak-PEAK_ATTACK-((b_rise-ATTACK_KNEE)>>2);
+            b_peak = sep_peak-PEAK_ATTACK-((b_rise-ATTACK_KNEE)>>3);
         else
             b_peak = b_rise>PEAK_ATTACK ? sep_peak-PEAK_ATTACK : b_strongest;
-        // HARDWARE VERIFIED [VID-CTM-WEAK] HOLD 14 holds the ruler 14–15 dots left for 140 lines.
-        // MODEL LIMIT [VID-CTM-WEAK] Excess coincident area reduces the discharge from competing pulses.
-        b_margin = 16'(acc_bal)-16'(acc_ext);
-        b_penalty = 16'(acc_ext>>1);
-        if(b_margin>0) b_penalty = b_margin>=b_penalty ? 16'sd0 : b_penalty-b_margin;
-        // F0: knee taper near the cliff and for early Regime A starts.
-        b_taper = acc_dist<13'(TAPER_SPAN) ? 8'((13'(TAPER_SPAN)-acc_dist)>>3) : 8'd0;
-        b_tlo = acc_tsa<13'(LO_SPAN) ? 7'((13'(LO_SPAN)-acc_tsa)>>5) : 7'd0;
-        b_tlo = acc_regw>=7'd64 ? b_tlo : (acc_regw>=7'd48 ? b_tlo>>2 : (acc_regw>=7'd32 ? b_tlo>>3 : 7'd0));
-        // F1: soft lower frequency limit while ramping left, else clamp.
-        b_knee_dx = 24'(g_knee) + ((g_raw-24'(g_knee))>>>4);
-        if(g_raw>=24'(g_knee)) b_knee_dx = g_raw;
-        if(b_knee_dx<24'(DX_FLOOR)) b_knee_dx = 24'(DX_FLOOR);
-        // MODEL LIMIT [VID-CTM-WEAK] A primary below half weight releases the frequency limit.
-        if(afc_x<-(16'(span_m(g_mode))<<<4) && g_raw<24'(knee_m(g_mode)) && !g_weak) b_dx = 12'(b_knee_dx);
-        else b_dx = g_raw<24'(DX_MIN) ? 12'(DX_MIN) :
-                    (g_raw>24'(dx_max_m(g_mode)) ? dx_max_m(g_mode) : 12'(g_raw));
-        b_cd = 12'($signed({1'b0,afc_cd})) + 12'(g_cdd>=0 ? g_cdd>>>5 : g_cdd>>>4);
-        b_cd = b_cd<0 ? 12'sd0 : (b_cd>12'sd255 ? 12'sd255 : b_cd);
-        // F2: phase and velocity.
-        b_x = 17'(afc_x) + 17'(h_dx);
-        b_x = b_x<-(17'(X_MAX)) ? -(17'(X_MAX)) : (b_x>17'(X_MAX) ? 17'(X_MAX) : b_x);
-        b_vn = h_empty ? 12'(afc_v)-12'(afc_v>>>3) :
-               12'(afc_v)-12'(afc_v>>>vdec_m(h_mode))+12'(h_dx>>>ki_m(h_mode));
-        if(!h_empty) b_vn = b_vn<-(12'(vmax_m(h_mode))) ? -(12'(vmax_m(h_mode))) :
-                            (b_vn>12'(vmax_m(h_mode)) ? 12'(vmax_m(h_mode)) : b_vn);
+        // F2.
+        b_x = 19'(afc_x)+19'(h_u)+19'(afc_v>>>4);
     end
 
     always_ff @(posedge clk) begin
         r0_clr<=did_clear; r0_pulse<=f_pulse; r0_fin<=f_fin; r0_vs<=f_vs;
         r0_off<=f_off; r0_width<=f_width; r0_level<=f_level;
 
-        // Stage 1: phase of start, midpoint and 3/8 effective point, with
-        // and without one learned period.
-        s1_v<=r0_pulse; s1_wd<=r0_width[8:2]; s1_a<=b_a; s1_loss<=b_loss;
-        s1_ts<=(20'(r0_off)<<<2)-20'(REF_START);
-        s1_ts8<=(20'(r0_off)<<<2)-20'(REF_START)+20'sd8;
-        s1_tc<=(20'(r0_off)<<<2)-20'(REF_START)+20'({r0_width,1'b0});
-        s1_te<=(20'(r0_off)<<<2)-20'(REF_START)+20'(r0_width)+20'(r0_width>>1);
-        s1_tsp<=(20'(r0_off)<<<2)-20'(REF_START)+(20'(period_nominal_q)<<<2);
-        s1_tep<=(20'(r0_off)<<<2)-20'(REF_START)+(20'(period_nominal_q)<<<2)+20'(r0_width)+20'(r0_width>>1);
+        s_v<={s_v[4:1],r0_pulse};
+        // Stage 1.
+        s1_phase<=((23'(r0_off)<<<1)+23'($signed({1'b0,r0_width}))-23'(REST))<<<5;
+        s1_over<=r0_width>9'(WIDTH_MIN) ? 8'(r0_width-9'(WIDTH_MIN)) : 8'd0;
+        s1_weight<=b_weight;
+        if(r0_pulse && b_loss<acc_loss) acc_loss<=b_loss;
         // Stage 2.
-        s2_v<=s1_v; s2_wd<=b_wa[12:6]; s2_a<=s1_a; s2_sd<=b_sd; s2_tsw<=b_tsw; s2_tew<=b_tew;
-        s2_tc<=s1_tc+20'(afc_x>>>4);
-        if(s1_v && s1_loss<acc_loss) acc_loss<=s1_loss;
-        // Stage 3: kind, multiplicand and coincidence interval.
-        s3_v<=s2_v; s3_wd<=s2_wd; s3_kind<=b_kind; s3_m<=b_m; s3_const<=b_const;
-        // A primary midpoint at or after PRIM_LATE misses the gate.
-        s3_gate<=b_kind==K_EARLY || (b_kind==K_LATE && s2_tc<20'(PRIM_LATE));
-        s3_ext<=b_kind!=K_NONE && !(b_kind==K_EARLY || (b_kind==K_LATE && s2_tc<20'(PRIM_LATE)));
-        s3_lo<=s2_sd<-(20'(CD_EARLY)) ? -(20'(CD_EARLY)) : s2_sd;
-        s3_hi<=b_sd_end>20'(CD_LATE) ? 20'(CD_LATE) : b_sd_end;
-        s3_dist<=13'(20'(CLIFF_A)-s2_tew); s3_tsa<=13'(s2_tsw);
-        if(s2_v && s2_a>=HALF_WEIGHT) acc_strong<=1;
-        if(s2_v && b_primary && s2_a<HALF_WEIGHT) acc_weak<=1;
-        // Stage 4.
-        s4_v<=s3_v; s4_kind<=s3_kind; s4_lo_pp<=b_lo_pp; s4_hi_pp<=b_hi_pp; s4_const<=s3_const;
-        s4_gate<=s3_gate; s4_ext<=s3_ext; s4_ov<=b_ov; s4_wd<=s3_wd; s4_dist<=s3_dist; s4_tsa<=s3_tsa;
+        s2_phase<=s1_phase+23'(afc_x);
+        s2_limit<=b_product[13:6];
+        if(s_v[1] && s1_weight!=0) acc_has<=1;
+        // Stage 3: signed distance from the zero that governs the tip. The two
+        // ranges meet a quarter line from lock.
+        s3_far<=s2_phase<-(b_half>>>1) || s2_phase>=(b_half>>>1);
+        s3_dist<=s2_phase;
+        if(s2_phase<-(b_half>>>1)) s3_dist<=s2_phase+b_half+23'(ANTIPHASE);
+        else if(s2_phase>=(b_half>>>1)) s3_dist<=s2_phase-b_half+23'(ANTIPHASE);
+        s3_limit<=s2_limit;
+        // Stage 4: 3/8 of the distance, back toward lock, or 5/32 of it with
+        // its own sign, away from antiphase.
+        s4_pull<=s3_far ? ((26'(s3_dist)<<<2)+26'(s3_dist))>>>5 : -(((26'(s3_dist)<<<1)+26'(s3_dist))>>>3);
+        s4_limit<=s3_limit;
         // Stage 5.
-        s5_v<=s4_v && s4_kind!=K_NONE; s5_a<=s4_kind==K_A;
-        s5_sub<=s4_kind==K_LATE;
-        s5_add<=s4_kind==K_A || s4_kind==K_B ? 20'(s4_const) : b_s;
-        s5_gate<=s4_gate; s5_ext<=s4_ext; s5_ov<=s4_ov; s5_wd<=s4_wd; s5_dist<=s4_dist; s5_tsa<=s4_tsa;
-        // Stage 6: accumulate.
-        if(s5_v) begin
-            acc_q<=s5_sub ? acc_q-24'(s5_add) : acc_q+24'(s5_add);
-            if(s5_gate) acc_bal<=acc_bal+12'({s5_ov,1'b0})-12'(s5_wd);
-            if(s5_ext) acc_ext<=acc_ext+14'(s5_wd);
-            if(s5_a) begin
-                if(s5_dist<acc_dist) acc_dist<=s5_dist;
-                if(s5_tsa<acc_tsa) acc_tsa<=s5_tsa;
-                acc_regw<=8'(acc_regw)+8'(s5_wd)>8'd127 ? 7'd127 : acc_regw+s5_wd;
-            end
-            acc_has<=1;
-        end
+        s5_pull<=20'(s4_pull<-b_limit ? -b_limit : (s4_pull>b_limit ? b_limit : s4_pull));
+        // Stage 6.
+        if(s_v[5]) acc_pull<=acc_pull+s5_pull;
 
-        // F0: finalize with the old charge.
+        // F0.
         fin_d<={fin_d[5:1],r0_fin}; fin_vs_d<={fin_vs_d[5:1],r0_vs};
-        g_v<=fin_d[6];
+        g_v<=fin_d[6] && !b_hold;
         if(fin_d[6]) begin
-            g_empty<=!acc_has; g_hold<=b_hold; g_weak<=acc_weak;
-            // Without sync the loop bias leaks toward half free run
-            // (the velocity feedback nearly doubles it in fast catch).
-            // Round up so the leak reaches its limit. Weak tips steer
-            // phase and velocity at this bias. A strong tip removes it.
-            if(!b_hold) begin
-                sep_peak<=b_peak;
-                if(!acc_has) afc_drift<=afc_drift+7'((8'(DRIFT_LIMIT+31)-8'(afc_drift))>>5);
-                else if(acc_strong) afc_drift<=0;
-            end
-            g_mode<=afc_mode;
-            g_raw<=acc_q+24'(afc_v)-(acc_strong ? 24'sd0 : 24'($signed({1'b0,afc_drift})));
-            g_knee<=knee_m(afc_mode)+12'(b_taper)+12'(b_tlo);
-            g_cdd<=b_margin-b_penalty-16'(CD_BIAS);
-            acc_q<=0; acc_bal<=0; acc_ext<=0; acc_dist<=13'h1fff; acc_tsa<=13'h1fff;
-            acc_regw<=0; acc_has<=0; acc_strong<=0; acc_loss<=8'd255; acc_weak<=0;
+            if(!b_hold) sep_peak<=b_peak;
+            g_pull<=acc_pull<-20'(PULL_MAX) ? -12'(PULL_MAX) :
+                    (acc_pull>20'(PULL_MAX) ? 12'(PULL_MAX) : 12'(acc_pull));
+            acc_pull<=0; acc_loss<=8'd255; acc_has<=0;
             // synthesis translate_off
-            if(s5_v) $fatal(1,"pulse accumulated on its window's finalization");
+            if(s_v!=0) $fatal(1,"pulse in flight on its window's finalization");
             if(acc_has && (g_v || h_v)) $fatal(1,"loaded finalization within three clocks of another");
             // synthesis translate_on
         end
-        // F1: a missing line free-runs from the current velocity.
-        h_v<=g_v && !g_hold; h_empty<=g_empty; h_mode<=g_mode;
-        h_dx<=g_empty ? 12'(FREE_RUN)+12'(afc_v>>>1) : b_dx;
-        h_cd<=g_empty ? (afc_cd>8'(CD_MISS) ? afc_cd-8'(CD_MISS) : 8'd0) : b_cd[7:0];
+        // F1.
+        h_v<=g_v; h_u<=g_pull-12'(BIAS);
         // F2.
         if(h_v) begin
-            afc_x<=b_x[15:0]; afc_v<=b_vn[9:0]; afc_cd<=h_cd;
-            afc_mode<=next_mode(afc_mode,h_cd[7:3]);
+            afc_x<=b_x<-19'(X_MAX) ? -17'(X_MAX) : (b_x>19'(X_MAX) ? 17'(X_MAX) : 17'(b_x));
+            afc_v<=afc_v+16'(((14'(h_u)<<<1)+14'(h_u))>>>4)-16'(((18'(afc_v)<<<1)+18'(afc_v))>>>6);
         end
 
         clr_d<={clr_d[7:1],r0_clr};
         if(clr_d[8]) begin
-            afc_x<=0; afc_v<=0; afc_cd<=8'd255; afc_mode<=2'd3;
-            acc_q<=0; acc_bal<=0; acc_ext<=0; acc_dist<=13'h1fff; acc_tsa<=13'h1fff;
-            acc_regw<=0; acc_has<=0; acc_strong<=0; acc_loss<=8'd255; acc_weak<=0;
-            sep_peak<=PEAK_NONE; afc_drift<=0; g_v<=0; h_v<=0;
+            afc_x<=0; afc_v<=0; sep_peak<=PEAK_NONE;
+            acc_pull<=0; acc_loss<=8'd255; acc_has<=0; g_v<=0; h_v<=0;
         end
     end
 
@@ -627,16 +464,16 @@ module crt_response (
     // HS and none on or after it. The renderer consumes it at PREP.
     localparam int PUB_READ = 9;
     logic signed [9:0] pub_coord;
-    logic signed [17:0] pub_sum;
+    logic signed [18:0] pub_sum;
     logic pub_go;
     logic signed [7:0] pub_disp;
     always_ff @(posedge clk) begin
         // Two primed HS never fall within PREP clocks (+/-192 step bound).
         if(hs_rise && !invalidate_pixels && primed) pub_coord<=coordinate;
         pub_go<=prep[PUB_READ-1][1] && prep[PUB_READ-1][0];
-        pub_sum<=18'(afc_x)+(18'(pub_coord)<<<6)+18'sd128;
-        if(pub_go) pub_disp<=(pub_sum>>>8)<-18'sd112 ? -8'sd112 :
-                             ((pub_sum>>>8)>18'sd112 ? 8'sd112 : 8'(pub_sum>>>8));
+        pub_sum<=19'(afc_x)+(19'(pub_coord)<<<6)+19'sd128;
+        if(pub_go) pub_disp<=(pub_sum>>>8)<-19'sd112 ? -8'sd112 :
+                             ((pub_sum>>>8)>19'sd112 ? 8'sd112 : 8'(pub_sum>>>8));
         // Lines sampled before an invalidation are still in the back.
         if(invalidate_pixels) begin pub_go<=0; pub_disp<=0; end
     end
