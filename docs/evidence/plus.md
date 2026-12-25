@@ -16,6 +16,7 @@ probe programs named below are built from `scripts/diagnostics/`:
 | P1V3, P1R96, P1SWEEP | `plus_status2_probe.asm` |
 | PA7, PA8, PA9, PA10 | `pa7_dma_overlap.py`, `pa8_dma_aperture.py`, `pa9_write_phase.py`, `pa10_dma_probe.py` |
 | B20 cartridges | `b20_dma_probe.py` |
+| YROW.CPR, MAG.CPR | [plus_sprite.asm](../../scripts/diagnostics/plus_sprite.asm) |
 | PRI alias probe | `pri_alias_probe.py` |
 
 C0 values give the character in which a write or an event falls. SHAKER names
@@ -650,9 +651,13 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   the gap on at least eight lines at any boot phase.
 - **Basis:** revised Arnold V §2.1 says attribute writes leave the
   sprite enabled. It does not specify the first dot to change.
+- **Replayed by:** the [YROW and MAG replay](../../scripts/diagnostics/README.md#gx4000-sprite-attributes)
+  runs both cartridges on the production T80 and compares the entire
+  centre pattern against fixed controls with a free starting phase.
 - **Tested by:** `make -C sim/plus p4-sprites-regs` checks live Y,
-  shrinking and growing after the 2× edge, and X moves. The cartridge
-  replays compare against the fixed controls with a free starting phase.
+  source rows and columns, shrinking and growing after the 2× edge,
+  and X moves in both directions. The X cut when moving behind the
+  beam follows revised Arnold V §2.1 and remains unmeasured.
 - **Open:** the model applies both writes on the store dot. A single
   loop alternating Y and magnification would measure their relative
   delay. MAG did not exercise 1×, disable, wrap or simultaneous moves.

@@ -6,6 +6,33 @@ Run the relevant target through `python3 sim/select_tests.py --run` or consult [
 
 Keep exploratory probes in the private development checkout. Add their sources here when a public regression needs them.
 
+## GX4000 sprite attributes
+
+[plus_sprite.asm](plus_sprite.asm) builds the two original cartridges
+for [ASIC-SPRITE-ROW](../../docs/evidence/plus.md#asic-sprite-row).
+YROW changes Y over contrasting stripes. MAG changes height above
+and width below. Run at normal speed. No red should show
+through the centre. The wide sprite covers its right rail but leaves
+the gap to the right control clear.
+The [replay](plus_sprite.py) checks the fixed colours and requires
+one phase per frame for the entire 13 µs loop.
+
+```sh
+# From the project root, with sjasmplus and GHDL on PATH.
+(
+set -e
+out=$(mktemp -d)
+sjasmplus --raw="$out/YROW.CPR" scripts/diagnostics/plus_sprite.asm
+sjasmplus -DMAG --raw="$out/MAG.CPR" scripts/diagnostics/plus_sprite.asm
+make -C sim/plus d5-boot-build
+for probe in YROW MAG; do
+    sim/plus/obj_dir/d5_boot/d5_boot --capture-cpr "$out/$probe.CPR" \
+        --model GX4000 --frames 1 --settle-ms 250 --output "$out/$probe.raw"
+    python3 scripts/diagnostics/plus_sprite.py "$probe" "$out/$probe.raw"
+done
+)
+```
+
 ## CPC 664 R4 rematch during vertical adjustment
 
 `make -C sim classic-r4-rematch-test` assembles Z1 and Z1L from

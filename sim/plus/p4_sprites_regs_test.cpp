@@ -166,6 +166,26 @@ void live_width() {
 		if (dots[x].on) fail("sprite visible past its 4x edge");
 }
 
+// MAG.CPR distinguishes the two scales inside their common area too.
+// At offset 12 the two source indices are 3 and 6, on opposite bands.
+void live_scale() {
+	Bench b;
+	sprite_zero(b);
+	b.page_write(0x2004, 0x0f);
+	auto height = b.line(12, {{kX + 12, 0x2004, true, 0x0e, 4}});
+	require_row(height, kX, kX + 12, 3, "4x height", true);
+	require_row(height, kX + 12, kX + 64, 6, "2x height", true);
+
+	// Transpose the row colours so that each column has its own colour.
+	for (unsigned k = 0; k < 256; ++k)
+		b.page_write(k, std::min(k % 16 + 1, 15U));
+	b.page_write(0x2004, 0x0f);
+	b.line(300);
+	auto width = b.line(12, {{kX + 12, 0x2004, true, 0x0b, 4}});
+	require_row(width, kX + 8, kX + 12, 2, "4x column", true);
+	require_row(width, kX + 12, kX + 14, 6, "2x column", true);
+}
+
 // §2.1: 16x16 pixels at (X, Y), colour c from palette entry 16+c.
 void page_to_display() {
 	Bench b;
@@ -213,6 +233,15 @@ void x_writes() {
 	};
 	cut(5, kX, 0x2000, kX + 60, kX + 60);         // low byte
 	cut(7, kX + 60, 0x2001, 1, kX + 60 + 256);    // high byte
+
+	// Model limit: moving left behind the beam cuts even when the
+	// current dot would lie inside the newly positioned sprite.
+	b.page_write(0x2001, 0);
+	b.page_write(0x2000, kX);
+	b.line(300);
+	require_row(b.line(9, {{kX + 5, 0x2000, true, kX - 4, 4}}),
+	            kX, kX + 5, 9, "move behind the beam");
+	require_row(b.line(10), kX - 4, kX + 12, 10, "line after moving left");
 }
 
 // §2.1: a pixel-data access hides that sprite for the access and a short tail,
@@ -347,6 +376,7 @@ int main(int argc, char** argv) {
 		page_to_display();
 		late_y_write();
 		live_width();
+		live_scale();
 		x_writes();
 		pixel_access();
 		std::printf("PASS p4-sprites-regs: page to display, late Y, live width, X moves, and pixel access\n");
