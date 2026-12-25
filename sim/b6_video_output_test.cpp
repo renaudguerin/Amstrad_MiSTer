@@ -16,6 +16,8 @@ struct Bench {
     bool check_obs=false;
     bool progressive=false;
     unsigned first_active_dot=0;
+    unsigned hs_rises=0;
+    bool prev_vga_hs=false;
     Bench() {
         d.ce_16=0; d.native_cadence=0; d.raw_crt=0; d.pixel_vblank=0; d.plus_mode=1;
         d.mode=0; d.scale=0; d.ar=0; d.integer_scale=0; d.mix=0; d.plus_display=0;
@@ -39,6 +41,8 @@ struct Bench {
             const bool sampled=check_obs&&d.ce_16;
             const unsigned p_hs=d.hs,p_vs=d.vs,p_hbl=d.hbl,p_vbl=d.vbl,p_field=d.field_in;
             d.CLK_VIDEO=0; d.eval(); d.CLK_VIDEO=1; d.eval(); ++clocks;
+            if(d.VGA_HS && !prev_vga_hs) ++hs_rises;
+            prev_vga_hs = d.VGA_HS;
             if(check_obs) {
                 require(d.obs_native_cadence==1,"supported settings flagged as non-native");
                 require(d.obs_ce_pix==d.ce_16,"tap is not on the native dot enable");
@@ -271,6 +275,128 @@ int main(int argc,char**argv) {
         for (unsigned y = 0; y < 320; ++y) doubled_pixels += scanlines.line(y);
         scanlines.require(doubled_pixels == 2 * 672 * 216,
                           "Narrow must crop before scan doubling");
+
+        // CTM-644 simulation (native_cadence=1, raw_crt=0) suppresses HQ2x
+        // (scale=1) at every output consumer: no silent scandoubling, native
+        // dot cadence, and en270p/vertical crop stay available just like None.
+        // Scanline modes (scale=2, 3), forced_scandoubler, and leaving back to
+        // Full/Raw pixels must preserve their existing scandoubling behavior.
+        {
+            Bench ctm;
+            ctm.progressive = true;
+            ctm.d.native_cadence = 1;
+            ctm.d.raw_crt = 0;
+            ctm.d.scale = 1; // saved HQ2x ("HQ2x (unavailable)" in OSD)
+            ctm.d.vcrop_en = 0;
+            ctm.d.forced_scandoubler = 0;
+            for (unsigned f = 0; f < 4; ++f) ctm.frame();
+            ctm.hs_rises = 0;
+            unsigned pixels = 0;
+            for (unsigned y = 0; y < 320; ++y) {
+                pixels += ctm.line(y);
+            }
+            ctm.require(ctm.hs_rises == 320,
+                        "CTM-644 with saved HQ2x (scale=1) silently scan-doubled HSYNC");
+            ctm.require(pixels == 300 * 768,
+                        "CTM-644 with saved HQ2x (scale=1) silently doubled active pixels");
+            ctm.require(ctm.d.VGA_SL == 0,
+                        "CTM-644 with saved HQ2x (scale=1) emitted scanlines");
+            ctm.require(ctm.d.en270p == 1,
+                        "CTM-644 with saved HQ2x (scale=1) must keep en270p enabled");
+            ctm.require(ctm.d.obs_native_cadence == 1,
+                        "CTM-644 with saved HQ2x (scale=1) must keep native cadence");
+
+            // Vertical crop must actually take effect when vcrop_en=1 under
+            // CTM-644 with saved HQ2x (scale=1).
+            ctm.d.vcrop_en = 1;
+            for (unsigned f = 0; f < 3; ++f) ctm.frame();
+            ctm.hs_rises = 0;
+            pixels = 0;
+            for (unsigned y = 0; y < 320; ++y) pixels += ctm.line(y);
+            ctm.require(ctm.hs_rises == 320 && pixels == 270 * 768,
+                        "CTM-644 with saved HQ2x (scale=1) did not apply 270p vertical crop");
+
+            // forced_scandoubler must still double in CTM-644 even with scale=1.
+            ctm.d.forced_scandoubler = 1;
+            for (unsigned f = 0; f < 3; ++f) ctm.frame();
+            ctm.hs_rises = 0;
+            pixels = 0;
+            for (unsigned y = 0; y < 320; ++y) pixels += ctm.line(y);
+            ctm.require(ctm.hs_rises == 640 && pixels == 2 * 300 * 768,
+                        "CTM-644 forced_scandoubler failed to double output");
+            ctm.require(ctm.d.VGA_SL == 0 && ctm.d.en270p == 0,
+                        "CTM-644 forced_scandoubler wrong VGA_SL or en270p");
+            ctm.d.forced_scandoubler = 0;
+
+            // Scanline modes (scale=2, 3) still scan-double and disable en270p in CTM-644.
+            for (unsigned sc : {2u, 3u}) {
+                ctm.d.scale = sc;
+                for (unsigned f = 0; f < 3; ++f) ctm.frame();
+                ctm.hs_rises = 0;
+                pixels = 0;
+                for (unsigned y = 0; y < 320; ++y) pixels += ctm.line(y);
+                ctm.require(ctm.hs_rises == 640 && pixels == 2 * 300 * 768,
+                            "CTM-644 scanlines lost scan-doubling");
+                ctm.require(ctm.d.VGA_SL == sc && ctm.d.en270p == 0,
+                            "CTM-644 scanlines wrong VGA_SL or en270p");
+            }
+
+            // Leaving CTM-644 back to Full/Raw pixels restores HQ2x (scale=1).
+            ctm.d.scale = 1;
+            ctm.d.native_cadence = 0;
+            ctm.d.mode = 1; // 8 MHz adaptive input -> 384 dots/line; HQ2x outputs 4x
+            for (unsigned f = 0; f < 4; ++f) ctm.frame();
+            ctm.hs_rises = 0;
+            pixels = 0;
+            for (unsigned y = 0; y < 320; ++y) pixels += ctm.line(y);
+            ctm.require(ctm.hs_rises == 640 && pixels == 4 * 300 * 384,
+                        "leaving CTM-644 did not restore HQ2x scandoubling");
+            ctm.require(ctm.d.VGA_SL == 0 && ctm.d.en270p == 0 && ctm.d.obs_native_cadence == 0,
+                        "Full/Raw pixels HQ2x wrong VGA_SL, en270p, or obs_native_cadence");
+        }
+
+        // Raw CRT (progressive) bypasses scandoubler, scanlines, and vertical
+        // crop, and must drop en270p so the OSD hides Vertical crop while it
+        // has no effect. Leaving Raw CRT restores en270p and vertical crop.
+        {
+            Bench raw;
+            raw.progressive = true;
+            raw.d.vcrop_en = 1;
+            raw.d.scale = 0;
+            for (unsigned f = 0; f < 4; ++f) raw.frame();
+            raw.require(raw.d.en270p == 1,
+                        "Full 1080p control did not enable en270p");
+
+            raw.d.raw_crt = 1;
+            raw.d.native_cadence = 1;
+            for (unsigned sc = 0; sc < 4; ++sc) {
+                for (unsigned forced : {0u, 1u}) {
+                    raw.d.scale = sc;
+                    raw.d.forced_scandoubler = forced;
+                    for (unsigned f = 0; f < 2; ++f) raw.frame();
+                    raw.hs_rises = 0;
+                    unsigned pixels = 0;
+                    for (unsigned y = 0; y < 320; ++y) pixels += raw.line(y, true, y < 300);
+                    raw.require(raw.hs_rises == 320 && pixels == 300 * 768,
+                                "Raw CRT progressive failed to bypass scandoubler/crop");
+                    raw.require(raw.d.en270p == 0,
+                                "Raw CRT left en270p high while vertical crop is bypassed");
+                }
+            }
+
+            raw.d.raw_crt = 0;
+            raw.d.native_cadence = 0;
+            raw.d.scale = 0;
+            raw.d.forced_scandoubler = 0;
+            for (unsigned f = 0; f < 3; ++f) raw.frame();
+            raw.require(raw.d.en270p == 1,
+                        "leaving Raw CRT did not restore en270p");
+            unsigned restored = 0;
+            for (unsigned y = 0; y < 320; ++y) restored += raw.line(y);
+            raw.require(restored == 270 * 768,
+                        "leaving Raw CRT did not restore 270p vertical crop");
+        }
+
         std::cout<<"B6 output PASS: Full crop="<<cropped/768
                  <<" lines; Raw CRT native checks="<<b.native_checks
                  <<", uncropped 768-dot windows="<<b.raw_windows

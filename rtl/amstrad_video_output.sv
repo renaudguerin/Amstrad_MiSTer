@@ -53,7 +53,8 @@ wire HSync, VSync, HBlank, VBlank;
 // also bypasses the scandoubler, the scanline effect and the vertical crop.
 // The OSD settings themselves are untouched and apply again when another
 // mode is selected.
-wire       hq2x = (scale == 1) & ~native_cadence;
+wire [1:0] effective_scale = (raw_crt || (native_cadence && (scale == 2'd1))) ? 2'd0 : scale;
+wire       hq2x = (effective_scale == 2'd1);
 
 // The converter's Plus/classic selection also chooses which Display field
 // applies, so the colour path and the capture tap always agree on it.
@@ -145,22 +146,21 @@ wire crop_vblank = crop_none ? (border_line < 9'd40 || border_line >= 9'd240)
 wire mixer_hblank = HBlank | (crop_active && crop_hblank);
 wire mixer_vblank = VBlank | (crop_active && crop_vblank);
 
-assign VGA_SL = (scale[1] & ~raw_crt) ? scale : 2'b00;
+assign VGA_SL = effective_scale[1] ? effective_scale : 2'b00;
 
 wire [2:0] interlace;
-wire       scandoubler_hist;
 // Forced scandoubler is disabled at this boundary too: otherwise a framework
 // setting could silently resample a selected CRT mode.
-wire       scandoubler_en = scandoubler_hist & ~raw_crt;
+wire       scandoubler_en;
 video_interlace interlace_hist
 (
 	.clk(CLK_VIDEO),
 	.vsync_in(vs),
 	.field_in(field_in),
-	.scale(scale),
+	.scale(effective_scale),
 	.forced_scandoubler(forced_scandoubler & ~raw_crt),
 	.interlace(interlace),
-	.scandoubler(scandoubler_hist)
+	.scandoubler(scandoubler_en)
 );
 
 video_mixer #(.LINE_LENGTH(800), .GAMMA(1)) video_mixer
@@ -177,7 +177,7 @@ video_mixer #(.LINE_LENGTH(800), .GAMMA(1)) video_mixer
 );
 
 always @(posedge CLK_VIDEO) begin
-	en270p <= (HDMI_WIDTH == 1920) && (HDMI_HEIGHT == 1080) && !forced_scandoubler && !scale && !crop_active;
+	en270p <= (HDMI_WIDTH == 1920) && (HDMI_HEIGHT == 1080) && !raw_crt && !forced_scandoubler && (effective_scale == 2'd0) && !crop_active;
 end
 
 wire vga_de;
