@@ -39,13 +39,12 @@
 // page write lands on edge 1.
 //
 // Behaviour choices:
-// - An X write inside the window cuts the sprite at once, and it reappears at
-//   the new X ([ARNOLD-REV §2.1]).
+// - HARDWARE VERIFIED [ASIC-SPRITE-ROW]: moving an active sprite eight
+//   dots either way changes the pattern without cutting the overlap.
 // - HARDWARE VERIFIED [ASIC-SPRITE-ROW]: Y and magnification changes
 //   update coverage and source coordinates within a line, without a gap.
-// - MODEL LIMIT [ASIC-SPRITE-ROW]: use the new values on the write dot.
-//   [ARNOLD-REV §2.1] says attribute writes do not disable the sprite, and the
-//   demo Eerie Forest relies on it continuing on the same line.
+// - MODEL LIMIT [ASIC-SPRITE-ROW]: use the live offsets on the write dot
+//   even if the sprite had not yet appeared on this line.
 // - A CPU access to a sprite's pixel data blanks that sprite only, for the
 //   access plus a short tail ([ARNOLD-REV §2.1]). The length of the hole has
 //   not been measured. Register writes never blank.
@@ -72,12 +71,9 @@ module asic_sprites
 
 	// Live attributes from asic_regs: X[9:0] of sprite n at [n*10 +: 10],
 	// Y[8:0] at [n*9 +: 9], magnification {xcode,ycode} at [n*4 +: 4].
-	// SPR_X_MOVED pulses on the first clock of a new X for SPR_X_IDX.
 	input [159:0] SPR_X,
 	input [143:0] SPR_Y,
 	input  [63:0] SPR_MAG,
-	input         SPR_X_MOVED,
-	input   [3:0] SPR_X_IDX,
 
 	// Sprite colours 17..31 from the ASIC palette: colour c (1..15) at
 	// [(c-1)*12 +: 12], in {G,R,B} order.
@@ -115,13 +111,6 @@ always @(posedge CLOCK) begin
 	if (!nRESET)    hp <= HP_SEAM;
 	else if (PIXEN) hp <= seam ? HP_SEAM : hp + 10'd1;
 end
-wire hp_zero = (hp == 10'd0);
-
-// An X write hides its sprite for the rest of the dot. The CPU cannot move two
-// sprites within one dot, so one flag serves them all.
-reg  x_moved_q;
-wire x_moved = SPR_X_MOVED || x_moved_q;
-always @(posedge CLOCK) x_moved_q <= nRESET && x_moved && !PIXEN;
 
 // Access blanking. The tail restarts on every access and its length is an
 // assumption (see the header). Two CPU accesses are at least four dots apart,
@@ -175,21 +164,11 @@ generate
 		wire [10:0] dx = {1'b0, hp} - {&x[9:8], x};
 		wire  [9:0] dy = vline - {{2{y[8]}}, y[7:0]};
 
-		// Only an X move cuts the sprite until the beam meets its new X.
-		// Dot zero also admits sprites starting left of the display.
-		reg  started;
-		wire moved = x_moved && (SPR_X_IDX == n);
-		wire reached = hp_zero || (dx == 11'd0) || (started && !moved);
-		always @(posedge CLOCK) begin
-			if (!nRESET)    started <= 1'b0;
-			else if (PIXEN) started <= !seam && reached;
-		end
-
 		// Both dimensions are live. A sprite can grow back into view
 		// after the beam has passed its narrower edge.
 		reg covers;
 		always @(posedge CLOCK)
-			covers <= nRESET && reached && !moved &&
+			covers <= nRESET &&
 			          (xc != 2'd0) && (yc != 2'd0) &&
 			          (dx < {4'd0, window_size(xc)}) &&
 			          (dy < {3'd0, window_size(yc)});

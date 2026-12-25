@@ -637,10 +637,9 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 ### ASIC-SPRITE-ROW
 
-- **Rule:** Y and magnification are live within a line. The current
-  magnification determines both the extent and the source pixel at the
-  offset from the sprite origin. A sprite can reappear on the same line
-  when it grows again.
+- **Rule:** X, Y and magnification are live within a line. The signed
+  offset from the current origin and the scale determine both coverage
+  and the source pixel. A sprite can reappear when it grows again.
 - **Measured:** GX4000, YROW.CPR (IMG_5308–5309) and MAG.CPR
   (IMG_5350, IMG_5353–5354), 25 December 2026. YROW alternates
   contrasting rows over red. No red shows through. MAG switches
@@ -649,6 +648,11 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   stays dark on every line. Closing the sprite only when the beam
   equals its width misses the edge after a late shrink and crosses
   the gap on at least eight lines at any boot phase.
+- **Measured:** GX4000, XMOVE.CPR (IMG_5367 and IMG_5369), 25 December
+  2026. The upper sprite alternates between X=280 and 288 at 4×. Both
+  photos show the old bars followed by the new bars on 15 lines in
+  each direction within the overlap. None of the 3,584 overlap samples
+  exposes the red background. A single missing dot could be unresolved.
 - **Basis:** revised Arnold V §2.1 says attribute writes leave the
   sprite enabled. It does not specify the first dot to change.
 - **Replayed by:** the [YROW and MAG replay](../../scripts/diagnostics/README.md#gx4000-sprite-attributes)
@@ -656,11 +660,13 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   centre pattern against fixed controls with a free starting phase.
 - **Tested by:** `make -C sim/plus p4-sprites-regs` checks live Y,
   source rows and columns, shrinking and growing after the 2× edge,
-  and X moves in both directions. The X cut when moving behind the
-  beam follows revised Arnold V §2.1 and remains unmeasured.
-- **Open:** the model applies both writes on the store dot. A single
-  loop alternating Y and magnification would measure their relative
-  delay. MAG did not exercise 1×, disable, wrap or simultaneous moves.
+  and the bars and wings after X moves in both directions.
+- **Model limits:** X and Y take effect on the write dot. XMOVE fits
+  equal timing but only brackets X changes between bar centres. A move
+  by 32 dots between solid half-sprites paired with Y would isolate
+  the transition. Only low X changed on an already visible sprite.
+  Live coverage also admits a hidden sprite moved into range behind
+  the beam. Move it there from ahead of the beam over red to test this.
 
 ### ASIC-DISPLAY-SKEW
 

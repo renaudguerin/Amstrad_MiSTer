@@ -54,8 +54,6 @@ public:
         dut.spr_wr_en = 0;
         dut.spr_wr_addr = 0;
         dut.spr_wr_data = 0;
-        dut.SPR_X_MOVED = 0;
-        dut.SPR_X_IDX = 0;
         dut.eval();
         reset_pulse();
     }
@@ -90,10 +88,6 @@ public:
 
     void set_x(unsigned sprite, unsigned value) {
         put_field(dut.SPR_X, sprite * 10, 10, value & 0x3FF);
-        dut.SPR_X_MOVED = 1;
-        dut.SPR_X_IDX = sprite;
-        tick(false, false, false);
-        dut.SPR_X_MOVED = 0;
     }
 
     void set_pixel(unsigned sprite, unsigned address, unsigned value) {

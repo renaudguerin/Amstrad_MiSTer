@@ -215,8 +215,33 @@ void late_y_write() {
 	require_row(dots, kX + 5, kX + 16, 3, "after a Y write inside the window", true);
 }
 
-// §2.1: an X write cuts the sprite, which shows again at the new position.
-// Writing the X it already has moves nothing, so it must not cut.
+// ASIC-SPRITE-ROW, XMOVE.CPR. The two positions have opposite eight-dot
+// bars in the overlap. Move halfway through a bar to expose the first
+// changed dot and check both wings as well as the overlap.
+void overlapping_x_moves() {
+	Bench b;
+	sprite_zero(b);
+	for (unsigned i = 0; i < 16; ++i)
+		b.page_write(i, 1 + (i / 2) % 2);
+	b.page_write(0x2000, 288 & 255);
+	b.page_write(0x2001, 1);
+	b.page_write(0x2004, 0x0f);
+	b.line(300);
+	for (unsigned to : {280U, 288U}) {
+		const unsigned from = to == 280 ? 288 : 280;
+		const auto dots = b.line(0, {{316, 0x2000, true, to & 255, 4}});
+		for (unsigned x = 280; x < 352; ++x) {
+			const unsigned origin = x < 316 ? from : to;
+			const bool lit = x >= origin && x < origin + 64;
+			if (dots[x].on != lit || (lit && (dots[x].sprite != 0 ||
+			    dots[x].rgb != row_rgb(((x - origin) / 8) % 2))))
+				fail("move to X=" + std::to_string(to) + ": wrong bar at dot " + std::to_string(x));
+		}
+	}
+}
+
+// Same-value rewrites leave the image intact. A move beyond the beam
+// leaves a gap until the new position.
 void x_writes() {
 	Bench b;
 	sprite_zero(b);
@@ -234,13 +259,12 @@ void x_writes() {
 	cut(5, kX, 0x2000, kX + 60, kX + 60);         // low byte
 	cut(7, kX + 60, 0x2001, 1, kX + 60 + 256);    // high byte
 
-	// Model limit: moving left behind the beam cuts even when the
-	// current dot would lie inside the newly positioned sprite.
+	// Model limit: apply the same rule at 1x.
 	b.page_write(0x2001, 0);
 	b.page_write(0x2000, kX);
 	b.line(300);
 	require_row(b.line(9, {{kX + 5, 0x2000, true, kX - 4, 4}}),
-	            kX, kX + 5, 9, "move behind the beam");
+	            kX, kX + 12, 9, "move behind the beam");
 	require_row(b.line(10), kX - 4, kX + 12, 10, "line after moving left");
 }
 
@@ -377,6 +401,7 @@ int main(int argc, char** argv) {
 		late_y_write();
 		live_width();
 		live_scale();
+		overlapping_x_moves();
 		x_writes();
 		pixel_access();
 		std::printf("PASS p4-sprites-regs: page to display, late Y, live width, X moves, and pixel access\n");

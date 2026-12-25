@@ -54,7 +54,6 @@ public:
         for (unsigned i = 0; i < 6; ++i) dut.SPR_PAL[i] = 0;
         dut.ACC_EN = 0; dut.ACC_IDX = 0;
         dut.spr_wr_en = 0; dut.spr_wr_addr = 0; dut.spr_wr_data = 0;
-        dut.SPR_X_MOVED = 0; dut.SPR_X_IDX = 0;
         dut.eval();
         reset_pulse();
     }
@@ -97,12 +96,6 @@ public:
 
     void set_x(unsigned s, unsigned v) {   // stored 10-bit view of X
         put_field(dut.SPR_X, s * 10, 10, v & 0x3FF);
-        // asic_regs marks the first clock of a new X.
-        dut.SPR_X_MOVED = 1;
-        dut.SPR_X_IDX = s;
-        step(false, false, false);
-        dut.SPR_X_MOVED = 0;
-        idle(2);
     }
     void set_y(unsigned s, unsigned v) {   // stored 9-bit view of Y
         put_field(dut.SPR_Y, s * 9, 9, v & 0x1FF);

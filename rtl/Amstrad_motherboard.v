@@ -623,8 +623,6 @@ wire  [11:0] plus_spr_rgb;
 wire         plus_spr_acc_en;
 wire   [3:0] plus_spr_acc_idx;
 wire [159:0] plus_spr_x;
-wire         plus_spr_x_moved;
-wire   [3:0] plus_spr_x_moved_idx;
 wire [143:0] plus_spr_y;
 wire  [63:0] plus_spr_mag;
 wire [179:0] plus_spr_pal;
@@ -996,8 +994,6 @@ asic_regs asic_page
 	.snap_pal(snap_asic_pal),
 	.snap_dcsr(snap_dcsr),
 	.spr_x_view(plus_spr_x),
-	.spr_x_moved(plus_spr_x_moved),
-	.spr_x_moved_idx(plus_spr_x_moved_idx),
 	.spr_y_view(plus_spr_y),
 	.spr_mag_view(plus_spr_mag),
 	.spr_pal_view(plus_spr_pal),
@@ -1161,8 +1157,6 @@ asic_sprites #(
 	.ROW(plus_rc),
 
 	.SPR_X(plus_spr_x),
-	.SPR_X_MOVED(plus_spr_x_moved),
-	.SPR_X_IDX(plus_spr_x_moved_idx),
 	.SPR_Y(plus_spr_y),
 	.SPR_MAG(plus_spr_mag),
 	.SPR_PAL(plus_spr_pal),

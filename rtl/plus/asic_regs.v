@@ -115,10 +115,6 @@ module asic_regs
 	output   [6:0] snap_dcsr,    // DCSR without bit 3 (dma_exec)
 
 	output [159:0] spr_x_view,   // sprite n X[9:0] at [n*10 +: 10]
-	// Pulses on the first clock of a new X. Writing the value already held is
-	// not a move.
-	output reg       spr_x_moved,
-	output reg [3:0] spr_x_moved_idx,
 	output [143:0] spr_y_view,   // sprite n Y[8:0] at [n*9 +: 9]
 	output  [63:0] spr_mag_view, // sprite n magnification at [n*4 +: 4]
 
@@ -632,16 +628,6 @@ module asic_regs
 		.snap_addr  (snap_spr_addr),
 		.snap_rdata (snap_spr_read)
 	);
-
-	// Compare before the write lands. A strobe held for several clocks finds
-	// its own value from the second one, so each move gives one pulse.
-	wire [3:0] spr_n = eff_addr[6:3];
-	wire spr_x_differs = (eff_addr[2:0] == 3'd0) ? (spr_x_lo[spr_n] != eff_data) :
-	                     (eff_addr[2:0] == 3'd1) && (spr_x_hi[spr_n] != eff_data[1:0]);
-	always @(posedge clk) begin
-		spr_x_moved <= !reset && eff_cs && r_sprreg && spr_x_differs;
-		if (r_sprreg && eff_cs) spr_x_moved_idx <= spr_n;
-	end
 
 	// Any CPU cycle inside the sprite images (&4000-&4FFF), read or write
 	assign spr_acc_en   = asic_cs && (mem_rd || mem_wr) && (wsel == 2'b00);

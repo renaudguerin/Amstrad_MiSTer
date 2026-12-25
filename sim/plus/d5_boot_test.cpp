@@ -523,7 +523,9 @@ void sprite_write_dot() {
         for (unsigned pad = 0; pad < 4; ++pad) {
             for (unsigned i = 0; i < 6; ++i) {
                 write(0x6422, i & 1 ? 0x0f : 0xf0);       // colour 1: blue, red
-                write(0x6000, i & 1 ? 0 : 1);             // move sprite 0 by one dot
+                // Move between disjoint windows so every move away from
+                // green changes RGB. Overlap stays green (GX4000 XMOVE).
+                write(0x6000, i & 1 ? 0 : 128);
                 write(0x4000 + 17 * i, 2);                // same pixel value: access only
                 // Two adjacent bytes with no gap: PUSH DE at &6424, SP restored.
                 emit({0x31,0x24,0x64, 0x11,uint8_t(i & 1 ? 0xf0 : 0x0f),0, 0xd5});

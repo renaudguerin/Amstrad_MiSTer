@@ -14,7 +14,7 @@ module sprite_rgb_phase_lane (
 	wire [7:0] hcc, cpu_data, crtc_data, snap_spr_data;
 	wire [6:0] line;
 	wire [4:0] row, ra, pen, pal_addr, snap_addr;
-	wire [3:0] acc_idx, wr_data, spr_idx, x_idx, snap_hsc, snap_vsc;
+	wire [3:0] acc_idx, wr_data, spr_idx, snap_hsc, snap_vsc;
 	wire [11:0] wr_addr, spr_rgb, pal_rgb, rgb;
 	wire [13:0] ma;
 	wire [15:0] spr_win;
@@ -26,7 +26,7 @@ module sprite_rgb_phase_lane (
 	wire [6:0] snap_dcsr;
 	wire [7:0] sscr, splt, ssa_hi, ssa_lo;
 	wire hs, hs_rearm, vs, de, field, frame_field, progressive, adj;
-	wire acc_en, wr_en, x_moved, spr_en, read_driven;
+	wire acc_en, wr_en, spr_en, read_driven;
 
 	asic_regs page (
 		.clk(clock), .reset(reset), .asic_cs(1'b1), .mem_wr(mem_wr), .mem_rd(mem_rd),
@@ -38,7 +38,7 @@ module sprite_rgb_phase_lane (
 		.dma_int_set(3'd0), .dma_exec(1'b0), .dcsr_ena_clr(3'd0),
 		.spr_acc_en(acc_en), .spr_acc_idx(acc_idx),
 		.spr_wr_en(wr_en), .spr_wr_addr(wr_addr), .spr_wr_data(wr_data),
-		.spr_x_view(spr_x), .spr_x_moved(x_moved), .spr_x_moved_idx(x_idx), .spr_y_view(spr_y), .spr_mag_view(spr_mag), .spr_pal_view(spr_pal),
+		.spr_x_view(spr_x), .spr_y_view(spr_y), .spr_mag_view(spr_mag), .spr_pal_view(spr_pal),
 		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(snap_spr_data),
 		.snap_pal(snap_pal), .snap_dcsr(snap_dcsr),
 		.sna_wr(1'b0), .sna_addr(14'd0), .sna_data(8'd0)
@@ -53,7 +53,6 @@ module sprite_rgb_phase_lane (
 	asic_sprites #(.H_ORIGIN_DOTS(10'd16)) sprites (
 		.CLOCK(clock), .nRESET(!reset), .PIXEN(pixen), .CLKEN(clken), .HWRAP(hwrap),
 		.LINE(line), .ROW(row), .SPR_X(spr_x), .SPR_Y(spr_y), .SPR_MAG(spr_mag),
-		.SPR_X_MOVED(x_moved), .SPR_X_IDX(x_idx),
 		.SPR_PAL(spr_pal), .ACC_EN(acc_en), .ACC_IDX(acc_idx),
 		.spr_wr_en(wr_en), .spr_wr_addr(wr_addr), .spr_wr_data(wr_data),
 		.SPR_EN(spr_en), .SPR_RGB(spr_rgb), .SPR_IDX(spr_idx), .SPR_WIN(spr_win)
