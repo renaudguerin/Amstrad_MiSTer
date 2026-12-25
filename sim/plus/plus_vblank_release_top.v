@@ -41,7 +41,7 @@ module plus_vblank_release_top (
 	wire        mb_hsync, mb_vsync, mb_hblank, mb_vblank;
 	wire        mb_field, mb_frame_field, mb_raw_crt, mb_native_cadence;
 	wire [11:0] mb_full_phase_rgb;
-	wire        mb_full_phase_valid;
+	wire        mb_full_phase_valid, mb_full_phase_vblank;
 	wire        mb_pixel_vblank;
 	wire        mb_cclk_en_n;
 
@@ -158,6 +158,7 @@ module plus_vblank_release_top (
 		.frame_field(mb_frame_field),
 		.full_phase_valid(mb_full_phase_valid),
 		.full_phase_rgb(mb_full_phase_rgb),
+		.full_phase_vblank(mb_full_phase_vblank),
 
 		.raw_crt(mb_raw_crt),
 		.pixel_vblank(mb_pixel_vblank),
@@ -244,6 +245,7 @@ module plus_vblank_release_top (
 		.clk(clk),
 		.rgb_in({mb_red, mb_green, mb_blue}),
 		.full_phase_rgb(mb_full_phase_rgb),
+		.full_phase_vblank(mb_full_phase_vblank),
 		.full_phase_valid(mb_full_phase_valid),
 		.plus_in(1'b1),
 		.mode_in(mb_mode),

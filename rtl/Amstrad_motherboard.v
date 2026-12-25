@@ -156,6 +156,7 @@ module Amstrad_motherboard #(
 	output        frame_field,
 	output        full_phase_valid,
 	output [11:0] full_phase_rgb,
+	output        full_phase_vblank,
 
 	// Applied output policy. raw_crt is the committed Raw CRT selection; the
 	// core uses it to force native cadence and drop its post-processing.
@@ -1315,6 +1316,7 @@ amstrad_display #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) display (
     .field(field), .frame_field(frame_field),
     .pixel_vblank(pixel_vblank), .rgb({red, green, blue}),
     .full_phase_valid(full_phase_valid), .full_phase_rgb(full_phase_rgb),
+    .full_phase_vblank(full_phase_vblank),
     .ssm_sync_observation(ssm_sync_observation)
 );
 

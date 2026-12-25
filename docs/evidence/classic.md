@@ -2601,8 +2601,27 @@ to distinguish the two release times.
 - **Source:** `IMG_4442.heic` to `IMG_4444.heic` in
   `local/captures/plus-window-20261209-hardware/`, and `IMG_4435.HEIC` in
   `local/captures/plus-openitems-20261208-hardware/`.
+- MODEL LIMIT [VID-PLUS-VBLANK-LEAD]: when Full selects a
+  [phase-corrected line](#vid-full-phase-pair), the blank still leads its
+  RGB by one dot. For a total RGB delay of D dots including SHIFT, the
+  tag comes from D−1 dots ago. This keeps the cut at 62.15 even when
+  the whole line moves.
+- **Replay (25 December 2026).** Production T80 ran variants of the P2
+  cartridge. After the band R3 write, the guest issued 35 more writes of
+  14h or 15h to BD03h, with 58 NOPs between successive LD A,n and OUT
+  (C),A pairs. The last 32 HSYNC pulses before the extra VSYNC were
+  spaced 64 characters apart. Widening the mark to 62.8 through 63.8
+  exposed both signs of error. With phase RGB and the ordinary blank tag,
+  11 of 17 dots stayed lit after alternating widths ending in four and
+  only 3 after the reverse order. The steady controls each kept 7. The fast
+  `make -C sim/plus full-phase-blank-test` drives those trains and marks
+  at the display inputs. It checks for 7 lit dots in all four cases at
+  VGA and the ASCAL input, with DE high and both mixed lines centred
+  together between the controls.
 - **Open:** The release edge uses the same lead as the onset. No photograph
-  resolves the release dot.
+  resolves the release dot. To check the inference on a 6128 Plus,
+  photograph P2 with each alternation and separate marks at 62.14 and
+  62.15. Only 62.14 should remain on the onset line.
 
 ## CTM644 monitor
 

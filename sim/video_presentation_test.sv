@@ -13,7 +13,8 @@ module video_presentation_test;
     wire out_plus, out_raw, out_native, out_tag, out_field, out_frame;
     wire out_hs, out_vs, out_hb, out_vb, out_progress;
     amstrad_video_presentation presentation (
-        .clk(clk), .rgb_in(rgb), .full_phase_rgb(12'hd9a), .full_phase_valid(override_valid),
+        .clk(clk), .rgb_in(rgb), .full_phase_rgb(12'hd9a),
+        .full_phase_vblank(1'b1), .full_phase_valid(override_valid),
         .plus_in(plus), .mode_in(mode), .raw_crt_in(raw), .native_cadence_in(raw),
         .pixel_vblank_in(tag), .field_in(field), .frame_field_in(frame_field),
         .hs_in(hs), .vs_in(vs), .hblank_in(hb), .vblank_in(vb), .progress_in(progress_pixel),
@@ -118,6 +119,7 @@ module video_presentation_test;
             end
         end
         override_valid = 1;
+        #1;
         if (out_rgb == 12'hd9a)
             $fatal(1, "phase tap overrode a blank packet");
         hb = 0;
@@ -129,15 +131,27 @@ module video_presentation_test;
             #1;
             clk = 0;
         end
-        if (out_rgb != 12'hd9a)
-            $fatal(1, "qualified phase tap missed an active packet");
+        if (out_rgb != 12'hd9a || out_tag)
+            $fatal(1, "classic phase tap must replace RGB alone");
+
+        // A valid phase can span blanking. Keep the ordinary Plus tag
+        // until the presented window opens, even if the input has opened.
+        plus = 1;
+        hb = 1;
+        sample_clocks(8);
+        hb = 0;
+        sample_clocks(4);
+        if (out_rgb != 12'h135 || out_tag)
+            $fatal(1, "Plus phase tap overrode horizontal blank");
+        sample_clocks(4);
+        if (out_rgb != 12'hd9a || !out_tag)
+            $fatal(1, "Plus phase RGB and blank must enter together");
 
         // Plus Full can assert its Gate Array blank while the incoming
         // filtered field still has DE and the displayed tag is in flight.
         // Keep a known lit pixel on both sides of the mask's lifetime.
         override_valid = 0;
         raw = 0;
-        plus = 1;
         mode = 0;
         tag = 0;
         // Two frame starts transfer the new fastest mode through the

@@ -22,7 +22,7 @@ module full_phase_test;
         .crtc_start_gen(start_gen), .crtc_end_gen(end_gen), .crtc_extra_byte(extra_byte),
         .crtc_shift(shift), .selected_source_rgb(rgb), .source_pixel_vblank(1'b0),
         .full_source_rgb(source), .full_source_vblank(), .byte_rgb(), .byte_vblank(),
-        .rgb_correction_active(), .full_phase_valid(valid), .full_phase_rgb(phase_rgb)
+        .rgb_correction_active(), .full_phase_valid(valid), .full_phase_rgb(phase_rgb), .full_phase_vblank()
     );
 
     // E (CLKEN) coincides with CE_4 and CE_16. The pin changes *after*

@@ -105,7 +105,7 @@ module ssm_provider_top #(parameter CRTC_KIND=0) (
  .audio_l(),
  .audio_r(),
  .mode(),
- .full_phase_valid(), .full_phase_rgb(),
+ .full_phase_valid(), .full_phase_rgb(), .full_phase_vblank(),
  .red(), .green(), .blue(),
  .ssm_m1_fetch(ssm_m1_fetch),
  .ssm_bus_data(ssm_bus_data),

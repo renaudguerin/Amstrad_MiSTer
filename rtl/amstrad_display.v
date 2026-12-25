@@ -23,6 +23,7 @@ module amstrad_display #(
     output [11:0] rgb,
     output        full_phase_valid,
     output [11:0] full_phase_rgb,
+    output        full_phase_vblank,
     output [20:0] ssm_sync_observation
 );
 
@@ -157,7 +158,8 @@ full_video_transport full_transport (
     .selected_source_rgb(selected_source_rgb), .source_pixel_vblank(source_pixel_vblank),
     .full_source_rgb(full_source_rgb), .full_source_vblank(full_source_vblank),
     .rgb_correction_active(rgb_correction), .byte_rgb(byte_rgb), .byte_vblank(byte_vblank),
-    .full_phase_valid(full_phase_valid), .full_phase_rgb(full_phase_rgb)
+    .full_phase_valid(full_phase_valid), .full_phase_rgb(full_phase_rgb),
+    .full_phase_vblank(full_phase_vblank)
 );
 
 wire [11:0] crt_rgb;

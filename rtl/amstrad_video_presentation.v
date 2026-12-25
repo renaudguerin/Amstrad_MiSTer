@@ -6,6 +6,7 @@ module amstrad_video_presentation (
     input clk,
     input [11:0] rgb_in,
     input [11:0] full_phase_rgb,
+    input full_phase_vblank,
     input full_phase_valid,
     input plus_in,
     input [1:0] mode_in,
@@ -49,8 +50,9 @@ assign {plus_out, mode_out, raw_crt_out, native_cadence_out, transported_pixel_v
 // photo resolves the release dot.
 localparam PLUS_VBLANK_LEAD_CLOCKS = 4;
 localparam PIXEL_VBLANK_BIT = 19;
-assign pixel_vblank_out = plus_out ?
-    history[PRESENTATION_CLOCKS-1-PLUS_VBLANK_LEAD_CLOCKS][PIXEL_VBLANK_BIT] :
-    transported_pixel_vblank;
-assign rgb_out = full_phase_valid && !hblank_out && !vblank_out ? full_phase_rgb : pixel[11:0];
+wire use_phase = full_phase_valid && !hblank_out && !vblank_out;
+wire plus_vblank = history[PRESENTATION_CLOCKS-1-PLUS_VBLANK_LEAD_CLOCKS][PIXEL_VBLANK_BIT];
+assign pixel_vblank_out = !plus_out ? transported_pixel_vblank :
+                          use_phase ? full_phase_vblank : plus_vblank;
+assign rgb_out = use_phase ? full_phase_rgb : pixel[11:0];
 endmodule

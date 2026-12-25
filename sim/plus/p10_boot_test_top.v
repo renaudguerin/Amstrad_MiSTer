@@ -484,7 +484,7 @@ module p10_boot_test_top #(
 `ifdef B6_RESPONSE_CONSUMER
     wire b6_field;
 `ifdef B6_RESPONSE_HANDOFF
-    wire phase_valid;
+    wire phase_valid, phase_vblank;
     wire [11:0] phase_rgb;
 `endif
 `endif
@@ -605,9 +605,9 @@ module p10_boot_test_top #(
 		.hsync(mb_hsync),
 		.vsync(mb_vsync),
 `ifdef B6_RESPONSE_HANDOFF
-        .full_phase_valid(phase_valid), .full_phase_rgb(phase_rgb),
+        .full_phase_valid(phase_valid), .full_phase_rgb(phase_rgb), .full_phase_vblank(phase_vblank),
 `else
-        .full_phase_valid(), .full_phase_rgb(),
+        .full_phase_valid(), .full_phase_rgb(), .full_phase_vblank(),
 `endif
 		.red(mb_red),
 		.green(mb_green),
@@ -890,7 +890,7 @@ module p10_boot_test_top #(
     wire view_hs, view_vs, view_hbl, view_vbl;
     amstrad_video_presentation presentation (
         .clk(clk), .rgb_in({mb_red,mb_green,mb_blue}),
-        .full_phase_rgb(phase_rgb), .full_phase_valid(phase_valid),
+        .full_phase_rgb(phase_rgb), .full_phase_vblank(phase_vblank), .full_phase_valid(phase_valid),
         .plus_in(plus_mode), .mode_in(mb_mode), .raw_crt_in(b6_raw_crt),
         .native_cadence_in(b6_native_cadence), .pixel_vblank_in(b6_pixel_vblank),
         .field_in(b6_field), .frame_field_in(b6_motherboard_frame), .progress_in(1'b0),

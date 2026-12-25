@@ -46,7 +46,7 @@ module crt_filter_blank_test_top (
         .hblank(HBLANK_SELECTED), .vblank(VBLANK_SELECTED),
         .ssm_sync_observation(observation),
         .field(), .frame_field(), .raw_crt(), .native_cadence(),
-        .pixel_vblank(), .rgb(), .full_phase_valid(), .full_phase_rgb()
+        .pixel_vblank(), .rgb(), .full_phase_valid(), .full_phase_rgb(), .full_phase_vblank()
     );
 
     assign SYNC_OBSERVATION = observation[19:4];

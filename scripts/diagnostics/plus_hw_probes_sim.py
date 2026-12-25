@@ -63,6 +63,7 @@ wire g_present_view_plus, g_present_view_raw, g_present_view_native, g_present_v
 wire g_present_view_hs, g_present_view_vs, g_present_view_hbl, g_present_view_vbl;
 amstrad_video_presentation g_present_delay (
     .clk(clk), .rgb_in({mb.red, mb.green, mb.blue}),
+    .full_phase_vblank(mb.full_phase_vblank),
     .full_phase_rgb(mb.full_phase_rgb), .full_phase_valid(mb.full_phase_valid),
     .plus_in(plus_mode), .mode_in(mb.mode), .raw_crt_in(mb.raw_crt),
     .native_cadence_in(mb.native_cadence), .pixel_vblank_in(mb.pixel_vblank),

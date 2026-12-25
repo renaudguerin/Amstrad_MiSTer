@@ -584,7 +584,7 @@ plus-session-hardware:
 	python3 plus_session_hardware_test.py
 
 FAST_BINS := $(filter-out $(B8FIELD_TEST_BIN) $(B7_TEST_BIN),$(TEST_BINS))
-FAST_TESTS := $(addprefix run/,$(notdir $(FAST_BINS))) asic-vs-rephase b6-response-consumer
+FAST_TESTS := $(addprefix run/,$(notdir $(FAST_BINS))) asic-vs-rephase b6-response-consumer full-phase-blank-test
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 PARALLEL := -j$(JOBS) $(if $(filter 3.%,$(MAKE_VERSION)),,-Otarget)
 
@@ -1230,8 +1230,16 @@ $(B6_RESPONSE_BIN): $(P10BOOT_TEST_TOP) $(B6_RESPONSE_RTL) $(B6_VIDEO_RTL) $(B6_
 		-Wno-fatal -CFLAGS "$(CXXFLAGS)" \
 		-o $(@F) $(P10BOOT_TEST_TOP) $(B6_RESPONSE_RTL) $(B6_VIDEO_RTL) $(B6_RESPONSE_BRIDGE_RTL) $(abspath b6_response_consumer_test.cpp)
 
-B6_HANDOFF_BIN := obj_dir/b6_handoff/b6_handoff_tests
 B6_PRESENTATION := $(abspath ../../rtl/amstrad_video_presentation.v)
+
+full-phase-blank-test: obj_dir/full_phase_blank/Vfull_phase_blank_test
+	$<
+obj_dir/full_phase_blank/Vfull_phase_blank_test: full_phase_blank_test.sv ../../rtl/amstrad_display.v \
+		../../rtl/crt_filter.v ../../rtl/full_video_transport.v $(B6_PRESENTATION) $(B6_VIDEO_RTL) $(B6_RESPONSE_BRIDGE_RTL)
+	mkdir -p $(@D)
+	$(VERILATOR) --binary --timing --top-module full_phase_blank_test -Wno-fatal --Mdir $(@D) $^
+
+B6_HANDOFF_BIN := obj_dir/b6_handoff/b6_handoff_tests
 .PHONY: b6-response-handoff
 b6-response-handoff: $(B6_HANDOFF_BIN)
 	./$(B6_HANDOFF_BIN)

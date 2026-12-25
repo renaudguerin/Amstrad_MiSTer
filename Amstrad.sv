@@ -1313,7 +1313,7 @@ wire  [7:0] ssm_bus_data;
 wire [20:0] ssm_sync_observation;
 wire        rd, wr, iorq, asic_iorq;
 wire        mreq;
-wire native_frame_field, full_phase_valid;
+wire native_frame_field, full_phase_valid, full_phase_vblank;
 wire [11:0] full_phase_rgb;
 wire        field;
 wire        cursor;
@@ -1693,6 +1693,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.frame_field(native_frame_field),
 	.full_phase_valid(full_phase_valid),
 	.full_phase_rgb(full_phase_rgb),
+	.full_phase_vblank(full_phase_vblank),
 
 	.vram_din(vram_dout),
 	.vram_ready(vram_ready),
@@ -1847,6 +1848,7 @@ wire view_hs, view_vs, view_hbl, view_vbl, view_field, view_progress_pix;
 amstrad_video_presentation video_presentation (
     .clk(CLK_VIDEO), .rgb_in({r4,g4,b4}),
     .full_phase_rgb(full_phase_rgb), .full_phase_valid(full_phase_valid),
+    .full_phase_vblank(full_phase_vblank),
     .plus_in(plus_mode), .mode_in(mode), .raw_crt_in(raw_crt),
     .native_cadence_in(native_cadence), .pixel_vblank_in(pixel_vblank),
     .field_in(field), .frame_field_in(native_frame_field), .progress_in(progress_pix),

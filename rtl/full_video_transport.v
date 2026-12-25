@@ -18,7 +18,8 @@ module full_video_transport (
     output [11:0] byte_rgb,
     output        byte_vblank,
     output        full_phase_valid,
-    output [11:0] full_phase_rgb
+    output [11:0] full_phase_rgb,
+    output        full_phase_vblank
 );
 
 // Match the filter's start and end toggles with one complete raw pulse before
@@ -269,8 +270,11 @@ always @(posedge clk) begin
 end
 
 assign full_phase_valid = phase_line_valid && !timing_clear;
-wire [12:0] phase_history_pixel =
-    full_rgb_history[{1'b0, phase_line_delay} - 5'd1 + source_shift_taps];
-assign full_phase_rgb = phase_line_delay == 0 ? full_source_rgb : phase_history_pixel[11:0];
+wire [4:0] phase_age = source_shift_taps + {1'b0, phase_line_delay};
+assign full_phase_rgb = phase_line_delay == 0 ? full_source_rgb : full_rgb_history[phase_age - 5'd1][11:0];
+// MODEL LIMIT [VID-PLUS-VBLANK-LEAD]: keep the Plus tag one dot newer
+// than the selected RGB, including SHIFT. Whole-character Plus pulses
+// give at least two dots of delay. Only classic can qualify shorter taps.
+assign full_phase_vblank = phase_age >= 5'd2 && full_rgb_history[phase_age - 5'd2][12];
 
 endmodule
