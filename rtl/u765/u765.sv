@@ -1226,6 +1226,9 @@ always @(posedge clk_sys) begin : fdc
 				state <= COMMAND_RW_DATA_EXEC5;
 			end
 
+			// EXEC5, 6 and 8 keep a sector request up until the arbiter has taken
+			// it, which can wait for the other drive's Track-Info.
+
 			//Read the LBA for the sector into the RAM
 			COMMAND_RW_DATA_EXEC5:
 			if (!sd_busy_sector & sd_rd_sector == 2'b00 & sd_wr_sector == 2'b00) begin
@@ -1233,7 +1236,7 @@ always @(posedge clk_sys) begin : fdc
 				buff_addr <= i_seek_pos[8:0];
 				buff_wait <= 1;
 				state <= COMMAND_RW_DATA_EXEC6;
-			end else begin
+			end else if (sd_busy_sector) begin
 				sd_rd_sector <= 0;
 				sd_wr_sector <= 0;
 			end
@@ -1289,7 +1292,7 @@ always @(posedge clk_sys) begin : fdc
 				end else begin
 					i_timeout <= i_timeout - 1'd1;
 				end
-			end else begin
+			end else if (sd_busy_sector) begin
 				sd_rd_sector <= 0;
 				sd_wr_sector <= 0;
 			end
@@ -1347,7 +1350,7 @@ always @(posedge clk_sys) begin : fdc
 					if (~i_mt | hds | ~image_sides[ds0]) i_r <= i_r + 1'd1;
 					state <= COMMAND_RW_DATA_EXEC2;
 				end
-			end else begin
+			end else if (sd_busy_sector) begin
 				sd_rd_sector <= 0;
 				sd_wr_sector <= 0;
 			end

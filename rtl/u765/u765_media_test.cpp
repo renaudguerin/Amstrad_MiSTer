@@ -1,5 +1,6 @@
-// Mounts, replacements and ejects while the controller is working, seen only
-// through the CPU, drive and SD pins.
+// Work on one drive while the other needs the SD side, and mounts, replacements
+// and ejects while the controller is working. Seen only through the CPU, drive
+// and SD pins.
 //
 // The host behaves like Main_MiSTer. user_io_poll() samples a request and
 // serves it in one uninterrupted call, and user_io_file_mount() runs from the
@@ -9,6 +10,7 @@
 #include "Vu765_test.h"
 #include <verilated.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -109,6 +111,11 @@ public:
         }
     }
 
+    void run_to(std::uint64_t clock) {
+        if (clock < now) fail("test needs a clock that has passed");
+        while (now < clock) clocks(1);
+    }
+
     // Queues a mount, or an eject when `next` is null, for clock `at`. Main
     // finishes a transfer it has started first.
     void change(unsigned drive, const Disk* next, std::uint64_t at) {
@@ -117,8 +124,21 @@ public:
         change_at = at;
         change_pending = true;
     }
+    // A mount waits for one transfer at most.
     void wait_for_change() {
-        while (change_pending || pulse) clocks(1);
+        const std::uint64_t limit = std::max(now, change_at) + latency + 4000;
+        while (change_pending || pulse) {
+            if (now > limit) fail("the host never mounts");
+            clocks(1);
+        }
+    }
+    // One 15 ms step is the longest a request takes to go up.
+    void wait_for_request(const std::string& what) {
+        const std::uint64_t limit = now + 1200000;
+        while (!d.sd_rd && !d.sd_wr) {
+            if (now > limit) fail(what + ": no SD request");
+            clocks(1);
+        }
     }
     void mount(unsigned drive, const Disk* next) {
         change(drive, next, now);
@@ -163,9 +183,13 @@ public:
         for (unsigned v : {opcode, drive, c, 0u, r, 1u, r, 0x1eu, 0xffu}) out(v, what);
     }
 
-    // Follows the MSR to the end of a command. WRITE DATA sends 5A.
+    // Byte `i` that a WRITE DATA command sends.
+    static std::uint8_t written(unsigned i) { return 0x5a + i + i / 256; }
+
+    // Follows the MSR to the end of a command.
     Result finish(std::uint64_t limit, unsigned stop_after = ~0u) {
         Result result;
+        unsigned sent = 0;
         const std::uint64_t end = now + limit;
         while (now < end) {
             const unsigned phase = msr() & 0xf0;
@@ -174,7 +198,7 @@ public:
                 if (result.data.size() == stop_after) return result;
             } else if (phase == 0xb0) {
                 d.a0 = 1;
-                d.din = 0x5a;
+                d.din = written(sent++);
                 d.nWR = 0;
                 clocks(32);
                 d.nWR = 1;
@@ -364,7 +388,7 @@ void change_with_a_slow_host(const Disk* next) {
         m.clocks(turned);
         m.latency = 900000;  // 14 ms, longer than one sector
         for (unsigned v : {0x0fu, 1u, 1u}) m.out(v, "SEEK B");
-        while (!m.d.sd_rd) m.clocks(1);
+        m.wait_for_request("SEEK B");
         m.mount(1, next);
         m.clocks(m.latency);
         m.latency = 200;
@@ -377,6 +401,85 @@ void change_with_a_slow_host(const Disk* next) {
             r > disk_a.sectors)
             fail(what + ": READ ID on drive A gives " + Machine::text(id));
         m.expect_sector(0, r % disk_a.sectors + 1, what + ", drive A");
+    }
+}
+
+// NEC uPD765A, Seek: the controller takes other commands while a drive steps. B's
+// SEEK ends, and its Track-Info request goes up, around each SD request of a
+// sector command on A. A must transfer its own sector and B must load its track.
+void overlapped_seek(unsigned opcode, unsigned sector) {
+    // The command on A starts at a fixed clock, so its requests do too. B's SEEK
+    // starts at `seek_at`, or never when that is 0. A step takes longer than any
+    // of the commands takes to make its requests.
+    constexpr std::uint64_t command_at = 1200000;
+    Bytes data;
+    const auto run = [&](Machine& m, std::uint64_t seek_at, const std::string& what) {
+        m.mount(0, &disk_a);
+        m.settle("mount A");
+        m.mount(1, &disk_b);
+        m.settle("mount B");
+        m.latency = 4000;
+        m.d.fast = 0;
+        for (unsigned v : {0x03u, 0x1fu, 0x02u}) m.out(v, "SPECIFY 15 ms steps");
+        m.requests.clear();
+        if (seek_at) {
+            m.run_to(seek_at);
+            m.d.motor = 2;
+            for (unsigned v : {0x0fu, 1u, 1u}) m.out(v, "SEEK B 1");
+        }
+        m.run_to(command_at);
+        m.d.motor = 1;  // B steps without turning, so its sector 1 stays next
+        m.command(opcode, 0, 0, sector, what);
+        const Result r = m.finish(Machine::revolution);
+        if (!r.finished || r.status.size() != 7 || r.status[0] != 0x40 || r.status[1] != 0x80)
+            fail(what + ": command on A gives " + Machine::text(r));
+        data = r.data;
+        m.settle(what);
+    };
+
+    Machine alone;
+    run(alone, 0, "A alone");
+    // One 15 ms step, from the start of the SEEK to B's request.
+    Machine seek;
+    seek.mount(1, &disk_b);
+    seek.settle("mount B");
+    seek.d.fast = 0;
+    seek.d.motor = 2;
+    for (unsigned v : {0x03u, 0x1fu, 0x02u}) seek.out(v, "SPECIFY 15 ms steps");
+    const std::uint64_t seek_start = seek.now;
+    for (unsigned v : {0x0fu, 1u, 1u}) seek.out(v, "SEEK B 1");
+    seek.wait_for_request("SEEK B");
+    const std::uint64_t seek_time = seek.now - seek_start;
+
+    // Sectors 1 and 2 share the 512-byte block that the host transfers. Sector 2
+    // ends with it, so the controller also asks for the next block.
+    Bytes expected = disk_a.image;
+    if (opcode == 0x45)
+        for (unsigned i = 0; i < 256; ++i)
+            expected[0x100 + 256 * sector + i] = Machine::written(i);
+
+    // Clocks from B's request to A's: every enable around the same moment, then
+    // while B waits for the host, and while B's data arrives.
+    std::vector<int> leads{1000, 3000, 5000};
+    for (int lead = -40; lead <= 40; lead += 8) leads.push_back(lead);
+    for (unsigned request = 0; request < alone.requests.size(); ++request) {
+        for (const int lead : leads) {
+            const std::string what = "A request " + std::to_string(request) + ", B " +
+                                     std::to_string(lead) + " clocks ahead";
+            Machine m;
+            run(m, alone.requests[request] - seek_time - lead, what);
+            for (unsigned i = 0; i < data.size(); ++i)
+                if (data[i] != disk_a.payload(0, 0, sector, i))
+                    fail(what + ": wrong byte " + std::to_string(i) + " from A");
+            for (unsigned i = 0; i < expected.size(); ++i)
+                if (m.media[0][i] != expected[i])
+                    fail(what + ": disk A differs at offset " + std::to_string(i));
+            if (m.media[1] != disk_b.image) fail(what + ": disk B was written");
+            m.latency = 200;
+            m.d.fast = 1;
+            m.d.motor = 2;
+            m.expect_sector(1, 1, what + ", drive B");
+        }
     }
 }
 
@@ -462,6 +565,9 @@ int main() {
         {"eject_b_during_header_and_track_info", [] { change_during_metadata(nullptr); }},
         {"replace_b_with_a_slow_host", [] { change_with_a_slow_host(&disk_new); }},
         {"eject_b_with_a_slow_host", [] { change_with_a_slow_host(nullptr); }},
+        {"read_a1_while_a_seek_on_b_ends", [] { overlapped_seek(0x46, 1); }},
+        {"write_a1_while_a_seek_on_b_ends", [] { overlapped_seek(0x45, 1); }},
+        {"write_a2_while_a_seek_on_b_ends", [] { overlapped_seek(0x45, 2); }},
         {"replace_b_during_read_data", [] { change_during_command(0x46, &disk_new); }},
         {"eject_b_during_read_data", [] { change_during_command(0x46, nullptr); }},
         {"replace_b_during_write_data", [] { change_during_command(0x45, &disk_new); }},
