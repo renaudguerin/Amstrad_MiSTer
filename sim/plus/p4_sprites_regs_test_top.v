@@ -1,7 +1,6 @@
-// P4 production seam fixture: real asic_regs sprite page services directly
-// connected to the real asic_sprites row-fetch port.  The C++ bench drives the
-// CPU ASIC-page bus and CRTC taps so the registered shared-port handshake and
-// stale-row emission gate are exercised together.
+// P4 production seam fixture: the real ASIC page wired to the real sprite
+// engine. The C++ bench drives the CPU page bus and CRTC taps and checks the
+// sprite plane that asic_video samples.
 module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 	input         clk,
 	input         reset,
@@ -20,12 +19,6 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 	input  [13:0] A,
 	input   [7:0] D_in,
 	output  [7:0] D_out,
-
-	// Direct probes of the connected row-fetch handshake.
-	output        fq_req,
-	output [10:0] fq_addr,
-	output        fq_ack,
-	output  [7:0] fq_data,
 
 	// Direct probes of sprite emission.
 	output        spr_en,
@@ -86,10 +79,8 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 	wire        spr_wr_en;
 	wire [11:0] spr_wr_addr;
 	wire [3:0]  spr_wr_data;
-	wire [10:0] sprq_addr;
-	wire        sprq_req;
-	wire [7:0]  sprq_data;
-	wire        sprq_ack;
+	wire        spr_x_moved;
+	wire [3:0]  spr_x_moved_idx;
 
 	// B8-3: no legacy palette events in this fixture; shadows held at GA
 	// reset values (INKR=0, border=16) for the one-shot reset import only.
@@ -132,10 +123,6 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 		.vec_valid(vec_valid),
 		.dma_int_set(dma_int_set),
 		.dma_exec(1'b0),
-		.sprq_req(sprq_req),
-		.sprq_addr(sprq_addr),
-		.sprq_data(sprq_data),
-		.sprq_ack(sprq_ack),
 		.spr_acc_en(spr_acc_en),
 		.spr_acc_idx(spr_acc_idx),
 		.spr_wr_en(spr_wr_en),
@@ -144,6 +131,8 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(),
 		.snap_pal(), .snap_dcsr(),
 		.spr_x_view(spr_x_view),
+		.spr_x_moved(spr_x_moved),
+		.spr_x_moved_idx(spr_x_moved_idx),
 		.spr_y_view(spr_y_view),
 		.spr_mag_view(spr_mag_view),
 		.spr_pal_view(spr_pal_view),
@@ -181,26 +170,20 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 		.SPR_X(spr_x_view),
 		.SPR_Y(spr_y_view),
 		.SPR_MAG(spr_mag_view),
+		.SPR_X_MOVED(spr_x_moved),
+		.SPR_X_IDX(spr_x_moved_idx),
 		.SPR_PAL(spr_pal_view),
 		.ACC_EN(spr_acc_en),
 		.ACC_IDX(spr_acc_idx),
 		.spr_wr_en(spr_wr_en),
 		.spr_wr_addr(spr_wr_addr),
 		.spr_wr_data(spr_wr_data),
-		.FQ_REQ(sprq_req),
-		.FQ_ADDR(sprq_addr),
-		.FQ_DATA(sprq_data),
-		.FQ_ACK(sprq_ack),
 		.SPR_EN(spr_en),
 		.SPR_RGB(spr_rgb),
 		.SPR_IDX(spr_idx),
 		.SPR_WIN(spr_win)
 	);
 
-	assign fq_req  = sprq_req;
-	assign fq_addr = sprq_addr;
-	assign fq_ack  = sprq_ack;
-	assign fq_data = sprq_data;
 	assign spr0_x = spr_x_view[9:0];
 	assign spr0_y = spr_y_view[8:0];
 	assign spr0_mag = spr_mag_view[3:0];

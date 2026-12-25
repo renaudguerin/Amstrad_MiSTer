@@ -614,6 +614,21 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 ## Video
 
+### ASIC-SPRITE-ROW
+
+- **Rule:** a write to Y or magnification takes effect on the dot in which
+  the ASIC page stores it. A visible sprite can change rows without a gap.
+- **Basis:** revised Arnold V §2.1 says attribute writes leave the sprite
+  enabled. It does not specify which dot first shows the new row. In a
+  simulated T80 loop that alternates Y on a 64 × 64 sprite, the old row
+  fetcher left 1,110 of 53,420 sprite dots transparent over 13 frames.
+  Reading each sprite on every dot removes those gaps.
+- **Tested by:** `make -C sim/plus p4-sprites-regs` changes Y before and
+  inside the sprite window and checks the colours on both sides of the write.
+- **Open:** on an original Plus, switch between rows of contrasting colours
+  over a third background colour. Vary the write position across the left
+  edge and the visible row to locate the first changed dot and any gap.
+
 ### ASIC-DISPLAY-SKEW
 
 - **Rule:** a change of the R8 display skew within a line reaches the display

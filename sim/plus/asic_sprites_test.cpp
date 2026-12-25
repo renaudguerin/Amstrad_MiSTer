@@ -1,12 +1,10 @@
 // P4 bench: rtl/plus/asic_sprites.v directed vectors.
 //
 // The bench replaces asic_regs around the engine: it drives the attribute
-// view / palette buses / access indicator directly and serves the row-
-// fetch port exactly like the RTL contract (REQ sampled during a cycle,
-// ACK + assembled byte registered one clock later, CPU-preemption left to
-// the asic_regs vectors). PIXEN is asserted on EVERY bench tick — the
-// tightest legal cadence, one dot per clock, so any timing that passes
-// here has strictly more slack in production (4 clocks per dot).
+// view, palette, access indicator and pixel writes directly. A dot is four
+// clocks, as on the board. Changes are made after sampling a dot, and show
+// from the next one. sprite_rgb_phase_test covers the clock inside a dot at
+// which a CPU write lands.
 //
 // Expectations derive from published ASIC references S4/S5
 // and the [KT] comparison formulas; MAME amstrad_plus_update_video_sprites
@@ -41,15 +39,12 @@ bool g_skipped = false;
 class Spr {
 public:
     Vasic_sprites dut;
-    uint8_t ram[16][256];       // sprite -> 256 nibbles
     unsigned chars_per_line = 64;
     unsigned vline = 0;         // virtual {LINE,ROW} compare line
     bool taps_forced = false;   // drive LINE/ROW literally for one test
     unsigned forced_line = 0, forced_row = 0;
 
     Spr() {
-        for (unsigned s = 0; s < 16; ++s)
-            for (unsigned p = 0; p < 256; ++p) ram[s][p] = 0;
         dut.CLOCK = 0; dut.PIXEN = 0; dut.CLKEN = 0; dut.HWRAP = 0;
         dut.nRESET = 0;
         dut.LINE = 0; dut.ROW = 0;
@@ -59,7 +54,7 @@ public:
         for (unsigned i = 0; i < 6; ++i) dut.SPR_PAL[i] = 0;
         dut.ACC_EN = 0; dut.ACC_IDX = 0;
         dut.spr_wr_en = 0; dut.spr_wr_addr = 0; dut.spr_wr_data = 0;
-        dut.FQ_ACK = 0; dut.FQ_DATA = 0;
+        dut.SPR_X_MOVED = 0; dut.SPR_X_IDX = 0;
         dut.eval();
         reset_pulse();
     }
@@ -102,6 +97,12 @@ public:
 
     void set_x(unsigned s, unsigned v) {   // stored 10-bit view of X
         put_field(dut.SPR_X, s * 10, 10, v & 0x3FF);
+        // asic_regs marks the first clock of a new X.
+        dut.SPR_X_MOVED = 1;
+        dut.SPR_X_IDX = s;
+        step(false, false, false);
+        dut.SPR_X_MOVED = 0;
+        idle(2);
     }
     void set_y(unsigned s, unsigned v) {   // stored 9-bit view of Y
         put_field(dut.SPR_Y, s * 9, 9, v & 0x1FF);
@@ -115,7 +116,11 @@ public:
                   ((uint64_t)g << 8) | ((uint64_t)r << 4) | b);
     }
     void wr(unsigned s, unsigned px, unsigned py, unsigned nib) {
-        ram[s][py * 16 + px] = nib & 0xF;
+        dut.spr_wr_en = 1;
+        dut.spr_wr_addr = (s << 8) | (py << 4) | px;
+        dut.spr_wr_data = nib & 0xF;
+        step(false, false, false);
+        dut.spr_wr_en = 0;
     }
 
     void reset_pulse() {
@@ -127,13 +132,17 @@ public:
     }
 
     //------------------------------------------------------------------
-    // Clocking. One call = one rising edge with the given strobes.
-    // The fetch server mirrors asic_regs: REQ observed during cycle k is
-    // answered with ACK+DATA during cycle k+1 (registered grant).
+    // Clocking. With pixen, one call is one dot: the PIXEN edge that ends the
+    // current dot, then the three clocks in which the next one is looked up.
+    // Without it, one call is one clock inside the current dot.
     //------------------------------------------------------------------
     void step(bool pixen, bool clken, bool hwrap) {
-        dut.FQ_ACK = ack_q_;
-        dut.FQ_DATA = data_q_;
+        edge(pixen, clken, hwrap);
+        if (pixen)
+            for (unsigned i = 0; i < 3; ++i) edge(false, false, false);
+    }
+
+    void edge(bool pixen, bool clken, bool hwrap) {
         dut.CLKEN = clken ? 1 : 0;
         dut.HWRAP = hwrap ? 1 : 0;
         dut.PIXEN = pixen ? 1 : 0;
@@ -146,13 +155,7 @@ public:
             dut.ROW = forced_row & 0x1F;
         }
         dut.CLOCK = 0; dut.eval();
-        const bool rq = dut.FQ_REQ != 0;
-        const unsigned ad = (unsigned)dut.FQ_ADDR;
         dut.CLOCK = 1; dut.eval();
-        ack_q_ = rq;
-        data_q_ = ram_byte(ad);
-        if (rq) ++n_req_obs;
-        if (ack_q_) ++n_ack_drv;
     }
 
     void idle(unsigned n) {
@@ -173,7 +176,7 @@ public:
         for (unsigned c = 0; c + 1 < chars_per_line; ++c) run_char(false);
         run_char(true);
         if (!taps_forced) ++vline;
-        idle(6);   // seam swap / walk-start bookkeeping
+        idle(3);   // look up dot zero of the new compare line
     }
     void run_to_vline(unsigned target) {
         if (taps_forced) fail("run_to_vline with forced taps");
@@ -184,10 +187,8 @@ public:
         }
     }
 
-    // Reposition the compare counter, including backwards: the engine
-    // keeps no vline state of its own (taps are pure inputs), so a
-    // backward jump plus one synthetic seam simply retags/refills the
-    // staging for the new row.
+    // Reposition the compare counter, including backwards. The engine keeps
+    // no vertical state, so one synthetic seam is enough.
     void jump_vline(unsigned vl) {
         if (taps_forced) fail("jump_vline with forced taps");
         if (vl < vline) vline = vl;
@@ -216,19 +217,6 @@ public:
         return s;
     }
 
-private:
-    bool ack_q_ = false;
-    uint8_t data_q_ = 0;
-public:
-    unsigned n_req_obs = 0, n_ack_drv = 0;
-
-    uint8_t ram_byte(unsigned addr11) const {
-        const unsigned s = (addr11 >> 7) & 0xF;
-        const unsigned row = (addr11 >> 3) & 0xF;
-        const unsigned by = addr11 & 7;
-        return (uint8_t)((ram[s][row * 16 + by * 2 + 1] << 4) |
-                         ram[s][row * 16 + by * 2]);
-    }
 };
 
 //----------------------------------------------------------------------
@@ -301,7 +289,7 @@ void s02_basic_placement_x1(Spr& b) {
     b.set_mag(0, 0x5);
     program_palette(b);
 
-    b.run_to_vline(12);   // inside rows 8..23, well past first-fill
+    b.run_to_vline(12);   // inside rows 8..23
     const bool dbg = std::getenv("SPRDBG") != nullptr;
     unsigned bad = 0;
     for (unsigned c = 0; c < 4; ++c) {
@@ -344,9 +332,7 @@ void s02_basic_placement_x1(Spr& b) {
         }
     }
     if (bad)
-        fail("s02: " + std::to_string(bad) + " bad samples (req=" +
-             std::to_string(b.n_req_obs) + " ack=" +
-             std::to_string(b.n_ack_drv) + ")");
+        fail("s02: " + std::to_string(bad) + " bad samples");
 }
 
 // [KT] Y compare: (LineCounter<<3)|(RasterCounter&7). A sprite at Y=17
@@ -369,10 +355,6 @@ void s03_y_compare_formula_and_masking(Spr& b) {
     const bool dbg3 = std::getenv("SPRDBG") != nullptr;
     for (const Case& tc : cases) {
         b.force_taps(tc.line, tc.row);
-        // Synthetic seam samples this compare line and retags/refills;
-        // ten discarded characters give the perpetual walker ample time
-        // to complete the row (nothing invalidates it afterwards
-        // because the forced taps hold the compare line constant).
         b.step(true, true, true);
         b.idle(6);
         for (unsigned c = 0; c < 10; ++c) {
@@ -385,9 +367,7 @@ void s03_y_compare_formula_and_masking(Spr& b) {
                 if (dd == 15) b.char_end(false); else b.dot();
             }
         }
-        // Realign to the window's own character: this seam clears hp to
-        // 0 and, because the compare line is unchanged, takes the
-        // keep-path that leaves the filled bank intact.
+        // Realign to the window's own character.
         b.step(true, true, true);
         b.idle(6);
         for (unsigned d = 0; d < 16; ++d) {
@@ -460,8 +440,6 @@ void s04_x_magnification(Spr& b) {
 // compare lines. MAME's (vpos - spr_y) >> ymag agrees.
 void s05_y_magnification_height(Spr& b) {
     fill_pattern(b, 0);
-    // X=32 puts the 16-dot window at chars 2..5, so post-seam refills
-    // complete during the dead characters before the window opens.
     b.set_x(0, 32);
     b.set_y(0, 8);
     b.set_mag(0, 0x6);   // xc=01 (x1), yc=10 (y2)
@@ -748,17 +726,9 @@ void s10_r0_gt_64_repeat(Spr& b) {
     b.chars_per_line = 64;
 }
 
-// S5 access side effect: a pixel-data access removes THAT sprite only for
-// the access duration plus a short tail (hole shape unmeasured, module
-// header); the stored image survives and reappears unchanged.
-//
-// Sprite 3 runs X2/Y2 (mag 0xA) so its window spans chars 4-5 and each
-// character shows eight source pixels. The access flush lands mid-walker-
-// lap, so refilling sprite 3's active row takes a few characters (single
-// continuous fetch server; see module header bandwidth note); the vector
-// therefore pins scope and integrity inside the flushed window and full
-// recovery in the next display line's window, as a documented model
-// choice rather than an S5 rule.
+// [ARNOLD-REV S2.1] access side effect: a pixel-data access removes THAT
+// sprite only, for the access plus a short tail of unmeasured length. The
+// stored image survives, so the sprite is whole again once the tail is over.
 void s11_access_blanking_scope_and_integrity(Spr& b) {
     // Sprite 2 (X=16, x1/y1): bystander, window = char1. Sprite 3
     // (X=64, x2/y2): target of the access, window = chars 4-5. Sprite
@@ -800,27 +770,17 @@ void s11_access_blanking_scope_and_integrity(Spr& b) {
     b.run_char(false);
     b.run_char(false);
 
-    // Window chars 4-5 (source px 0..15): the staged banks were flushed
-    // by the access and the continuous fetch server may still be sweeps
-    // away from sprite 3's active block (measured: refill starts about
-    // four characters after an access that ends mid-lap), so NOTHING is
-    // asserted about sprite 3's visibility inside this first window.
-    // Whatever pixels do show must belong to sprite 3 with correct
-    // image data (rb_dat survives the flush; the stored image is
-    // unchanged), and no other sprite may win here. Source pixel of
-    // display dot d in window char ch is (ch-4)*8 + (d>>1); this line
-    // is vline 12 -> diff 4 -> source row (4)>>1 = 2 under Y2.
+    // The access ended two characters ago, so sprite 3 shows all of its
+    // window. This line is vline 12 -> diff 4 -> source row (4)>>1 = 2.
     for (unsigned ch = 4; ch <= 5; ++ch) {
         for (unsigned d = 0; d < 16; ++d) {
             const Spr::Smp s = b.sample();
-            if (s.en && s.idx != 3 && !dbgB)
-                fail("s11: foreign winner in sprite 3 zone");
-            if (s.en && s.idx == 3) {
-                unsigned g, r, bl;
-                pal_entry(pat_nib((ch - 4) * 8 + (d >> 1), 2), g, r, bl);
-                if ((s.r != r || s.g != g || s.b != bl) && !dbgB)
-                    fail("s11: shown pixels corrupted mid-refill");
-            }
+            if ((!s.en || s.idx != 3) && !dbgB)
+                fail("s11: sprite 3 missing after the access ended");
+            unsigned g, r, bl;
+            pal_entry(pat_nib((ch - 4) * 8 + (d >> 1), 2), g, r, bl);
+            if ((s.r != r || s.g != g || s.b != bl) && !dbgB)
+                fail("s11: image corrupted by the access");
             if (dbgB)
                 std::printf("s11 c%u d%u en=%u idx=%u\n",
                             ch, d, s.en ? 1 : 0, s.idx);
@@ -828,14 +788,8 @@ void s11_access_blanking_scope_and_integrity(Spr& b) {
         }
     }
 
-    // Recovery model choice: by the SAME source row's window on the next
-    // display line the image is back, complete and byte-correct (next
-    // line is vline 13 -> source row 2). The
-    // reference fixes only THAT-sprite-only scope and image integrity,
-    // not hole shape; the one-line bound is our bandwidth model (module
-    // header), verified here against the measured walker behaviour.
-    // Row check: vline 13, Y 8 -> diff 5 -> source row (5)>>1 = 2, the
-    // same row the flushed line showed (vline 12 -> diff 4 -> row 2).
+    // The next line, vline 13 -> diff 5 -> source row (5)>>1 = 2, shows the
+    // same image.
     b.run_line();          // cross the seam into vline 13
     for (unsigned c = 0; c <= 3; ++c) b.run_char(false);
     for (unsigned ch = 4; ch <= 5; ++ch) {
@@ -866,9 +820,8 @@ void s12_x_rewrite_cut_and_continue(Spr& b) {
     b.run_char(false);   // char0 passes dark; window opens in char1
     for (unsigned d = 0; d < 16; ++d) {
         const Spr::Smp s = b.sample();
-        // The rewrite lands after dot 5 is sampled; the register-shadow
-        // mismatch kills emission from the following edge, so dot 5 is
-        // legitimately still lit and dots 6 onward must be dark.
+        // The rewrite lands after dot 5 is sampled, so dot 5 is still lit
+        // and dots 6 onward must be dark.
         if (d <= 5) {
             if (!s.en) fail("s12: window lost before rewrite");
         }
@@ -911,8 +864,6 @@ void s12_x_rewrite_cut_and_continue(Spr& b) {
 // source row. The original CPR's successful AmSpirit reference displays the
 // curtain here; production T80 currently exposes the screen until next seam.
 //
-// This pins the before-window case with ample uncontended service, not a
-// zero-cycle fetch promise or behavior during an already-emitting window.
 // At line65, Y16 selects (65-16)>>2=12; Y60 selects (65-60)>>2=1.
 void s13_y_rewrite_before_window(Spr& b) {
     fill_pattern(b, 9);
@@ -923,10 +874,7 @@ void s13_y_rewrite_before_window(Spr& b) {
     b.run_to_vline(65);
     b.run_char(false); // hp=16; the window has not opened.
     b.set_y(9, 60);
-    // 416 dots * four master clocks = 1664 clocks available for 8 row
-    // bytes, with no pixel-data CPU access. Match production PIXEN cadence.
     for (unsigned hp = 16; hp < 432; ++hp) {
-        b.idle(3);
         if ((hp & 15) == 15) b.char_end(false); else b.dot();
     }
     for (unsigned d = 0; d < 64; ++d) {
@@ -937,15 +885,14 @@ void s13_y_rewrite_before_window(Spr& b) {
         pal_entry(pat_nib(d >> 2, 1), g, r, bl);
         if (sample.r != r || sample.g != g || sample.b != bl)
             fail("s13: Y rewrite emitted an old or incorrect source row");
-        b.idle(3);
         if ((d & 15) == 15) b.char_end(false); else b.dot();
     }
 }
 
-// Bandwidth model, within-capacity guarantee: ten fully overlapped x1
-// sprites all render (lowest index wins every dot) without staging misses.
-void s14_overlap_bandwidth_within_capacity(Spr& b) {
-    for (unsigned s = 0; s < 10; ++s) {
+// All sixteen x1 sprites at one point: the lowest index wins every dot and none
+// is missing. Peeling them off in priority order shows each one was ready.
+void s14_sixteen_overlapped(Spr& b) {
+    for (unsigned s = 0; s < 16; ++s) {
         for (unsigned py = 0; py < 16; ++py)
             for (unsigned px = 0; px < 16; ++px)
                 b.wr(s, px, py, (s % 15) + 1);
@@ -955,24 +902,24 @@ void s14_overlap_bandwidth_within_capacity(Spr& b) {
     }
     program_palette(b);
 
-    b.run_to_vline(12);
-    b.run_char(false);
-    for (unsigned c = 1; c <= 3; ++c) {
-        for (unsigned d = 0; d < 16; ++d) {
-            const Spr::Smp s = b.sample();
-            const bool inside = (c * 16 + d) >= 32 && (c * 16 + d) < 48;
-            if (inside) {
-                if (!s.en) fail("s14: staging miss within capacity");
-                if (s.idx != 0) fail("s14: priority broken under load");
+    for (unsigned top = 0; top < 16; ++top) {
+        b.jump_vline(12);
+        b.run_char(false);
+        for (unsigned c = 1; c <= 3; ++c) {
+            for (unsigned d = 0; d < 16; ++d) {
+                const Spr::Smp s = b.sample();
+                const bool inside = (c * 16 + d) >= 32 && (c * 16 + d) < 48;
+                if (s.en != inside) fail("s14: wrong extent of the shared window");
+                if (inside && s.idx != top) fail("s14: priority broken in the stack");
+                if (d == 15) b.char_end(false); else b.dot();
             }
-            else if (s.en) fail("s14: pixel outside shared window");
-            if (d == 15) b.char_end(false); else b.dot();
         }
+        b.set_mag(top, 0);
     }
 }
 
 // S15 (CG-3 RoboCop 2 closure): dynamic burst CPU pixel writes while rendering
-// must update the sprite image without cache-invalidation tearing or stalling.
+// must update the sprite image without tearing or missing pixels.
 void s15_dynamic_burst_write_no_tearing(Spr& b) {
     for (unsigned py = 0; py < 16; ++py)
         for (unsigned px = 0; px < 16; ++px)
@@ -985,12 +932,8 @@ void s15_dynamic_burst_write_no_tearing(Spr& b) {
     // Char 0: burst write 16 new pixels into sprite 0 row 4 (offset 0x0040..0x004F)
     for (unsigned px = 0; px < 16; ++px) {
         b.wr(0, px, 4, (px & 7) + 2); // new colours 2..9
-        b.dut.spr_wr_en = 1;
-        b.dut.spr_wr_addr = (0 << 8) | (4 << 4) | px;
-        b.dut.spr_wr_data = (px & 7) + 2;
         if (px == 15) b.char_end(false);
         else          b.dot();
-        b.dut.spr_wr_en = 0;
     }
 
     // Char 1: idle char before window (dots 16..31)
@@ -1012,97 +955,60 @@ void s15_dynamic_burst_write_no_tearing(Spr& b) {
     }
 }
 
-// CG-3 review regression: a CPU pixel access level can span request issue
-// and the following delayed ACK.  The write-through must update the staged
-// row, and the queued pre-write byte must be discarded for the request's
-// whole lifetime rather than replacing the new nibble.
-void s16_delayed_ack_same_row_write_collision(Spr& b) {
+// CG-3 review regression, stated at the output: a CPU write to the row being
+// displayed, held for several dots as a Z80 cycle is, hides the sprite during
+// the access. Afterwards the new pixel shows, never the old one, on this line
+// and the next.
+void s16_write_to_displayed_row(Spr& b) {
     for (unsigned py = 0; py < 16; ++py)
         for (unsigned px = 0; px < 16; ++px)
-            b.wr(0, px, py, 1); // old image: byte 0 is 0x11
-    b.set_x(0, 2); // hold the first source pixel at hp 2 while fetching
+            b.wr(0, px, py, 1); // old image
+    b.set_x(0, 16);
     b.set_y(0, 0);
-    b.set_mag(0, 0x5);
+    b.set_mag(0, 0x6); // x1, y2: lines 12 and 13 both show row 6
     program_palette(b);
-    b.force_taps(0, 0);
+    b.run_to_vline(12);
+    b.run_char(false);
 
-    // Arm both banks and the continuous walker without advancing hp.  With
-    // only sprite 0 enabled, the first request is its active-bank row-0 byte
-    // 0, exactly the byte changed by the collision below.
-    b.step(true, true, true);
-    b.step(false, false, false);
-
-    // Production ACC_EN is a level held for the complete Z80 memory cycle,
-    // not a one-clock pulse.  Keep the access (and its write-through strobe)
-    // high for the walker-arm edge, the request-issue edge, and one further
-    // in-flight edge.  The request's registered old byte is returned only
-    // after the access level falls below.
-    b.dut.ACC_EN = 1;
-    b.dut.ACC_IDX = 0;
-    b.dut.spr_wr_en = 1;
-    b.dut.spr_wr_addr = 0; // sprite 0, row 0, pixel 0 (low nibble)
-    b.dut.spr_wr_data = 0xA;
-    b.step(false, false, false); // arm the walker; no request is issued yet
-    if (b.dut.FQ_REQ)
-        fail("s16: request issued before the walker-arm edge");
-    b.step(false, false, false); // issue the fetch and perform write-through
-    if (!b.dut.FQ_REQ)
-        fail("s16: did not observe the initial row-0 fetch");
-    const unsigned fetch_addr = b.dut.FQ_ADDR;
-    if ((fetch_addr >> 7) != 0 || ((fetch_addr >> 3) & 0xF) != 0 ||
-        (fetch_addr & 7) != 0)
-        fail("s16: initial fetch was not sprite 0 row 0 byte 0");
-
-    // Keep the production-shaped access level high for one in-flight edge;
-    // the queued response is still the old 0x11 byte.  Drop ACC_EN before
-    // the following edge, where the delayed ACK returns, then update the
-    // backing RAM so any re-demand observes the post-write image.
-    b.step(false, false, false);
-    b.dut.ACC_EN = 0;
-    b.dut.spr_wr_en = 0;
-    b.ram[0][0] = 0xA;
-
-    // The access tail is two PIXEN clocks.  Drain it while hp advances to X,
-    // then hold hp there so the first completed refetch is sampled directly.
-    b.step(true, false, false);
-    b.step(true, false, false);
-    bool req_level = b.dut.FQ_REQ != 0;
-    bool redemanded = false;
-    bool rendered_new_nibble = false;
-    for (unsigned cycle = 0; cycle < 512; ++cycle) {
-        const bool req = b.dut.FQ_REQ != 0;
-        if (req && !req_level && b.dut.FQ_ADDR == fetch_addr)
-            redemanded = true;
-        req_level = req;
-        const Spr::Smp s = b.sample();
-        if (s.en) {
-            if (!redemanded)
-                fail("s16: sprite became visible before stale byte was re-demanded");
-            unsigned g, r, bl;
-            pal_entry(0xA, g, r, bl);
-            if (s.idx != 0 || s.r != r || s.g != g || s.b != bl)
-                fail("s16: delayed stale fetch overwrote the write-through nibble");
-            rendered_new_nibble = true;
-            break;
+    constexpr unsigned first = 2, held = 4, changed = 9;
+    for (unsigned line = 0; line < 2; ++line) {
+        for (unsigned d = 0; d < 16; ++d) {
+            const Spr::Smp s = b.sample();
+            const bool access = line == 0 && d >= first && d < first + held;
+            // The length of the tail is unmeasured. It is over well before the
+            // changed pixel.
+            const bool tail = line == 0 && d >= first + held && d < changed;
+            if (access && s.en) fail("s16: sprite shown during the access");
+            if (!access && !tail && !s.en) fail("s16: sprite missing outside the access");
+            if (s.en) {
+                unsigned g, r, bl;
+                pal_entry(d == changed ? 0xA : 1, g, r, bl);
+                if (s.idx != 0 || s.r != r || s.g != g || s.b != bl)
+                    fail("s16: wrong pixel at dot " + std::to_string(d) +
+                         " of line " + std::to_string(line));
+            }
+            if (d == 15) b.char_end(false); else b.dot();
+            if (line == 0 && d + 1 == first) {
+                b.dut.ACC_EN = 1;
+                b.dut.ACC_IDX = 0;
+                b.wr(0, changed, 6, 0xA);
+                b.idle(2);
+            }
+            if (line == 0 && d + 1 == first + held - 1) b.dut.ACC_EN = 0;
         }
-        b.step(false, false, false);
+        b.run_line();
+        b.run_char(false);
     }
-    if (!redemanded)
-        fail("s16: stale completion did not re-demand the same row-0 byte");
-    if (!rendered_new_nibble)
-        fail("s16: new row-0 nibble did not render after stale ACK recovery");
 }
 
 // CG-3 production-cadence discriminator: keep every sprite enabled while a
-// row/Y/magnification transition and a burst of CPU pixel writes compete with
-// the one-byte, one-clock-later row-fetch server.  The reference requires all
+// row/Y/magnification transition and a burst of CPU pixel writes happen on the
+// line before.  The reference requires all
 // 16 sprites to be possible on one line, lowest index to win overlaps, and a
 // pixel-data access to blank only the accessed sprite for the access duration;
 // its stored image must survive ([asic-reference.md] S5, lines 183-210).
 //
-// The bench's normal step() path is deliberately used throughout: each fetch
-// request is returned as FQ_ACK/FQ_DATA on the following bench edge.  No direct
-// staging or cache state is injected.  X positions stay on the existing bench
+// X positions stay on the existing bench
 // dot-counter scale; this vector is about production load, not the unresolved
 // X-unit source conflict.
 void s17_all_sprites_live_animation_cadence(Spr& b) {
@@ -1176,16 +1082,14 @@ void s17_all_sprites_live_animation_cadence(Spr& b) {
     }
 
     // Make the attribute transition at a scanline seam, then perform a
-    // sustained, production-shaped CPU animation burst while the fetch
-    // server is running.  Each write is a complete sprite pixel access:
+    // sustained, production-shaped CPU animation burst.  Each write is a
+    // complete sprite pixel access:
     // ACC_EN stays high across its step together with spr_wr_en, matching the
     // asic_regs level contract.  Touch the same marker three times per row,
-    // leaving the final animated value in place; this keeps the burst long
-    // enough to overlap the real walker while preserving one-hot output
-    // markers for the all-16 readiness check.
+    // leaving the final animated value in place, which preserves one-hot
+    // output markers for the all-16 readiness check.
     b.step(true, true, true);
     b.idle(6);
-    const unsigned req_before = b.n_req_obs;
     for (unsigned s = 0; s < 16; ++s) {
         for (const unsigned row : {row13[s], row14[s]}) {
             const unsigned px = marker_px[s];
@@ -1197,7 +1101,6 @@ void s17_all_sprites_live_animation_cadence(Spr& b) {
                 ((final_nib + 6) % 15) + 1,
                 final_nib};
             for (const unsigned nib : burst_nib) {
-                b.wr(s, px, row, nib);
                 b.dut.ACC_EN = 1;
                 b.dut.ACC_IDX = s;
                 b.dut.spr_wr_en = 1;
@@ -1209,17 +1112,7 @@ void s17_all_sprites_live_animation_cadence(Spr& b) {
             }
         }
     }
-    if (b.n_req_obs == req_before)
-        fail("s17: animation burst did not overlap a row-fetch request");
-
-    // Give the real request/grant server the remainder of the line to finish
-    // all current and speculative rows.  Every changed current row differs
-    // from the old Y=8 row, so the production-cadence model must service at
-    // least eight bytes for each of the 16 active sprites.
     b.run_line(); // vline 14, hp reset to zero
-    if (b.n_req_obs - req_before < 16 * 8)
-        fail("s17: all-16 row refills did not use the grant cadence (requests=" +
-             std::to_string(b.n_req_obs - req_before) + ")");
 
     const auto xshift_for = [](unsigned m) {
         const unsigned code = (m >> 2) & 3;
@@ -1233,8 +1126,7 @@ void s17_all_sprites_live_animation_cadence(Spr& b) {
     // source-pixel marker at hp=32 and must show through the access; sprite 0
     // then reappears at its separate animated marker after the access tail.
     // The other fourteen markers are disjoint in this same early window, so
-    // their observed SPR_IDX values prove readiness rather than only request
-    // traffic or a total byte count.
+    // their observed SPR_IDX values prove that every sprite was ready.
     std::array<bool, 16> emitted{};
     for (unsigned hp = 0; hp < 1024; ++hp) {
         if (hp == 31) {
@@ -1318,10 +1210,34 @@ void s17_all_sprites_live_animation_cadence(Spr& b) {
     for (unsigned s = 0; s < 16; ++s)
         if (!emitted[s])
             fail("s17: sprite " + std::to_string(s) +
-                 " was never emitted from its staged row");
+                 " was never emitted");
 }
 
-constexpr std::array<std::pair<const char*, void (*)(Spr&)>, 17> kTests = {{
+// Amstrad.sv releases the ASIC page before the rest of the machine, and a
+// snapshot writes its sprite pixels then, while this engine is still in reset.
+void s18_pixels_loaded_during_reset(Spr& b) {
+    b.set_x(0, 16);
+    b.set_y(0, 8);
+    b.set_mag(0, 0x5);
+    program_palette(b);
+    b.dut.nRESET = 0;
+    b.idle(4);
+    fill_pattern(b, 0);
+    b.idle(4);
+    b.dut.nRESET = 1;
+    b.jump_vline(12);
+    b.run_char(false);
+    for (unsigned d = 0; d < 16; ++d) {
+        const Spr::Smp s = b.sample();
+        unsigned g, r, bl;
+        pal_entry(pat_nib(d, 4), g, r, bl);
+        if (!s.en || s.r != r || s.g != g || s.b != bl)
+            fail("s18: pixel written during reset is missing at dot " + std::to_string(d));
+        if (d == 15) b.char_end(false); else b.dot();
+    }
+}
+
+constexpr std::array<std::pair<const char*, void (*)(Spr&)>, 18> kTests = {{
     {"s01 zero magnification codes disable the sprite (S5)",
      s01_disabled_codes_off},
     {"s02 x1 placement, source pixels, transparency (S5)",
@@ -1346,14 +1262,16 @@ constexpr std::array<std::pair<const char*, void (*)(Spr&)>, 17> kTests = {{
      s12_x_rewrite_cut_and_continue},
     {"s13 Y rewrite before X uses the new row in the same line",
      s13_y_rewrite_before_window},
-    {"s14 ten overlapped sprites, no staging miss (bandwidth model)",
-     s14_overlap_bandwidth_within_capacity},
+    {"s14 sixteen overlapped sprites in priority order (S5)",
+     s14_sixteen_overlapped},
     {"s15 dynamic burst write without tearing/garbling (CG-3 RoboCop 2)",
      s15_dynamic_burst_write_no_tearing},
-    {"s16 sustained access poisons delayed ACK and re-demands (CG-3 review)",
-     s16_delayed_ack_same_row_write_collision},
-    {"s17 all sprites, live animation, and grant cadence (CG-3)",
+    {"s16 CPU write to the row being displayed (CG-3 review)",
+     s16_write_to_displayed_row},
+    {"s17 all sprites with live animation (CG-3)",
      s17_all_sprites_live_animation_cadence},
+    {"s18 pixels loaded while the engine is in reset (snapshot)",
+     s18_pixels_loaded_during_reset},
 }};
 
 }  // namespace

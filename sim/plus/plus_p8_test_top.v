@@ -406,10 +406,6 @@ module plus_p8_test_top (
 		.dma_int_set(dma_int_set),
 		.dma_exec(dma_exec),
 
-		.sprq_req(1'b0),
-		.sprq_addr(11'd0),
-		.sprq_data(),
-		.sprq_ack(),
 
 		.spr_acc_en(),
 		.spr_acc_idx(),
@@ -420,6 +416,8 @@ module plus_p8_test_top (
 		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(),
 		.snap_pal(), .snap_dcsr(),
 		.spr_x_view(aregs_spr_x_view),
+		.spr_x_moved(),
+		.spr_x_moved_idx(),
 		.spr_y_view(aregs_spr_y_view),
 		.spr_mag_view(aregs_spr_mag_view),
 		.spr_pal_view(aregs_spr_pal_view),

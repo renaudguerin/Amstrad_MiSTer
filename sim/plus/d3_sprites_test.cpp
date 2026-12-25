@@ -1,13 +1,8 @@
 // D3 production-cadence first-visible-row regression.
 //
-// The diagnostic contract is deliberately bounded: sprite attributes are
-// static before the Y=10 window, the compare line advances sequentially, and
-// the normal 64-character line provides uncontended service through the
-// registered one-byte row-fetch port.  Under those conditions the first
-// visible source row must be ready at the Y seam for every enabled sprite.
-// Discontinuities, reset-at-Y, access invalidation, and short-line bandwidth
-// are outside this contract; the existing asic_sprites vectors cover their
-// separate semantics.
+// The first visible source row must be complete at the Y seam, for every enabled
+// sprite. Attributes are static before the Y=10 window and the compare line
+// advances one line at a time.
 // Arnold V issue 1.5 section 2.1 specifies the 16x16 image, transparent
 // colour zero and fixed sprite priority: with sprites 0..14 transparent,
 // opaque sprite 15 contributes 16 pixels per unmagnified source row.
@@ -37,7 +32,6 @@ public:
 class Bench {
 public:
     Vasic_sprites dut;
-    uint8_t ram[16][256]{};
     unsigned vline = 0;
 
     Bench() {
@@ -60,8 +54,8 @@ public:
         dut.spr_wr_en = 0;
         dut.spr_wr_addr = 0;
         dut.spr_wr_data = 0;
-        dut.FQ_ACK = 0;
-        dut.FQ_DATA = 0;
+        dut.SPR_X_MOVED = 0;
+        dut.SPR_X_IDX = 0;
         dut.eval();
         reset_pulse();
     }
@@ -96,6 +90,18 @@ public:
 
     void set_x(unsigned sprite, unsigned value) {
         put_field(dut.SPR_X, sprite * 10, 10, value & 0x3FF);
+        dut.SPR_X_MOVED = 1;
+        dut.SPR_X_IDX = sprite;
+        tick(false, false, false);
+        dut.SPR_X_MOVED = 0;
+    }
+
+    void set_pixel(unsigned sprite, unsigned address, unsigned value) {
+        dut.spr_wr_en = 1;
+        dut.spr_wr_addr = (sprite << 8) | address;
+        dut.spr_wr_data = value;
+        tick(false, false, false);
+        dut.spr_wr_en = 0;
     }
 
     void set_y(unsigned sprite, unsigned value) {
@@ -120,11 +126,8 @@ public:
             tick(false, false, false);
     }
 
-    // One master-clock edge. A request observed before this edge is returned
-    // on the following edge, matching the registered asic_regs service.
+    // One master-clock edge.
     void tick(bool pixen, bool clken, bool hwrap) {
-        dut.FQ_ACK = ack_q_;
-        dut.FQ_DATA = data_q_;
         dut.CLKEN = clken ? 1 : 0;
         dut.HWRAP = hwrap ? 1 : 0;
         dut.PIXEN = pixen ? 1 : 0;
@@ -133,13 +136,8 @@ public:
 
         dut.CLOCK = 0;
         dut.eval();
-        const bool request = dut.FQ_REQ != 0;
-        const unsigned address = static_cast<unsigned>(dut.FQ_ADDR);
         dut.CLOCK = 1;
         dut.eval();
-
-        ack_q_ = request;
-        data_q_ = ram_byte(address);
     }
 
     struct Sample {
@@ -153,13 +151,15 @@ public:
         tick(false, false, false);
         tick(false, false, false);
         tick(false, false, false);
-        tick(true, char_end, line_end);
-        return {
+        // asic_video samples the plane at the PIXEN edge that ends the dot.
+        const Sample sample{
             dut.SPR_EN != 0,
             static_cast<unsigned>(dut.SPR_IDX),
             static_cast<unsigned>(dut.SPR_WIN),
             static_cast<unsigned>(dut.SPR_RGB),
         };
+        tick(true, char_end, line_end);
+        return sample;
     }
 
     void run_line_idle() {
@@ -187,17 +187,6 @@ public:
         return samples;
     }
 
-    uint8_t ram_byte(unsigned address) const {
-        const unsigned sprite = (address >> 7) & 0xF;
-        const unsigned row = (address >> 3) & 0xF;
-        const unsigned byte = address & 7;
-        return static_cast<uint8_t>((ram[sprite][row * 16 + byte * 2 + 1] << 4) |
-                                    ram[sprite][row * 16 + byte * 2]);
-    }
-
-private:
-    bool ack_q_ = false;
-    uint8_t data_q_ = 0;
 };
 
 void check_target_row(unsigned x) {
@@ -213,10 +202,10 @@ void check_target_row(unsigned x) {
     bench.set_colour(3, 0x333);
     for (unsigned row = 0; row < 16; ++row)
         for (unsigned pixel = 0; pixel < 16; ++pixel)
-            bench.ram[target][row * 16 + pixel] = row == 0 ? 2 : 3;
+            bench.set_pixel(target, row * 16 + pixel, row == 0 ? 2 : 3);
 
     // Attributes are stable for the complete line before the first visible
-    // row. This is the required production contract, not a reset-at-Y case.
+    // row.
     while (bench.vline < 10)
         bench.run_line_idle();
 
@@ -266,11 +255,11 @@ int main(int argc, char** argv) {
     try {
         for (const unsigned x : {0u, 16u, 32u, 64u, 256u})
             check_target_row(x);
-        std::printf("PASS D3 first-visible-row prefetch at X=0,16,32,64,256\n");
+        std::printf("PASS D3 first visible row at X=0,16,32,64,256\n");
         return 0;
     }
     catch (const TestFailure& error) {
-        std::fprintf(stderr, "FAIL D3 first-visible-row prefetch: %s\n",
+        std::fprintf(stderr, "FAIL D3 first visible row: %s\n",
                      error.what());
         return 1;
     }

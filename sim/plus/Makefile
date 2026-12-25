@@ -265,14 +265,13 @@ AREGS_OBJ_DIR  := obj_dir/asic_regs
 AREGS_TEST_SRC := $(abspath asic_regs_test.cpp)
 AREGS_TEST_BIN := $(AREGS_OBJ_DIR)/asic_regs_tests
 
-# P10j sprite pixel storage leaf: two synchronous 2Kx4 banks forming the
-# 4096x4 ASIC image, with independent host and video read ports.
+# P10j sprite pixel page: two synchronous 2Kx4 banks forming the 4096x4 image
+# that the CPU and a snapshot save read.
 SPRRAM_TOP      := plus_sprite_ram
 SPRRAM_RTL      := $(abspath ../../rtl/plus/plus_sprite_ram.v)
 SPRRAM_OBJ_DIR  := obj_dir/plus_sprite_ram
 SPRRAM_TEST_SRC := $(abspath plus_sprite_ram_test.cpp)
 SPRRAM_TEST_BIN := $(SPRRAM_OBJ_DIR)/plus_sprite_ram_tests
-SPRRAM_VENDOR_STUB := $(abspath altsyncram_lint_stub.v)
 
 # P3 programmable raster interrupt directed vectors (exact-cycle).
 PRI_TOP      := asic_ga_timing
@@ -304,8 +303,7 @@ D3_OBJ_DIR  := obj_dir/d3_sprites
 D3_TEST_SRC := $(abspath d3_sprites_test.cpp)
 D3_TEST_BIN := $(D3_OBJ_DIR)/d3_sprites_tests
 
-# P4 production seam: ASIC-page register storage and sprite row-fetch
-# arbitration are connected directly to the sprite engine.
+# P4 production seam: the ASIC page connected directly to the sprite engine.
 SPRREGS_TOP      := p4_sprites_regs_test_top
 SPRREGS_TOP_SRC  := $(abspath p4_sprites_regs_test_top.v)
 SPRREGS_RTL      := $(abspath ../../rtl/plus/asic_regs.v) \
@@ -536,10 +534,6 @@ plus-sprite-ram: $(SPRRAM_TEST_BIN)
 plus-sprite-ram-lint:
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module $(SPRRAM_TOP) -Wall $(SPRRAM_RTL)
-	$(VERILATOR) --lint-only --language 1364-2001 \
-		-DPLUS_SPRITE_RAM_ALTSYNCRAM --top-module $(SPRRAM_TOP) \
-		-Wall -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-DEFPARAM $(SPRRAM_RTL) $(SPRRAM_VENDOR_STUB)
 
 # Normal runs pick benches per change with sim/select_tests.py (index:
 # sim/TESTS.md). `test` runs every bench except the motherboard-scale fixtures
@@ -796,7 +790,7 @@ $(D3_TEST_BIN): $(D3_RTL) $(D3_TEST_SRC) Makefile | $(OBJ_DIR)
 		--top-module $(D3_TOP) --Mdir $(D3_OBJ_DIR) -CFLAGS "$(CXXFLAGS)" \
 		-o $(notdir $(D3_TEST_BIN)) $(D3_RTL) $(D3_TEST_SRC)
 
-# Production sprite origin/cadence variant; default P4 handshake vectors stay abstract.
+# Production sprite origin variant with multiplexed sprites.
 $(SPRMULTI_TEST_BIN): $(SPRREGS_TOP_SRC) $(SPRREGS_RTL) $(SPRREGS_TEST_SRC) Makefile | $(OBJ_DIR)
 	$(VERILATOR) $(VERILATOR_FLAGS) --top-module $(SPRREGS_TOP) -GH_ORIGIN_DOTS=16 \
 		--Mdir $(SPRMULTI_OBJ_DIR) -Wno-fatal -CFLAGS "$(CXXFLAGS) -DP4_MULTIPLEX" \
@@ -819,7 +813,7 @@ sprite-rgb-lockstep:
 	@test -n "$(SPRITE_RGB_REF)" || { echo 'Set SPRITE_RGB_REF to the baseline Git revision'; exit 1; }
 	@mkdir -p $(SPRRGB_OBJ_DIR)/reference
 	git show '$(SPRITE_RGB_REF):rtl/plus/asic_sprites.v' > $(SPRRGB_OBJ_DIR)/reference/original.v
-	sed 's/^module asic_sprites$$/module asic_sprites_ref/' $(SPRRGB_OBJ_DIR)/reference/original.v > $(SPRRGB_OBJ_DIR)/reference/asic_sprites_ref.v
+	sed -e 's/^module asic_sprites$$/module asic_sprites_ref/' -e 's/asic_sprite_pixels/asic_sprite_pixels_ref/g' $(SPRRGB_OBJ_DIR)/reference/original.v > $(SPRRGB_OBJ_DIR)/reference/asic_sprites_ref.v
 	sed -n '1,/^endmodule/p' $(SPRRGB_TEST_SRC) | sed -e 's/module sprite_rgb_phase_lane (/module sprite_rgb_phase_lane_ref (/' \
 		-e 's/asic_sprites #/asic_sprites_ref #/' > $(SPRRGB_OBJ_DIR)/reference/sprite_rgb_phase_lane_ref.sv
 	$(VERILATOR) --binary --timing --top-module sprite_rgb_phase_test -Wno-PINMISSING -DSPRITE_RGB_REFERENCE \
@@ -940,10 +934,6 @@ lint: motherboard-lint motherboard-response-lint
 		--top-module $(AREGS_TOP) -Wall $(AREGS_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module $(SPRRAM_TOP) -Wall $(SPRRAM_RTL)
-	$(VERILATOR) --lint-only --language 1364-2001 \
-		-DPLUS_SPRITE_RAM_ALTSYNCRAM --top-module $(SPRRAM_TOP) \
-		-Wall -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-DEFPARAM $(SPRRAM_RTL) $(SPRRAM_VENDOR_STUB)
 	$(VERILATOR) --lint-only --language 1364-2001 -Wall --top-module crtc_type34 "-GASIC_40226=1'b0" $(CRTC34_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 -Wall --top-module crtc_type34 "-GASIC_40226=1'b1" $(CRTC34_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 -Wall --top-module pixels_40489 $(PIXELS3_RTL)

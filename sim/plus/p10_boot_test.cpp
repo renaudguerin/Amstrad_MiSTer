@@ -2178,11 +2178,11 @@ public:
                       "# P,time_us,frame,line,hcc,value,pc              PPI port B read\n"
                       "# F,time_us,frame,line,hcc,pc                    M1 fetch at an --event-fetch-pcs address\n"
                       "# L,time_us,frame,line,tstates,stall,stall_ready,stall_cart,stall_dmappi,"
-                      "m1,m1_cart,dma_owner_slots,sprq_slots   per scanline; stall = T-states in which the T80 "
+                      "m1,m1_cart,dma_owner_slots   per scanline; stall = T-states in which the T80 "
                       "held at T2 (WAIT_n low at the CEN_n sample, 0.25 us each); the three stall_* "
                       "counts are the wait_n terms active in those slots (they can overlap); "
-                      "m1_cart = fetches while plus_cart_own; dma_owner_slots/sprq_slots = T-states with "
-                      "dma_load_owner / sprite fetch request high (context, not wait sources)\n";
+                      "m1_cart = fetches while plus_cart_own; dma_owner_slots = T-states with "
+                      "dma_load_owner high (context, not a wait source)\n";
             fetch_pcs_ = options.event_fetch_pcs;
             fetch_all_ = options.event_fetch_all;
         }
@@ -2218,7 +2218,7 @@ private:
         int split_hcc = -1, row_hcc = -1;
         std::string writes;
         unsigned ts = 0, stall = 0, st_rdy = 0, st_cart = 0, st_ppi = 0, m1 = 0,
-                 m1_cart = 0, dmaown = 0, sprq = 0;
+                 m1_cart = 0, dmaown = 0;
     };
     double time_us() const { return static_cast<double>(h_.cycles) / 64.0; }
     bool in_frame_window() const {
@@ -2263,8 +2263,7 @@ private:
             event_ << std::fixed << std::setprecision(3) << "L," << time_us() << ','
                    << frame_ << ',' << line_no_ << ',' << line_.ts << ',' << line_.stall
                    << ',' << line_.st_rdy << ',' << line_.st_cart << ',' << line_.st_ppi
-                   << ',' << line_.m1 << ',' << line_.m1_cart << ',' << line_.dmaown
-                   << ',' << line_.sprq << '\n';
+                   << ',' << line_.m1 << ',' << line_.m1_cart << ',' << line_.dmaown << '\n';
         line_ = LineState{};
     }
 
@@ -2314,7 +2313,6 @@ private:
         if (d.d5_s_tick) {
             ++line_.ts;
             if (d.d5_s_dmaown) ++line_.dmaown;
-            if (d.d5_s_sprq) ++line_.sprq;
         }
         if (d.d5_s_stall) {
             ++line_.stall;

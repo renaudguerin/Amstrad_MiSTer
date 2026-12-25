@@ -81,8 +81,7 @@ in the history before changing SOAK_EXPECT. To print a candidate hash
 without checking it, run `make -C sim soak SOAK_EXPECT=`.
 
 `make -C sim emu-lint` elaborates the core top with the production Verilog
-hierarchy. The VHDL and clock primitives use interface stubs. This target
-uses the simulation sprite RAM. Its vendor path has separate lint coverage.
+hierarchy. The VHDL and clock primitives use interface stubs.
 Implicit and undriven nets are fatal, with named waivers in the imported
 HPS source. The keyboard and HQ2x leaves have scoped procedural-wire
 waivers. The full log is in `sim/obj_dir/emu_lint/lint.log`.

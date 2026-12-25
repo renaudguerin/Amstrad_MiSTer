@@ -1,9 +1,9 @@
 // P10j leaf fixture for rtl/plus/plus_sprite_ram.v.
 //
-// This bench pins the storage contract that lets Quartus infer two 2Kx4 M10Ks
-// without changing the CPU-visible ASIC-page transaction. Expectations are
-// derived from the P10j resource/timing contract and the existing defined-zero
-// FPGA model assumption in rtl/plus/asic_regs.v.
+// Pins what the CPU and a snapshot save see of the sprite pixel page: one-clock
+// registered reads, nibble and bank mapping, and contents that survive a reset.
+// Untouched locations read as zero, which is the FPGA model's assumption. The
+// display reads its own copy of the pixels, which p4_sprites_regs_test covers.
 
 #include "Vplus_sprite_ram.h"
 #include "verilated.h"
@@ -34,8 +34,6 @@ public:
 		dut.host_wr = 0;
 		dut.host_addr = 0;
 		dut.host_wdata = 0;
-		dut.video_rd = 0;
-		dut.video_addr = 0;
 		dut.snap_rd = 0;
 		dut.snap_addr = 0;
 		dut.eval();
@@ -46,8 +44,7 @@ public:
 	Bench& operator=(const Bench&) = delete;
 
 	// One call is one complete 64 MHz rising edge. There is no WAIT pin in this
-	// contract; reset clears only the observable read pipelines,
-	// while defined-zero initial contents retain the existing FPGA assumption.
+	// contract.
 	void tick() {
 		dut.clk = 0;
 		dut.eval();
@@ -59,7 +56,6 @@ public:
 	void idle() {
 		dut.host_rd = 0;
 		dut.host_wr = 0;
-		dut.video_rd = 0;
 		dut.eval();
 	}
 
@@ -81,17 +77,6 @@ public:
 		dut.host_addr = address & 0xFFF;
 		tick();
 		const unsigned value = static_cast<unsigned>(dut.host_rdata) & 0xF;
-		idle();
-		return value;
-	}
-
-	// video_rdata is likewise sampled after one rising edge, and is the
-	// packed byte {odd bank nibble, even bank nibble}.
-	unsigned video_read(unsigned address) {
-		dut.video_rd = 1;
-		dut.video_addr = address & 0x7FF;
-		tick();
-		const unsigned value = static_cast<unsigned>(dut.video_rdata) & 0xFF;
 		idle();
 		return value;
 	}
@@ -153,112 +138,19 @@ void host_zero_and_latency(Bench& b) {
 	             "neighbour host location was disturbed");
 }
 
-void video_fetch_and_latency(Bench& b) {
-	// Host addresses {video_addr, 0} and {video_addr, 1} form one video byte.
-	// Seed adjacent byte pairs with distinct nibbles so bank and address order
-	// are both observable.
-	b.host_write(0x2A0, 0x1);
-	b.host_write(0x2A1, 0xE);
-	b.host_write(0x2A2, 0x4);
-	b.host_write(0x2A3, 0xB);
-	expect_equal(b.video_read(0x150), 0xE1,
-	             "video packed byte at address 0x150");
-	expect_equal(b.video_read(0x151), 0xB4,
-	             "video packed byte at address 0x151");
-
-	// The video result is registered too: a changed video address is not
-	// visible until its own rising edge.
-	b.dut.video_rd = 1;
-	b.dut.video_addr = 0x150;
-	b.tick();
-	expect_equal(static_cast<unsigned>(b.dut.video_rdata) & 0xFF, 0xE1,
-	             "video read after one edge");
-	b.dut.video_addr = 0x151;
-	b.dut.eval();
-	expect_equal(static_cast<unsigned>(b.dut.video_rdata) & 0xFF, 0xE1,
-	             "video result changed before its read edge");
-	b.tick();
-	expect_equal(static_cast<unsigned>(b.dut.video_rdata) & 0xFF, 0xB4,
-	             "video read did not follow the next address after one edge");
-	b.idle();
-}
-
-void dual_port_and_collision(Bench& b) {
-	constexpr unsigned video_address = 0x1A5;
-	constexpr unsigned even_host_address = video_address << 1;
-	constexpr unsigned odd_host_address = even_host_address | 1;
-
-	b.host_write(even_host_address, 0x2);
-	b.host_write(odd_host_address, 0xD);
-
-	// Both clients are active on the same edge, but each keeps its own
-	// address/data path.  Use unrelated addresses to catch accidental port
-	// sharing in either direction.
-	b.host_write(0x020, 0x9);
-	b.host_write(0x021, 0x6);
-	b.dut.host_rd = 1;
-	b.dut.host_wr = 0;
-	b.dut.host_addr = 0x020;
-	b.dut.video_rd = 1;
-	b.dut.video_addr = video_address;
-	b.tick();
-	expect_equal(static_cast<unsigned>(b.dut.host_rdata) & 0xF, 0x9,
-	             "simultaneous host read");
-	expect_equal(static_cast<unsigned>(b.dut.video_rdata) & 0xFF, 0xD2,
-	             "simultaneous video read");
-	b.idle();
-
-	// Block-RAM read-during-write is explicitly read-first for the video
-	// port: the collision edge sees the old byte, and the next video read
-	// edge sees the committed nibble.  Check both even and odd banks.
-	b.dut.host_rd = 0;
-	b.dut.host_wr = 1;
-	b.dut.host_addr = even_host_address;
-	b.dut.host_wdata = 0x7;
-	b.dut.video_rd = 1;
-	b.dut.video_addr = video_address;
-	b.tick();
-	expect_equal(static_cast<unsigned>(b.dut.video_rdata) & 0xFF, 0xD2,
-	             "even-bank write/video collision exposed new data early");
-
-	b.dut.host_wr = 0;
-	b.tick();
-	expect_equal(static_cast<unsigned>(b.dut.video_rdata) & 0xFF, 0xD7,
-	             "even-bank write was not visible on the next video edge");
-
-	b.dut.host_wr = 1;
-	b.dut.host_addr = odd_host_address;
-	b.dut.host_wdata = 0x4;
-	b.tick();
-	expect_equal(static_cast<unsigned>(b.dut.video_rdata) & 0xFF, 0xD7,
-	             "odd-bank write/video collision exposed new data early");
-
-	b.dut.host_wr = 0;
-	b.tick();
-	expect_equal(static_cast<unsigned>(b.dut.video_rdata) & 0xFF, 0x47,
-	             "odd-bank write was not visible on the next video edge");
-	b.idle();
-}
-
 void snapshot_borrows_host_port(Bench& b) {
 	b.host_write(0x020, 0x9);
 	b.host_write(0x021, 0x6);
 	b.host_write(0x34A, 0x2);
 	b.host_write(0x34B, 0xD);
-	b.host_write(0x080, 0xC);
-	b.host_write(0x081, 0x3);
 
-	// Replicate a held CPU read while the snapshot reads an unrelated
-	// address and video independently reads yet another pair.
+	// Replicate a held CPU read while the snapshot reads an unrelated address.
 	b.dut.host_rd = 1;
 	b.dut.host_addr = 0x021;
 	b.dut.snap_rd = 1;
 	b.dut.snap_addr = 0x1A5;
-	b.dut.video_rd = 1;
-	b.dut.video_addr = 0x040;
 	b.tick();
 	expect_equal(b.dut.snap_rdata, 0x2D, "SNA high nibble is the left pixel");
-	expect_equal(b.dut.video_rdata, 0x3C, "snapshot must leave video on Port B");
 
 	b.dut.snap_rd = 0;
 	b.tick();
@@ -266,25 +158,16 @@ void snapshot_borrows_host_port(Bench& b) {
 	b.idle();
 }
 
-void output_reset_preserves_memory(Bench& b) {
+void reset_preserves_memory(Bench& b) {
 	b.host_write(0x4A0, 0x6);
 	b.host_write(0x4A1, 0x9);
-	expect_equal(b.host_read(0x4A0), 0x6, "pre-reset host data");
-	expect_equal(b.video_read(0x250), 0x96, "pre-reset video data");
-
 	b.dut.reset = 1;
-	b.tick();
-	expect_equal(static_cast<unsigned>(b.dut.host_rdata) & 0xF, 0,
-	             "reset did not clear host read pipeline");
-	expect_equal(static_cast<unsigned>(b.dut.video_rdata) & 0xFF, 0,
-	             "reset did not clear video read pipeline");
+	// The page is held in reset with a write strobe still active.
+	b.host_write(0x4A0, 0xF);
 	b.dut.reset = 0;
 	b.idle();
-
-	expect_equal(b.host_read(0x4A0), 0x6,
-	             "reset incorrectly cleared host pixel storage");
-	expect_equal(b.video_read(0x250), 0x96,
-	             "reset incorrectly cleared video pixel storage");
+	expect_equal(b.host_read(0x4A0), 0x6, "reset changed an even pixel");
+	expect_equal(b.host_read(0x4A1), 0x9, "reset changed an odd pixel");
 }
 
 } // namespace
@@ -295,13 +178,10 @@ int main(int argc, char** argv) {
 		Bench b;
 		host_zero_and_latency(b);
 		std::printf("PASS host: defined-zero, one-edge read latency, write/read mapping\n");
-		video_fetch_and_latency(b);
-		std::printf("PASS video: one-edge packed {odd,even} fetch latency\n");
-		dual_port_and_collision(b);
-		std::printf("PASS dual-port: independent reads and read-first write collisions\n");
 		snapshot_borrows_host_port(b);
-		output_reset_preserves_memory(b);
-		std::printf("PASS reset: read pipelines clear and pixel storage survives\n");
+		std::printf("PASS snapshot: SNA byte order, CPU read recovers\n");
+		reset_preserves_memory(b);
+		std::printf("PASS reset: pixel storage survives and ignores writes\n");
 		std::printf("All plus_sprite_ram contract vectors passed\n");
 		return 0;
 	}

@@ -482,49 +482,6 @@ void a08_sprite_access_indicator(Regs& r) {
 	std::printf("PASS a10: sprite pixel-data access indicator decode\n");
 }
 
-// a09: row-fetch port contract. REQ held is granted when the CPU port is
-// idle; ACK pulses one clock after the grant edge with both nibbles of
-// the addressed byte position ({odd, even}); a CPU page read cycle
-// preempts the grant for that cycle.
-void a09_sprq_fetch_port(Regs& r) {
-	// Stage known nibbles via page writes (masked to low nibble):
-	// sprite1 row2 px4 <- 0xB, px5 <- 0x7. Byte2 of that row therefore
-	// reads back {odd nibble px5, even nibble px4} = 0x7B.
-	r.wr(0x0124, 0xAB);
-	r.wr(0x0125, 0xC7);
-
-	// Idle-port grant: REQ+ADDR held; ACK pulses the cycle after the
-	// granting edge, carrying both nibbles.
-	r.dut.sprq_req = 1;
-	r.dut.sprq_addr = (1u << 7) | (2u << 3) | 2u;
-	r.tick();
-	if (!r.dut.sprq_ack) fail("a09: no ACK after idle-port REQ");
-	if (r.dut.sprq_data != 0x7B)
-		fail("a09: fetched byte " + std::to_string(r.dut.sprq_data) +
-		     " != packed {odd,even} nibbles");
-
-	// REQ drop terminates the transaction cleanly.
-	r.dut.sprq_req = 0;
-	r.tick();
-	if (r.dut.sprq_ack) fail("a09: ACK stuck after REQ drop");
-	r.dut.sprq_req = 0;
-	r.dut.sprq_addr = 0;
-
-	// CPU preemption: while a page READ cycle occupies the port, a held
-	// REQ is not granted; it completes right after the CPU cycle ends.
-	r.dut.asic_cs = 1; r.dut.mem_rd = 1; r.dut.A = 0x0206; r.dut.D_in = 0;
-	r.dut.sprq_req = 1;
-	r.dut.sprq_addr = (1u << 7) | (2u << 3) | 3u;
-	r.tick();
-	if (r.dut.sprq_ack) fail("a09: granted during CPU page read");
-	r.dut.asic_cs = 0; r.dut.mem_rd = 0;
-	r.tick();   // grant edge for the held REQ
-	if (!r.dut.sprq_ack) fail("a09: no ACK after preemption clears");
-	r.dut.sprq_req = 0;
-	r.tick();
-	std::printf("PASS a09: sprq fetch port grant/data/preempt\n");
-}
-
 void a12_sna_loading(Regs& r) {
 	r.reset_pulse();
 	// Load sprite 0 pixel 0 (nibble 0xA) via SNA write to &4000
@@ -562,7 +519,6 @@ int main(int argc, char** argv) {
 		{"a05", a05_raster_dma_regs}, {"a06", a06_open_bus},
 		{"a07", a07_reset_contract},
 		{"a08", a08_dcsr_raster_status},
-		{"a09", a09_sprq_fetch_port},
 		{"a10", a08_sprite_access_indicator},
 		{"a11", a11_adc_paddles},
 		{"a12", a12_sna_loading},
