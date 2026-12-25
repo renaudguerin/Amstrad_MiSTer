@@ -427,6 +427,33 @@ void change_during_command(unsigned opcode, const Disk* next) {
     }
 }
 
+// The head moves with or without a disk. NEC uPD765A, Seek: SENSE INTERRUPT
+// STATUS reports Seek End (ST0 bit 5) and the cylinder when it arrives.
+void change_during_seek(const Disk* next) {
+    for (const unsigned k : {1000u, 300000u}) {  // first and second step
+        const std::string what = name(next) + std::to_string(k);
+        Machine m;
+        m.mount(1, &disk_b);
+        m.settle("mount B");
+        m.d.fast = 0;
+        m.d.motor = 2;
+        for (unsigned v : {0x03u, 0xdfu, 0x02u}) m.out(v, "SPECIFY 3 ms steps");
+        for (unsigned v : {0x0fu, 1u, 2u}) m.out(v, "SEEK B 2");
+        m.change(1, next, m.now + k);
+        std::vector<unsigned> sis;
+        for (const std::uint64_t end = m.now + 6400000; sis.size() != 2;) {  // 100 ms
+            if (m.now > end) fail(what + ": SEEK never ends");
+            m.out(0x08, what);
+            sis = m.finish(100000).status;
+        }
+        if ((sis[0] & 0x23) != 0x21 || sis[1] != 2)
+            fail(what + ": Seek End on B expected, ST0=" + std::to_string(sis[0]) +
+                 " PCN=" + std::to_string(sis[1]));
+        m.settle(what);
+        if (next) m.expect_drive(1, what);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -441,6 +468,8 @@ int main() {
         {"eject_b_during_write_data", [] { change_during_command(0x45, nullptr); }},
         {"replace_b_during_read_id", [] { change_during_command(0x4a, &disk_new); }},
         {"eject_b_during_read_id", [] { change_during_command(0x4a, nullptr); }},
+        {"replace_b_during_seek", [] { change_during_seek(&disk_new); }},
+        {"eject_b_during_seek", [] { change_during_seek(nullptr); }},
     };
     // The cases share nothing, so they run at the same time.
     std::vector<std::future<void>> running;

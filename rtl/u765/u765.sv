@@ -1556,7 +1556,8 @@ always @(posedge clk_sys) begin : fdc
 	// restarts, a Track-Info reload ends and an unsent request goes. It comes
 	// last so that it wins over a step of those operations on the same clock.
 	// A lookup needs no such care. It uses no SD, and the reload that follows the
-	// new header discards its result.
+	// new header discards its result. The head moves with or without a disk, so
+	// a SEEK carries on and still reports its end.
 	for(int i=0;i<2;i++) begin
 		if(media_change[i]) begin
 			image_wp[i] <= img_wp;
@@ -1564,9 +1565,7 @@ always @(posedge clk_sys) begin : fdc
 			image_scan_state[i] <= {1'b0, |img_size};
 			image_ready[i] <= 0;
 			disk_changed[i] <= 1;
-			int_state[i] <= 0;
-			seek_state[i] <= 0;
-			i_seek_start[i] <= 0;
+			if (seek_state[i] >= 3) seek_state[i] <= 0;
 			next_weak_sector[i] <= 0;
 			i_current_sector_pos[i] <= '{ 0, 0 };
 			i_secinfo_valid[i] <= '{ 0, 0 };
