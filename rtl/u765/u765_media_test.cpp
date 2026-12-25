@@ -467,12 +467,15 @@ void overlapped_seek(unsigned opcode, unsigned sector) {
         const Result r = m.finish(Machine::revolution);
         if (!r.finished || r.status.size() != 7 || r.status[0] != 0x40 || r.status[1] != 0x80)
             fail(what + ": command on A gives " + Machine::text(r));
+        if (r.data.size() != (opcode == 0x46 ? 256u : 0u))
+            fail(what + ": unexpected data length on A: " + Machine::text(r));
         data = r.data;
         m.settle(what);
     };
 
     Machine alone;
     run(alone, 0, "A alone");
+    if (alone.requests.empty()) fail("A alone: no SD requests to overlap");
     // One 15 ms step, from the start of the SEEK to B's request.
     Machine seek;
     seek.mount(1, &disk_b);
