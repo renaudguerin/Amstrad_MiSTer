@@ -33,6 +33,22 @@ X and Y/M therefore get separate results and free starting phases.
 Each must fit the whole frame, including the fixed controls, rails and
 rulers. One line advances the loop by 1024 mod 416 = 192 dots.
 
+[XENTRY](plus_xentry.asm) moves a 4× sprite between X=376 and 344.
+**HARDWARE VERIFIED [ASIC-SPRITE-ROW]** On a GX4000 (25 December 2026,
+IMG_5370), five lines in the right window start red, turn blue before
+halfway and turn white at dot 32. The sprite first appears after the
+beam has passed its new X. In the second half, where both positions
+cover the beam, ten colour changes agree with Y to about one dot.
+
+**MODEL LIMIT [ASIC-SPRITE-ROW]** The replay takes the delays as equal.
+The Y stores follow X by 48 dots and the Y window is 160 dots to the
+left, one 208-dot loop in total. Matching the striped key means Y=80.
+Fit that pattern over 60 lines and use its phase for every X dot.
+For moves to 344 at dots 8–24, check red at 3–6, blue at 25–28 and
+white at 40–55. Compare both directions of X against Y on separate
+lines with colour changes at dots 40–56. The rails, rulers, centre
+strips and guard must also match.
+
 ```sh
 # From the project root, with sjasmplus and GHDL on PATH.
 (
@@ -41,8 +57,9 @@ out=$(mktemp -d)
 sjasmplus --raw="$out/YROW.CPR" scripts/diagnostics/plus_sprite.asm
 sjasmplus -DMAG --raw="$out/MAG.CPR" scripts/diagnostics/plus_sprite.asm
 sjasmplus --raw="$out/XMOVE.CPR" scripts/diagnostics/plus_xmove.asm
+sjasmplus --raw="$out/XENTRY.CPR" scripts/diagnostics/plus_xentry.asm
 make -C sim/plus d5-boot-build
-for probe in YROW MAG XMOVE; do
+for probe in YROW MAG XMOVE XENTRY; do
     sim/plus/obj_dir/d5_boot/d5_boot --capture-cpr "$out/$probe.CPR" \
         --model GX4000 --frames 1 --settle-ms 250 --output "$out/$probe.raw"
     python3 scripts/diagnostics/plus_sprite.py "$probe" "$out/$probe.raw"
@@ -52,6 +69,8 @@ done
 
 The XMOVE cartridge used on the GX4000 has SHA-256
 `9374afad2a586e47fd4834ba0ae1af944ef5342fad5e1e18d1021cb5ea438486`.
+The XENTRY cartridge has SHA-256
+`8802d41746d62f20d25637224779476b983404cef21480bfdd5f172564c11bd9`.
 
 ## CPC 664 R4 rematch during vertical adjustment
 

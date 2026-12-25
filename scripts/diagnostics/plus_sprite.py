@@ -159,15 +159,69 @@ def xmove_ym(dots):
     return detail
 
 
+def xentry(dots):
+    # IMG_5370. The Y window starts at (184,80), X at (344,80).
+    # Include the dark guard over the far wing beyond the right rail.
+    for top in (-8, 60):
+        check_rows(dots, -8, top, 8, [DARK]*8 + BARS + [DARK]*96 + BARS + [DARK]*64)
+    for left in (-8, 64, 152, 224):
+        check_rows(dots, left, 0, 60, RAIL)
+    check_rows(dots, 232, 0, 60, [DARK]*56)
+
+    # Y=80 matches the striped key for 5 us, Y=76 inverts it for 8 us.
+    sequence = [0]*80 + [1]*128
+    samples = []
+    for y in range(60):
+        colours = (WHITE, BLUE) if y % 8 < 4 else (BLUE, WHITE)
+        key = [colours[0]]*16 + [DARK]*16 + [BLUE]*16 + [WHITE]*16
+        check_rows(dots, 72, y, 1, [DARK]*8 + key + [DARK]*8)
+        for x in range(64):
+            samples.append((x-16*y, dots(x, y), colours, sequence))
+    phases = starts(samples, 208)
+    if len(phases) != 1:
+        raise ValueError(f'expected one Y phase, got {sorted(phases)}')
+    phase, = phases
+
+    # MODEL LIMIT [ASIC-SPRITE-ROW]. Take X and Y as exactly in phase.
+    # The 160-dot spacing plus 48 dots from X to Y is one whole loop.
+    # At X=344 the halves are blue/white, at X=376 they are red/blue.
+    positions = [(BLUE, RED)]*32 + [(WHITE, BLUE)]*32
+    timing = []
+    targets, entries = [], []
+    wrong = 0
+    for y in range(60):
+        inward = (phase+16*y) % 208
+        outward = (inward+80) % 208
+        row = [dots(160+x, y) for x in range(64)]
+        if 8 <= inward <= 24:
+            targets.append(y)
+            if (row[3:7] == [RED]*4 and row[25:29] == [BLUE]*4
+                    and row[40:56] == [WHITE]*16):
+                entries.append(y)
+        # Measure X timing separately on moves well inside the common half,
+        # where both positions already cover the beam. Check every dot too.
+        for x, colours in enumerate(positions):
+            if x >= 32 and (40 <= inward <= 56 or 40 <= outward <= 56):
+                timing.append((x-16*y, row[x], colours, sequence))
+            if row[x] != colours[sequence[(x-inward) % 208]]:
+                wrong += 1
+    x_phases = starts(timing, 208)
+    detail = f'Y {phase}, active X {sorted(x_phases)}, late entries {entries}'
+    if entries != targets or x_phases != phases or wrong:
+        raise ValueError(f'{detail}, expected entries {targets}, {wrong}/3840 wrong X dots')
+    return detail
+
+
 def grade(name, path):
     dots = read_frame(path)
-    if name == 'XMOVE':
+    checks = {'XMOVE': [('X', xmove_x), ('Y/M', xmove_ym)], 'XENTRY': [('X/Y', xentry)]}
+    if name in checks:
         failed = False
-        for label, test in [('X', xmove_x), ('Y/M', xmove_ym)]:
+        for label, test in checks[name]:
             try:
-                print(f'PASS XMOVE {label}, {test(dots)}')
+                print(f'PASS {name} {label}, {test(dots)}')
             except ValueError as error:
-                print(f'FAIL XMOVE {label}, {error}')
+                print(f'FAIL {name} {label}, {error}')
                 failed = True
         if failed:
             raise SystemExit(1)
@@ -182,7 +236,7 @@ def grade(name, path):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('probe', choices=['YROW', 'MAG', 'XMOVE'])
+    parser.add_argument('probe', choices=['YROW', 'MAG', 'XMOVE', 'XENTRY'])
     parser.add_argument('frame')
     args = parser.parse_args()
     grade(args.probe, args.frame)

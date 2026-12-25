@@ -43,8 +43,9 @@
 //   dots either way changes the pattern without cutting the overlap.
 // - HARDWARE VERIFIED [ASIC-SPRITE-ROW]: Y and magnification changes
 //   update coverage and source coordinates within a line, without a gap.
-// - MODEL LIMIT [ASIC-SPRITE-ROW]: use the live offsets on the write dot
-//   even if the sprite had not yet appeared on this line.
+// - HARDWARE VERIFIED [ASIC-SPRITE-ROW]: a sprite moved left across the
+//   beam can first appear at the current offset from its new X.
+// - MODEL LIMIT [ASIC-SPRITE-ROW]: apply X and Y on the write dot.
 // - A CPU access to a sprite's pixel data blanks that sprite only, for the
 //   access plus a short tail ([ARNOLD-REV §2.1]). The length of the hole has
 //   not been measured. Register writes never blank.

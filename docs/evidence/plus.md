@@ -18,6 +18,7 @@ probe programs named below are built from `scripts/diagnostics/`:
 | B20 cartridges | `b20_dma_probe.py` |
 | YROW.CPR, MAG.CPR | [plus_sprite.asm](../../scripts/diagnostics/plus_sprite.asm) |
 | XMOVE.CPR | [plus_xmove.asm](../../scripts/diagnostics/plus_xmove.asm) |
+| XENTRY.CPR | [plus_xentry.asm](../../scripts/diagnostics/plus_xentry.asm) |
 | PRI alias probe | `pri_alias_probe.py` |
 
 C0 values give the character in which a write or an event falls. SHAKER names
@@ -640,7 +641,8 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 - **Rule:** X, Y and magnification are live within a line. The signed
   offset from the current origin and the scale determine both coverage
-  and the source pixel. A sprite can reappear when it grows again.
+  and the source pixel. A sprite can reappear when it grows again or
+  first appear after the beam has passed its new X.
 - **Measured:** GX4000, YROW.CPR (IMG_5308–5309) and MAG.CPR
   (IMG_5350, IMG_5353–5354), 25 December 2026. YROW alternates
   contrasting rows over red. No red shows through. MAG switches
@@ -660,24 +662,39 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   right in both directions. Across nine paired edges per quantity,
   the mean delays in the two photos are 4.17 and 3.97 dots for colour
   (lines 4–31), 4.28 and 4.10 for coverage (lines 32–63).
+- **Measured on GX4000** with XENTRY.CPR (IMG_5370), 25 December 2026.
+  The right window starts at X=344, line 0 just below the ruler.
+  On lines 5, 18, 31, 44 and 57 red paper gives way to blue near
+  dot 15, then white at dot 32. X moved from 376 to 344 while the
+  beam was between them. The beam met neither origin while it was
+  selected. Waiting for an origin would leave the line red. Restarting
+  at source column zero would put the white edge near dot 47.
+- **Measured in IMG_5370** on ten other lines where both positions
+  cover the beam. The 48 dots from X to Y stores plus the 160 dots
+  between windows make one 208-dot loop. X lagged Y by 0.26 dot on
+  average moving left and led by 0.52 moving right (five of each,
+  mean X−Y of −0.13 dot). The two agree to about one 16 MHz dot.
+  The 30 Y edges place the loop start near dot 143 in the photo,
+  predicting all five clear entries and all 480 bar centres per window.
 - **Basis:** revised Arnold V §2.1 says attribute writes leave the
   sprite enabled. It does not specify the first dot to change.
-- **Replayed by:** the [YROW, MAG and XMOVE replay](../../scripts/diagnostics/README.md#gx4000-sprite-attributes)
-  runs all three cartridges on the production T80 with a free starting
-  phase. XMOVE checks the bars and wings independently of the lower
-  panels, which must share one Y phase and one four-dot delay.
+- **Replayed by** the [GX4000 sprite probes](../../scripts/diagnostics/README.md#gx4000-sprite-attributes)
+  on the production T80 with a free starting phase per cartridge.
+  XMOVE checks the bars and wings independently of the lower panels,
+  which must share one Y phase and one four-dot delay. XENTRY uses Y
+  to predict late entries and checks both directions of X movement
+  against that same phase across the full 60 lines.
 - **Tested by:** `make -C sim/plus p4-sprites-regs` checks live Y,
   source rows and columns, shrinking and growing after the 2× edge,
   and the bars and wings after X moves in both directions. It checks
   the delay through all four write aliases, including held stores.
   `make -C sim/plus d5-asic-audit` checks the first affected RGB dot
   for both directions of the vertical change at normal speed and Fast.
-- **Model limits:** X and Y take effect on the write dot. XMOVE fits
-  equal timing but only brackets X changes between bar centres. A move
-  by 32 dots between solid half-sprites paired with Y would isolate
-  the transition. Only low X changed on an already visible sprite.
-  Live coverage also admits a hidden sprite moved into range behind
-  the beam. Move it there from ahead of the beam over red to test this.
+- **Model limits** include applying each X or Y change on its write
+  dot. XENTRY measures relative timing and cannot exclude a one-dot
+  gap. Both X probes change only the low byte at positive positions
+  with 4× enabled. Repeat the paired test across a high-byte change,
+  signed wrap or an enable transition to check those cases.
 - **Model limits:** sample both scales on the next falling PHI, exactly
   four 16 MHz dots (250 ns) after the start of a CPU store. The photos
   establish a relative delay and cannot reliably distinguish adjacent
