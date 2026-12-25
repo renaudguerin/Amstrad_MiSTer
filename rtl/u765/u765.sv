@@ -1246,8 +1246,8 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_RW_DATA_EXEC6:
 			if (!sd_busy_sector & sd_rd_sector == 2'b00 & sd_wr_sector == 2'b00) begin
 				if (!i_bytes_to_read) begin
-					//end of the current sector
-					if (i_write && buff_addr && i_seek_pos < image_size[ds0]) begin
+					//end of the current sector, with i_seek_pos one past its last byte
+					if (i_write && buff_addr && i_seek_pos <= image_size[ds0]) begin
 						i_write_prev <= 0;
 						sd_wr_sector[ds0] <= 1;
 					end

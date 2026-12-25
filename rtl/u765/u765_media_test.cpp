@@ -28,26 +28,28 @@ using Bytes = std::vector<std::uint8_t>;
 
 [[noreturn]] void fail(const std::string& why) { throw std::runtime_error(why); }
 
-// Extended DSK (Rev. 5). Every track holds `sectors` sectors of 256 bytes, with
-// IDs from 1. Different geometry on each disk exposes a stale track table.
+// Extended DSK (Rev. 5). Every track holds `sectors` sectors of 128 << n bytes,
+// with IDs from 1. Different geometry on each disk exposes a stale track table.
+// Blocks are multiples of 256 bytes, so a file may not fill its last 512 bytes.
 struct Disk {
-    unsigned seed, sides, sectors, cylinders;
+    unsigned seed, sides, sectors, cylinders, n;
     Bytes image;
 
-    Disk(unsigned seed_, unsigned sides_, unsigned sectors_, unsigned cylinders_ = 3)
-        : seed(seed_), sides(sides_), sectors(sectors_), cylinders(cylinders_) {
-        const unsigned tracks = cylinders * sides, stride = 256 * (1 + sectors);
+    Disk(unsigned seed_, unsigned sides_, unsigned sectors_, unsigned cylinders_ = 3,
+         unsigned n_ = 1)
+        : seed(seed_), sides(sides_), sectors(sectors_), cylinders(cylinders_), n(n_) {
+        const unsigned tracks = cylinders * sides, size = 128 << n, stride = 256 + sectors * size;
         image.assign(256 + tracks * stride, 0);
         put(0, "EXTENDED CPC DSK File\r\nDisk-Info\r\n");
         image[0x30] = cylinders;
         image[0x31] = sides;
         for (unsigned t = 0; t < tracks; ++t) {
-            image[0x34 + t] = 1 + sectors;
+            image[0x34 + t] = stride / 256;
             const unsigned at = 256 + t * stride;
             put(at, "Track-Info\r\n");
             image[at + 0x10] = t / sides;
             image[at + 0x11] = t % sides;
-            image[at + 0x14] = 1;
+            image[at + 0x14] = n;
             image[at + 0x15] = sectors;
             image[at + 0x16] = 0x1e;
             image[at + 0x17] = 0xe5;
@@ -56,13 +58,12 @@ struct Disk {
                 id[0] = t / sides;
                 id[1] = t % sides;
                 id[2] = s + 1;
-                id[3] = 1;
-                id[7] = 1;  // stored length 0x0100
-                for (unsigned i = 0; i < 256; ++i)
-                    image[at + 256 * (1 + s) + i] = payload(t / sides, t % sides, s + 1, i);
+                id[3] = n;
+                id[7] = size / 256;  // stored length, high byte
+                for (unsigned i = 0; i < size; ++i)
+                    image[at + 256 + s * size + i] = payload(t / sides, t % sides, s + 1, i);
             }
         }
-        image.resize((image.size() + 511) / 512 * 512, 0);
     }
     void put(unsigned at, const std::string& text) {
         std::copy(text.begin(), text.end(), image.begin() + at);
@@ -180,7 +181,8 @@ public:
     }
 
     void command(unsigned opcode, unsigned drive, unsigned c, unsigned r, const std::string& what) {
-        for (unsigned v : {opcode, drive, c, 0u, r, 1u, r, 0x1eu, 0xffu}) out(v, what);
+        const unsigned n = disk[drive] ? disk[drive]->n : 1;
+        for (unsigned v : {opcode, drive, c, 0u, r, n, r, 0x1eu, 0xffu}) out(v, what);
     }
 
     // Byte `i` that a WRITE DATA command sends.
@@ -404,6 +406,38 @@ void change_with_a_slow_host(const Disk* next) {
     }
 }
 
+// WRITE DATA on B stores every byte in its place. `extra` bytes are added to the
+// end of the file, or taken from it.
+void write_b(unsigned c, unsigned r, int extra) {
+    Disk disk(2, 1, 9, 40, 2);
+    const unsigned at = 256 + c * (256 + 9 * 512) + 256 + (r - 1) * 512;
+    disk.image.resize(disk.image.size() + extra, 0xee);
+    const std::string what = std::to_string(disk.image.size()) + "-byte file";
+    Machine m;
+    m.mount(0, &disk_a);
+    m.settle("mount A");
+    m.mount(1, &disk);
+    m.settle("mount B");
+    m.d.motor = 2;
+    for (unsigned v : {0x0fu, 1u, c}) m.out(v, "SEEK B");
+    m.settle("SEEK B");
+    m.command(0x45, 1, c, r, what);
+    const Result result = m.finish(Machine::revolution);
+    m.settle(what);
+    if (!result.finished || result.status.size() != 7 || result.status[0] != 0x41 ||
+        result.status[1] != 0x80)
+        fail(what + ": WRITE DATA gives " + Machine::text(result));
+    if (m.media[0] != disk_a.image) fail(what + ": disk A was written");
+    for (unsigned i = 0; i < disk.image.size(); ++i) {
+        const bool inside = i >= at && i < at + 512;
+        const unsigned got = m.media[1][i];
+        // A file that ends inside the sector may keep the old tail.
+        if (got != (inside ? Machine::written(i - at) : disk.image[i]) &&
+            !(inside && extra < 0 && got == disk.image[i]))
+            fail(what + ": wrong byte at offset " + std::to_string(i));
+    }
+}
+
 // NEC uPD765A, Seek: the controller takes other commands while a drive steps. B's
 // SEEK ends, and its Track-Info request goes up, around each SD request of a
 // sector command on A. A must transfer its own sector and B must load its track.
@@ -602,6 +636,10 @@ int main() {
         {"eject_b_during_header_and_track_info", [] { change_during_metadata(nullptr); }},
         {"replace_b_with_a_slow_host", [] { change_with_a_slow_host(&disk_new); }},
         {"eject_b_with_a_slow_host", [] { change_with_a_slow_host(nullptr); }},
+        {"write_b", [] { write_b(1, 2, 0); }},
+        {"write_b_last_sector", [] { write_b(39, 9, 0); }},
+        {"write_b_last_sector_in_a_longer_file", [] { write_b(39, 9, 1); }},
+        {"write_b_last_sector_in_a_truncated_file", [] { write_b(39, 9, -1); }},
         {"read_a1_while_a_seek_on_b_ends", [] { overlapped_seek(0x46, 1); }},
         {"write_a1_while_a_seek_on_b_ends", [] { overlapped_seek(0x45, 1); }},
         {"write_a2_while_a_seek_on_b_ends", [] { overlapped_seek(0x45, 2); }},
