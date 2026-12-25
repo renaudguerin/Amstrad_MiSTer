@@ -90,7 +90,7 @@ module b16_load_model_test_top (
   .plus_computer(plus_model[1]),
   .gx4000_requested(plus_model_requested == 2'd1),
   .type4_requested(status[3:2] == 2'd3),
-  .sync_filter_requested(status[36:35]),
+  .sync_filter_requested(2'd0), // Full. Video options are outside the model-load test.
   .status_menumask(status_menumask)
  );
 endmodule

@@ -113,6 +113,23 @@ module emu_cdc_test;
         osd = 1;
         #1 check(dut.motherboard.kbd_out == 8'hff, "local OSD masking remains immediate");
 
+        // Video sync menu decode in Amstrad.sv: OSD Full (0), CTM-644 (exp.) (1),
+        // Raw CRT (2), Raw pixels (3) map to internal sync_filter 0, 3, 2, 1 for
+        // both the motherboard and the OSD capability mask.
+        begin
+            localparam bit [1:0] EXPECTED_SYNC [4] = '{2'd0, 2'd3, 2'd2, 2'd1};
+            for (int m = 0; m < 4; m++) begin
+                status[36:35] = m[1:0];
+                #1;
+                check(dut.motherboard.sync_filter == EXPECTED_SYNC[m] &&
+                      dut.status_menumask[6] == (m == 1),
+                      $sformatf("video sync menu %0d -> internal %0d, mask6=%0b",
+                                m, dut.motherboard.sync_filter, dut.status_menumask[6]));
+            end
+            status[36:35] = 2'd0;
+            #1;
+        end
+
         // A PLL can lose lock while its output clock is absent.
         @(negedge clk);
         stopped = 1;

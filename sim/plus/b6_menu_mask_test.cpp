@@ -121,7 +121,7 @@ std::vector<Row> option_rows(const std::string& menu, char page, std::uint16_t m
     return rows;
 }
 
-// Settings that CTM-644 simulation ignores are grey in that mode only. The
+// Settings that CTM-644 (exp.) ignores are grey in that mode only. The
 // scanline choices share a field with HQ2x and still work, so that row stays
 // live. It must keep one position and one encoding in both forms.
 bool check_output_menu(Vb6_menu_mask_test_top& dut) {
@@ -133,8 +133,12 @@ bool check_output_menu(Vb6_menu_mask_test_top& dut) {
     };
     const std::string menu = read_menu();
     const char* const outputs[] = {
-        " Output:                Full", " Output:          Raw pixels",
-        " Output:             Raw CRT", " Output:  CTM-644 simulation"};
+        " Video sync:            Full", " Video sync:  CTM-644 (exp.)",
+        " Video sync:         Raw CRT", " Video sync:      Raw pixels"};
+    // Amstrad.sv swaps menu values 1 and 3 at the single menu decode boundary
+    // so Full stays 0 and Raw CRT stays 2 while internal sync_filter keeps
+    // 0 Full, 1 Raw pixels, 2 Raw CRT, 3 CRT response.
+    constexpr unsigned kInternalMode[4] = {0, 3, 2, 1};
     const char* const normal[] = {
         " Scandoubler Fx:        None", " Scandoubler Fx:        HQ2x",
         " Scandoubler Fx:     CRT 25%", " Scandoubler Fx:     CRT 50%"};
@@ -145,13 +149,18 @@ bool check_output_menu(Vb6_menu_mask_test_top& dut) {
     for (unsigned model = 0; model < 4; ++model)
     for (unsigned output = 0; output < 4; ++output) {
         dut.plus_model = model;
-        dut.sync_filter_requested = output;
+        dut.sync_filter_requested = kInternalMode[output];
         dut.eval();
-        const bool simulation = output == 3;
-        const std::string where = "model " + std::to_string(model) + ", output " + std::to_string(output);
+        const bool simulation = output == 1;
+        const std::string where = "model " + std::to_string(model) + ", video sync " + std::to_string(output);
+
+        std::string dev_choice;
+        for (const Row& row : option_rows(menu, '6', dut.status_menumask))
+            if (row.bits == "[36:35]") dev_choice += row.text;
+        expect(where + " removed from Developer", dev_choice, "");
 
         std::string choice;
-        for (const Row& row : option_rows(menu, '6', dut.status_menumask))
+        for (const Row& row : option_rows(menu, '3', dut.status_menumask))
             if (row.bits == "[36:35]" && row.value == output) choice += row.text;
         expect(where + " choice", choice, outputs[output]);
 
@@ -171,7 +180,7 @@ bool check_output_menu(Vb6_menu_mask_test_top& dut) {
                 expect(where + " effects", effects[i], (simulation ? simulated : normal)[i]);
         const std::string display = model ? "[58:56] " : "BD ";
         const std::string tape = (model == 0 || model == 3) ? "K " : "";
-        expect(where + " rows", order, "PQ ST [50:49] 9A U " + display + "V 78 " + tape);
+        expect(where + " rows", order, "PQ ST [36:35] [50:49] 9A U " + display + "V 78 " + tape);
         expect(where + " grey rows", grey, simulation ? "[50:49] U " : "");
     }
     dut.sync_filter_requested = 0;
@@ -193,7 +202,7 @@ bool check_gate_array_row(Vb6_menu_mask_test_top& dut) {
             if (row.bits == "[59]") shown += row.text + (row.disabled ? "(grey)" : "");
         const std::string grey = crtc == 3 ? "(grey)" : "";
         const std::string expected = model ? "" :
-            " Gate Array:           40010" + grey + " Gate Array:    Early (exp.)" + grey;
+            " Gate Array:           40010" + grey + " Gate Array:    40007 (exp.)" + grey;
         if (shown == expected) continue;
         std::cerr << "FAIL: Gate Array row, model " << model << ", CRTC choice " << crtc
                   << ": expected '" << expected << "', actual '" << shown << "'\n";

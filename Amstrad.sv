@@ -67,7 +67,7 @@ localparam CONF_STR = {
 	"hCP1O[5:4],Model,CPC 6128,CPC 664,CPC 464;",
 	"hCP1O[40:39],Firmware language,English,French,Spanish,Danish;",
 	"hCP1O[3:2],CRTC,Type 1,Type 0,Type 2 (experimental),Type 4 (experimental);",
-	"hCDDP1O[59],Gate Array,40010,Early (exp.);",
+	"hCDDP1O[59],Gate Array,40010,40007 (exp.);",
 	"H8P1oAC,Distributor,Amstrad,Orion,Schneider,Awa,Solavox,Saisho,Triumph,Isp;",
 	"h7P1R0,Reset & apply changes;",
 	"P1-;",
@@ -88,9 +88,10 @@ localparam CONF_STR = {
 	"P3-;",
 	"P3OPQ,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"P3OST,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+	"P3O[36:35],Video sync,Full,CTM-644 (exp.),Raw CRT,Raw pixels;",
 	"D6P3O[50:49],Border,Full,Narrow,None;",
 	"h1P3OR,Vertical crop,No,Yes;",
-	// One setting, two forms: CTM-644 simulation has no HQ2x.
+	// One setting, two forms: CTM-644 (exp.) has no HQ2x.
 	"H6P3O9A,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%;",
 	"h6P3O9A,Effects,None,HQ2x (unavailable),CRT 25%,CRT 50%;",
 	"D6P3OU,Pixel clock,16MHz,Adaptive;",
@@ -119,7 +120,6 @@ localparam CONF_STR = {
 
 	"P6,Developer;",
 	"P6-;",
-	"P6O[36:35],Output,Full,Raw pixels,Raw CRT,CTM-644 simulation;",
 	"P6O[37],SSM markers,Off,On;",
 	"P6T[38],Save snapshot;",
 
@@ -1350,6 +1350,13 @@ plus_model_select plus_model_decoder
 	.has_tape(plus_has_tape)
 );
 
+// OSD Video sync (status[36:35]) lists Full (0), CTM-644 (exp.) (1),
+// Raw CRT (2), Raw pixels (3). Swap 1 and 3 once here so saved Full (0)
+// and Raw CRT (2) keep their bit encodings while internal sync_filter and
+// plus_menu_capability_mask stay unchanged (0 Full, 1 Raw pixels,
+// 2 Raw CRT, 3 CRT response).
+wire [1:0] sync_filter_requested = {status[36] ^ status[35], status[35]};
+
 // Media controls and ROM loaders follow the running model. The classic
 // Hardware rows and Distributor follow the requested model.
 plus_menu_capability_mask menu_capability_mask
@@ -1364,7 +1371,7 @@ plus_menu_capability_mask menu_capability_mask
 	.classic_requested(plus_model_requested == 2'd0),
 	.gx4000_requested(plus_model_requested == 2'd1),
 	.type4_requested(status[3:2] == 2'd3),
-	.sync_filter_requested(status[36:35]),
+	.sync_filter_requested(sync_filter_requested),
 	.status_menumask(status_menumask)
 );
 
@@ -1586,7 +1593,8 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.ppi_jumpers({1'b1, ~applied_distributor}),
 	.crtc_type(classic_crtc_type),
 	.early_ga(early_ga),
-	// 0 Full, 1 Raw pixels, 2 Raw CRT, 3 CRT response (CTM-644 simulation
+	// Internal sync_filter decoded from OSD Video sync above:
+	// 0 Full, 1 Raw pixels, 2 Raw CRT, 3 CRT response (CTM-644 (exp.)
 	// in the menu).
 	// Raw pixels keeps the whole Full acquisition tuple and changes only the
 	// pixels; Raw CRT is the user-approved exception that sends raw geometry
@@ -1595,7 +1603,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	// acquired vertical blank with CPU grant and no synthetic sync in
 	// progress. CRT response adds a check on the delayed raster. raw_crt
 	// reports the applied selection (integration test B1).
-	.sync_filter(status[36:35]),
+	.sync_filter(sync_filter_requested),
 	.raw_crt(raw_crt),
 	.native_cadence(native_cadence),
 	.pixel_vblank(pixel_vblank),
