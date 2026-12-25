@@ -1009,8 +1009,8 @@ int main(int argc,char**argv){
   // Combined R2 relocation and R3 width transition regression:
   // Full width6 publicRGB must follow rawGA after complete new width6 raw pulses.
   // Expected Full SHIFT per caller. The filter classifies SHIFT only from a
-  // pulse whose rise lands on its flywheel wrap (crt_filter hSyncReg, from
-  // upstream). The flywheel was trained at R2=48 and nothing re-anchors it
+  // pulse whose rise lands on its flywheel wrap. The flywheel was trained
+  // at R2=48 and nothing re-anchors it
   // before the capture (no VSYNC), so the R2=49 width-4 pulse, rising three
   // CE4 ticks after the wrap, is never classified: SHIFT stays clear while
   // the phase-independent extra-byte class (1d5a97f) still applies. Width 6

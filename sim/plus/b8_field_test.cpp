@@ -48,7 +48,7 @@
 //
 // Cases (frame R0=63 R1=40 R4=67 R5=0 R6=100 R9=6: 68 rows x 7 lines = 476
 // ordinary lines/field, 68 x 4 = 272 IVM lines/field; both clear the
-// production crt_filter VSYNC debounce (vSyncFlt>260) on the normal filtered
+// production crt_filter VSYNC debounce (>260 lines) on the normal filtered
 // path. R0=63 is also required so the filter's HSYNC mask clears every line
 // (line-low 62 us >= 190 CE_4); shorter lines halve its line rate and its
 // accepts go sporadic (probed, not assumed). MID is at hcc=31, seam at

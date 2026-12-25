@@ -23,833 +23,663 @@
 // v1.11, Serge Querne (Longshot / Logon System), https://shaker.logonsystem.eu
 
 // altera message_off 10027
+
+// Regular display sync from the CRTC pins.
+//
+// Decisions are made on CE_4. A tick is a quarter of a character, so an
+// ordinary line has 256 ticks. Each part below owns its registers and the
+// others read them:
+//
+//   source       notices missing HSYNC and supplies a replacement
+//   admission    drops pulses that follow another one too closely
+//   line time    the line period and the position within the line
+//   retrace      keeps that position through a burst of early retrace pulses
+//   phase        where steady pulses sit around the line origin
+//   early window follows pulses that settle well ahead of the origin
+//   HSYNC_O      makes one 16-tick pulse per line from those positions
+//   SHIFT        the byte displacement of the picture
+//   vertical     VSYNC_O, counted in lines from the origin alone
+//   blanking     HBLANK and VBLANK, counted from HSYNC_O and VSYNC_O
+//
+// A name ending in _now is the value after the current tick. "pos" is the
+// position of the current tick, and line_pos that of the previous one.
 module crt_filter
 (
-	input      CLK,
-	input      CE_4,
-	input      HSYNC_I,
-	input      VSYNC_I,
-    input      H_CONTEXT_CLEAR,
-    input      BYTE_PHASE_RECOVERY,
-    input      WRAPPED_HSYNC_REARM,
-	output reg HSYNC_O,
-	output reg VSYNC_O,
-	output reg HBLANK,
-	output reg VBLANK,
-	output     SHIFT,
-	output reg EXTRA_BYTE,
-	output reg START_GEN,
-	output reg END_GEN,
-	// Passive acquisition state for the debug trace. The display appends
-	// the applied and requested profiles in the low four bits.
-	output        SOURCE_MISSING,
-	output [15:0] SYNC_OBSERVATION
+    input             CLK,
+    input             CE_4,
+    input             HSYNC_I,
+    input             VSYNC_I,
+    input             H_CONTEXT_CLEAR,
+    input             BYTE_PHASE_RECOVERY,
+    input             WRAPPED_HSYNC_REARM,
+    output reg        HSYNC_O,
+    output reg        VSYNC_O,
+    output reg        HBLANK,
+    output reg        VBLANK,
+    output            SHIFT,
+    output reg        EXTRA_BYTE,
+    output reg        START_GEN,
+    output reg        END_GEN,
+    // Passive acquisition state for the debug trace. The display appends
+    // the applied and requested profiles in the low four bits.
+    output            SOURCE_MISSING,
+    output     [15:0] SYNC_OBSERVATION
 );
 
-reg hs4,shift;
-reg masked_byte_pulse, recovered_byte_phase;
-initial begin
-    masked_byte_pulse = 0;
-    recovered_byte_phase = 0;
-end
-// Output phase measured from pairs of lines. It does not feed back into the
-// period measurement or SHIFT.
-reg legacy_hsync;
-reg phase_epoch, phase_pair_valid;
-reg [4:0] phase_first, phase_pending, phase_active;
-reg phase_midpoint_pending, phase_midpoint_active;
-reg phase_midpoint_epoch, phase_first_short;
-reg [4:0] midpoint_slot_left;
-reg [9:0] phase_age;
-reg [8:0] phase_period;
-reg [8:0] phase_previous_fall;
-reg phase_fall_valid, phase_check_fall, phase_hold_step;
+localparam [8:0] CHECKPOINT   = 9'd8;     // the vertical part samples here
+localparam [8:0] NOMINAL_FALL = 9'd24;    // end of a pulse that starts there
+localparam [4:0] PULSE_TICKS  = 5'd16;
+localparam [8:0] MIN_PERIOD   = 9'd32;    // shorter periods are not a raster
+localparam [8:0] MIN_FIELD    = 9'd260;   // lines before another VSYNC counts
 
-// Recovers the ordinary Full display window when raw sync settles at an early
-// position outside the small alternating-pair range. Complete ordinary pulses
-// at equal periods distinguish a stable displacement from short lines, VSYNC
-// transients and masked edges. The measured period and the vertical line
-// clock do not change.
+//------------------------------------------------------------------------------
+// State
+//------------------------------------------------------------------------------
+
+// Raw pins at the previous tick. A new context takes VSYNC as already high,
+// so it cannot start on a pulse whose rise it has not seen.
+reg        hs_q, vs_q, vs_seen;
+
+// Source
+reg [15:0] idle_ticks;      // since the last raw rise
+reg [10:0] spare_period;    // raw period minus one, 0 until learned
+reg [10:0] spare_count;
+reg        spare_hs;
+reg        absent;          // HSYNC went missing since the last VSYNC
+reg        no_hsync;        // the replacement drives the line
+
+// Admission
+reg        hs_masked;
+reg  [8:0] pulse_ticks;     // width of an open pulse, then time since its fall
+reg        hint_low, hint_held;
+reg        line_hs_q;
+reg        line_real;       // the open pulse has come from the pin all along
+
+// Line time
+reg  [8:0] line_pos;
+reg  [8:0] line_period;
+reg  [9:0] span;            // ticks over two lines, to learn the period
+reg  [1:0] trained;         // admitted rises since VSYNC, 3 once learned
+reg        rise_in_vs;      // VSYNC at the last admitted rise
+reg        on_origin;       // the open pulse rose at the line origin
+
+// Retrace
+localparam [1:0] IDLE = 2'd0, WATCH = 2'd1, TRIAL = 2'd2, HELD = 2'd3;
+reg  [1:0] retrace;
+reg  [2:0] burst_ticks;     // width of the last raw pulse, 0 if not seen whole
+reg  [8:0] held_pos;        // the position without the anchor on trial
+
+// Phase
+reg  [9:0] since_rise;      // ticks since the last admitted rise
+reg  [8:0] anchor_period;   // line period when the origin was anchored
+reg        anchor_new;      // ... not recorded yet
+reg        phase_ref;       // every rise since the anchor was near the origin
+reg        midpoint_ref;    // the anchor belongs to this context
+reg        pair_open, pair_short;
+reg        next_midpoint, midpoint;
+reg  [4:0] next_offset, offset;     // signed ticks, applied at the origin
+reg        edge_hold;
+reg  [8:0] fall_pos;
+
+// Early window
+reg        early_live;
+reg  [8:0] early_rise;      // where HSYNC_O rises, 8 ticks after the pulses
+reg  [1:0] early_count;     // complete pulses in a row at one early position
+reg        early_repeat;    // the open pulse may be another one
+reg        early_far;       // the open pulse is outside the window
+
+// HSYNC_O
+reg  [4:0] pulse_left;      // rest of a pulse that started before its place
+reg        served;          // skip the ordinary place, this line has its pulse
+
+// SHIFT
+reg        byte_shift, byte_invert;
+reg        masked_primary, recovered_shift;
+
+// Vertical
+reg        line_gate;       // line clock for the vertical blank
+reg        vs_line;         // VSYNC at the last checkpoint
+reg  [8:0] vs_age;          // lines since a VSYNC was accepted
+reg  [1:0] vs_lines;        // lines into the accepted VSYNC, 3 when done
+reg  [8:0] vs_left;         // rest of a VSYNC of one line, all ones if none
+reg        vs_rejecting, vs_rejected;
+reg        short_due, short_open, short_done;
+
+// Blanking
+reg        hsync_q, line_gate_q, vsync_q;
+reg  [8:0] hborder, vborder;
+
+initial begin
+    {hs_q, vs_q, vs_seen} = 0;
+    {idle_ticks, spare_period, spare_count, spare_hs, absent, no_hsync} = 0;
+    {hs_masked, pulse_ticks, hint_low, hint_held, line_hs_q, line_real} = 0;
+    {line_pos, line_period, span, trained, rise_in_vs, on_origin} = 0;
+    {retrace, burst_ticks, held_pos} = 0;
+    since_rise = 10'h3ff;
+    {anchor_period, anchor_new, phase_ref, midpoint_ref} = 0;
+    {pair_open, pair_short, next_midpoint, midpoint, next_offset, offset} = 0;
+    {edge_hold, fall_pos} = 0;
+    {early_live, early_rise, early_count, early_repeat, early_far} = 0;
+    {pulse_left, served} = 0;
+    {byte_shift, byte_invert, masked_primary, recovered_shift} = 0;
+    {line_gate, vs_line, vs_age, vs_lines} = 0;
+    vs_left = 9'h1ff;
+    {vs_rejecting, vs_rejected, short_due, short_open, short_done} = 0;
+    {hsync_q, line_gate_q, vsync_q, hborder, vborder} = 0;
+    {HSYNC_O, VSYNC_O, HBLANK, VBLANK, EXTRA_BYTE, START_GEN, END_GEN} = 0;
+end
+
+assign SOURCE_MISSING = no_hsync;
+assign SYNC_OBSERVATION = {trained, on_origin, hs_masked, no_hsync, SHIFT, byte_invert, line_period};
+
+wire raw_rise = HSYNC_I && !hs_q;
+wire raw_fall = !HSYNC_I && hs_q;
+wire vs_start = VSYNC_I && !vs_seen;
+wire vs_end   = !VSYNC_I && vs_seen;
+always @(posedge CLK) begin
+    if (CE_4) begin
+        hs_q <= HSYNC_I;
+        vs_q <= VSYNC_I;
+    end
+    if (H_CONTEXT_CLEAR) vs_seen <= 1'b1;
+    else if (CE_4)       vs_seen <= VSYNC_I;
+end
+
+//------------------------------------------------------------------------------
+// Source. HSYNC counts as missing after 65535 ticks without a rise. The
+// replacement repeats the last raw period. VSYNC confirms the loss or the
+// return, and starts learning again.
+//------------------------------------------------------------------------------
+
+wire spare_known = spare_period != 0;
+always @(posedge CLK) if (CE_4) begin
+    if (raw_rise)             idle_ticks <= 0;
+    else if (!(&idle_ticks))  idle_ticks <= idle_ticks + 1'd1;
+
+    if (no_hsync && spare_known) begin
+        spare_count <= spare_count + 1'd1;
+        if (spare_count == 11'd13) spare_hs <= 0;
+        if (spare_count == spare_period) begin
+            spare_hs    <= 1;
+            spare_count <= 0;
+        end
+    end else if (no_hsync && raw_rise) begin
+        spare_hs    <= 1;
+        spare_count <= 0;
+    end
+
+    if (VSYNC_I && !vs_q) begin
+        no_hsync     <= absent;
+        absent       <= 0;
+        spare_period <= 0;
+    end else begin
+        if (&idle_ticks) begin
+            absent <= 1;
+            // VSYNC may have stopped too, so fall back at once if possible.
+            if (spare_known) no_hsync <= 1;
+        end
+        if (raw_rise && !(no_hsync && spare_known))
+            spare_period <= idle_ticks[10:0];
+    end
+end
+
+//------------------------------------------------------------------------------
+// Admission. After a pulse, ignore HSYNC until it has had 190 ticks to come
+// down (the S&KOH demo produces pulses that come too often).
+//------------------------------------------------------------------------------
+
+localparam [8:0] MIN_LOW_TICKS = 9'd190;
+localparam [8:0] WRAPPED_HIGH_BUDGET = 9'd60;
+// A 64-us line may arrive one character early after R2 moves. The budget
+// includes the low sample that retires the mask. 252 ticks are 63 four-tick
+// characters. crtc_type34.v also requires R0 >= 62 for HSYNC_WRAP_REARM.
+// Change both together and keep both checks, because a short R0 can alias to
+// a nominal learned period.
+localparam [8:0] WRAPPED_MIN_PERIOD = MIN_LOW_TICKS + WRAPPED_HIGH_BUDGET + 9'd2;
+
+// The hint must hold from the clock before the raw rise to the fall. Watch it
+// on every clock, because an R0 write or a new context can drop it between
+// ticks.
+wire wrap_hint = WRAPPED_HSYNC_REARM && !H_CONTEXT_CLEAR && !no_hsync;
+always @(posedge CLK) begin
+    hint_low <= wrap_hint && !HSYNC_I;
+    if (!wrap_hint)               hint_held <= 0;
+    else if (HSYNC_I && hint_low) hint_held <= 1;
+end
+
+// MODEL LIMIT [VID-WRAPPED-HSYNC]: one C3 wrap can last up to 31 characters,
+// and the ASIC emits monitor C-HSYNC inside that long pulse (ACCC §14.5.3
+// p.139). On a trained cadence, cap the high time charged to the mask, so
+// that an early next line is admitted. When a monitor accepts the next pulse
+// is not measured.
+wire wrapped_pulse = hint_held && wrap_hint && line_period >= WRAPPED_MIN_PERIOD &&
+                     pulse_ticks > 9'd64 && pulse_ticks <= 9'd124;
+
+wire line_hs   = no_hsync ? spare_hs : HSYNC_I && !hs_masked;
+wire line_rise = line_hs && !line_hs_q;
+wire line_fall = !line_hs && line_hs_q;
+
+always @(posedge CLK) if (CE_4) begin
+    if (hs_masked) begin
+        if (!(&pulse_ticks)) pulse_ticks <= pulse_ticks + 1'd1;
+        if (!HSYNC_I && pulse_ticks >= MIN_LOW_TICKS) hs_masked <= 0;
+    end else if (raw_fall) begin
+        hs_masked   <= 1;
+        pulse_ticks <= wrapped_pulse ? pulse_ticks - WRAPPED_HIGH_BUDGET : 9'd0;
+    end else if (raw_rise || line_rise) begin
+        pulse_ticks <= 9'd1;
+    end else if (HSYNC_I && !(&pulse_ticks)) begin
+        pulse_ticks <= pulse_ticks + 1'd1;
+    end
+end
+
+// Tags for the RGB path, from complete pulses that came from the pin.
+// EXTRA_BYTE is the measured width, not R3. Pulses of four and five
+// characters differ by eight Pixel-M2 (ACCC §14.4 pp.134-135).
+always @(posedge CLK) if (CE_4) begin
+    line_hs_q <= line_hs;
+    if (no_hsync)       line_real <= 0;
+    else if (line_rise) line_real <= 1;
+
+    if (line_rise && !no_hsync) START_GEN <= ~START_GEN;
+    if (line_fall) begin
+        END_GEN    <= ~END_GEN;
+        EXTRA_BYTE <= line_real && !no_hsync && pulse_ticks == 9'd16;
+    end
+end
+
+//------------------------------------------------------------------------------
+// Line time. The position runs from 0 to line_period - 1. The first admitted
+// rise in VSYNC anchors it. The two lines that follow the VSYNC give the
+// period. Two lines cancel the half-line offset of fake interlace.
+//------------------------------------------------------------------------------
+
+wire origin_held;   // the retrace part keeps the origin through this VSYNC
+wire resume;        // ... and takes back an anchor on this tick
+
+wire       anchor   = line_rise && VSYNC_I && !rise_in_vs && !origin_held;
+wire [8:0] pos_next = &line_pos ? line_pos : line_pos + 1'd1;
+wire [8:0] held_next = held_pos + 1'd1;
+wire [8:0] pos = resume                                ? held_next :
+                 (anchor || pos_next >= line_period)   ? 9'd0 : pos_next;
+
+wire       retrain   = line_rise && VSYNC_I && !origin_held;
+wire       count_rise = line_rise && !VSYNC_I && trained != 2'd3;
+wire [1:0] trained_now = resume ? 2'd3 : retrain ? 2'd0 : trained + {1'b0, count_rise};
+wire [9:0] span_next = &span ? span : span + 1'd1;
+
+always @(posedge CLK) if (CE_4) begin
+    line_pos <= pos;
+    trained  <= trained_now;
+    span     <= resume ? 10'h3ff : retrain ? 10'd0 : span_next;
+    if (count_rise && trained == 2'd1) line_period <= span_next[9:1];
+
+    if (line_rise) begin
+        rise_in_vs <= VSYNC_I;
+        on_origin  <= pos == 0;
+    end else if (line_fall) begin
+        on_origin  <= 0;
+    end
+end
+
+//------------------------------------------------------------------------------
+// Retrace. MODEL LIMIT [VID-DT-HOLDOVER]: a stretched line pair keeps its
+// horizontal phase through an early VSYNC. A raw pulse of one character
+// followed by another inside the mask identifies it, and holds the origin for
+// the rest of that VSYNC. The first pulse of the burst may already have
+// anchored a new origin. That anchor stays on trial until its checkpoint, the
+// first tick where the two origins differ at an output, while held_pos counts
+// on from the old one. The window is provisional: it comes from pin replay
+// compared with a settled picture.
+//------------------------------------------------------------------------------
+
+wire retrace_live = VSYNC_I && !no_hsync && !H_CONTEXT_CLEAR;
+wire period_usable = line_period >= MIN_PERIOD;
+wire early_vsync = vs_start && trained == 2'd3 && period_usable &&
+                   (vs_line || vs_age <= MIN_FIELD);
+wire watching = retrace_live && (retrace == WATCH || early_vsync);
+wire on_trial = retrace_live && retrace == TRIAL;
+wire burst    = retrace_live && (retrace == WATCH || retrace == TRIAL) &&
+                raw_rise && hs_masked && burst_ticks == 3'd4;
+
+// An anchor can go on trial only where the old origin has nothing left to do
+// before the verdict: no pulse, wrap or pending change within nine ticks.
+wire trial_safe = &span && line_pos >= NOMINAL_FALL &&
+                  {1'b0, line_pos} + 10'd9 < {1'b0, line_period} &&
+                  offset == 0 && next_offset == 0 && !early_live && !served;
+
+assign origin_held = retrace_live && retrace == HELD;
+assign resume      = burst && retrace == TRIAL;
+
+always @(posedge CLK) begin
+    if (CE_4) begin
+        held_pos <= on_trial ? held_next : pos_next;
+
+        if (!retrace_live)                          retrace <= IDLE;
+        else if (burst)                             retrace <= HELD;
+        else if (watching && line_rise)             retrace <= anchor && trial_safe ? TRIAL : IDLE;
+        else if (watching)                          retrace <= WATCH;
+        else if (on_trial && pos == CHECKPOINT)     retrace <= IDLE;
+
+        if (!watching && !on_trial)                 burst_ticks <= 0;
+        else if (raw_rise)                          burst_ticks <= 3'd1;
+        else if (HSYNC_I && burst_ticks != 0 && !(&burst_ticks))
+                                                    burst_ticks <= burst_ticks + 1'd1;
+    end
+    if (H_CONTEXT_CLEAR) retrace <= IDLE;
+end
+
+//------------------------------------------------------------------------------
+// Phase. While every pulse stays within 8 ticks of the origin, two lines give
+// their mean position, and HSYNC_O moves by it from the next origin on. The
+// mean cancels a displacement that alternates from line to line.
+//------------------------------------------------------------------------------
+
+// Signed distance of this tick from the nearest origin.
+wire signed [9:0] phase = pos > {1'b0, line_period[8:1]} ?
+    $signed({1'b0, pos}) - $signed({1'b0, line_period}) : $signed({1'b0, pos});
+// Interval since the previous rise, less one period. That is also the
+// distance from the previous phase to this one.
+wire        [9:0] interval = since_rise + 1'd1;
+wire signed [10:0] drift = $signed({1'b0, interval}) - $signed({2'b0, line_period});
+wire regular   = drift == 0;
+wire near      = phase >= -10'sd8 && phase <= 10'sd8 && drift >= -11'sd16 && drift <= 11'sd16;
+wire one_tick  = phase == 10'sd1 || phase == -10'sd1;
+
+// The period has not changed since the anchor.
+wire anchor_settled = pos == CHECKPOINT || !period_usable;
+wire period_ok = period_usable && (anchor_new || line_period == anchor_period);
+wire steady_source = period_ok && !no_hsync;
+wire locked = steady_source && trained_now == 2'd3;
+
+// MODEL LIMIT [VID-LEADING-EDGE-HOLD]: when a long pulse still ends on the
+// reference grid, keep the picture in place through a stable one-tick shift of
+// its leading edge. The raw pulse gets shorter but the shaped Gate Array sync
+// stays in place. Falls up to the nominal end of the Full pulse follow the
+// ordinary phase rule. The hold starts when a rise one tick off follows one at
+// the origin.
+wire edge_held = edge_hold && one_tick && regular;
+wire edge_step = one_tick && drift == {phase[9], phase} && phase_ref && locked;
+
+// MODEL LIMIT [VID-SHORT-HSYNC-MIDPOINT]: an early, stationary four-character
+// pulse recovered in vertical blank gets the midpoint displacement of its
+// C-HSYNC (ACCC §14.4 pp.134-135). Both shifted edges fit within the line.
+wire midpoint_pair = midpoint_ref && pair_short && EXTRA_BYTE && regular &&
+                     phase >= -10'sd6 && phase < 0 &&
+                     (VBLANK || (next_midpoint && next_offset == phase[4:0]));
+
+// Both apply from the next origin on. A line that the early window owns has no
+// midpoint pulse.
+wire [4:0] offset_now   = anchor ? 5'd0 : pos == 0 ? next_offset : offset;
+wire       midpoint_now = anchor ? 1'b0 : pos != 0 ? midpoint :
+                          next_midpoint && EXTRA_BYTE && !early_live && !H_CONTEXT_CLEAR;
+
+always @(posedge CLK) begin
+    if (CE_4) begin
+        offset   <= offset_now;
+        midpoint <= midpoint_now;
+
+        if (line_rise)            since_rise <= 0;
+        else if (!(&since_rise))  since_rise <= interval;
+
+        if (line_rise)            edge_hold <= edge_step || edge_held;
+        else if (line_fall) begin
+            edge_hold <= edge_hold && pos > NOMINAL_FALL && pos == fall_pos;
+            fall_pos  <= pos;
+        end
+
+        // A new anchor becomes the reference for the period at its checkpoint,
+        // unless the retrace part has taken it back. A line too short to use
+        // may not reach the checkpoint, and is recorded at once.
+        if (anchor)                          anchor_new <= 1;
+        else if (resume || anchor_settled)   anchor_new <= 0;
+        if (anchor_new && anchor_settled)    anchor_period <= line_period;
+
+        if (anchor) begin
+            phase_ref    <= !no_hsync;
+            midpoint_ref <= !no_hsync;
+        end else if (!steady_source || resume || (line_rise && locked && !near)) begin
+            phase_ref    <= 0;
+        end
+
+        if (line_rise && phase_ref && locked && near && !anchor) begin
+            pair_open <= !pair_open;
+            if (!pair_open) begin
+                pair_short <= EXTRA_BYTE;
+            end else begin
+                // The mean of the two phases, when it is a whole tick.
+                next_offset   <= drift[0] || edge_held ? 5'd0 : phase[4:0] - drift[5:1];
+                next_midpoint <= !edge_held && midpoint_pair;
+            end
+        end else if (line_rise || !steady_source) begin
+            pair_open     <= 0;
+            next_offset   <= 0;
+            next_midpoint <= 0;
+        end
+    end
+    if (H_CONTEXT_CLEAR) begin
+        midpoint_ref  <= 0;
+        next_midpoint <= 0;
+    end
+end
+
+//------------------------------------------------------------------------------
+// Early window. Recovers the ordinary Full window when raw sync settles more
+// than 8 ticks ahead of the origin. Three pulses at one position in the
+// vertical blank, the first two complete and of ordinary width, tell a stable
+// displacement from short lines, VSYNC transients and masked edges. The
+// measured period and the vertical line clock do not change.
 // HARDWARE VERIFIED [VID-EARLY-RELOCK]: the CPC shows Madness Demo with both
 // name columns visible and no black gap through the middle of the picture.
 // MODEL LIMIT [VID-EARLY-RELOCK]: how the window gets there, and how far a
 // pulse may then move before it lets go, is a display policy (ACCC §16.6
 // pp.174-176).
-reg signed [10:0] relock_sample, relock_previous;
-reg relock_live;
-reg [8:0] relock_rise_count;
-reg [1:0] relock_complete;
-reg [4:0] relock_pulse_left;
-reg relock_sample_valid, relock_departure, relock_covered;
-initial begin
-    relock_live = 0;
-    relock_sample = 0;
-    relock_previous = 0;
-    relock_rise_count = 0;
-    relock_complete = 0;
-    relock_pulse_left = 0;
-    relock_sample_valid = 0;
-    relock_departure = 0;
-    relock_covered = 0;
-end
-initial begin
-    phase_epoch = 0; phase_pair_valid = 0;
-    phase_first = 0; phase_pending = 0; phase_active = 0;
-    phase_midpoint_pending = 0; phase_midpoint_active = 0;
-    phase_midpoint_epoch = 0; phase_first_short = 0;
-    midpoint_slot_left = 0;
-    phase_age = 1023; phase_period = 0;
-    phase_previous_fall = 0;
-    phase_fall_valid = 0; phase_check_fall = 0; phase_hold_step = 0;
-end
+//------------------------------------------------------------------------------
 
-// The ordinary four- and five-character pulses differ by eight Pixel-M2 (ACCC
-// §14.4 pp.134-135). EXTRA_BYTE classifies the measured pulse width, not the
-// R3 value.
-initial begin EXTRA_BYTE = 0; START_GEN = 0; END_GEN = 0; end
-// Module scope exposes observation without synthesis hierarchical references.
-reg [8:0] hSyncSize;
-reg       hSyncReg;
-reg [1:0] syncs;
-assign SHIFT = effective_byte_shift ^ hs4;
+wire ordinary_fall = line_fall && line_real && pulse_ticks >= 9'd16 && pulse_ticks <= 9'd24;
+wire early_open    = locked && VBLANK && !VSYNC_I;
+wire early_take    = early_open && line_rise && regular && early_count == 2'd2 && !HSYNC_O;
+// The window accepts pulses within 8 ticks of its own origin, as the trained
+// one does. early_rise is 8 ticks after that origin, so such a pulse rises 0
+// to 16 ticks before it. One complete pulse of ordinary width anywhere else
+// releases the window. An isolated short edge does not.
+wire early_leave   = anchor || !steady_source || (ordinary_fall && early_far);
 
-// generate HSync if original is absent for almost whole frame
-reg hsync, no_hsync;
-wire byte_recovery_live = BYTE_PHASE_RECOVERY && !H_CONTEXT_CLEAR &&
-                          !no_hsync && !VSYNC_I;
-wire effective_byte_shift = shift | (recovered_byte_phase & byte_recovery_live);
-assign SOURCE_MISSING = no_hsync;
+wire       early_live_now = early_take || (early_live && !early_leave);
+wire [8:0] early_rise_now = early_take ? pos + 9'd8 : early_rise;
 
-always @(posedge CLK) begin : hsyncgen
-	reg [15:0] dcnt;
-	reg [10:0] hsz, hcnt;
+always @(posedge CLK) if (CE_4) begin
+    early_live <= early_live_now;
+    early_rise <= early_rise_now;
 
-	reg old_vsync, old_hsync;
-	reg no_hsync_next;
-	
-	if(CE_4) begin
-		if(&dcnt) begin
-			no_hsync_next <= 1;
-			// VSYNC normally commits the absence detector. If it too has
-			// stopped, fall back to the last learned horizontal cadence.
-			if(|hsz) no_hsync <= 1;
-		end
-		else dcnt <= dcnt + 1'd1;
-		
-		old_hsync <= HSYNC_I;
-		if(~old_hsync & HSYNC_I) begin
-			dcnt <= 0;
-			if(!no_hsync) begin
-				hsz <= dcnt[10:0];
-			end
-			else if(!(|hsz)) begin
-				hsz <= dcnt[10:0];
-				hsync <= 1;
-				hcnt <= 0;
-			end
-		end
-		
-		if(no_hsync && (|hsz)) begin
-			hcnt <= hcnt + 1'd1;
-			if(hcnt == 13) hsync <= 0;
-			if(hcnt == hsz) begin
-				hsync <= 1;
-				hcnt <= 0;
-			end
-		end
-		
-		old_vsync <= VSYNC_I;
-		if(~old_vsync & VSYNC_I) begin
-			no_hsync <= no_hsync_next;
-			no_hsync_next <= 0;
-			hsz <= 0;
-		end
-	end
+    if (line_rise)      early_far <= early_live && early_rise - pos > 9'd16;
+    else if (line_fall) early_far <= 0;
 
+    if (!early_open)    early_repeat <= 0;
+    else if (line_rise) early_repeat <= regular && phase < -10'sd8;
+
+    if (!early_open || (early_live && early_leave)) early_count <= 0;
+    else if (line_fall) begin
+        if (!early_repeat || !ordinary_fall) early_count <= 0;
+        else if (early_count != 2'd2)        early_count <= early_count + 1'd1;
+    end
 end
 
-reg hsync_mask;
-reg raw_hs_delayed;
-reg raw_hs_master_d, wrapped_hs_context_d, wrapped_hs_armed;
-wire wrapped_hs_context = WRAPPED_HSYNC_REARM && !H_CONTEXT_CLEAR && !no_hsync;
-initial begin
-    raw_hs_master_d = 0;
-    wrapped_hs_context_d = 0;
-    wrapped_hs_armed = 0;
-end
-initial hsync_mask = 0; // separate from the decl: newer Verilator flags
-                        // declaration initializers later assigned in
-                        // always blocks (PROCASSINIT), older ones reject
-                        // the lint name — this form is portable.
-// Mask HSYNC pulses that come too often. The S&KOH demo produces them.
-always @(posedge CLK) begin : hsyncfilt
-    localparam [8:0] MIN_LOW_TICKS = 9'd190;
-    localparam [8:0] WRAPPED_HIGH_BUDGET = 9'd60;
-    // A 64-us line may arrive one character early after R2 moves. The budget
-    // includes the low sample that retires the mask. 252 ticks are 63
-    // four-tick characters. crtc_type34.v also requires R0 >= 62 for
-    // HSYNC_WRAP_REARM. Change both together and keep both checks, because a
-    // short R0 can alias to a nominal learned period.
-    localparam [8:0] WRAPPED_MIN_PERIOD = MIN_LOW_TICKS + WRAPPED_HIGH_BUDGET + 9'd2;
-    reg [8:0] line_time;
-    reg [6:0] pulse_width;
+//------------------------------------------------------------------------------
+// HSYNC_O. A pulse in the ordinary place rises 8 ticks after the mean phase
+// and falls by position. The early window can start one before the origin, and
+// the midpoint rule two ticks ahead of its place. An anchor may restart the
+// position inside such a pulse, so it ends by time, and "served" stops the
+// ordinary place from sending a second one.
+//------------------------------------------------------------------------------
 
-    // Track the selected edge at master-clock resolution. A context change or
-    // an R0 write retires exactly this pulse, even between CE_4 samples.
-    // Neither clears an active short-pulse exclusion window.
-    raw_hs_master_d <= HSYNC_I;
-    wrapped_hs_context_d <= wrapped_hs_context;
-    if (!wrapped_hs_context)
-        wrapped_hs_armed <= 1'b0;
-    else if (HSYNC_I && !raw_hs_master_d)
-        wrapped_hs_armed <= wrapped_hs_context_d && !hsync_mask;
-    else if (CE_4 && !HSYNC_I && raw_hs_delayed)
-        wrapped_hs_armed <= 1'b0;
+wire [8:0] place      = CHECKPOINT   + {{4{offset_now[4]}}, offset_now};
+wire [8:0] place_end  = NOMINAL_FALL + {{4{offset_now[4]}}, offset_now};
+wire       start_early = early_live_now && pos == early_rise_now;
+wire       start_line  = !early_live_now && !served &&
+                         pos == (midpoint_now ? place - 9'd2 : place);
+wire       start_timed = start_early || (start_line && midpoint_now);
+
+always @(posedge CLK) if (CE_4) begin
+    if (start_timed)          pulse_left <= PULSE_TICKS;
+    else if (pulse_left != 0) pulse_left <= pulse_left - 1'd1;
+
+    if (start_timed)          served <= 1;
+    else if (pos == (midpoint_now ? place_end : place)) served <= 0;
+
+    if (pulse_left == 5'd1 || pos == place_end) HSYNC_O <= 0;
+    else if (start_early || start_line)         HSYNC_O <= 1;
+end
+
+//------------------------------------------------------------------------------
+// SHIFT. A pulse that rose at the origin and lasted four or five characters
+// moves the picture by a byte, until the next checkpoint.
+//------------------------------------------------------------------------------
+
+// MODEL LIMIT [VID-MASKED-BYTE-PHASE]: keep an established Full byte phase
+// when an early split sync masks the real pulse at the trained line origin.
+// Only the live Full path sees the recovered phase. The ordinary classifier
+// keeps running, so it is valid after a context change.
+wire recovery_live = BYTE_PHASE_RECOVERY && !H_CONTEXT_CLEAR && !no_hsync && !VSYNC_I;
+wire shift_level   = byte_shift || (recovered_shift && recovery_live);
+assign SHIFT = shift_level ^ byte_invert;
+
+always @(posedge CLK) begin
+    if (CE_4) begin
+        if (line_fall && on_origin) begin
+            if (pos > 9'd28)                    byte_invert <= 0;
+            if (pos == 9'd15)                   byte_invert <= 1;
+            if (pos >= 9'd15 && pos < 9'd23)    byte_shift  <= 1;
+        end
+        if (pos == 0) begin
+            masked_primary <= trained == 2'd3 && period_usable && raw_rise && hs_masked &&
+                              !on_origin && shift_level && !byte_invert;
+        end else if (masked_primary && !HSYNC_I) begin
+            masked_primary <= 0;
+            if (pos == 9'd16 || pos == 9'd20)   recovered_shift <= 1;
+        end
+        if (pos == CHECKPOINT) begin
+            byte_shift      <= 0;
+            recovered_shift <= 0;
+        end
+    end
+    if (!recovery_live) begin
+        masked_primary  <= 0;
+        recovered_shift <= 0;
+    end
+end
+
+//------------------------------------------------------------------------------
+// Vertical. VSYNC is sampled once a line at the checkpoint, whatever HSYNC_O
+// does. A VSYNC is accepted when more than 260 lines have passed since the
+// last one. VSYNC_O rises a line later, for two lines at most, and falls with
+// the raw VSYNC.
+//------------------------------------------------------------------------------
+
+// MODEL LIMIT [VID-SHORT-VSYNC]: some programs produce pairs of VSYNC pulses
+// that last exactly one line. The late one is accepted but ends before the
+// output line, and the early one is rejected and would then advance the stale
+// line count. After a rejected pulse of that shape, complete the accepted one
+// on the line clock: from the next checkpoint to the one after, or to the next
+// raw rise.
+wire       short_live   = !H_CONTEXT_CLEAR && !no_hsync;
+wire       short_out    = short_open && short_live;
+wire       short_whole  = short_live && vs_end && vs_left == 0;
+wire       short_accept = short_whole && vs_rejected && vs_age == 0;
+wire       vs_accept    = !vs_line && vs_age > MIN_FIELD;
+wire [1:0] vs_lines_now = vs_accept ? 2'd0 : &vs_lines ? vs_lines : vs_lines + 1'd1;
+
+always @(posedge CLK) begin
+    // A new context ends a completed line at once, not at the next tick.
+    if (short_open && !short_live) VSYNC_O <= 0;
 
     if (CE_4) begin
-        raw_hs_delayed <= HSYNC_I;
-        if (!hsync_mask) begin
-            if (HSYNC_I && !raw_hs_delayed) pulse_width <= 7'd1;
-            else if (HSYNC_I && !(&pulse_width)) pulse_width <= pulse_width + 1'd1;
+        if (pos == CHECKPOINT)        line_gate <= 1;
+        else if (pos == NOMINAL_FALL) line_gate <= 0;
 
-            if (!HSYNC_I && raw_hs_delayed) begin
-                // MODEL LIMIT [VID-WRAPPED-HSYNC]: one C3 wrap can last up to
-                // 31 characters, and the ASIC emits monitor C-HSYNC inside
-                // that long pulse (ACCC §14.5.3 p.139). On a trained cadence,
-                // cap the high time charged to the mask, so that an early
-                // next line is admitted. When a monitor accepts the next
-                // pulse is not measured.
-                if (wrapped_hs_armed && wrapped_hs_context &&
-                    pulse_width > 7'd64 && pulse_width <= 7'd124 &&
-                    hSyncSize >= WRAPPED_MIN_PERIOD)
-                    line_time <= {2'd0, pulse_width} - WRAPPED_HIGH_BUDGET;
-                else
-                    line_time <= 9'd0;
-                hsync_mask <= 1'b1;
-            end
-        end else begin
-            if (!(&line_time)) line_time <= line_time + 1'd1;
-            if (!HSYNC_I && line_time >= MIN_LOW_TICKS) hsync_mask <= 1'b0;
-        end
-    end
-end
-
-wire hsync_i = no_hsync ? hsync : (HSYNC_I & ~hsync_mask);
-
-// Pulse-width metadata for the RGB path only, taken from complete admitted
-// pulses. The count starts at 1 on the rise sample, so a fall 16 CE_4 ticks
-// later sees width 16. Saturation keeps a long pulse from wrapping into the
-// four-character class.
-reg rgb_meta_old_hs, rgb_meta_open, rgb_meta_real;
-reg [5:0] rgb_meta_width;
-initial begin
-    rgb_meta_old_hs = 0; rgb_meta_open = 0; rgb_meta_real = 0;
-    rgb_meta_width = 0;
-end
-always @(posedge CLK) begin : rgbmetadata
-    if (CE_4) begin
-        rgb_meta_old_hs <= hsync_i;
-        if (!rgb_meta_old_hs && hsync_i) begin
-            rgb_meta_open <= 1;
-            rgb_meta_width <= 6'd1;
-            rgb_meta_real <= !no_hsync;
-            if (!no_hsync) START_GEN <= ~START_GEN;
-        end else if (rgb_meta_open && hsync_i && !(&rgb_meta_width)) begin
-            rgb_meta_width <= rgb_meta_width + 1'd1;
-        end
-        // Fallback pulses may close the metadata but never claim the
-        // four-character class.
-        if (no_hsync) rgb_meta_real <= 0;
-        if (rgb_meta_old_hs && !hsync_i && rgb_meta_open) begin
-            EXTRA_BYTE <= rgb_meta_real && !no_hsync &&
-                          (rgb_meta_width == 6'd16);
-            END_GEN <= ~END_GEN;
-            rgb_meta_open <= 0;
-            rgb_meta_real <= 0;
-        end
-    end
-end
-
-assign SYNC_OBSERVATION = {syncs, hSyncReg, hsync_mask, no_hsync, SHIFT, hs4, hSyncSize};
-
-
-// Generate HSync,VSync for monitor
-// HSync: delayed by 2us for set, immediate reset and limited by 4us.
-// VSync: delayed by 2 lines for set, immediate reset and limited by 2 lines.
-    // MODEL LIMIT [VID-DT-HOLDOVER]: the window in which a stretched line
-    // pair keeps its horizontal phase through VSYNC is provisional. The +8
-    // CE_4 handoff comes from pin replay compared with a settled picture.
-    // Limit the shadow to ordinary, off-grid anchors whose first observable
-    // change can occur at count 8.
-    reg raw_vs_delayed, stretch_open, stretch_chosen;
-    reg short_h_open, short_h_complete;
-    reg [2:0] short_h_width;
-    reg shadow_live;
-    reg [8:0] shadow_count, shadow_phase_period;
-    initial begin
-        raw_vs_delayed = 0;
-        stretch_open = 0;
-        stretch_chosen = 0;
-        short_h_open = 0;
-        short_h_complete = 0;
-        short_h_width = 0;
-        shadow_live = 0;
-        shadow_count = 0;
-        shadow_phase_period = 0;
-    end
-
-// MODEL LIMIT [VID-SHORT-VSYNC]: some programs produce pairs of complete
-// one-line VSYNC pulses. The late pulse passes the vertical age check but
-// ends before the output line. The early pulse is rejected and then advances
-// the stale count. Recognise the short shape across the pair before
-// completing the accepted pulse on the vertical line clock.
-reg [9:0] short_v_left;
-reg short_v_rejecting, short_v_rejected, short_v_pending, short_v_active, short_v_emitted;
-wire short_v_live = !H_CONTEXT_CLEAR && !no_hsync;
-initial begin
-    short_v_left = 10'h3ff;
-    short_v_rejecting = 0;
-    short_v_rejected = 0;
-    short_v_pending = 0;
-    short_v_active = 0;
-    short_v_emitted = 0;
-end
-
-always @(posedge CLK) begin : syncgen
-	reg       old_hsync;
-	reg       old_vsync,old_vs;
-	reg [8:0] hSyncCount;
-	reg [9:0] hSyncCount2x;
-	reg [3:0] vSyncCount;
-	reg [8:0] vSyncFlt;
-	reg signed [10:0] phase_value;
-	reg [5:0] phase_sum;
-    reg [4:0] phase_effective;
-    reg [9:0] phase_interval;
-    reg phase_one_tick, phase_midpoint;
-    reg [5:0] regular_rise, regular_fall, output_rise, output_fall;
-    reg relock_rise, relock_fall, relock_open, relock_regular;
-    reg relock_source_bad, relock_ordinary, relock_release, relock_acquire;
-    reg h_midpoint_busy, h_relock_busy, h_wide_owner, h_arbitrate_open;
-    reg h_suppress_ordinary, h_launch_wide, h_launch_ordinary, h_launch_midpoint;
-    reg h_complete_timed, h_complete_compare;
-    reg h_cover_set, h_cover_clear;
-	reg phase_anchor;
-    reg stretch_start, stretch_pending, stretch_confirm, shadow_start;
-    reg admitted_rise, raw_h_rise, retain_h, use_shadow;
-    reg short_v_arm;
-
-	localparam VFLT_SZ = 260;
-	localparam [4:0] WIDE_PULSE_TICKS    = 5'd16;
-	localparam [4:0] MIDPOINT_SLOT_TICKS = 5'd18;
-	localparam [4:0] MIDPOINT_FALL_LEFT  = 5'd3;
-
-
-    if (!byte_recovery_live) begin
-        masked_byte_pulse <= 0;
-        recovered_byte_phase <= 0;
-    end
-    if (H_CONTEXT_CLEAR) begin
-        raw_vs_delayed <= 1'b1;
-        stretch_open <= 0;
-        stretch_chosen <= 0;
-        short_h_open <= 0;
-        short_h_complete <= 0;
-        shadow_live <= 0;
-        phase_midpoint_pending <= 0;
-        phase_midpoint_epoch <= 0;
-    end
-
-    if (!short_v_live) begin
-        short_v_left <= 10'h3ff;
-        short_v_rejecting <= 0;
-        short_v_rejected <= 0;
-        short_v_pending <= 0;
-        short_v_active <= 0;
-        short_v_emitted <= 0;
-        if (short_v_active) VSYNC_O <= 0;
-    end
-
-	if(CE_4) begin
-		old_hsync <= hsync_i;
-
-        // Short VS and stretched-line detection use the counts and period
-        // from before this CE_4 sample.
-        short_v_arm = short_v_live && raw_vs_delayed && !VSYNC_I &&
-                      short_v_left == 0 && short_v_rejected && old_vsync &&
-                      vSyncFlt == 0 && vSyncCount == 0;
-        if (short_v_live) begin
-            if (!raw_vs_delayed && VSYNC_I) begin
-                // Capture the trained period before this pulse can retrain
-                // horizontal sync. All ones denotes overflow or invalid
-                // input.
-                short_v_left <= syncs == 3 && hSyncSize >= 32 ?
-                                {1'b0,hSyncSize} - 10'd1 : 10'h3ff;
-                short_v_rejecting <= 0;
-                short_v_pending <= 0;
-                short_v_active <= 0;
-            end else if (VSYNC_I && short_v_left != 10'h3ff) begin
-                short_v_left <= short_v_left - 10'd1;
-            end else if (raw_vs_delayed && !VSYNC_I) begin
-                short_v_rejected <= short_v_left == 0 && short_v_rejecting;
-                short_v_pending <= short_v_arm;
-            end
+        if (vs_start) begin
+            // Use the period from before this VSYNC can retrain it.
+            vs_left      <= trained == 2'd3 && period_usable ? line_period - 1'd1 : 9'h1ff;
+            vs_rejecting <= 0;
+            short_due    <= 0;
+            short_open   <= 0;
+        end else if (VSYNC_I && !(&vs_left)) begin
+            vs_left      <= vs_left - 1'd1;
+        end else if (vs_end) begin
+            vs_rejected  <= short_whole && vs_rejecting;
+            short_due    <= short_accept;
         end
 
-        admitted_rise = ~old_hsync & hsync_i;
-        raw_h_rise = ~raw_hs_delayed & HSYNC_I;
-        stretch_start = VSYNC_I && !raw_vs_delayed && !no_hsync &&
-                        syncs == 3 && hSyncSize >= 32 &&
-                        (old_vsync || vSyncFlt <= VFLT_SZ);
-        stretch_pending = !H_CONTEXT_CLEAR && VSYNC_I && !no_hsync &&
-                          (stretch_open || stretch_start) && !stretch_chosen;
-        stretch_confirm = !H_CONTEXT_CLEAR && VSYNC_I && !no_hsync &&
-                          stretch_open && !stretch_chosen && raw_h_rise &&
-                          hsync_mask && short_h_complete;
-        // The confirming rise is masked, so retention can start for the
-        // admitted-HSYNC logic on the next sample.
-        retain_h = !H_CONTEXT_CLEAR && VSYNC_I && !no_hsync && stretch_chosen;
+        if (VSYNC_I ? short_out : !short_out) VSYNC_O <= 0;
 
-        // The shadow is needed only if the anchor arrives before
-        // confirmation. In this window the established phase cannot wrap,
-        // fire a pulse, change the vertical age or own a wide pulse.
-        shadow_start = stretch_pending && !stretch_confirm && admitted_rise &&
-                       !old_vs && !HSYNC_O && !legacy_hsync && !hSyncReg &&
-                       phase_active == 0 && phase_pending == 0 &&
-                       !relock_live &&
-                       relock_pulse_left == 0 && !relock_covered &&
-                       (&hSyncCount2x) && hSyncCount >= 9'd24 &&
-                       ({1'b0,hSyncCount} + 10'd9 < {1'b0,hSyncSize});
-        use_shadow = stretch_confirm && shadow_live;
-        if (!H_CONTEXT_CLEAR) begin
-            raw_vs_delayed <= VSYNC_I;
-            if (!VSYNC_I || no_hsync) begin
-                stretch_open <= 0;
-                stretch_chosen <= 0;
-                short_h_open <= 0;
-                short_h_complete <= 0;
-                shadow_live <= 0;
-            end else if (stretch_pending) begin
-                if (stretch_start) stretch_open <= 1;
-                if (raw_h_rise) begin
-                    short_h_open <= 1;
-                    short_h_width <= 1;
-                    short_h_complete <= 0;
-                end else if (short_h_open) begin
-                    if (!HSYNC_I) begin
-                        short_h_open <= 0;
-                        short_h_complete <= short_h_width == 4;
-                    end else if (!(&short_h_width))
-                        short_h_width <= short_h_width + 1'd1;
+        if (pos == CHECKPOINT) begin
+            vs_line <= VSYNC_I;
+            if (!(&vs_age)) vs_age <= vs_age + 1'd1;
+
+            if (VSYNC_I) begin
+                vs_lines <= vs_lines_now;
+                if (!vs_line) vs_rejecting <= !vs_accept;
+                if (vs_accept) begin
+                    vs_age     <= 0;
+                    short_done <= 0;
                 end
-
-                if (stretch_confirm) begin
-                    stretch_chosen <= 1;
-                    shadow_live <= 0;
-                end else if (shadow_start) begin
-                    shadow_live <= 1;
-                    shadow_count <= hSyncCount + 1'd1;
-                    shadow_phase_period <= phase_period;
-                end else if (shadow_live) begin
-                    shadow_count <= shadow_count + 1'd1;
-                    if (hSyncCount == 9'd7) begin
-                        shadow_live <= 0;
-                        stretch_open <= 0;
-                    end
-                end else if (admitted_rise) begin
-                    // A decision without a shadow owns this vertical
-                    // interval.
-                    stretch_open <= 0;
-                end
+                if (vs_lines_now == 2'd1) begin
+                    if (!(short_done && short_live)) VSYNC_O <= 1;
+                end else if (vs_lines_now != 2'd2)   VSYNC_O <= 0;
+            end else if (short_live && (short_due || short_accept)) begin
+                short_due  <= 0;
+                short_open <= 1;
+                short_done <= 1;
+                VSYNC_O    <= 1;
+            end else if (short_open) begin
+                short_open <= 0;
+                VSYNC_O    <= 0;
             end
         end
-
-        // Horizontal training. Re-anchor on the first admitted HS in VS.
-        // Width and phase use this tick's count and the previous period.
-        phase_anchor = ~retain_h & ~old_vs & VSYNC_I & admitted_rise;
-        if (~&hSyncCount) hSyncCount = hSyncCount + 1'd1;
-        if (admitted_rise) old_vs <= VSYNC_I;
-        if (phase_anchor || hSyncCount >= hSyncSize) begin
-            hSyncCount = 0;
-            if (admitted_rise) hSyncReg <= 1;
-        end
-
-        // Two lines cancel the half-line offset of fake interlace. Test
-        // the updated training count so the second rise sets the period.
-        if (~&hSyncCount2x) hSyncCount2x = hSyncCount2x + 1'd1;
-        if (admitted_rise) begin
-            /* verilator lint_off BLKSEQ */
-            if (~VSYNC_I & ~&syncs) syncs = syncs + 1'd1;
-            if (VSYNC_I && !retain_h) {syncs,hSyncCount2x} = 0;
-            /* verilator lint_on BLKSEQ */
-            if (syncs == 2) hSyncSize <= hSyncCount2x[9:1];
-        end
-
-		if(old_hsync & ~hsync_i & hSyncReg) begin
-			hSyncReg <= 0;
-			// This count includes the current CE_4 edge, through the blocking
-			// update above.
-			if(hSyncCount > 7*4) hs4 <= 0;
-			if((hSyncCount >= 4*4-1) && (hSyncCount < 6*4-1)) begin
-				if(hSyncCount == 4*4-1) hs4 <= 1;
-				shift <= 1;
-			end
-		end
-
-        // MODEL LIMIT [VID-MASKED-BYTE-PHASE]: keep an established Full byte
-        // phase when an early split sync masks the real pulse at the trained
-        // line origin. Only the live Full path sees the recovered phase. The
-        // ordinary classifier keeps running, so it is valid after a context
-        // change.
-        if (byte_recovery_live) begin
-            if (hSyncCount == 0) begin
-                masked_byte_pulse <= syncs == 3 && hSyncSize >= 32 &&
-                                     raw_h_rise && hsync_mask && !hSyncReg &&
-                                     effective_byte_shift && !hs4;
-            end else if (masked_byte_pulse && !HSYNC_I) begin
-                masked_byte_pulse <= 0;
-                if (hSyncCount == 9'd16 || hSyncCount == 9'd20)
-                    recovered_byte_phase <= 1;
-            end
-        end
-
-        // Vertical recovery runs on the legacy horizontal phase, even
-        // when the selected output pulse moves. Ordinary VS ends at
-        // the raw fall. A recovered line ends
-        // at the next checkpoint, or when raw VSYNC rises first.
-        if ((!VSYNC_I && !short_v_active) || (VSYNC_I && short_v_active))
-            VSYNC_O <= 0;
-
-		if(hSyncCount == 2*4 && !use_shadow) begin
-			legacy_hsync <= 1;
-			shift <= 0;
-            recovered_byte_phase <= 0;
-			old_vsync <= VSYNC_I;
-			
-			if(~&vSyncFlt) vSyncFlt <= vSyncFlt + 1'd1;
-
-			if(VSYNC_I) begin
-                if (!old_vsync && short_v_live)
-                    short_v_rejecting <= vSyncFlt <= VFLT_SZ;
-				if(~old_vsync && (vSyncFlt > VFLT_SZ)) begin
-					vSyncCount = 0;
-					vSyncFlt <= 0;
-                    short_v_emitted <= 0;
-				end
-				else if(~&vSyncCount) vSyncCount = vSyncCount + 1'd1;
-
-                if (vSyncCount == 1 && !(short_v_emitted && short_v_live))
-                    VSYNC_O <= 1;
-                if (vSyncCount == 0 || vSyncCount == 3) VSYNC_O <= 0;
-            end else if ((short_v_pending || short_v_arm) && short_v_live) begin
-                short_v_pending <= 0;
-                short_v_active <= 1;
-                // This vertical interval has now supplied its output. Keep
-                // the raw counter, and retire the ownership with the context.
-                short_v_emitted <= 1;
-                VSYNC_O <= 1;
-            end else if (short_v_active) begin
-                short_v_active <= 0;
-                VSYNC_O <= 0;
-            end
-		end
-
-		if(hSyncCount == 6*4) legacy_hsync <= 0;
-
-        // Measure horizontal phase against the old period. Keep the selected
-        // phase out of line training, pulse width and SHIFT.
-        phase_value = $signed({2'd0, hSyncCount});
-        if (hSyncCount > {1'b0, hSyncSize[8:1]})
-            phase_value = phase_value - $signed({2'd0, hSyncSize});
-        phase_sum = {phase_first[4], phase_first} + phase_value[5:0];
-        phase_interval = phase_age + 10'd1;
-        phase_one_tick = phase_value == 11'sd1 || phase_value == -11'sd1;
-        phase_effective = phase_active;
-        phase_midpoint = phase_midpoint_active;
-        if (hSyncCount == 0) begin
-            phase_midpoint = !H_CONTEXT_CLEAR && phase_midpoint_pending && EXTRA_BYTE;
-            phase_midpoint_active <= phase_midpoint;
-            phase_effective = phase_pending;
-            phase_active <= phase_pending;
-        end
-        if (phase_age != 1023) phase_age <= phase_age + 1'd1;
-        if (no_hsync || hSyncSize < 32 || hSyncSize != phase_period) begin
-            phase_epoch <= 0;
-            phase_pair_valid <= 0;
-            phase_pending <= 0;
-            phase_midpoint_pending <= 0;
-        end
-        if (phase_anchor) begin
-            phase_epoch <= !no_hsync;
-            phase_pair_valid <= 0;
-            phase_pending <= 0;
-            phase_midpoint_pending <= 0;
-            phase_active <= 0;
-            phase_effective = 0;
-            phase_midpoint = 0;
-            phase_midpoint_active <= 0;
-            phase_midpoint_epoch <= !H_CONTEXT_CLEAR && !no_hsync;
-            phase_period <= hSyncSize;
-        end
-        if (phase_anchor || no_hsync || hSyncSize < 32 || phase_period != hSyncSize) begin
-            phase_fall_valid <= 0;
-            phase_check_fall <= 0;
-            phase_hold_step <= 0;
-        end else if (admitted_rise) begin
-            // A leading edge at +/-1, with a matching interval of P +/-1,
-            // follows one at zero. Use the fall of that pulse as the
-            // reference, so that later R3 changes do not make the grid stale.
-            phase_check_fall <= phase_epoch && syncs == 3 && phase_fall_valid &&
-                ((phase_value == 11'sd1 && phase_interval == {1'b0, hSyncSize} + 10'd1) ||
-                 (phase_value == -11'sd1 && phase_interval + 10'd1 == {1'b0, hSyncSize}));
-            phase_fall_valid <= 0;
-            if (!phase_one_tick || phase_interval != {1'b0, hSyncSize})
-                phase_hold_step <= 0;
-        end else if (old_hsync && !hsync_i) begin
-            // A later shifted or short fall releases the hold. Only a new
-            // zero-to-one-tick transition can arm it again.
-            if (phase_check_fall || phase_hold_step)
-                phase_hold_step <= hSyncCount > 9'd24 && hSyncCount == phase_previous_fall;
-            phase_fall_valid <= 1;
-            phase_check_fall <= 0;
-            phase_previous_fall <= hSyncCount;
-        end
-        if (admitted_rise) begin
-            phase_age <= 0;
-            if (phase_epoch && !phase_anchor && !no_hsync &&
-                    hSyncSize >= 32 && phase_period == hSyncSize && syncs == 3) begin
-                // A one-line interval is P + current_phase - previous_phase.
-                // Two samples within +/-8 can differ by 16.
-                if (phase_value >= -8 && phase_value <= 8 &&
-                        phase_age + 1 >= hSyncSize - 16 &&
-                        phase_age + 1 <= hSyncSize + 16) begin
-                    if (!phase_pair_valid) begin
-                        phase_first <= phase_value[4:0];
-                        phase_first_short <= EXTRA_BYTE;
-                        phase_pair_valid <= 1;
-                    end else begin
-                        phase_pair_valid <= 0;
-                        // MODEL LIMIT [VID-LEADING-EDGE-HOLD]: when a long
-                        // pulse still ends on the reference grid, keep the
-                        // picture in place through a stable one-tick shift of
-                        // its leading edge. The raw pulse gets shorter but
-                        // the shaped Gate Array sync stays in place. Falls up
-                        // to the nominal end of the Full pulse (count 24)
-                        // follow the ordinary phase rule.
-                        if (!phase_sum[0] &&
-                                (!phase_hold_step ||
-                                 (phase_sum != 6'd2 && phase_sum != 6'd62) ||
-                                 phase_first != phase_value[4:0])) begin
-                            phase_pending <= phase_sum[5:1];
-                            // MODEL LIMIT [VID-SHORT-HSYNC-MIDPOINT]: an
-                            // early, stationary four-character pulse
-                            // recovered in vertical blank gets the midpoint
-                            // displacement of its C-HSYNC (ACCC §14.4
-                            // pp.134-135). Both shifted edges fit within the
-                            // line.
-                            phase_midpoint_pending <= !H_CONTEXT_CLEAR &&
-                                phase_midpoint_epoch && phase_first_short &&
-                                EXTRA_BYTE && phase_first == phase_value[4:0] &&
-                                phase_interval == {1'b0,hSyncSize} &&
-                                phase_value >= -11'sd6 && phase_value < 0 &&
-                                (VBLANK || (phase_midpoint_pending &&
-                                            phase_pending == phase_value[4:0]));
-                        end else begin
-                            phase_pending <= 0;
-                            phase_midpoint_pending <= 0;
-                        end
-                    end
-                end else begin
-                    phase_epoch <= 0;
-                    phase_pair_valid <= 0;
-                    phase_pending <= 0;
-                    phase_midpoint_pending <= 0;
-                end
-            end else begin
-                phase_pair_valid <= 0;
-                phase_pending <= 0;
-                phase_midpoint_pending <= 0;
-            end
-        end
-        relock_rise = admitted_rise;
-        relock_fall = old_hsync & ~hsync_i;
-        relock_source_bad = no_hsync || hSyncSize < 32 || phase_period != hSyncSize;
-        relock_ordinary = relock_fall && rgb_meta_open && rgb_meta_real &&
-                          rgb_meta_width >= 16 && rgb_meta_width <= 24;
-        // The recovered origin accepts pulses within 8 ticks, as the trained
-        // one does. In the picture the window stays put. relock_rise_count is
-        // 8 ticks after the origin, so such a pulse rises 0 to 16 ticks before
-        // that count. One complete ordinary-width pulse anywhere else releases
-        // the window. An isolated short edge does not.
-        relock_release = relock_live &&
-                         (relock_source_bad || (relock_ordinary && relock_departure));
-        relock_regular = (phase_age + 10'd1 == {1'b0,hSyncSize});
-        relock_open = !VSYNC_I && VBLANK && !relock_source_bad && syncs == 3;
-        relock_acquire = 0;
-        if (phase_anchor || relock_release) relock_departure <= 0;
-        else if (relock_rise)
-            relock_departure <= relock_live && relock_rise_count - hSyncCount > 9'd16;
-        else if (relock_fall) relock_departure <= 0;
-        if (phase_anchor || relock_release) begin
-            relock_live <= 0;
-            relock_complete <= 0;
-            relock_sample_valid <= 0;
-        end else if (!relock_open) begin
-            relock_complete <= 0;
-            relock_sample_valid <= 0;
-        end else if (relock_rise) begin
-            relock_sample <= phase_value;
-            relock_sample_valid <= relock_regular &&
-                                   phase_value < -11'sd8;
-            if (relock_regular && relock_complete == 2 &&
-                    relock_previous == phase_value && !HSYNC_O) begin
-                // A completed sample has phase < -8, so its rise eight counts
-                // ahead comes before the wrap.
-                relock_live <= 1;
-                relock_rise_count <= hSyncCount + 9'd8;
-                relock_acquire = 1;
-            end
-        end else if (relock_fall) begin
-            if (relock_sample_valid && relock_ordinary) begin
-                relock_previous <= relock_sample;
-                if (relock_complete == 0 || relock_previous != relock_sample)
-                    relock_complete <= 1;
-                else relock_complete <= 2;
-            end else relock_complete <= 0;
-        end
-
-        // Selected-HSYNC arbitration separates three lifetimes:
-        //   1. Choosing the phase owner: the wide relock, or the ordinary rise with
-        //      its midpoint variant. Held off on the relock_acquire sample.
-        //   2. Finishing a launched timed pulse: 16 CE_4 ticks for the relock and
-        //      the midpoint pulse. The midpoint pulse keeps its slot for 2 ticks
-        //      past its fall, through the ordinary +18 comparison.
-        //   3. Occupying the nominal slot: relock_covered across a wide wrap or a
-        //      re-anchor within the slot, and use_shadow on its own sample.
-        // legacy_hsync, which clocks the vertical age, stays separate above.
-        // The ordinary adjustment is in [-8, 8]. Keep its single wrap on
-        // retirement in case the trained period has become short.
-        regular_rise = 6'd8 + {phase_effective[4], phase_effective};
-        regular_fall = 6'd24 + {phase_effective[4], phase_effective};
-        output_rise = (phase_midpoint ? 6'd6 : 6'd8) +
-                      {phase_effective[4], phase_effective};
-        output_fall = regular_fall;
-        if (relock_live) begin
-            if (hSyncSize <= {3'd0, regular_rise})
-                output_rise = regular_rise - hSyncSize[5:0];
-            if (hSyncSize <= {3'd0, regular_fall})
-                output_fall = regular_fall - hSyncSize[5:0];
-        end
-
-        h_midpoint_busy  = (midpoint_slot_left != 0);
-        h_relock_busy    = !h_midpoint_busy && (relock_pulse_left != 0);
-        h_wide_owner     = relock_live && !relock_release;
-        h_arbitrate_open = !h_midpoint_busy && !h_relock_busy && !relock_acquire;
-
-        // Launch and suppression decisions.
-        h_suppress_ordinary = relock_covered || use_shadow;
-        h_launch_wide       = h_arbitrate_open && h_wide_owner &&
-                              (hSyncCount == relock_rise_count);
-        h_launch_ordinary   = h_arbitrate_open && !h_wide_owner &&
-                              (hSyncCount == {3'd0, output_rise}) &&
-                              !h_suppress_ordinary;
-        h_launch_midpoint   = h_launch_ordinary && phase_midpoint;
-
-        // Cover the nominal slot across a wide wrap, or when a raw anchor
-        // falls in an occupied midpoint slot (+1..+18). Release it when
-        // regular_rise passes. Anchors at +19 and +20 stay uncovered.
-        h_cover_set         = h_launch_wide || (phase_anchor && h_midpoint_busy);
-        h_cover_clear       = (hSyncCount == {3'd0, regular_rise});
-
-        // A timed 16-tick fall ends each wide or midpoint pulse. The comparator
-        // ends ordinary pulses and wins over a rise on the same sample.
-        h_complete_timed    = (h_midpoint_busy && midpoint_slot_left == MIDPOINT_FALL_LEFT) ||
-                              (h_relock_busy   && relock_pulse_left == 5'd1);
-        h_complete_compare  = h_arbitrate_open && !h_wide_owner &&
-                              (hSyncCount == {3'd0, output_fall});
-
-        if (h_midpoint_busy)        midpoint_slot_left <= midpoint_slot_left - 5'd1;
-        else if (h_launch_midpoint) midpoint_slot_left <= MIDPOINT_SLOT_TICKS;
-
-        if (h_relock_busy)          relock_pulse_left <= relock_pulse_left - 5'd1;
-        else if (h_launch_wide)     relock_pulse_left <= WIDE_PULSE_TICKS;
-
-        if (h_cover_set)            relock_covered <= 1;
-        else if (h_cover_clear)     relock_covered <= 0;
-
-        if (h_complete_timed || h_complete_compare)  HSYNC_O <= 0;
-        else if (h_launch_wide || h_launch_ordinary) HSYNC_O <= 1;
-
-        // The retained count cannot wrap or reach an output comparison in
-        // this window. Cancel the provisional +8 rise on this edge. Restore
-        // the learned state last, so that it does not pass through the count
-        // increment and phase arithmetic above.
-        if (use_shadow) begin
-            hSyncCount = shadow_count + 1'd1;
-            hSyncCount2x = 10'h3ff;
-            // Retire the training override in the existing blocking sequence.
-            /* verilator lint_off BLKSEQ */
-            syncs = 2'd3;
-            /* verilator lint_on BLKSEQ */
-            phase_epoch <= 0;
-            phase_period <= shadow_phase_period;
-            // The old phase-fall history is unused once this epoch is
-            // retired. A later phase anchor invalidates it before reuse.
-        end
-
-	end
+    end
+    if (!short_live) begin
+        vs_left <= 9'h1ff;
+        {vs_rejecting, vs_rejected, short_due, short_open, short_done} <= 0;
+    end
 end
 
-always @(posedge CLK) begin : blankgen
+//------------------------------------------------------------------------------
+// Blanking
+//------------------------------------------------------------------------------
 
-	localparam  BEGIN_VBORDER = 4 * 8 - 2;
-	localparam  END_VBORDER = 37 * 8 + 6;
+localparam [8:0] BEGIN_VBORDER = 4 * 8 - 2;
+localparam [8:0] END_VBORDER   = 37 * 8 + 6;
+localparam [8:0] BEGIN_HBORDER = 49;
+localparam [8:0] END_HBORDER   = 241;
 
-	localparam  BEGIN_HBORDER = 49;
-	localparam  END_HBORDER = 241;
+always @(posedge CLK) if (CE_4) begin
+    if (!(&hborder)) hborder <= hborder + 1'd1;
+    hsync_q <= HSYNC_O;
+    if (HSYNC_O && !hsync_q) begin
+        hborder <= 0;
+        HBLANK  <= 1;
+    end
 
-	reg old_vs;
-	reg old_hs;
-	reg old_line;
-
-	reg [8:0] vborder;
-	reg [8:0] hborder;
-
-	if (CE_4) begin
-
-		if(~&hborder) hborder <= hborder + 1'd1;
-		old_hs <= HSYNC_O;
-		if (~old_hs & HSYNC_O) begin
-			hborder <= 0;
-			HBLANK <= 1;
+    // Lines are counted on the line clock. The boundaries below use the
+    // horizontal position of HSYNC_O.
+    line_gate_q <= line_gate;
+    if (line_gate && !line_gate_q) begin
+        if (!(&vborder)) vborder <= vborder + 1'd1;
+        vsync_q <= VSYNC_O;
+        if (VSYNC_O && !vsync_q) begin
+            vborder <= 0;
+            VBLANK  <= 1;
         end
+    end
 
-        // Keep the vertical line clock on legacy_hsync. The blank boundaries
-        // below use the actual horizontal acquisition phase.
-        old_line <= legacy_hsync;
-        if (~old_line & legacy_hsync) begin
-			if(~&vborder) vborder <= vborder + 1'd1;
-			old_vs <= VSYNC_O;
-			if(~old_vs & VSYNC_O) begin
-				vborder <= 0;
-				VBLANK <= 1;
-			end
-		end
-
-		if(hborder == BEGIN_HBORDER) begin
-			HBLANK <= 0;
-		end
-        if (hborder == BEGIN_HBORDER) begin
-            if(vborder == BEGIN_VBORDER) VBLANK <= 0;
-		end
-		
-		if(hborder == END_HBORDER) begin
-			HBLANK <= 1;
-		end
-        if (hborder == END_HBORDER) begin
-            if(vborder == END_VBORDER) VBLANK <= 1;
-		end
-	end
+    if (hborder == BEGIN_HBORDER) begin
+        HBLANK <= 0;
+        if (vborder == BEGIN_VBORDER) VBLANK <= 0;
+    end
+    if (hborder == END_HBORDER) begin
+        HBLANK <= 1;
+        if (vborder == END_VBORDER) VBLANK <= 1;
+    end
 end
 
 endmodule
