@@ -79,8 +79,8 @@ hides both. Those media rows and the ROM page follow the running model.
 
 - **Hardware**: Plus model, Model, Firmware language, CRTC, Gate Array,
   Distributor, FDC and CPU timings.
-- **Expansions**: Playcity, Multiface 2 (on by default), mice, and the
-  Dandanator loader (classic machines only).
+- **Expansions**: Playcity, Multiface 2 (enabled by default except on
+  GX4000), mice, and the Dandanator loader (classic machines only).
 - **Audio & Video**: picture, [Video sync](docs/README.md#sync-filter-and-crt-response),
   display, stereo and tape sound settings. Select **CTM-644 (exp.)** under
   **Video sync** to try the experimental monitor timing; **Full** remains the
@@ -114,8 +114,13 @@ Shift** to **Copy**. The other choices are **Backslash** (default) and
 **Shift**. If you previously saved **Shift**, select it again and save
 your settings. The new three-way option uses a different pair of bits.
 
-With the OSD closed, **F11** requests a Multiface 2 interrupt and
-**Left Alt + F11** resets the machine.
+With the OSD closed, **F11** requests a Multiface 2 interrupt on CPC
+computers. On the 6128+ and 464+, install [`boot.rom`](roms/boot.rom)
+for the Multiface ROM even if you boot from a cartridge. The Multiface
+replaces the lower cartridge window while paged in. [Compatibility with original Plus hardware and Multiface software
+is unverified](docs/evidence/plus.md#asic-romdis-mf2). The GX4000 has
+no Multiface option and ignores **F11**. **Left Alt + F11** resets the
+machine on every model.
 
 ### Classic CRTC selection
 

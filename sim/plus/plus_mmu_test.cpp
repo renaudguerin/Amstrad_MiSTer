@@ -30,6 +30,7 @@ public:
         dut_.plus_mode = 1;
         dut_.gx4000 = 0;
         dut_.board_present = 0;
+        dut_.ext_romdis = 0;
         dut_.io_rd = 0;
         dut_.io_wr = 0;
         dut_.mem_rd = 0;
@@ -249,6 +250,26 @@ void test_board_priority() {
     expect_claim(tb, 0xc000, 1, "GX ignores fitted slot 7");
     tb.respond(0);
     tb.end_read();
+}
+
+// ROMDIS suppresses the request itself, so that a Multiface read cannot
+// advance a CRO command sequence. The cartridge answers again without it.
+void test_external_romdis() {
+    TestBench tb;
+    tb.hard_reset();
+    auto& d = tb.dut();
+    for (unsigned address : {0x0066, 0x2100}) {
+        d.ext_romdis = 1;
+        d.A = address;
+        d.mem_rd = 1;
+        tb.stall_cycles(4);
+        require(!d.cart_stall && !d.cart_own && !d.cart_valid, "cartridge claimed a read under ROMDIS");
+        tb.end_read();
+        d.ext_romdis = 0;
+        expect_claim(tb, address, 0, "cartridge after ROMDIS");
+        tb.respond(0);
+        tb.end_read();
+    }
 }
 
 // §12 GX4000 has no disc-select hardware: every value below 128 lands on
@@ -522,6 +543,7 @@ int main(int argc, char** argv) {
         test_rom_select_rules();
         std::cout << "PASS: ROM-select high-window rules and alias decode\n";
         test_board_priority();
+        test_external_romdis();
         test_gx4000_overrides();
         std::cout << "PASS: GX4000 fixed page-1 semantics\n";
         test_rom_enable_gating();

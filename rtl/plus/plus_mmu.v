@@ -76,6 +76,9 @@ module plus_mmu
 	input             board_present,
 	output            board_read,
 
+	// ROMDIS from any other expansion that answers at this address
+	input             ext_romdis,
+
 	// cartridge memory service CPU port (held request/acknowledge)
 	output            cart_valid,
 	output reg  [4:0] cart_page,
@@ -183,7 +186,9 @@ wire high_hit   = plus_mode & ~hromen & (A[15:14] == 2'b11);
 // 1.5, §2.8). This board decodes slots 0..31. Suppress the request itself, so
 // that a read from the board cannot advance a CRO command sequence.
 assign board_read = mem_rd & high_hit & ~gx4000 & (romsel[7:5] == 3'd0) & board_present;
-wire window_hit = mem_rd & (low_hit | high_hit) & ~board_read;
+// MODEL LIMIT [ASIC-ROMDIS-MF2]: a Multiface pulls the same ROMDIS line and
+// disables the cartridge wherever it is mapped.
+wire window_hit = mem_rd & (low_hit | high_hit) & ~board_read & ~ext_romdis;
 // End the logical request on the same edge the bus cycle is abandoned.
 assign cart_valid = (cart_state == CART_WAIT) && window_hit && !reset &&
                     (cart_busy || stall_count != STALL_TIMEOUT || cart_ready);

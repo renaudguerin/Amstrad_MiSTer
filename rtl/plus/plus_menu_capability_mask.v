@@ -1,7 +1,7 @@
 // MiSTer hides H<n> items and greys D<n> items on set bits. Lower case h<n>
 // and d<n> act on clear bits. Both apply to a whole row, not to one choice.
 // Keep the machine capability mask separate from the HPS transport.
-// Bit 10 enables the ROMs page on computers.
+// Bit 10 enables the ROMs page and Multiface 2 on computers.
 // Bit 3 enables its classic rows and Dandanator. Bits 4 and 5 enable disk
 // and tape controls. Bit 11 enables the Plus board rows. These follow the
 // running model. Bit 12 follows the requested model so Model, Firmware

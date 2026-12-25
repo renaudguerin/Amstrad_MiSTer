@@ -212,6 +212,27 @@ bool check_gate_array_row(Vb6_menu_mask_test_top& dut) {
     return passed;
 }
 
+// The GX4000 has no expansion port, so its Expansions page has no Multiface row.
+// Computers keep the row and its three saved values.
+bool check_multiface_row(Vb6_menu_mask_test_top& dut) {
+    bool passed = true;
+    const std::string menu = read_menu();
+    for (unsigned model = 0; model < 4; ++model) {
+        dut.plus_model = model;
+        dut.eval();
+        std::string shown;
+        for (const Row& row : option_rows(menu, '2', dut.status_menumask))
+            if (row.bits == "EF") shown += row.text;
+        const std::string expected = model == 1 ? "" :
+            " Multiface 2:        Enabled Multiface 2:         Hidden Multiface 2:       Disabled";
+        if (shown == expected) continue;
+        std::cerr << "FAIL: Multiface 2 row, model " << model << ": expected '" << expected
+                  << "', actual '" << shown << "'\n";
+        passed = false;
+    }
+    return passed;
+}
+
 // Right Shift moves to [65:64] to add Copy without disturbing Keypad (N, bit 23)
 // or AMX Mouse (L, bit 21); Main's status parser only accepts contiguous ranges.
 bool check_input_menu(Vb6_menu_mask_test_top& dut) {
@@ -281,6 +302,7 @@ int main(int argc, char** argv) {
     dut.en270p = 0;
     passed &= check_output_menu(dut);
     passed &= check_gate_array_row(dut);
+    passed &= check_multiface_row(dut);
     passed &= check_input_menu(dut);
 
     auto tick = [&] {

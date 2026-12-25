@@ -690,7 +690,7 @@ module plus_p8_test_top (
 		.A(mmu_test_A),
 		.D(seam_use_ctl ? mmu_test_D : 8'd0),
 		.exp_n(1'b1),
-		.board_present(1'b0), .board_read(),
+		.board_present(1'b0), .board_read(), .ext_romdis(1'b0),
 		.cart_valid(mmu_cart_valid),
 		.cart_page(mmu_cart_page),
 		.cart_offset(mmu_cart_offset),

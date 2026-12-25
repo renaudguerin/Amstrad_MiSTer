@@ -79,7 +79,7 @@ localparam CONF_STR = {
 	"P2,Expansions;",
 	"P2-;",
 	"P2OO,Playcity,Disabled,Enabled;",
-	"P2OEF,Multiface 2,Enabled,Hidden,Disabled;",
+	"hAP2OEF,Multiface 2,Enabled,Hidden,Disabled;",
 	"P2OJ,Mouse (Kempston/SF2/MP),On,Off;",
 	"P2OL,AMX Mouse,Disabled,Joystick 1;",
 	"P2-;",
@@ -252,6 +252,7 @@ wire load_status_set;
 wire [1:0] plus_model;
 wire [1:0] plus_model_requested;
 wire       plus_mode;
+wire       plus_gx4000 = (plus_model == 2'b01);
 // Declared ahead of the port connections that use them (see valid_model below).
 wire reset_apply;
 wire dan_eeprom_loaded;
@@ -797,7 +798,8 @@ wire        vram_ready;
 wire [14:0] vram_addr;
 
 // Plus model decode outputs are declared before the SDRAM bank select (HF-3).
-// plus_load_model applies the menu choice on reset or cartridge load.
+// plus_load_model applies the menu choice on reset. A cartridge also applies
+// a Plus choice. With Off it keeps a running Plus or starts a 6128+ from classic.
 // A Plus snapshot selects its model only when the running machine is classic.
 wire       plus_ram_128k;
 wire       plus_has_fdc;
@@ -1179,7 +1181,9 @@ always @(posedge clk_sys) begin
 end
 
 // status[15:14]: 0 Enabled (default), 1 Hidden, 2 Disabled; 3 is unused.
-wire mf2_disabled = status[15];
+// MODEL LIMIT [ASIC-ROMDIS-MF2]: the Plus computers accept a Multiface. The
+// GX4000 has no expansion port for one.
+wire mf2_disabled = status[15] | plus_gx4000;
 wire mf2_start_hidden = |status[15:14];
 
 always @(posedge clk_sys) begin
@@ -1379,8 +1383,6 @@ plus_menu_capability_mask menu_capability_mask
 
 //////////////////// Plus cartridge path (P0) ///////////////////////////
 
-wire plus_gx4000 = (plus_model == 2'b01);
-
 // CPC Plus BASIC configuration: /EXP low selects BASIC at logical ROM 0;
 // ROM 7 remains disc firmware. High requests the ROM-0 disc auto-boot route.
 // GX4000 ignores /EXP in the MMU. Keep its live decoder polarity unchanged.
@@ -1401,6 +1403,7 @@ plus_mmu plus_mmu
 	.exp_n(plus_exp_n),
 	.board_present(board_present),
 	.board_read(board_read),
+	.ext_romdis(mf2_rom_en | mf2_ram_en),
 
 	.cart_valid(plus_cart_valid),
 	.cart_page(plus_cart_page),

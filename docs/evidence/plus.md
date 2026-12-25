@@ -358,6 +358,26 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 - **Open:** the photograph shows a live change, not the storage edge. Storing at
   the end of the strobe, for every register and the index, is inferred.
 
+### ASIC-ROMDIS-MF2
+
+- **Rule:** on the 6128+ and 464+, a Multiface 2 that is paged in replaces the
+  cartridge at &0000-&3FFF. Its ROM answers &0000-&1FFF and its RAM
+  &2000-&3FFF. The upper cartridge page, the expansion ROM board and the ASIC
+  page at &4000-&7FFF stay visible. The GX4000 has no Multiface: F11 and
+  `OUT &FEE8` do nothing.
+- **Basis:** the Arnold V specification, issue 1.5, §2.8 lets ROMDIS from the
+  expansion bus disable the cartridge ROM wherever it is mapped. The Multiface
+  uses ROMDIS to replace the lower ROM on a classic CPC. The GX4000 has no
+  expansion port.
+- **Tested by:** `make -C sim plus-rom-board-test` (production T80, synthetic
+  ROMs) and `make -C sim/plus run/plus_mmu_tests`.
+- **Open:** no Multiface has been measured on an original Plus. The rule is
+  inferred from the specification. It does not show that a real Multiface 2, or
+  its original software, works on a Plus. To settle it, fit a Multiface 2 to a
+  6128 Plus with a cartridge program running and the lower ROM enabled. Press
+  the stop button, then read &0066 and write and read &2100 from the Multiface.
+  Page it out and compare &2100 in the cartridge and in main RAM.
+
 ## CRTC counters and addressing
 
 ### ASIC-R0-TERMINAL

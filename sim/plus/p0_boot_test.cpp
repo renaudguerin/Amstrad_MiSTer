@@ -532,7 +532,7 @@ void test_pending_cartridge_model() {
     require(h.refusals == 1 && h.dut.plus_model == 2 && h.cpu_read(0, 0) == 0x11,
             "refused CRO must keep both the 6128+ and its previous cartridge");
     h.download(routed_cro(0x79, true), 0x48);
-    h.tick();  // The model samples publication on the next clock, still in reset.
+    h.tick();  // Sample publication on the next edge. The board still holds the CPU in reset.
     require(h.dut.plus_model == 1 && h.cpu_read(0, 0) == 0x3e,
             "valid CRO must start its cartridge on the chosen GX4000");
     require(h.model_requests == requests, "neither load should override the menu choice");

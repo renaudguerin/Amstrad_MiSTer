@@ -380,7 +380,7 @@ module p10_boot_test_top #(
 		.A(cpu_addr),
 		.D((cpu_rd & asic_iorq) ? plus_io_bus_byte : cpu_dout),
 		.exp_n(plus_exp_n),
-		.board_present(1'b0), .board_read(),
+		.board_present(1'b0), .board_read(), .ext_romdis(1'b0),
 		.cart_valid(plus_cart_valid),
 		.cart_page(plus_cart_page),
 		.cart_offset(plus_cart_offset),
