@@ -90,12 +90,17 @@ all three, and a different firmware bundle is installed by copying it to
 **Load Main ROM** entry, nor an expansion ROM remembered by the old
 **Load expansion** entry; use a startup filename or a ROM set instead.
 
-The core still accepts the old ioctl indexes 0, 1 and 3, so MGL launchers
-that use them keep working. Index 7 (formerly Load CPC464 ROM) accepts a
-16 KiB `.rom` for the selected upper slot on a running Plus computer.
-Extensions `.e00` through `.e1F` use index `0x47`. Index 2 now carries a
-ROM set. Use the slot loader or the startup filenames below for individual
-`.eXX` files. Main uses indexes 0 and 0x40/0x80/0xC0 for startup loads.
+**Check old MGL launchers before running them.** Main looks up a visible
+file menu entry. This core has no F0, F1, F2 or F3 entry, even though
+the hardware still accepts those direct transfers. Main versions before
+[the December fix](https://github.com/MiSTer-devel/Main_MiSTer/commit/cdae0f9edf03caa686a868f6a15ffb67e0b3611f)
+can send a missing entry's file to drive A.
+
+Use F8 for a cartridge or ROM set, F9 for a classic slot and F7 for a
+Plus upper ROM. Select and apply the target machine first. Replace an
+old 464 F7 entry with F9 and a `.eZ0` file for the 464 OS and BASIC.
+Main sets the extension bits itself. Keep full firmware bundles in
+`boot.rom`.
 
 ### Plus upper ROMs
 
@@ -157,14 +162,12 @@ slot afterwards replaces the set's ROM for that slot. The set becomes
 visible only when the file's RIFF structure is intact up to its declared
 end and its first group parsed completely; later groups are skipped
 without checking their contents. A truncated or malformed file shows
-**Cartridge refused** and the previous set stays applied. (An old MGL
-launcher that loads a set through index 2 keeps the earlier rule: a broken
-file leaves the model on its boot firmware without the previous set.) A CRO
-routed to the
-cartridge loader preserves the applied classic set. If a Plus machine is
+**Cartridge refused** and the previous set stays applied. A direct transfer
+through legacy ioctl index 2 can still lose the previous set on a broken
+file. A CRO routed to the cartridge loader preserves the applied classic
+set. If a Plus machine is
 running, a CRO routed to the classic path shows **ROM set needs classic CPC**
 and keeps the previous cartridge. Load the file again after each core start.
-Old MGL launchers can still use index 2 to load a classic set directly.
 
 ### Load a Plus cartridge (.cro)
 
