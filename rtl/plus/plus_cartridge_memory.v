@@ -80,7 +80,7 @@ reg        load_cro;
 reg        image_cro;
 reg  [7:0] image_selectable;
 reg [63:0] image_group_ids;
-reg [151:0] image_group_masks;
+reg [18:0] image_group_mask [0:7];
 integer group_index;
 
 // Physical bank and 512 KiB region number. Group 0 shares the legacy CPR
@@ -203,7 +203,8 @@ initial begin
 	image_cro           = 1'b0;
 	image_selectable    = 8'd0;
 	image_group_ids     = 64'd0;
-	image_group_masks   = 152'd0;
+	for (group_index = 0; group_index < 8; group_index = group_index + 1)
+		image_group_mask[group_index] = 19'd0;
 	cro_state           = CRO_IDLE;
 	cro_unknown_id      = 1'b0;
 	active_id           = 8'd0;
@@ -392,8 +393,8 @@ always @(posedge clk) begin
 					image_selectable[group_index] <= group_index < load_group_count &&
 						load_group_numbers[32*group_index + 8 +: 24] == 24'd0;
 					image_group_ids[8*group_index +: 8] <= load_group_numbers[32*group_index +: 8];
+					image_group_mask[group_index] <= load_group_masks[19*group_index +: 19];
 				end
-				image_group_masks   <= load_group_masks;
 				cro_state           <= CRO_IDLE;
 				cro_unknown_id      <= 1'b0;
 				active_id           <= load_group_numbers[7:0];
@@ -423,7 +424,7 @@ always @(posedge clk) begin
 				select_prepared <= 1'b1;
 				select_found    <= group_found;
 				select_location <= group_found ? group_location(image_slot, group_match) : active_location;
-				select_mask     <= group_found ? image_group_masks[19*group_match +: 19] : active_mask;
+				select_mask     <= group_found ? image_group_mask[group_match] : active_mask;
 			end
 			else begin
 				cpu_consumed    <= 1'b1;
