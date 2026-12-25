@@ -677,7 +677,10 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   The 30 Y edges place the loop start near dot 143 in the photo,
   predicting all five clear entries and all 480 bar centres per window.
 - **Basis:** revised Arnold V §2.1 says attribute writes leave the
-  sprite enabled. It does not specify the first dot to change.
+  sprite enabled. It also describes a cut until the new position is
+  reached. YROW and XMOVE show continued display in the overlap.
+  XENTRY shows that the sprite can appear after the new origin has
+  passed. The core follows the GX4000 in these cases.
 - **Replayed by** the [GX4000 sprite probes](../../scripts/diagnostics/README.md#gx4000-sprite-attributes)
   on the production T80 with a free starting phase per cartridge.
   XMOVE checks the bars and wings independently of the lower panels,
@@ -686,8 +689,9 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   against that same phase across the full 60 lines.
 - **Tested by:** `make -C sim/plus p4-sprites-regs` checks live Y,
   source rows and columns, shrinking and growing after the 2× edge,
-  and the bars and wings after X moves in both directions. It checks
-  the delay through all four write aliases, including held stores.
+  the bars and wings after X moves in both directions and the late
+  entry and colour boundary in XENTRY. It checks the delay through
+  all four write aliases, including held stores.
   `make -C sim/plus d5-asic-audit` checks the first affected RGB dot
   for both directions of the vertical change at normal speed and Fast.
 - **Model limits** include applying each X or Y change on its write
@@ -701,6 +705,9 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   dots or time either register from /WR. Applying the same delay to
   width fits MAG. Pair width, 1× and disable writes with Y to test
   those cases, and sample RGB alongside /WR to resolve absolute timing.
+  A store stretched by WAIT could distinguish the next falling PHI
+  from the release of /WR. The held-store test pins the former as a
+  model choice until that measurement.
 
 ### ASIC-DISPLAY-SKEW
 

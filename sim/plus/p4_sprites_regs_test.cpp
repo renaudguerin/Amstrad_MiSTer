@@ -261,6 +261,24 @@ void overlapping_x_moves() {
 	}
 }
 
+// ASIC-SPRITE-ROW, XENTRY.CPR. Neither X origin meets the beam. The
+// sprite enters partway through its first half and changes colour at 376.
+void late_x_entry() {
+	Bench b;
+	sprite_zero(b);
+	for (unsigned i = 8; i < 16; ++i)
+		b.page_write(i, 2);
+	b.page_write(0x2000, 376 & 255);
+	b.page_write(0x2001, 1);
+	b.page_write(0x2004, 0x0f);
+	b.line(300);
+	const auto dots = b.line(0, {{359, 0x2000, true, 344 & 255, 4}});
+	for (unsigned x = 344; x < 359; ++x)
+		if (dots[x].on) fail("sprite visible before the X write");
+	require_row(dots, 359, 376, 0, "late X entry", true);
+	require_row(dots, 376, 408, 1, "second half after late X entry", true);
+}
+
 // Same-value rewrites leave the image intact. A move beyond the beam
 // leaves a gap until the new position.
 void x_writes() {
@@ -419,6 +437,7 @@ int main(int argc, char** argv) {
         p4_multiplex();
 #else
 		page_to_display();
+		late_x_entry();
 		late_y_write();
 		live_height();
 		live_width();
