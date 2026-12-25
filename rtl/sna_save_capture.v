@@ -66,6 +66,14 @@ module sna_save_capture
 	wire launch = m1 && !m1_d;
 	wire sample_valid = sampled && !wait_hs && settle == 0;
 
+	// MODEL LIMIT [CRTC-SNA-LATCHES]: retry if the delayed fall could
+	// resynchronise the GA at VSYNC or wrap its 52-line counter. V3 cannot
+	// distinguish an IRQ due next character from one already pending in B4.
+	wire [1:0] vs_delay = dyn_live[(8'hB2 - DYN_LO)*8 +: 2];
+	wire [5:0] irq_count = dyn_live[(8'hB3 - DYN_LO)*8 +: 6];
+	wire retry_fall = sampled && wait_hs && (vs_delay == 2'd1 || irq_count == 6'd51);
+	wire can_hold = snapshot_ready && !retry_fall;
+
 	// B0 and B2-B4 must agree about every sync edge. The Gate Array has
 	// counted each edge that B0 shows, and the replay produces all the others.
 	// So read both after the edges of this character have settled. Type 0
@@ -188,8 +196,8 @@ module sna_save_capture
 				end
 
 				// Hold the CPU at an instruction boundary and capture once the
-				// sample has settled. DMA can become due while the CPU is held.
-				// Then let go and try again at a later boundary.
+				// sample has settled. A DMA request or a falling HSYNC can
+				// still invalidate the boundary while the CPU is held.
 				S_ARMED, S_ALIGN: begin
 					if (!admit || save_req) begin
 						cancelled <= 1'b1;
@@ -201,8 +209,9 @@ module sna_save_capture
 						refused <= 1'b1;
 						state   <= S_IDLE;
 					end else if (state == S_ALIGN || insn_start_rising) begin
-						hold  <= snapshot_ready;
-						state <= snapshot_ready ? S_ALIGN : S_ARMED;
+						hold  <= can_hold;
+						state <= can_hold ? S_ALIGN : S_ARMED;
+						// sample_valid already excludes a pending HSYNC fall.
 						if (snapshot_ready && sample_valid) begin
 							captured <= 1'b1;
 							header   <= assembled_header;

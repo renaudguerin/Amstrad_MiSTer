@@ -78,12 +78,16 @@ replay uses the 40010 RTL, that identifies the simulation model.
   shows it later (C0-VSYNC-PIN-DELAY), so the pin, its delayed copies and the
   edge detector of the Gate Array restart from PPI port B, bit 0 of header 57h.
   A save between the two keeps the VSYNC interrupt in an even frame.
-- **Sync edges at the save:** The Gate Array has already counted every sync edge
-  that B0 shows, in B2–B4. The restored machine produces the others. The save
-  therefore reads B0 and B2–B4 together, after the pins that move at the start
-  of that character have settled (`rtl/sna_save_capture.v`). Otherwise a save as
-  VSYNC starts loses its interrupt. The check is `vsync-entry` in
-  `sim/sna_round_trip_test.cpp`, against uninterrupted execution.
+- **Sync edges at the save:** B2–B4 must account for every edge that B0 shows.
+  The restored machine produces the others. On types 0–2 the saver reads the
+  sync levels and counts after the pins settle. On types 3 and 4 the Gate
+  Array counts a falling HSYNC [one character later](plus.md#asic-hsync-defer).
+  The saver keeps B0 and waits for that count. While the fall is pending,
+  either live B2=1 (VSYNC resynchronisation) or B3=51 (52nd line) could
+  bring a future interrupt into B4. In either case `rtl/sna_save_capture.v`
+  releases any CPU hold and retries at a later instruction boundary. This
+  can skip a boundary even if B3 is below 32 or PRI masks the interrupt.
+  The Gate Array alone decides whether to raise the request.
 - **Open:** The state of these latches at the moment of saving is not in the
   file. A restored run can differ from an uninterrupted one:
   - With R8=1 or 3 and an unknown field, the restored run can start with the
@@ -121,11 +125,23 @@ replay uses the 40010 RTL, that identifies the simulation model.
     come. Type 0 cannot recover a partial first line.
   - R4, R5 or R9 written after C0=1 of the saved line: the comparisons use the
     registers as saved, not the ones that decided at C0<2.
-  - The Gate Array of types 3 and 4 counts an HSYNC fall one character after the
-    pin. A save on that fall already holds the later count. If the fall raises
-    an interrupt, the restored run takes it 1 µs early, once.
+  - Older type 3 and 4 files can pair the CPU at the raw HSYNC fall with an
+    interrupt due 1 µs later. V3 records neither the pending fall nor the
+    time of assertion. The loader honours B4 immediately.
 - **Replayed by:** `sna-round-trip-test`, `t22_type0_steady_ivm_snapshot`,
   `type0_line_end_snapshot`, `type1_legacy_odd_wrap`.
+- **Integrated save, 2026-12-25.** In the production T80 `vsync-entry` test
+  (`sim/sna_round_trip_test.cpp`), R2=55 and R3=8Eh put the two interrupting
+  falls at VSYNC+69 and +3397 characters. Previously the IM 1 handler logged
+  8246h instead of 8247h or 8F27h instead of 8F28h on reload. Saving at the
+  next NOP preserves the uninterrupted guest log on both machines. The
+  restored INT pin still leads by one master clock at apply, before either
+  CPU samples it. The first acknowledge agrees at +96 clocks from the new
+  save point.
+  In a separate simulation, starting R2 at 54 or 55 and writing 55 during
+  HSYNC gave byte-identical old files at C0=5 on each machine. The first
+  acknowledge was due at +96 or +160 clocks respectively. Delaying B4 on
+  load would break the first case.
 - **Derived controls.** `type1_v3_active_half_line` saves at C0=31, 32, 33
   and 40 on the last line of a pulse with R0=63 and AF=15. It compares
   logical VSYNC and the pin with an uninterrupted run on every clock

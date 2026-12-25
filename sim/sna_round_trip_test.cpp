@@ -655,28 +655,32 @@ bool check_vsync_entry(bool plus, unsigned type) {
             return s.empty() ? std::string("none") : s;
         };
 
-        // Characters from row entry. Also save where HSYNC falls on the first
-        // two lines of the pulse, the second of which raises the interrupt.
-        // Types 3/4 count that fall one character later, so a save on it
-        // restores the interrupt 1 us early.
+        // Characters from row entry. At R2=55 request integrated saves on
+        // the fall that resynchronises the GA and again 52 lines later.
+        // Only these two requests may slip to the following NOP.
         const int fall = (r2 + 14) % line;
+        const int resync = fall + line, wrap = resync + 52 * line;
         std::set<int> offsets = {-1, 0, 1, fall};
-        if (type <= 2) offsets.insert(fall + int(line));
+        if (type <= 2) offsets.insert(resync);
+        else if (r2 == 55) offsets.insert({resync, wrap});
         std::map<uint64_t, std::pair<int, Saved>> saves;
         for (const int offset : offsets) {
             const unsigned at = row_start + offset; // from C4=29, C9=0, C0=0
             const unsigned c0 = at % line, c9 = at / line % 8, c4 = 29 + at / line / 8;
+            const bool may_retry = type >= 3 && (offset == resync || offset == wrap);
             const SavePoint sp = {"VSYNC entry, R2=" + std::to_string(r2), 0,
                 [=](const Bench& b, bool, const Program&) {
                     return (b.obs.crtc & 0xfffff) == ((c9 << 15) | (c4 << 8) | c0);
                 },
                 [=](const std::vector<uint8_t>& s) {
-                    return s[0xa9] == c0 && s[0xab] == c4 && s[0xac] == c9 ? std::string() :
+                    const bool on_time = s[0xa9] == c0 || (may_retry && s[0xa9] == c0 + 1);
+                    return on_time && s[0xab] == c4 && s[0xac] == c9 ? std::string() :
                            "saved at C4=" + std::to_string(s[0xab]) + " C9=" + std::to_string(s[0xac]);
                 }};
             const Saved s = save(plus, type, p, sp);
             saves[s.edge] = {offset, s};
         }
+        require(saves.size() == offsets.size(), "two VSYNC requests saved at the same boundary");
         // One uninterrupted run covers every save point of this R2.
         Bench reference(plus, type);
         start(reference, p);
@@ -692,9 +696,11 @@ bool check_vsync_entry(bool plus, unsigned type) {
             restored.tick_many(window);
             const auto want = log_of(reference), got = log_of(restored);
             require(want[0] & 1, "the uninterrupted guest must take an interrupt during VSYNC");
+            require(want[4] || want[5], "the uninterrupted guest must log the next 52-line interrupt");
             if (want == got) continue;
             ok = false;
-            std::cout << "  R2=" << r2 << " save at VSYNC" << std::showpos << offset << std::noshowpos
+            std::cout << "  R2=" << r2 << " request at VSYNC" << std::showpos << offset << std::noshowpos
+                      << " saved C0=" << unsigned(image[0xa9])
                       << " B0=" << hex(image[0xb0]) << " B2-B4=" << unsigned(image[0xb2]) << ','
                       << unsigned(image[0xb3]) << ',' << unsigned(image[0xb4]) << ": interrupts at "
                       << text(want) << ", restored " << text(got) << '\n';
