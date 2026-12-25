@@ -66,8 +66,8 @@ module classic_cro_parser #(
 	output reg  [7:0] ignored_roms,
 	output reg        groups_skipped,
 	output reg  [3:0] group_count,
-	output reg [255:0] group_numbers,
-	output reg [151:0] group_masks,
+	output     [255:0] group_numbers,
+	output     [151:0] group_masks,
 	output reg  [1:0] first_group_families, // {Plus, classic} from GTGT
 	output            first_group_bankable
 );
@@ -103,6 +103,8 @@ reg [13:0] offset;
 reg  [1:0] level;          // 0 RIFF body, 1 GRRO body, 2 ROM body
 reg [24:0] end0, end1, end2; // declared ends, excluding the container's pad
 reg        pad1, pad2;     // a pad byte follows the GRRO / ROM body
+reg [31:0] group_number [0:7]; // GNUM and GMSK of each opened group
+reg [18:0] group_mask [0:7];
 reg        group_done;
 reg        earlier_duplicate;
 reg        closed_bankable;
@@ -121,6 +123,7 @@ reg [31:0] pages_seen;
 reg        bankable_seen;
 reg        data_pad;
 
+integer group;
 initial begin
 	data_slot = 0;
 	placed_mask = 0;
@@ -140,8 +143,10 @@ initial begin
 	pad1 = 0;
 	pad2 = 0;
 	group_count = 0;
-	group_numbers = 0;
-	group_masks = 0;
+	for (group = 0; group < 8; group = group + 1) begin
+		group_number[group] = 0;
+		group_mask[group] = 0;
+	end
 	groups_skipped = 0;
 	group_done = 0;
 	earlier_duplicate = 0;
@@ -162,6 +167,14 @@ initial begin
 	data_pad = 0;
 end
 
+genvar entry;
+generate
+	for (entry = 0; entry < 8; entry = entry + 1) begin : group_table
+		assign group_numbers[32*entry +: 32] = group_number[entry];
+		assign group_masks[19*entry +: 19] = group_mask[entry];
+	end
+endgenerate
+
 assign data_valid  = download && mode == M_DATA;
 assign data_offset = offset;
 // Valid only when the stream reached the RIFF end: a file cut at a
@@ -176,7 +189,7 @@ wire [2:0] group_slot = group_count[2:0] - 3'd1;
 // each older group and remember the result when the next GRRO opens.
 // A later GNUM in the same group can replace a colliding default or an
 // earlier GNUM, including on the final byte of the file.
-wire [31:0] latest_number = group_numbers[32*group_slot +: 32];
+wire [31:0] latest_number = group_number[group_slot];
 reg duplicate_group;
 integer earlier;
 always @(*) begin
@@ -348,8 +361,8 @@ always @(posedge clk) begin
 							if (PLUS_CARTRIDGE) begin
 								earlier_duplicate <= duplicate_group;
 								pages_seen <= 32'd0;
-								group_numbers[32*group_count[2:0] +: 32] <= {28'd0, group_count};
-								group_masks[19*group_count[2:0] +: 19] <= 19'h7FFFF;
+								group_number[group_count[2:0]] <= {28'd0, group_count};
+								group_mask[group_count[2:0]] <= 19'h7FFFF;
 							end
 							if (skip_empty) begin
 								group_done <= 1'b1;
@@ -451,10 +464,10 @@ always @(posedge clk) begin
 					first_group_families <= {|value[14:12], |value[10:8]};
 				end
 				else if (hdr_id == ID_GNUM) begin
-					group_numbers[32*group_slot +: 32] <= {ioctl_dout, value};
+					group_number[group_slot] <= {ioctl_dout, value};
 				end
 				else if (hdr_id == ID_GMSK) begin
-					group_masks[19*group_slot +: 19] <= value[26:8];
+					group_mask[group_slot] <= value[26:8];
 				end
 				else if (hdr_id == ID_RTYP) begin
 					rom_type_seen <= 1'b1;
