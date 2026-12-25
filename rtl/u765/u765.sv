@@ -230,6 +230,10 @@ end
 
 //// SD Card control
 
+// A mount, a replacement and an eject (size 0) all arrive as this edge.
+reg  [1:0] old_mounted;
+wire [1:0] media_change = img_mounted & ~old_mounted;
+
 reg  [5:0] ack;
 reg  [1:0] sd_rd_mount;
 reg        sd_busy_mount;
@@ -244,7 +248,17 @@ wire       sd_arbiter_idle = !sd_cancel_active & !sd_busy_mount &
 							 !sd_busy_tinfo & !sd_busy_sector;
 
 always @(posedge clk_sys) begin : sdcontrol
-	if (reset && !sd_cancel_active) begin
+	if (|(media_change & sd_rd) && !sd_busy_sector) begin
+		// Main samples and serves a request in one step, and sends the mount from
+		// the same loop. A request still raised here has therefore not been
+		// sampled, and would now be served from the new image. Withdraw it.
+		ack <= 0;
+		sd_rd <= 0;
+		sd_busy_mount <= 0;
+		sd_busy_tinfo <= 0;
+		sd_cancel_active <= 0;
+		sd_cancel_ack_seen <= 0;
+	end else if (reset && !sd_cancel_active) begin
 		ack <= 0;
 		if (sd_busy_mount | sd_busy_tinfo | sd_busy_sector) begin
 			// Do not withdraw a request which hps_io may already have sampled.
@@ -296,7 +310,8 @@ always @(posedge clk_sys) begin : sdcontrol
 			sd_busy_sector <= 0;
 		end
 
-		if (sd_arbiter_idle) begin
+		// On a media change the FDC drops the drive's pending request this clock.
+		if (sd_arbiter_idle && !media_change) begin
 			if (sd_rd_mount != 2'b00) begin
 				sd_lba <= 0;
 				sd_rd  <= sd_rd_mount;
@@ -407,7 +422,6 @@ always @(posedge clk_sys) begin : fdc
 	reg [2:0] i_weak_sector;
 	reg [15:0] i_bytes_to_read;
 	reg [2:0] i_substate;
-	reg [1:0] old_mounted;
 	reg [15:0] i_track_offset;
 	reg [19:0] i_timeout;
 	reg [7:0] i_head_timer;
@@ -457,25 +471,10 @@ always @(posedge clk_sys) begin : fdc
 
 	buff_wait <= 0;
 	tinfo_wait <= 0;
+	image_track_offsets_wr <= 0;
 	snap_pcn_r <= pcn;
 
-	//new image mounted
-	for(int i=0;i<2;i++) begin 
-		old_mounted[i] <= img_mounted[i];
-		if(~old_mounted[i] & img_mounted[i]) begin
-			image_wp[i] <= img_wp;
-			image_size[i] <= img_size;
-			image_scan_state[i] <= {1'b0, |img_size};
-			image_ready[i] <= 0;
-			disk_changed[i] <= 1;
-			int_state[i] <= 0;
-			seek_state[i] <= 0;
-			i_seek_start[i] <= 0;
-			next_weak_sector[i] <= 0;
-			i_current_sector_pos[i] <= '{ 0, 0 };
-			i_secinfo_valid[i] <= '{ 0, 0 };
-		end
-	end
+	old_mounted <= img_mounted;
 
 	if (ce) begin
 		i_current_drive <= ~i_current_drive;
@@ -541,7 +540,6 @@ always @(posedge clk_sys) begin : fdc
 				sd_rd_mount <= 0;
 			end
 			3: begin
-					image_track_offsets_wr <= 0;
 					image_track_offsets_addr <= image_track_offsets_addr + { ~image_sides[i_current_drive], image_sides[i_current_drive] };
 					image_scan_state[i_current_drive] <= 2;
 				end
@@ -569,7 +567,6 @@ always @(posedge clk_sys) begin : fdc
 		disk_changed <= '{ 0, 0 };
 		image_trackinfo_dirty <= '{ 1, 1 };
 		i_secinfo_valid <= '{ '{ 0, 0}, '{ 0, 0} };
-		image_track_offsets_wr <= 0;
 		//restart "mounting" of image(s)
 		if (image_scan_state[0]) image_scan_state[0] <= 1;
 		if (image_scan_state[1]) image_scan_state[1] <= 1;
@@ -1541,6 +1538,29 @@ always @(posedge clk_sys) begin : fdc
 
 		endcase //status
 
+	end
+
+	// A media change drops everything read from the old image: a header scan
+	// restarts, a Track-Info reload ends and an unsent request goes. It comes
+	// last so that it wins over a step of those operations on the same clock.
+	// A lookup needs no such care. It uses no SD, and the reload that follows the
+	// new header discards its result.
+	for(int i=0;i<2;i++) begin
+		if(media_change[i]) begin
+			image_wp[i] <= img_wp;
+			image_size[i] <= img_size;
+			image_scan_state[i] <= {1'b0, |img_size};
+			image_ready[i] <= 0;
+			disk_changed[i] <= 1;
+			int_state[i] <= 0;
+			seek_state[i] <= 0;
+			i_seek_start[i] <= 0;
+			next_weak_sector[i] <= 0;
+			i_current_sector_pos[i] <= '{ 0, 0 };
+			i_secinfo_valid[i] <= '{ 0, 0 };
+			sd_rd_mount[i] <= 0;
+			sd_rd_tinfo[i] <= 0;
+		end
 	end
 end
 
