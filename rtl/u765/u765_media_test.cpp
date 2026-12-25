@@ -31,17 +31,17 @@ using Bytes = std::vector<std::uint8_t>;
 // Extended DSK (Rev. 5). Every track holds `sectors` sectors of 256 bytes, with
 // IDs from 1. Different geometry on each disk exposes a stale track table.
 struct Disk {
-    unsigned seed, sides, sectors;
+    unsigned seed, sides, sectors, cylinders;
     Bytes image;
 
-    Disk(unsigned seed_, unsigned sides_, unsigned sectors_)
-        : seed(seed_), sides(sides_), sectors(sectors_) {
-        const unsigned tracks = 3, stride = 256 * (1 + sectors);
-        image.assign(256 + tracks * sides * stride, 0);
+    Disk(unsigned seed_, unsigned sides_, unsigned sectors_, unsigned cylinders_ = 3)
+        : seed(seed_), sides(sides_), sectors(sectors_), cylinders(cylinders_) {
+        const unsigned tracks = cylinders * sides, stride = 256 * (1 + sectors);
+        image.assign(256 + tracks * stride, 0);
         put(0, "EXTENDED CPC DSK File\r\nDisk-Info\r\n");
-        image[0x30] = tracks;
+        image[0x30] = cylinders;
         image[0x31] = sides;
-        for (unsigned t = 0; t < tracks * sides; ++t) {
+        for (unsigned t = 0; t < tracks; ++t) {
             image[0x34 + t] = 1 + sectors;
             const unsigned at = 256 + t * stride;
             put(at, "Track-Info\r\n");
@@ -483,6 +483,43 @@ void overlapped_seek(unsigned opcode, unsigned sector) {
     }
 }
 
+// The head stays where a SEEK left it when the disk is replaced. If the new disk
+// has no such cylinder, the drive finds no ID there and nothing may be written.
+void replace_with_fewer_cylinders() {
+    // Cylinder 40 of the old disk and cylinder 20 of the new one start at the
+    // same place in their files.
+    static const Disk old(2, 1, 2, 80), next(3, 2, 2, 40);
+    const std::string what = "head past the last cylinder";
+    Machine m;
+    m.mount(1, &old);
+    m.settle("mount B");
+    m.d.motor = 2;
+    for (unsigned v : {0x0fu, 1u, 40u}) m.out(v, "SEEK B 40");
+    m.settle("SEEK B 40");
+    m.out(0x08, "SENSE INTERRUPT STATUS");
+    const Result arrived = m.finish(100000);
+    if (arrived.status != std::vector<unsigned>{0x21, 40})
+        fail("SEEK B 40 gives " + Machine::text(arrived));
+
+    m.mount(1, &next);
+    m.settle(what);
+    for (unsigned v : {0x4au, 1u}) m.out(v, "READ ID");
+    const Result id = m.finish(Machine::revolution);
+    m.command(0x45, 1, 20, 1, "WRITE DATA");
+    const Result write = m.finish(Machine::revolution);
+    m.settle(what);
+    if (m.media[1] != next.image) fail(what + ": WRITE DATA changed another cylinder");
+    // NEC uPD765A, ST0 and ST1: abnormal termination, missing address mark.
+    for (const Result& r : {id, write})
+        if (!r.finished || r.status.size() != 7 || (r.status[0] & 0xc0) != 0x40 ||
+            !(r.status[1] & 1))
+            fail(what + ": expected a missing address mark, got " + Machine::text(r));
+
+    for (unsigned v : {0x0fu, 1u, 39u}) m.out(v, "SEEK B 39");
+    m.settle("SEEK B 39");
+    m.expect_sector(1, 1, "last cylinder");
+}
+
 // B's disk changes while a command runs on it. The command must end as not
 // ready, return bytes of the old disk only, and leave the new disk unwritten.
 void change_during_command(unsigned opcode, const Disk* next) {
@@ -568,6 +605,7 @@ int main() {
         {"read_a1_while_a_seek_on_b_ends", [] { overlapped_seek(0x46, 1); }},
         {"write_a1_while_a_seek_on_b_ends", [] { overlapped_seek(0x45, 1); }},
         {"write_a2_while_a_seek_on_b_ends", [] { overlapped_seek(0x45, 2); }},
+        {"replace_b_with_fewer_cylinders", replace_with_fewer_cylinders},
         {"replace_b_during_read_data", [] { change_during_command(0x46, &disk_new); }},
         {"eject_b_during_read_data", [] { change_during_command(0x46, nullptr); }},
         {"replace_b_during_write_data", [] { change_during_command(0x45, &disk_new); }},

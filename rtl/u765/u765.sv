@@ -625,9 +625,10 @@ always @(posedge clk_sys) begin : fdc
 				seek_state[i_current_drive] <= 4;
 			end
 
-			4:
+			4: // past this image's last track, the table still holds an earlier image's offsets
 			if (sd_arbiter_idle & !tinfo_wait) begin
-				if (image_ready[i_current_drive] && image_track_offsets_in) begin
+				if (image_ready[i_current_drive] && pcn[i_current_drive] < image_tracks[i_current_drive] &&
+				    image_track_offsets_in) begin
 					sd_rd_tinfo[i_current_drive] <= 1;
 					seek_state[i_current_drive] <= 5;
 				end else begin
