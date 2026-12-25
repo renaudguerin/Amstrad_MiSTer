@@ -3,7 +3,7 @@
 // after a PIXEN edge. Every check is on the sprite plane that asic_video samples
 // at the PIXEN edge ending the dot, or on the byte the CPU reads.
 //
-// Expectations come from the revised Arnold V specification, cited per vector.
+// Expectations come from the revised Arnold V specification and GX4000 measurements.
 
 #include "Vp4_sprites_regs_test_top.h"
 #include "verilated.h"
@@ -145,6 +145,25 @@ void require_row(const std::vector<Dot>& dots, unsigned from, unsigned to,
 		if (inside && (dots[x].sprite != 0 || dots[x].rgb != row_rgb(row)))
 			fail(what + ": wrong row or colour at dot " + std::to_string(x));
 	}
+}
+
+// ASIC-SPRITE-ROW, MAG.CPR. Once past the 2x edge, shrinking hides
+// the remaining dots and growing reveals them again up to the 4x edge.
+// The write position is illustrative. MAG does not fix the CPU delay.
+void live_width() {
+	Bench b;
+	sprite_zero(b);
+	b.page_write(0x2004, 0x0f); // 4x on both axes
+	const unsigned change = kX + 48;
+	require_row(b.line(12, {{change, 0x2004, true, 0x0b, 4}}),
+	            kX, change, 3, "shrink beyond the narrow edge");
+	const auto dots = b.line(13, {{change, 0x2004, true, 0x0f, 4}});
+	require_row(dots, kX, kX + 32, 3, "before growth", true);
+	for (unsigned x = kX + 32; x < change; ++x)
+		if (dots[x].on) fail("sprite visible past its 2x edge");
+	require_row(dots, change, kX + 64, 3, "growth after the narrow edge", true);
+	for (unsigned x = kX + 64; x < dots.size(); ++x)
+		if (dots[x].on) fail("sprite visible past its 4x edge");
 }
 
 // §2.1: 16x16 pixels at (X, Y), colour c from palette entry 16+c.
@@ -327,9 +346,10 @@ int main(int argc, char** argv) {
 #else
 		page_to_display();
 		late_y_write();
+		live_width();
 		x_writes();
 		pixel_access();
-		std::printf("PASS p4-sprites-regs: page to display, late Y, X moves, and pixel access\n");
+		std::printf("PASS p4-sprites-regs: page to display, late Y, live width, X moves, and pixel access\n");
 #endif
 		return 0;
 	}

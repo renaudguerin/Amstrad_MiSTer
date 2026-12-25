@@ -636,18 +636,26 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 ### ASIC-SPRITE-ROW
 
-- **Rule:** a write to Y or magnification takes effect on the dot in which
-  the ASIC page stores it. A visible sprite can change rows without a gap.
-- **Basis:** revised Arnold V §2.1 says attribute writes leave the sprite
-  enabled. It does not specify which dot first shows the new row. In a
-  simulated T80 loop that alternates Y on a 64 × 64 sprite, the old row
-  fetcher left 1,110 of 53,420 sprite dots transparent over 13 frames.
-  Reading each sprite on every dot removes those gaps.
-- **Tested by:** `make -C sim/plus p4-sprites-regs` changes Y before and
-  inside the sprite window and checks the colours on both sides of the write.
-- **Open:** on an original Plus, switch between rows of contrasting colours
-  over a third background colour. Vary the write position across the left
-  edge and the visible row to locate the first changed dot and any gap.
+- **Rule:** Y and magnification are live within a line. The current
+  magnification determines both the extent and the source pixel at the
+  offset from the sprite origin. A sprite can reappear on the same line
+  when it grows again.
+- **Measured:** GX4000, YROW.CPR (IMG_5308–5309) and MAG.CPR
+  (IMG_5350, IMG_5353–5354), 25 December 2026. YROW alternates
+  contrasting rows over red. No red shows through. MAG switches
+  between 2× and 4× with fixed controls on either side. Five bands
+  extend to dot 64 in the lower group. The gap to the right control
+  stays dark on every line. Closing the sprite only when the beam
+  equals its width misses the edge after a late shrink and crosses
+  the gap on at least eight lines at any boot phase.
+- **Basis:** revised Arnold V §2.1 says attribute writes leave the
+  sprite enabled. It does not specify the first dot to change.
+- **Tested by:** `make -C sim/plus p4-sprites-regs` checks live Y,
+  shrinking and growing after the 2× edge, and X moves. The cartridge
+  replays compare against the fixed controls with a free starting phase.
+- **Open:** the model applies both writes on the store dot. A single
+  loop alternating Y and magnification would measure their relative
+  delay. MAG did not exercise 1×, disable, wrap or simultaneous moves.
 
 ### ASIC-DISPLAY-SKEW
 

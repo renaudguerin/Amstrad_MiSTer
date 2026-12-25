@@ -32,17 +32,18 @@
 // are looked up on every dot and nothing is fetched ahead. A dot lasts four
 // clocks. Counting the PIXEN edge that starts it as edge 0:
 //   edge 1  the ASIC page stores a CPU write
-//   edge 2  each sprite registers its window and reads its source pixel
+//   edge 2  each sprite registers its coverage and reads its source pixel
 //   edge 3  the winning colour is registered
 //   edge 4  the next PIXEN, where asic_video samples SPR_EN and SPR_RGB
 // CPU strobes change only on PHI enables, which are PIXEN edges, so every
-// page write lands on edge 1 and shows from the dot in which it lands.
+// page write lands on edge 1.
 //
 // Behaviour choices:
 // - An X write inside the window cuts the sprite at once, and it reappears at
 //   the new X ([ARNOLD-REV §2.1]).
-// - MODEL LIMIT [ASIC-SPRITE-ROW]: a Y or magnification write selects the
-//   new source row from the current dot.
+// - HARDWARE VERIFIED [ASIC-SPRITE-ROW]: Y and magnification changes
+//   update coverage and source coordinates within a line, without a gap.
+// - MODEL LIMIT [ASIC-SPRITE-ROW]: use the new values on the write dot.
 //   [ARNOLD-REV §2.1] says attribute writes do not disable the sprite, and the
 //   demo Eerie Forest relies on it continuing on the same line.
 // - A CPU access to a sprite's pixel data blanks that sprite only, for the
@@ -137,8 +138,7 @@ always @(posedge CLOCK) begin
 end
 wire blank = (blank_dots != 2'd0);
 
-// Magnification codes 1, 2 and 3 are x1, x2 and x4. Code 0 disables the sprite
-// but keeps the x4 window, which matters if it is enabled inside that window.
+// Codes 1, 2 and 3 mean x1, x2 and x4. Code 0 is gated off in covers.
 function [6:0] window_size;
 	input [1:0] mag_code;
 	case (mag_code)
@@ -175,22 +175,23 @@ generate
 		wire [10:0] dx = {1'b0, hp} - {&x[9:8], x};
 		wire  [9:0] dy = vline - {{2{y[8]}}, y[7:0]};
 
-		// The window opens at X, or at dot zero for a negative X that reaches
-		// it, and closes after its width or when X moves. A moved sprite waits
-		// for the counter to meet the new X.
-		reg  window;
+		// Only an X move cuts the sprite until the beam meets its new X.
+		// Dot zero also admits sprites starting left of the display.
+		reg  started;
 		wire moved = x_moved && (SPR_X_IDX == n);
-		wire opens = (hp_zero || dx == 11'd0) && (dx < {4'd0, window_size(xc)});
-		wire stays = window && !moved && (dx[6:0] != window_size(xc));
+		wire reached = hp_zero || (dx == 11'd0) || (started && !moved);
 		always @(posedge CLOCK) begin
-			if (!nRESET)    window <= 1'b0;
-			else if (PIXEN) window <= !seam && (opens || stays);
+			if (!nRESET)    started <= 1'b0;
+			else if (PIXEN) started <= !seam && reached;
 		end
 
+		// Both dimensions are live. A sprite can grow back into view
+		// after the beam has passed its narrower edge.
 		reg covers;
 		always @(posedge CLOCK)
-			covers <= nRESET && (opens || stays) && !moved &&
+			covers <= nRESET && reached && !moved &&
 			          (xc != 2'd0) && (yc != 2'd0) &&
+			          (dx < {4'd0, window_size(xc)}) &&
 			          (dy < {3'd0, window_size(yc)});
 
 		asic_sprite_pixels pixels (
