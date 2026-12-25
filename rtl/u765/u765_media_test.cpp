@@ -380,6 +380,53 @@ void change_with_a_slow_host(const Disk* next) {
     }
 }
 
+// B's disk changes while a command runs on it. The command must end as not
+// ready, return bytes of the old disk only, and leave the new disk unwritten.
+void change_during_command(unsigned opcode, const Disk* next) {
+    std::uint64_t start;
+    const auto started = [&](Machine& m) {
+        m.mount(0, &disk_a);
+        m.settle("mount A");
+        m.mount(1, &disk_b);
+        m.settle("mount B");
+        m.d.motor = 2;
+        m.requests.clear();
+        m.transfers.clear();
+        if (opcode == 0x4a) {
+            m.out(opcode, "READ ID");
+            m.out(1, "READ ID");
+        } else {
+            m.command(opcode, 1, 0, 1, "sector command");
+        }
+        start = m.now;
+    };
+    Machine probe;
+    started(probe);
+    probe.finish(Machine::revolution);
+
+    std::vector<std::uint64_t> offsets{100, 20000, 40000};  // before the ID
+    for (const std::uint64_t at : probe.requests)            // every clock around each request
+        for (std::uint64_t k = at - 20; k < at + 20; ++k) offsets.push_back(k - start);
+    if (!probe.transfers.empty())                            // CPU transfer, then the gap
+        for (unsigned k = 0; k < 50000; k += 1511) offsets.push_back(probe.transfers[0] - start + k);
+
+    for (unsigned i = 0; i < offsets.size(); ++i) {
+        const std::string what = name(next) + std::to_string(offsets[i]);
+        Machine m;
+        started(m);
+        m.change(1, next, start + offsets[i]);
+        const Result r = m.finish(1500000);
+        for (unsigned n = 0; n < r.data.size(); ++n)
+            if (r.data[n] != disk_b.payload(0, 0, 1, n)) fail(what + ": byte from another disk");
+        if (!r.finished || r.status.size() != 7 || r.status[0] != 0x41 || r.status[1] != 5)
+            fail(what + ": command gives " + Machine::text(r));
+        m.settle(what);
+        if (next && m.media[1] != next->image) fail(what + ": the new disk was written");
+        if (!next || i % 2) m.expect_drive(1, what);
+        if (!next || i % 2 == 0) m.expect_drive(0, what);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -388,6 +435,12 @@ int main() {
         {"eject_b_during_header_and_track_info", [] { change_during_metadata(nullptr); }},
         {"replace_b_with_a_slow_host", [] { change_with_a_slow_host(&disk_new); }},
         {"eject_b_with_a_slow_host", [] { change_with_a_slow_host(nullptr); }},
+        {"replace_b_during_read_data", [] { change_during_command(0x46, &disk_new); }},
+        {"eject_b_during_read_data", [] { change_during_command(0x46, nullptr); }},
+        {"replace_b_during_write_data", [] { change_during_command(0x45, &disk_new); }},
+        {"eject_b_during_write_data", [] { change_during_command(0x45, nullptr); }},
+        {"replace_b_during_read_id", [] { change_during_command(0x4a, &disk_new); }},
+        {"eject_b_during_read_id", [] { change_during_command(0x4a, nullptr); }},
     };
     // The cases share nothing, so they run at the same time.
     std::vector<std::future<void>> running;

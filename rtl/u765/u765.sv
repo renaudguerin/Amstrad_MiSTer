@@ -248,14 +248,16 @@ wire       sd_arbiter_idle = !sd_cancel_active & !sd_busy_mount &
 							 !sd_busy_tinfo & !sd_busy_sector;
 
 always @(posedge clk_sys) begin : sdcontrol
-	if (|(media_change & sd_rd) && !sd_busy_sector) begin
+	if (|(media_change & (sd_rd | sd_wr))) begin
 		// Main samples and serves a request in one step, and sends the mount from
 		// the same loop. A request still raised here has therefore not been
-		// sampled, and would now be served from the new image. Withdraw it.
+		// sampled, and would now read or write the new image. Withdraw it.
 		ack <= 0;
 		sd_rd <= 0;
+		sd_wr <= 0;
 		sd_busy_mount <= 0;
 		sd_busy_tinfo <= 0;
+		sd_busy_sector <= 0;
 		sd_cancel_active <= 0;
 		sd_cancel_ack_seen <= 0;
 	end else if (reset && !sd_cancel_active) begin
@@ -469,6 +471,7 @@ always @(posedge clk_sys) begin : fdc
 	               image_ready[i_current_drive] && image_trackinfo_dirty[i_current_drive];
 	grant_lookup = metadata_free && !grant_scan && !grant_reload;
 
+	buff_wr <= 0;
 	buff_wait <= 0;
 	tinfo_wait <= 0;
 	image_track_offsets_wr <= 0;
@@ -552,8 +555,6 @@ always @(posedge clk_sys) begin : fdc
 		sd_rd_tinfo <= 0;
 		sd_rd_sector <= 0;
 		sd_wr_sector <= 0;
-		// Clear the EXEC6->EXEC7 sector_ram write strobe if reset aborts WRITE before its next ce.
-		buff_wr <= 0;
 		m_status <= 8'h80;
 		state <= COMMAND_IDLE;
 		status[0] <= 0;
@@ -838,6 +839,18 @@ always @(posedge clk_sys) begin : fdc
 		end
 `endif
 
+		// A command cannot outlive its disk. The new header is only scanned once
+		// this state machine is idle, so end the command with the result it would
+		// have given for a drive that was not ready at the start. A byte already
+		// offered is transferred first, or the CPU would take ST0 for data.
+		if (!image_ready[ds0] && !m_status[UPD765_MAIN_RQM] &&
+		    ((state >= COMMAND_RW_DATA_EXEC && state <= COMMAND_RW_DATA_EXEC8) ||
+		     state == COMMAND_READ_ID_WAIT_ID)) begin
+			status[0] <= 8'h40;
+			status[1] <= 8'b101;
+			status[2] <= 0;
+			state <= COMMAND_READ_RESULTS;
+		end else
 		case(state)
 			COMMAND_IDLE:
 			begin
@@ -1283,7 +1296,6 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_RW_DATA_EXEC7:
 			begin
-				buff_wr <= 0;
 				if (i_sector_size) begin
 					i_sector_size <= i_sector_size - 1'd1;
 					buff_addr <= buff_addr + 1'd1;
@@ -1560,6 +1572,8 @@ always @(posedge clk_sys) begin : fdc
 			i_secinfo_valid[i] <= '{ 0, 0 };
 			sd_rd_mount[i] <= 0;
 			sd_rd_tinfo[i] <= 0;
+			sd_rd_sector[i] <= 0;
+			sd_wr_sector[i] <= 0;
 		end
 	end
 end
