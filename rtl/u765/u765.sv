@@ -172,7 +172,7 @@ reg          buff_wr, buff_wait;
 reg          sd_buff_type;
 reg          sd_cancel_active;
 reg          sd_cancel_ack_seen;
-reg          tinfo_hds, tinfo_ds0, tinfo_lock, tinfo_wait;
+reg          tinfo_hds, tinfo_ds0, tinfo_wait;
 reg          hds, ds0;
 
 // hps_io samples sd_rd/sd_wr as held requests and can acknowledge them after
@@ -414,7 +414,7 @@ always @(posedge clk_sys) begin : fdc
 	reg i_rtrack, i_write, i_rw_deleted;
 	reg [7:0] status[4]; //st0-3
 	state_t state, i_command;
-	reg i_current_drive, i_scan_lock;
+	reg i_current_drive;
 	reg [3:0] i_srt; //stepping rate
 //	reg [3:0] i_hut; //head unload time
 //	reg [6:0] i_hlt; //head load time
@@ -432,6 +432,28 @@ always @(posedge clk_sys) begin : fdc
 	reg i_mt;
 	//reg i_mfm;
 	reg i_sk;
+
+	// The track-offset table and the Track-Info RAM serve three operations: the
+	// header scan of a new image, the Track-Info reload of a drive and the lookup
+	// of a sector ID. Each claims both as it leaves its idle or waiting state and
+	// releases them as it returns, so these states are the only record of the
+	// owner. At most one claim is granted per enable. The scan goes first because
+	// it replaces what the others read, then the reload, which the lookup of the
+	// same drive depends on.
+	logic metadata_free, grant_scan, grant_reload, grant_lookup;
+	logic [1:0] track_ready;
+
+	metadata_free = image_scan_state[0] < 2 && image_scan_state[1] < 2 &&
+	                seek_state[0] < 3 && seek_state[1] < 3 &&
+	                sector_search_state == 0;
+	track_ready[0] = image_ready[0] && !image_trackinfo_dirty[0];
+	track_ready[1] = image_ready[1] && !image_trackinfo_dirty[1];
+	grant_scan = metadata_free && image_scan_state[i_current_drive] == 1 &&
+	             sd_arbiter_idle && state == COMMAND_IDLE;
+	grant_reload = metadata_free && !grant_scan && seek_state[i_current_drive] == 0 &&
+	               !i_seek_start[i_current_drive] &&
+	               image_ready[i_current_drive] && image_trackinfo_dirty[i_current_drive];
+	grant_lookup = metadata_free && !grant_scan && !grant_reload;
 
 	buff_wait <= 0;
 	tinfo_wait <= 0;
@@ -472,9 +494,7 @@ always @(posedge clk_sys) begin : fdc
 		case (image_scan_state[i_current_drive])
 			0: ;//no new image
 			1: //read the first 512 byte
-				if (sd_arbiter_idle &
-					!i_scan_lock & state == COMMAND_IDLE) begin
-					i_scan_lock <= 1;
+				if (grant_scan) begin
 					sd_rd_mount[i_current_drive] <= 1;
 					i_track_offset<= 16'h1; //offset 100h
 					image_track_offsets_addr <= {i_current_drive, 9'd0};
@@ -493,7 +513,6 @@ always @(posedge clk_sys) begin : fdc
 						else begin
 							image_ready[i_current_drive] <= 0;
 							image_scan_state[i_current_drive] <= 0;
-							i_scan_lock <= 0;
 						end
 					end else if (buff_addr == 9'h30) image_tracks[i_current_drive] <= buff_data_in;
 					else if (buff_addr == 9'h31) image_sides[i_current_drive] <= buff_data_in[1];
@@ -513,7 +532,6 @@ always @(posedge clk_sys) begin : fdc
 							image_ready[i_current_drive] <= 1;
 							image_scan_state[i_current_drive] <= 0;
 							image_trackinfo_dirty[i_current_drive] <= 1;
-							i_scan_lock <= 0;
 						end
 					end
 					buff_addr <= buff_addr + 1'd1;
@@ -555,9 +573,8 @@ always @(posedge clk_sys) begin : fdc
 		//restart "mounting" of image(s)
 		if (image_scan_state[0]) image_scan_state[0] <= 1;
 		if (image_scan_state[1]) image_scan_state[1] <= 1;
-		i_scan_lock <= 0;
+		sector_search_state <= 0;
 		i_srt <= 4;
-		tinfo_lock <= 0;
 	end else if (ce) begin
 
 		old_wr <= wr;
@@ -569,7 +586,7 @@ always @(posedge clk_sys) begin : fdc
 			if (i_seek_start[i_current_drive]) begin
 				seek_state[i_current_drive] <= 1;
 				i_seek_start[i_current_drive] <= 0;
-			end else if (image_trackinfo_dirty[i_current_drive] && image_ready[i_current_drive] && !tinfo_lock)
+			end else if (grant_reload)
 				seek_state[i_current_drive] <= 3; // reload trackinfo if the track changed
 
 			1: if (pcn[i_current_drive] == ncn[i_current_drive]) begin
@@ -600,17 +617,14 @@ always @(posedge clk_sys) begin : fdc
 			3: // reload trackinfo for the new track
 			begin
 				$display("reload trackinfo: drive %d track %d", i_current_drive, pcn[i_current_drive]);
-				if (!tinfo_lock) begin
-					sector_byte_pos[i_current_drive] <= '{ 0, 0 };
-					i_current_track_sectors[i_current_drive] <= '{ 0, 0 };
-					next_weak_sector[i_current_drive] <= 0;
-					image_track_offsets_addr <= { i_current_drive, pcn[i_current_drive], 1'b0 };
-					tinfo_ds0 <= i_current_drive;
-					tinfo_hds <= 0;
-					tinfo_wait <= 1;
-					seek_state[i_current_drive] <= 4;
-					tinfo_lock <= 1;
-				end
+				sector_byte_pos[i_current_drive] <= '{ 0, 0 };
+				i_current_track_sectors[i_current_drive] <= '{ 0, 0 };
+				next_weak_sector[i_current_drive] <= 0;
+				image_track_offsets_addr <= { i_current_drive, pcn[i_current_drive], 1'b0 };
+				tinfo_ds0 <= i_current_drive;
+				tinfo_hds <= 0;
+				tinfo_wait <= 1;
+				seek_state[i_current_drive] <= 4;
 			end
 
 			4:
@@ -621,7 +635,6 @@ always @(posedge clk_sys) begin : fdc
 				end else begin
 					$display("reload trackinfo: empty track");
 					i_current_track_sectors[i_current_drive][tinfo_hds] <= 0;
-					tinfo_lock <= 0;
 					image_trackinfo_dirty[i_current_drive] <= 0;
 					seek_state[i_current_drive] <= 0;
 				end
@@ -657,7 +670,6 @@ always @(posedge clk_sys) begin : fdc
 					i_next_sector_pos[i_current_drive][tinfo_hds] <= i_current_sector_pos[i_current_drive][tinfo_hds];
 
 				if (tinfo_hds == image_sides[i_current_drive]) begin
-					tinfo_lock <= 0;
 					image_trackinfo_dirty[i_current_drive] <= 0;
 					seek_state[i_current_drive] <= 0;
 				end else begin //read TrackInfo from the other head if 2 sided
@@ -673,23 +685,24 @@ always @(posedge clk_sys) begin : fdc
 		//sector search
 		case(sector_search_state)
 			0: // check for new sector data requests
-			if (!i_secinfo_valid[0][0] && image_ready[0]) begin
+			if (!grant_lookup) begin
+				// another operation owns the track metadata
+			end else if (!i_secinfo_valid[0][0] && track_ready[0]) begin
 				{sector_search_ds0, sector_search_hds} <= 2'b00;
 				sector_search_state <= 1;
-			end else if (!i_secinfo_valid[0][1] && image_ready[0]) begin
+			end else if (!i_secinfo_valid[0][1] && track_ready[0]) begin
 				{sector_search_ds0, sector_search_hds} <= 2'b01;
 				sector_search_state <= 1;
-			end else if (!i_secinfo_valid[1][0] && image_ready[1]) begin
+			end else if (!i_secinfo_valid[1][0] && track_ready[1]) begin
 				{sector_search_ds0, sector_search_hds} <= 2'b10;
 				sector_search_state <= 1;
-			end else if (!i_secinfo_valid[1][1] && image_ready[1]) begin
+			end else if (!i_secinfo_valid[1][1] && track_ready[1]) begin
 				{sector_search_ds0, sector_search_hds} <= 2'b11;
 				sector_search_state <= 1;
 			end
 
 			1:
-			if (!image_trackinfo_dirty[sector_search_ds0] && !tinfo_lock) begin
-				tinfo_lock <= 1;
+			begin
 				image_track_offsets_addr <= { sector_search_ds0, pcn[sector_search_ds0], sector_search_hds };
 				tinfo_wait <= 1;
 				sector_search_state <= 2;
@@ -759,7 +772,6 @@ always @(posedge clk_sys) begin : fdc
 					sector_st2[sector_search_ds0][sector_search_hds],
 					sector_length[sector_search_ds0][sector_search_hds]);
 			*/
-				tinfo_lock <= 0;
 				i_secinfo_valid[sector_search_ds0][sector_search_hds] <= 1;
 				i_current_sector_pos[sector_search_ds0][sector_search_hds] <= i_next_sector_pos[sector_search_ds0][sector_search_hds];
 				sector_end_pos[sector_search_ds0][sector_search_hds] <= SECTOR_SIZE(sector_n[sector_search_ds0][sector_search_hds], sector_length[sector_search_ds0][sector_search_hds]) + SECTOR_EXTRA_DATA_LEN - 1;
@@ -770,7 +782,6 @@ always @(posedge clk_sys) begin : fdc
 				i_secinfo_valid[sector_search_ds0][sector_search_hds] <= 1;
 				i_current_sector_pos[sector_search_ds0][sector_search_hds] <= i_next_sector_pos[sector_search_ds0][sector_search_hds];
 				sector_end_pos[sector_search_ds0][sector_search_hds] <= 0;
-				tinfo_lock <= 0;
 				sector_search_state <= 0;
 			end else begin
 				sector_offset[sector_search_ds0][sector_search_hds] <= sector_offset[sector_search_ds0][sector_search_hds] + sector_length[sector_search_ds0][sector_search_hds];
@@ -1083,7 +1094,7 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_RW_DATA_EXEC1:
 			begin
-				if (!image_trackinfo_dirty[ds0] && !tinfo_lock) begin
+				if (!image_trackinfo_dirty[ds0] && metadata_free) begin
 					m_status[UPD765_MAIN_DIO] <= ~i_write;
 					if (i_rtrack) i_r <= 0;
 					// If the current track is empty/unformatted (or intentionally treated as empty),

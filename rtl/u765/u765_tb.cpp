@@ -273,8 +273,6 @@ public:
                   << " sd_rd=" << static_cast<unsigned>(dut_->sd_rd)
                   << " req="
                   << static_cast<unsigned>(root.u765_test__DOT__u765__DOT__sd_rd_mount)
-                  << " lock="
-                  << static_cast<unsigned>(root.u765_test__DOT__u765__DOT__fdc__DOT__i_scan_lock)
                   << " addr="
                   << static_cast<unsigned>(root.u765_test__DOT__u765__DOT__buff_addr)
                   << " tracks="
@@ -457,13 +455,11 @@ void mount_synthetic_edsk(Bench& bench) {
 }
 
 void issue_rw_data(Bench& bench, std::uint8_t opcode,
-                   std::uint8_t cylinder, std::uint8_t sector) {
-    // The synthetic EDSK independently defines track 0/head 0/sector 1 as
-    // N=2 at byte offset 0x200. READ DATA must therefore request LBA 1 and
-    // return the generated 512-byte payload at 0x200..0x3ff.
+                   std::uint8_t cylinder, std::uint8_t sector,
+                   std::uint8_t drive = 0) {
     const std::uint8_t command[] = {
         opcode,  // MFM READ DATA (46) or WRITE DATA (45)
-        0x00,  // drive 0, head 0
+        drive, // head 0
         cylinder,
         0x00,  // H
         sector,
@@ -474,7 +470,7 @@ void issue_rw_data(Bench& bench, std::uint8_t opcode,
     };
     for (const auto byte : command) {
         bench.wait_until("u765 ready for READ/WRITE DATA command byte", [&] {
-            return (bench.status() & 0x80) != 0;
+            return (bench.status() & 0xc0) == 0x80;
         });
         bench.write_data(byte, true);
     }
@@ -518,7 +514,29 @@ void wait_for_sector_read_request(Bench& bench, std::uint32_t lba) {
     throw TestFailure("timeout waiting for READ DATA sector request");
 }
 
+void expect_read_eot(Bench& bench, unsigned drive) {
+    std::array<std::uint8_t, 7> results{};
+    for (auto& byte : results) {
+        bench.expect_equal("READ DATA result phase", 0xd0, bench.status() & 0xf0);
+        byte = bench.read_data();
+    }
+    bench.expect_equal("READ DATA ST0 reports abnormal EOT on selected drive",
+                       0x40 | drive, results[0]);
+    bench.expect_equal("READ DATA ST1 reports end of cylinder", 0x80,
+                       results[1]);
+    bench.expect_equal("READ DATA ST2 is clear", 0x00, results[2]);
+    // C/R result updates at automatic EOT are a separate compatibility
+    // question. Consume them to prove phase completion without freezing the
+    // current RTL values as a hardware oracle.
+    bench.expect_equal("READ DATA result head", 0x00, results[4]);
+    bench.expect_equal("READ DATA result size", 0x02, results[6]);
+    bench.wait_until("idle after READ DATA results", [&] {
+        return bench.status() == 0x80;
+    });
+}
+
 void expect_sector_1_payload(Bench& bench) {
+    // Track 0/head 0/sector 1 in the synthetic EDSK spans 0x200..0x3ff.
     bench.service_read_request();
     for (unsigned address = 0; address < 512; ++address) {
         bench.wait_until("READ DATA byte ready", [&] {
@@ -543,22 +561,7 @@ void expect_sector_1_payload(Bench& bench) {
     if (!result_ready) {
         throw TestFailure("timeout waiting for READ DATA result phase");
     }
-    std::array<std::uint8_t, 7> results{};
-    for (unsigned index = 0; index < 7; ++index) {
-        results[index] = bench.read_data();
-    }
-    bench.expect_equal("READ DATA ST0 reports abnormal EOT", 0x40, results[0]);
-    bench.expect_equal("READ DATA ST1 reports end of cylinder", 0x80,
-                       results[1]);
-    bench.expect_equal("READ DATA ST2 is clear", 0x00, results[2]);
-    // C/R result updates at automatic EOT are a separate compatibility
-    // question. Consume them to prove phase completion without freezing the
-    // current RTL values as a hardware oracle.
-    bench.expect_equal("READ DATA result head", 0x00, results[4]);
-    bench.expect_equal("READ DATA result size", 0x02, results[6]);
-    bench.wait_until("idle after READ DATA results", [&] {
-        return bench.status() == 0x80;
-    });
+    expect_read_eot(bench, 0);
 }
 
 void test_reset_after_ack_fall_uses_history() {
@@ -921,26 +924,27 @@ std::vector<std::uint8_t> build_edsk_drive_b_image() {
     return img;
 }
 
-void test_mount_b_during_a_track_read_and_seek_b() {
+struct DualDrive {
     Bench bench;
-    bench.reset();
-    auto& d = bench.dut();
-    d.fast = 1;
-    // A has only cylinder 0. If B parses A's stale header instead of
-    // fetching its own, the subsequent SEEK to B cylinder 1 must fail.
-    // Seek End proves recognition of the header only.
-    const auto a = build_std_dsk_image("ONE-TRACK-A", 2, 0xa0, 13, 0x11);
-    const auto b = build_edsk_drive_b_image();
-    auto mount = [&](unsigned mask, const auto& image) {
+    Vu765_test& d = bench.dut();
+    // Only B has cylinder 1. Reusing A's stale header breaks SEEK on B.
+    const std::vector<std::uint8_t> a = build_std_dsk_image("ONE-TRACK-A", 2, 0xa0, 13, 0x11);
+    const std::vector<std::uint8_t> b = build_edsk_drive_b_image();
+    bool read_b_header = false;
+
+    DualDrive() { bench.reset(); }
+
+    void mount(unsigned mask) {
+        const auto& image = mask == 1 ? a : b;
         d.img_size = image.size();
         d.img_mounted = mask;
         bench.tick(true);
         d.ready |= mask;  // Amstrad.sv latches ready on the mount edge.
         for (unsigned i = 1; i < 8; ++i) bench.tick();
         d.img_mounted = 0;
-    };
-    bool read_b_header = false;
-    auto serve = [&] {
+    }
+
+    void serve() {
         const unsigned mask = d.sd_rd;
         const unsigned lba = d.sd_lba;
         if (mask != 1 && mask != 2) throw TestFailure("expected one SD reader");
@@ -961,34 +965,102 @@ void test_mount_b_during_a_track_read_and_seek_b() {
         bench.expect_equal("ACK retires the read request", 0, d.sd_rd);
         d.sd_ack = 0;
         bench.fdc_step();
-    };
-    auto run_host = [&](unsigned steps) {
+    }
+
+    void run_host(unsigned steps) {
         for (unsigned i = 0; i < steps; ++i) {
             if (d.sd_rd) serve();
             bench.fdc_step();
         }
-    };
-
-    mount(1, a);
-    bench.wait_until("A disk header", [&] { return d.sd_rd == 1; });
-    bench.expect_equal("A disk header LBA", 0, d.sd_lba);
-    serve();
-    bench.wait_until("A Track-Info", [&] { return d.sd_rd == 1; });
-    mount(2, b);
-    for (unsigned i = 0; i < 128; ++i) {
-        bench.expect_equal("A retains SD request until ACK", 1, d.sd_rd);
-        bench.expect_equal("A retains Track-Info LBA", 0, d.sd_lba);
-        bench.expect_equal("no SD write during mount", 0, d.sd_wr);
-        bench.fdc_step();
     }
-    serve();
-    run_host(2000);
-    bench.expect_equal("B fetches its own disk header", 1, read_b_header);
-    bench.expect_equal("idle after mounting both drives", 0x80, bench.status());
-    d.motor = 3;
-    issue_seek(bench, 1, 1);
-    run_host(128);
-    check_completed_seek(bench, 1);
+
+    void mount_during_track_read() {
+        mount(1);
+        bench.wait_until("A disk header", [&] { return d.sd_rd == 1; });
+        bench.expect_equal("A disk header LBA", 0, d.sd_lba);
+        serve();
+        bench.wait_until("A Track-Info", [&] { return d.sd_rd == 1; });
+        mount(2);
+        for (unsigned i = 0; i < 128; ++i) {
+            bench.expect_equal("A retains SD request until ACK", 1, d.sd_rd);
+            bench.expect_equal("A retains Track-Info LBA", 0, d.sd_lba);
+            bench.expect_equal("no SD write during mount", 0, d.sd_wr);
+            bench.fdc_step();
+        }
+        serve();
+        run_host(2000);
+        bench.expect_equal("B fetches its own disk header", 1, read_b_header);
+        bench.expect_equal("idle after mounting both drives", 0x80, bench.status());
+    }
+
+    void seek_b_to_1() {
+        d.fast = 1;
+        d.motor = 3;
+        issue_seek(bench, 1, 1);
+        run_host(128);
+        check_completed_seek(bench, 1);
+    }
+
+    void read_b() {
+        d.motor = 3;
+        issue_rw_data(bench, 0x46, 0, 2, 1);
+        // B's R1 stores two 256-byte copies. Its R2 begins at 0x400.
+        // Allow both sectors to rotate past, including the final gap.
+        unsigned bytes = 0;
+        for (unsigned step = 0; step < 300000; ++step) {
+            if (d.sd_wr) throw TestFailure("unexpected SD write during READ DATA");
+            if (d.sd_rd) {
+                serve();
+                step += 514; // 512 byte strobes plus ACK setup and release
+            }
+            const auto phase = bench.status() & 0xf0;
+            if (phase == 0xd0) {
+                std::cout << "READ B bytes=" << bytes << '\n';
+                expect_read_eot(bench, 1);
+                bench.expect_equal("B payload size", 512, bytes);
+                return;
+            }
+            if (phase == 0xf0) {
+                if (bytes == 512) throw TestFailure("extra B payload byte");
+                bench.expect_equal("B payload byte " + std::to_string(bytes),
+                                   b[0x400 + bytes], bench.read_data());
+                ++bytes;
+            } else {
+                bench.fdc_step();
+            }
+        }
+        throw TestFailure("timeout waiting for B READ DATA results");
+    }
+};
+
+void test_mount_b_during_a_track_read_and_seek_b() {
+    DualDrive pair;
+    pair.mount_during_track_read();
+    pair.seek_b_to_1();
+}
+
+void test_read_b_after_reset(unsigned extra_enables, bool seek_first) {
+    DualDrive pair;
+    pair.mount(1);
+    pair.run_host(2000);
+    pair.mount(2);
+    pair.run_host(2000);
+    pair.bench.expect_equal("B header fetched before reset", 1, pair.read_b_header);
+    // A lost reload can go unnoticed if B still has track 0 cached.
+    // Cylinder 1 has no R2, so it cannot satisfy this read after reset.
+    if (seek_first) pair.seek_b_to_1();
+    pair.bench.expect_equal("idle before reset", 0x80, pair.bench.status());
+    pair.bench.expect_equal("SD idle before reset", 0, pair.d.sd_rd | pair.d.sd_wr);
+    // Amstrad.sv retains ready and clocks ce throughout reset. With SD
+    // idle only the first enabled slot matters, alternating every 8 clocks.
+    pair.d.reset = 1;
+    pair.bench.tick(true);
+    pair.d.motor = 0;  // The board clears the common motor on the reset edge.
+    for (unsigned i = 1; i < 8; ++i) pair.bench.tick();
+    for (unsigned i = 1; i < 8000 + extra_enables; ++i) pair.bench.fdc_step();
+    pair.d.reset = 0;
+    pair.run_host(2000);
+    pair.read_b();
 }
 
 struct EdskDriveContextRun {
@@ -1072,7 +1144,6 @@ struct EdskDriveContextRun {
                r.u765_test__DOT__u765__DOT__fdc__DOT__seek_state[drive] == 0 &&
                r.u765_test__DOT__u765__DOT__fdc__DOT__i_secinfo_valid[drive][0] &&
                r.u765_test__DOT__u765__DOT__fdc__DOT__i_secinfo_valid[drive][1] &&
-               !r.u765_test__DOT__u765__DOT__tinfo_lock &&
                r.u765_test__DOT__u765__DOT__fdc__DOT__sector_search_state == 0 &&
                !bench.mount_busy() && !r.u765_test__DOT__u765__DOT__sd_busy_tinfo &&
                !r.u765_test__DOT__u765__DOT__sd_busy_sector &&
@@ -1129,7 +1200,6 @@ struct EdskDriveContextRun {
             if (r.u765_test__DOT__u765__DOT__fdc__DOT__i_secinfo_valid[1][0] &&
                 r.u765_test__DOT__u765__DOT__fdc__DOT__i_current_sector_pos[1][0] == 1) {
                 qualify(r.u765_test__DOT__u765__DOT__fdc__DOT__sector_search_state == 0 &&
-                        !r.u765_test__DOT__u765__DOT__tinfo_lock &&
                         r.u765_test__DOT__u765__DOT__fdc__DOT__sector_r[1][0] == 2 &&
                         r.u765_test__DOT__u765__DOT__fdc__DOT__sector_byte_pos[1][0] < 10,
                         "R2 cache precondition missed clean sector-start window");
@@ -1305,6 +1375,17 @@ int main(int argc, char** argv) {
             test_mount_b_during_a_track_read_and_seek_b);
         run("u765_edsk_r2_read_preserves_drive_context_after_sds",
             test_edsk_r2_read_preserves_drive_context_after_sds);
+        for (unsigned phase : {0u, 1u}) {
+            run("u765_read_b_after_reset_phase_" + std::to_string(phase),
+                [phase] { test_read_b_after_reset(phase, false); });
+            run("u765_read_b_after_seek_and_reset_phase_" + std::to_string(phase),
+                [phase] { test_read_b_after_reset(phase, true); });
+        }
+        run("u765_read_b_after_mount_during_a_track_read", [] {
+            DualDrive pair;
+            pair.mount_during_track_read();
+            pair.read_b();
+        });
     } catch (...) {
         return 1;
     }
