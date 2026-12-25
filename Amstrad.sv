@@ -838,7 +838,7 @@ sdram sdram
 	.oe  (reset ? 1'b0      : mem_rd & ~mf2_ram_en & ~plus_cart_own & ~plus_aspage_sel),
 	.we  (reset ? boot_wr   : mem_wr & ~mf2_ram_en & ~mf2_rom_en & ~plus_aspage_sel),
 	.addr(reset ? boot_a    : board_read ? {board_read_page, cpu_addr[13:0]} :
-	      (dan_ena && !mf2_rom_en) ? {4'd0, dan_bank, cpu_addr[13:0]} : {cpu_mem_page, cpu_mem_a[13:0]}),
+	      dan_ena ? {4'd0, dan_bank, cpu_addr[13:0]} : {cpu_mem_page, cpu_mem_a[13:0]}),
 	.bank(reset ? boot_bank : board_read ? 2'd1 : dan_ena ? 2'b11 : cpu_mem_bank),
 	.din (reset ? boot_dout : cpu_dout),
 	.dout(ram_dout),
@@ -1787,7 +1787,10 @@ plus_legacy_cart_gate legacy_cart_gate
 	.plus_mode(plus_mode),
 	.dandanator_download(dan_download),
 	.dandanator_detach(status[32]),
-	.dandanator_nce(dan_eeprom_nce),
+	// The paged-in Multiface ROM outranks the Dandanator. This one term settles
+	// the SDRAM address, bank and ROM-set remap. Two real devices would both
+	// drive the bus, so the order is a choice of this core.
+	.dandanator_nce(dan_eeprom_nce | mf2_rom_en),
 	.dandanator_loaded(dan_eeprom_loaded),
 	.dandanator_active(dan_ena)
 );

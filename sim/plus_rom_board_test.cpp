@@ -1,11 +1,11 @@
-// A synthetic CRO, a single expansion ROM and a v3 snapshot enter via
-// hps_io. Only physical SDRAM writes change the backing store.
+// Synthetic ROMs, cartridges, snapshots and key presses enter via hps_io. Only physical SDRAM writes change the backing store.
 #include "Vplus_rom_board_test.h"
 #include "plus/cartridge_test_image.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
+#include <string>
 
 namespace {
 using Bytes = std::vector<uint8_t>;
@@ -99,6 +99,14 @@ struct Machine {
         command({0x53, 0});
     }
 
+    void key(unsigned code, bool down) {
+        d.enable = 1;
+        word(5);
+        if (!down) word(0xf0);
+        word(code);
+        deselect();
+    }
+
     void resume(bool gx, const Bytes& code) {
         Bytes sna(256, 0);
         const char tag[] = "MV - SNA";
@@ -131,9 +139,8 @@ struct Machine {
     }
 };
 
-void test() {
+void plus(Machine& m) {
     using namespace cartridge_test;
-    Machine m;
     m.model(2);
     m.upload(0x48, "CRO", build_riff_image({cro_group({
         number("GNUM", 0x29), cro_rom(2, 0, Bytes(16384, 0x76)),
@@ -152,24 +159,90 @@ void test() {
     read(0x133c); read(0xc123); read(0x25c4); read(0x11); read(0x133c); read(0x25c4);
     code.insert(code.end(), {0x3e, 0x5a, 0x32, 0x23, 0xc1}); // LD (&C123),A
     read(0xc123);
-    code.insert(code.end(), {0x01, 0, 0x7f, 0x3e, 0x88, 0xed, 0x79}); // upper ROM off
+    // A Plus cartridge read bypasses the SDRAM mux. Read lower RAM as
+    // well, where a Dandanator left active across reset would win.
+    code.insert(code.end(), {0x3e, 0x3c, 0x32, 0x23, 0x01}); // LD (&0123),A
+    code.insert(code.end(), {0x01, 0, 0x7f, 0x3e, 0x8c, 0xed, 0x79}); // both ROMs off
     read(0xc123);
+    read(0x0123);
     code.push_back(0x76);
     m.resume(false, code);
     m.run(20000);
     const Bytes expected{0x76, 0xc3, 0x76, 0x76, 0x29, 0, 0xc3, 0x5a};
     require(std::equal(expected.begin(), expected.end(), m.memory.begin() + 0x29000),
             "CRO query, external ROM or RAM underneath failed");
+    require(m.memory[0x29000 + expected.size()] == 0x3c, "Plus lower RAM hidden by Dandanator");
     m.model(1);
     m.resume(true, {});
+}
+
+// The Multiface ROM replaces whatever ROM is mapped at &0000. Each ROM
+// stores its own letter, so the SDRAM pins show which one served the NMI.
+void multiface(Machine& m) {
+    using namespace cartridge_test;
+    constexpr unsigned SERVED = 0x29000, BEAT = 0x29001, RUNNING = 0x29002;
+    // The host program selects Dandanator slot 1, marks itself, then counts
+    // at &9001. Elsewhere the selection is a plain LD (IY+0),B. RETN sits
+    // where the CPU fetches after the Multiface has paged itself out.
+    auto host = [](uint8_t letter) {
+        Bytes rom(16384, 0);
+        const Bytes start{0xf3, 0x31, 0, 0xbf, 0xfd, 0x21, 0x10, 0x90,     // DI; LD SP; LD IY,&9010
+                          0x06, 1, 0xfd, 0xfd, 0xfd, 0x70, 0,              // LD B,1; slot command
+                          0x3e, letter, 0x32, 2, 0x90,                     // LD (&9002),letter
+                          0x21, 1, 0x90, 0x34, 0x18, 0xfd};                 // LD HL,&9001; INC (HL); JR
+        const Bytes nmi{0x3e, letter, 0x32, 0, 0x90, 0x01, 0xea, 0xfe, 0, 0, 0xed, 0x45};
+        std::copy(start.begin(), start.end(), rom.begin());
+        std::copy(nmi.begin(), nmi.end(), rom.begin() + 0x66);
+        return rom;
+    };
+    auto mf2 = [](uint8_t letter) {
+        Bytes rom(16384, 0x76);
+        const Bytes nmi{0x3e, letter, 0x32, 0, 0x90, 0x01, 0xea, 0xfe, 0xed, 0x49}; // OUT &FEEA
+        std::copy(nmi.begin(), nmi.end(), rom.begin() + 0x66);
+        return rom;
+    };
+    m.model(0);
+    Bytes boot(65536, 0);
+    const Bytes os = host('O'), built_in = mf2('M');
+    std::copy(os.begin(), os.end(), boot.begin());
+    std::copy(built_in.begin(), built_in.end(), boot.begin() + 0xc000);
+    m.upload(0, "ROM", boot);
+
+    auto press = [&m](uint8_t running, uint8_t expected, const std::string& what) {
+        m.run(4000);
+        unsigned beat = m.memory[BEAT];
+        m.run(2000);
+        require(m.memory[RUNNING] == running && m.memory[BEAT] != beat, (what + ": host program not running").c_str());
+        m.memory[SERVED] = 0;
+        m.key(0x78, true); // F11
+        m.run(4000);
+        m.key(0x78, false);
+        const unsigned served = m.memory[SERVED];
+        beat = m.memory[BEAT];
+        m.run(2000);
+        printf("%s: NMI served by %02x, expected %02x\n", what.c_str(), served, expected);
+        require(served == expected, (what + ": wrong ROM served the NMI").c_str());
+        require(m.memory[BEAT] != beat, (what + ": program did not resume").c_str());
+    };
+    press('O', 'M', "Multiface over the lower ROM");
+    Bytes dandanator = host('0');
+    const Bytes slot1 = host('D');
+    dandanator.insert(dandanator.end(), slot1.begin(), slot1.end());
+    m.upload(5, "ROM", dandanator);
+    press('D', 'M', "Multiface over Dandanator");
+    m.upload(0x48, "CRO", build_riff_image({cro_group({
+        number("GNUM", 1), cro_rom(3, 0, mf2('S'))})}, "CRO "));
+    press('D', 'S', "ROM set Multiface over Dandanator");
 }
 } // namespace
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     try {
-        test();
-        puts("PASS Plus expansion ROM M1, CRO contact, RAM under ROM and GX4000");
+        Machine m;
+        multiface(m);
+        plus(m); // Leave the Dandanator attached across the model change.
+        puts("PASS Plus expansion ROM M1, CRO contact, RAM under ROM, GX4000 and Multiface priority");
     } catch (const std::exception& e) {
         fprintf(stderr, "FAIL %s\n", e.what());
         return 1;

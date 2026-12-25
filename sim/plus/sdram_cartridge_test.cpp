@@ -1601,17 +1601,11 @@ void test_top_level_wiring(TestState &test) {
                        std::string::npos &&
                    legacy_gate.find(".dandanator_detach(status[32])") !=
                        std::string::npos &&
-                   legacy_gate.find(".dandanator_nce(dan_eeprom_nce)") !=
-                       std::string::npos &&
                    legacy_gate.find(".dandanator_loaded(dan_eeprom_loaded)") !=
                        std::string::npos &&
                    legacy_gate.find(".dandanator_active(dan_ena)") !=
-                       std::string::npos &&
-                   source.find("(dan_ena && !mf2_rom_en) ? {4'd0, dan_bank, cpu_addr[13:0]} : {cpu_mem_page, cpu_mem_a[13:0]}") !=
-                       std::string::npos &&
-                   source.find("dan_ena ? 2'b11 : cpu_mem_bank") !=
                        std::string::npos,
-               "the production Dandanator lifecycle and both SDRAM overrides must pass through the Plus isolation gate");
+               "the production Dandanator lifecycle must pass through the Plus isolation gate");
     // The unmasked F entry supports both extensions on every model and
     // retains index 8 for MGL. A 6128+ has both disk entries and no tape row.
     const std::string entry = "\"F8,CPRCRO,Load cart/ROM set;\"";

@@ -52,6 +52,7 @@ assign {int_n, to0, to1, to2} = 4'b1000;
 endmodule
 
 // VHDL port lookup ignores case. Match the spelling used at the emu port.
+`ifndef DANDANATOR_NETLIST
 module CPC_Dandanator(
     input Button, Button2, nRomEn, nM1, nMreq, nWr, nRd, clk, ceP, ceN,
     input Rdy, A15, A14, A13, CHG_Txd, nRst, EXP,
@@ -64,3 +65,4 @@ assign DataBusOut = 8'hff;
 assign Ep_A18_14 = 5'd0;
 assign {nNMI, Romdis, Ramdis, nEp_Ce, nEp_Wr, CHG_Rxd} = 6'b100111;
 endmodule
+`endif
