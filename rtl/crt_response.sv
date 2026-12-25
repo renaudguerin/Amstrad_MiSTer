@@ -293,13 +293,18 @@ module crt_response (
     // Antiphase, just before half a line, is unstable: the pull is away from
     // it, on toward the lock point on that side. Either pull grows with the
     // distance from its zero, up to a limit set by the tip's width. The pulls
-    // of a window add up, a constant leftward bias stands for the
+    // of a window add up to one correction, which acts half on the next line
+    // and half on the line after. A constant leftward bias stands for the
     // free-running oscillator, and the loop filter integrates the result,
-    // with x and u in Q8 dots and v in Q12:
-    //   u = clamp(sum of pulls) - BIAS
-    //   x += u + (v>>>4);  v += (3*u>>>4) - (3*v>>>6)
-    // A window without a tip is a missing line and leaves u = -BIAS, unless
-    // VS covered it: then the whole state holds.
+    // with x, pull and u in Q8 dots and v in Q12:
+    //   pull[n] = clamp(sum of pulls)
+    //   u = (pull[n] + pull[n-1])/2 - BIAS
+    //   x += u + (v>>>4);  v += (3*u>>>5) - (3*v>>>7)
+    // A window without a tip is a missing line and has pull 0, unless VS
+    // covered it: then the whole state holds.
+    // HARDWARE VERIFIED [VID-CTM-TRACK] Sync that alternates between two places moves the picture without tearing it.
+    // MODEL LIMIT [VID-CTM-TRACK] The mean of two windows is the simplest filter that rejects the alternation.
+    // MODEL LIMIT [VID-CTM-TRACK] Alternation by 48 dots or more (D7 A4, A5) settles 6 to 8 dots too far left.
     // HARDWARE VERIFIED [VID-CTM-TRACK] An equal narrow pair drifts like missing sync, its extra alone faster.
     // MODEL LIMIT [VID-CTM-TRACK] Pulls add, so the pair's primary and extra cancel.
     // HARDWARE VERIFIED [VID-CTM-GAP] The D8 ruler drifts 0.9 to 1.0 dot left per missing line.
@@ -310,15 +315,15 @@ module crt_response (
     // and v is Q12 dots per line. Phase is that of the tip's midpoint.
     localparam int REST = 274;       // half clocks: a 256-clock tip + 9 clocks
     localparam int ANTIPHASE = 84*64; // the unstable zero, before half a line
-    localparam int WIDTH_MIN = 21;   // clocks; a narrower tip pulls nothing
-    localparam int BIAS = 226;       // free run; x rests 0.1 dot left of 0
-    localparam logic signed [19:0] PULL_MAX = 20'sd1664, PULL_MIN = -20'sd1664;
+    localparam int WIDTH_MIN = 18;   // clocks; a narrower tip pulls nothing
+    localparam int BIAS = 234;       // free run; x rests 0.2 dot left of 0
+    localparam logic signed [19:0] PULL_MAX = 20'sd1888, PULL_MIN = -20'sd1888;
     // +/-255 dots, beyond the renderer's reach.
     localparam logic signed [18:0] X_MAX = 19'sd65280, X_MIN = -19'sd65280;
     // Sync separator. A tip counts by how its level at the fall compares with
     // a held peak: full weight at or above the peak, one 64th less per loss
     // unit below it, nothing from 64 units (27% down). The peak follows a
-    // stronger window quickly and forgets 18/64 of a unit per window, 80/64
+    // stronger window quickly and forgets 22/64 of a unit per window, 36/64
     // when no tip gets through.
     // HARDWARE VERIFIED [VID-CTM-WEAK] A narrow extra has little effect beside a strong primary.
     // HARDWARE VERIFIED [VID-CTM-WEAK] A lone weak primary initially drifts like missing sync.
@@ -331,8 +336,8 @@ module crt_response (
         8'd145,8'd151,8'd158,8'd165,8'd172,8'd180,8'd188,8'd196,8'd204,8'd213,8'd223,8'd232,8'd242,8'd253,8'd255,8'd255,
         8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255,8'd255};
     localparam logic [13:0] PEAK_NONE = {8'd255,6'd0}; // admits any tip
-    localparam logic [13:0] PEAK_RELEASE = 14'd18, EMPTY_RELEASE = 14'd80;
-    localparam logic [13:0] PEAK_ATTACK = 14'd80, ATTACK_KNEE = 14'd3584;
+    localparam logic [13:0] PEAK_RELEASE = 14'd22, EMPTY_RELEASE = 14'd36;
+    localparam logic [13:0] PEAK_ATTACK = 14'd92, ATTACK_KNEE = 14'd3328;
 
     logic signed [16:0] afc_x;    // phase
     logic signed [15:0] afc_v;    // loop-filter velocity
@@ -360,10 +365,11 @@ module crt_response (
     logic [7:0] acc_loss;         // loss of the strongest tip
     logic acc_has;                // a tip got through
     // Finalization path: F0 at t+7 reads the accumulators, F1 adds the bias,
-    // F2 writes x and v at t+9.
+    // F2 writes x and v at t+9. pull_prev is the clamped sum of the window before.
     logic [6:1] fin_d, fin_vs_d;
     logic g_v, h_v;
-    logic signed [11:0] g_pull, h_u;
+    logic signed [11:0] g_pull, pull_prev;
+    logic signed [12:0] h_u;      // reaches PULL_MIN-BIAS
     // Clear applies at t+9, behind every earlier event.
     logic [8:1] clr_d;
 
@@ -395,7 +401,7 @@ module crt_response (
         // Stage 5: 8 per clock of weighted width.
         b_limit = 23'({s4_limit,3'b0});
         // F0: a current-limited attack near the peak, plus 1/8 of any
-        // overdrive beyond 56 units. Both directions stop at the strongest tip.
+        // overdrive beyond 52 units. Both directions stop at the strongest tip.
         b_hold = !acc_has && fin_vs_d[6];
         b_release = acc_has ? PEAK_RELEASE : EMPTY_RELEASE;
         b_strongest = {acc_loss,6'd0};
@@ -455,18 +461,20 @@ module crt_response (
             // synthesis translate_on
         end
         // F1.
-        h_v<=g_v; h_u<=g_pull-12'(BIAS);
+        h_v<=g_v; h_u<=((13'(g_pull)+13'(pull_prev))>>>1)-13'(BIAS);
+        if(g_v) pull_prev<=g_pull;
         // F2.
         if(h_v) begin
             if(b_x < X_MIN) afc_x<=X_MIN[16:0];
             else if(b_x > X_MAX) afc_x<=X_MAX[16:0];
             else afc_x<=b_x[16:0];
-            afc_v<=afc_v+16'(((16'(h_u)<<<1)+16'(h_u))>>>4)-16'(((18'(afc_v)<<<1)+18'(afc_v))>>>6);
+            afc_v<=afc_v+16'(((16'(h_u)<<<1)+16'(h_u))>>>5)-16'(((18'(afc_v)<<<1)+18'(afc_v))>>>7);
         end
 
         clr_d<={clr_d[7:1],r0_clr};
         if(clr_d[8]) begin
-            afc_x<=0; afc_v<=0; sep_peak<=PEAK_NONE;
+            // The pull that balances the bias, as if the line before was at rest.
+            afc_x<=0; afc_v<=0; pull_prev<=12'(BIAS); sep_peak<=PEAK_NONE;
             acc_pull<=0; acc_loss<=8'd255; acc_has<=0; g_v<=0; h_v<=0;
         end
     end

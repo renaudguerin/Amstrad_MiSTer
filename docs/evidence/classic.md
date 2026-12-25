@@ -2629,6 +2629,16 @@ from 21 December](#machine-identification).
   speed up. Page 07 returns at about five dots per line. Positions come from
   registering the printed raster code. They are good to about one line, and
   to 1.5 dots at paper line 144 or 1–8 dots at 228.
+- **Measured on published photographs.** SHAKER 2.6 D7 (0383–0387) moves R2
+  between two values on alternate lines of a 100-line band. The
+  [SHAKER](https://shaker.logonsystem.eu/) photographs show an original CPC
+  with CRTC 0 and its colour monitor. The specimen is not the one used from
+  21 December. Once settled, the text and checkerboard of the band stay sharp
+  on all five pages. The left paper edge is about 7 dots right of its
+  undisturbed line on A4 and 8 left on A5, read against the paper above and
+  below. The band's rows on A1–A3 gave no reliable edge. The D6 half-character
+  scroll (0381, 0382) alternates R3=5 and 4 as well, and its text is sharp in
+  the one scroll position that was photographed.
 - **Simulated, not measured.** The pulse widths and positions come from
   replaying the disk on this core: 256, 197, 133 and 69 clocks for R3=6, 5, 4
   and 3. No oscilloscope trace of the Gate Array output exists.
@@ -2640,38 +2650,48 @@ from 21 December](#machine-identification).
   zero at lock, where the pull is back toward it, and an unstable one 84
   clocks before half a line, where the pull is away from it. The pull is
   linear in the distance from that zero, up to a limit proportional to the
-  tip's width above 21 clocks. Pulls add, and a constant bias gives the
-  free-run drift. In this rule the pair of page 02 drifts freely because
-  its two pulls cancel. The photographs show the equal rates, not the
-  cancellation.
+  tip's width above 18 clocks. Pulls add, and a constant bias gives the
+  free-run drift. The line follows the mean of the last two windows. A pull
+  that alternates from line to line therefore cancels, as D6 and D7 need, and
+  the return starts gently, as on D8 and HOLD: the first step of the D8 return
+  is 0.3 dots off, against 2.6 without the mean. In this rule the pair of page
+  02 drifts freely because its two pulls cancel. The photographs show the
+  equal rates, not the cancellation.
 - **Tested by** `crt-response-test` and `crt-response-d3-sweep`.
+  `ctm644_alternating_sync` drives the D6 and D7 pulses, taken from both
+  programs on this core, and allows one dot between adjacent lines. It keeps
+  the A4 and A5 positions, a known miss, within 8 dots of the photographs.
   `ctm644_pairs` replays `crt_response_pair.h` within 6 dots RMS, except page
   06. `ctm644_pair06_settled` scores page 06 at field 32, once its picture
   repeats, and records a known miss. The sweep checks first and third fields
   against `crt_response_d3.h`: 203 of 204 regimes are right, and the mean
-  absolute peak errors at R3=6, 5, 4 and 3 are 4.6, 3.9, 1.0 and 7.2 dots. A
+  absolute peak errors at R3=6, 5, 4 and 3 are 4.6, 3.9, 1.0 and 6.2 dots. A
   fixed 256-clock primary checks stability only.
-- **MiSTer check, 24 December 2026.** On 2840a68d with CRT response,
-  Type 1 and original CPU timing, PAIR 02 and 03 peaked 67 and 66 dots
-  left of the page 01 ruler. Pages 04 and 05 peaked 41 and 56 dots left.
-  Page 07 reached the 112-dot limit relative to its wide-pulse baseline.
+- **MiSTer check, 24 December 2026.** With the previous fit, on 2840a68d with
+  CRT response, Type 1 and original CPU timing, PAIR 02 and 03 peaked 67 and
+  66 dots left of the page 01 ruler. Pages 04 and 05 peaked 41 and 56 dots
+  left. Page 07 reached the 112-dot limit relative to its wide-pulse baseline.
   On 06 the upper ruler moved 42 dots between its extremes on paper lines
   22–77. The CTM644 photograph shows a steady upper ruler.
 - **Open.** The slopes, limits, antiphase point and loop filter are fitted.
-  - Page 06 settles far from the photograph. With both pictures placed on
-    their own upper ruler, the model is 63.6 dots RMS away over paper lines
-    22–214, and its upper ruler moves 42 dots where the photograph's stays
-    within 0.3. The captured MiSTer frame gives the same two figures. The
-    test fails above 65 dots and accepts any better picture. The model's
-    unclipped position reaches −165 dots in field 3 and −232 by field 32,
-    relative to the wide-pulse origin. These are internal estimates. On
-    the captured MiSTer frame the bar reaches the left limit on 131 of
-    216 lines. The model with clipping matches all 216 positions at field
-    32. The second extra may pull less on the CTM644. A sweep of one
-    extra's position without a primary would show whether position or order
-    weakens it.
-  - The ramp ends too sharply near antiphase: R2=0B and 0C at R3=3 are 12
-    and 30 dots off, and 0C at R3=4 ramps where the monitor locks.
+  - D7 A4 and A5 settle at +1 and −15 dots, where the photographs show about
+    +7 and −8. The pull reaches its limit 20 dots from lock, and these pages
+    alternate by 48 and 64 dots. The two positions need a linear range of
+    about 25 dots, but a limit that high returns too fast after a gap (D8).
+    That monitor may also differ from ours. Photograph D7 A1–A5 on the CTM644
+    of 21 December with one camera position to tell a different monitor from a
+    wrong rule.
+  - Page 06 does not come to rest between bands. With both pictures placed on
+    their own upper ruler, the model is 13.3 dots RMS away over paper lines
+    22–214 at field 32, but its upper ruler moves 46 dots where the
+    photograph's stays within 0.3. The score is sensitive: a tip-width offset
+    of 19 clocks instead of 18 gives 57 dots. The test fails above 15 dots and
+    accepts any better picture. The previous fit scored 63.6 dots, and a
+    captured MiSTer frame matched it on all 216 lines. The second extra may
+    pull less on the CTM644. A sweep of one extra's position without a primary
+    would show whether position or order weakens it.
+  - The ramp ends too sharply near antiphase: R2=0B and 0C at R3=3 are 11
+    and 29 dots off, and 0C at R3=4 ramps where the monitor locks.
   - R3=5 and 4 return up to six lines early, and the D4 exit undershoot of
     one dot stays below half a dot.
   - Antiphase follows half the learned period on other line lengths. No

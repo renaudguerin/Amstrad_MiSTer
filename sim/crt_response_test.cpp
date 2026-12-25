@@ -670,8 +670,7 @@ static int ctm644_d3_sweep() {
 // 2026-12-21, captures crtc1-ctm644-20261221/d4-and-b-analysis.md: entry
 // dip -7.94 at band line +2, plateau +12.15 +/- 0.74, exit spike
 // +18.0..+18.9 at +2..+3, within 1 dot by +9, undershoot -1.0 at +10..+11.
-// MODEL LIMIT [VID-CTM-TRACK]: the train starts on the band's first primary, and the
-// windowed response puts the dip and spike one line earlier; the
+// MODEL LIMIT [VID-CTM-TRACK]: the train starts on the band's first primary; the
 // undershoot stays below the display quantum.
 static Monitor d4_train(int n0,bool control) {
     Monitor m; m.lines=n0+64+40;
@@ -813,6 +812,47 @@ static void ctm644_p1() {
     }
     std::printf("PASS CTM644 P1: %d/%d/%d dots\n",d[99]-d[59],d[139]-d[99],d[199]-d[139]);
 }
+// HARDWARE VERIFIED [VID-CTM-TRACK]: sync that changes place on every other line moves the
+// whole picture. It does not tear it. SHAKER 2.6 D7 swaps R2 between two values on
+// alternate lines of a 100-line band. The published photographs of an original
+// CPC and colour monitor (0383..0387) keep the text and the checkerboard of the
+// band sharp once it has settled. The D6 half-character scroll (0381, 0382)
+// alternates the width as well. Its text is sharp in the scroll position
+// photographed; the other positions follow the same rule.
+// The pulses are those of both programs replayed on this core: D7 as clocks
+// from the position outside the band, D6 at R3=5/4 with R2 equal or one apart.
+// MODEL LIMIT [VID-CTM-TRACK]: A4 and A5 settle 6 and 7 dots left of the paper
+// edge in the photographs, a known miss. The ceiling stops it from growing.
+static void ctm644_alternating_sync() {
+    constexpr int first=40, band=100, settled=40;
+    constexpr double ceiling=8;
+    struct Page { const char* name; Pulse even, odd; double photo=NAN; };
+    static const Page pages[]={
+        {"D7 A1",{0,256},{64,256}}, {"D7 A2",{0,256},{128,256}}, {"D7 A3",{-64,256},{64,256}},
+        {"D7 A4",{-128,256},{64,256},7}, {"D7 A5",{-128,256},{128,256},-8},
+        {"D6 same R2",{0,197},{0,133}}, {"D6 two R2",{-32,197},{32,133}}};
+    bool passed=true;
+    for(const Page& p:pages) {
+        Monitor m; m.lines=first+band+42;
+        for(int n=0;n<m.lines;n++) {
+            const Pulse q=n<first || n>=first+band ? Pulse{0,256} : n%2 ? p.odd : p.even;
+            m.ga.push_back({long(n)*4096+512+q.rise,q.width});
+        }
+        const auto d=displayed(m);
+        int step=0;
+        double plateau=0;
+        for(int n=first+settled;n<first+band;n++) {
+            step=std::max(step,std::abs(d[n]-d[n-1]));
+            plateau+=double(d[n])/(band-settled);
+        }
+        // One dot is the display quantum.
+        const bool ok=step<=1 && d[first]==0 && std::abs(d[first+band+40])<=1 &&
+            (std::isnan(p.photo) || std::fabs(plateau-p.photo)<=ceiling);
+        std::printf("%s %s: adjacent lines within %d dots, plateau %+.1f\n",ok ? "PASS" : "FAIL",p.name,step,plateau);
+        passed &= ok;
+    }
+    require(passed,"alternating sync moves the picture without tearing it",0);
+}
 // PULSE.DSK (crt_response_pulse.h, HARDWARE VERIFIED [VID-CTM-WEAK]): which tips the sync
 // separator lets through. 69-clock extras move nothing beside a wider primary
 // (02, 03, 06) and a 133-clock extra beside 256 holds a small offset (01). A
@@ -917,10 +957,10 @@ static void ctm644_pair06_settled() {
     // photograph. Separate limits per part would refuse a better model: a
     // smaller drift can move the upper ruler more while the bar leaves the
     // limit. A bar stuck at the limit everywhere scores 93.
-    // The model scores 63.6. One line of registration or the other camera
+    // The model scores 13.3. One line of registration or the other camera
     // baseline changes that by about a dot at most, so the photograph cannot
     // justify a finer ceiling.
-    constexpr double ceiling=65, solved=6;
+    constexpr double ceiling=15, solved=6;
     const PulsePage& p=kPair[4];
     require(p.page==6,"PAIR 06 row",p.page);
     const auto d=pulse_page(p,fields);
@@ -1028,11 +1068,13 @@ static void ctm644_hold() {
 }
 // Dense tips that all pull one way. Seven 256-clock tips, one clock apart, fit
 // between lock and antiphase on each side of the primary. Those after it pull
-// left, those before it right. Their sum is about eight times the most that
-// one window may correct, 6.5 dots before the 0.9-dot leftward bias. An
-// accumulator of 14 bits or fewer would wrap here and move the line the wrong
-// way or too little. The real one has 20 bits, which no admitted line fills,
-// so this checks sign and saturation and cannot reach its own overflow.
+// left, those before it right. Their sum is about seven times the most that
+// one window may correct, 7.4 dots before the 0.9-dot leftward bias. Half of
+// it moves the next line and the rest the line after, where the primary
+// already pulls back by a dot or two. An accumulator of 14 bits or fewer
+// would wrap here and move the line the wrong way or too little. The real one
+// has 20 bits, which no admitted line fills, so this checks sign and
+// saturation and cannot reach its own overflow.
 static int burst_step(int side,int tips,int width) {
     Monitor m; m.lines=40;
     primary_lines(m,256,0,m.lines);
@@ -1040,7 +1082,8 @@ static int burst_step(int side,int tips,int width) {
     std::sort(m.ga.begin(),m.ga.end(),[](const Pulse& a,const Pulse& b) { return a.rise<b.rise; });
     auto d=displayed(m);
     require(d[20]==0,"dense burst starts registered",20);
-    return d[21];
+    require(d[21]*side>0 && d[22]*side>d[21]*side,"a burst moves the next two lines the same way",21);
+    return d[22];
 }
 static void ctm644_dense_burst() {
     const int one=burst_step(-1,1,100), left=burst_step(-1,7,256), right=burst_step(1,7,256);
@@ -1066,7 +1109,7 @@ static void ctm644_burst_stress() {
     std::sort(m.ga.begin(),m.ga.end(),[](const Pulse& a,const Pulse& b) { return a.rise<b.rise; });
     auto d=displayed(m);
     require(d[30]==0,"burst fixture starts registered",30);
-    // Tips of 21 clocks or fewer pull nothing.
+    // Tips of 18 clocks or fewer pull nothing.
     require(std::abs(d[31])<=1,"glitch-width burst leaves the line registered",31);
     for(int n=13;n<m.lines;n++) require(std::abs(d[n]-d[n-1])<=9,"a crossing burst moves a line by at most one correction",n);
     for(int n=12;n<m.lines;n++) require(d[n]>=-112 && d[n]<=112,"burst stays within the renderer reach",n);
@@ -1120,6 +1163,7 @@ int main(int argc,char**argv) {
     ctm644_missing_hsync();
     ctm644_vs_hold();
     ctm644_p1();
+    ctm644_alternating_sync();
     ctm644_pulse_selection();
     ctm644_pairs();
     ctm644_pair06_settled();
