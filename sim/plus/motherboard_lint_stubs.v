@@ -171,7 +171,7 @@ module hid (
 	input  wire        reset,
 	input  wire        clk,
 	input  wire [10:0] ps2_key,
-	input  wire        right_shift_mod,
+	input  wire [1:0]  right_shift_mod,
 	input  wire        keypad_mod,
 	input  wire [6:0]  joystick1,
 	input  wire [6:0]  joystick2,

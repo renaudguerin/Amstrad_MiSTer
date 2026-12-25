@@ -5,7 +5,7 @@ module emu_powerup_test;
     timeunit 1ns;
     timeprecision 1ns;
     bit clk = 0, reset_pin = 1, busy = 1;
-    bit [63:0] host = 0;
+    bit [127:0] host = 0;
     wire [45:0] bus;
     assign bus[35:33] = 0;
     assign bus[31:16] = 0;

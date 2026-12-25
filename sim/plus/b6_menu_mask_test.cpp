@@ -212,6 +212,44 @@ bool check_gate_array_row(Vb6_menu_mask_test_top& dut) {
     return passed;
 }
 
+// Right Shift moves to [65:64] to add Copy without disturbing Keypad (N, bit 23)
+// or AMX Mouse (L, bit 21); Main's status parser only accepts contiguous ranges.
+bool check_input_menu(Vb6_menu_mask_test_top& dut) {
+    bool passed = true;
+    auto expect = [&](const std::string& what, const std::string& actual, const std::string& expected) {
+        if (actual == expected) return;
+        std::cerr << "FAIL: " << what << ": expected '" << expected << "', actual '" << actual << "'\n";
+        passed = false;
+    };
+    const std::string menu = read_menu();
+    const char* const rshift[] = {
+        " Right Shift:      Backslash",
+        " Right Shift:          Shift",
+        " Right Shift:           Copy"};
+    const char* const keypad[] = {
+        " Keypad:             Numbers",
+        " Keypad:             Symbols"};
+    dut.plus_model = 0;
+    dut.eval();
+    std::string order;
+    std::vector<std::string> rshift_rows, keypad_rows;
+    for (const Row& row : option_rows(menu, '4', dut.status_menumask)) {
+        if (row.value == 0) order += row.bits + " ";
+        if (row.bits == "[65:64]") rshift_rows.push_back(row.text);
+        if (row.bits == "N") keypad_rows.push_back(row.text);
+    }
+    expect("Input rows", order, "I [62:61] [65:64] N ");
+    expect("Right Shift count", std::to_string(rshift_rows.size()), "3");
+    if (rshift_rows.size() == 3)
+        for (unsigned i = 0; i < 3; ++i)
+            expect("Right Shift " + std::to_string(i), rshift_rows[i], rshift[i]);
+    expect("Keypad count", std::to_string(keypad_rows.size()), "2");
+    if (keypad_rows.size() == 2)
+        for (unsigned i = 0; i < 2; ++i)
+            expect("Keypad " + std::to_string(i), keypad_rows[i], keypad[i]);
+    return passed;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -243,6 +281,7 @@ int main(int argc, char** argv) {
     dut.en270p = 0;
     passed &= check_output_menu(dut);
     passed &= check_gate_array_row(dut);
+    passed &= check_input_menu(dut);
 
     auto tick = [&] {
         dut.clk = 1;

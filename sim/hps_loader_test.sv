@@ -220,12 +220,51 @@ module hps_loader_test;
         repeat (32) @(negedge clk);
     endtask
 
-    task automatic status(input bit [63:0] value);
+    task automatic status128(input bit [127:0] value);
         uio = 1;
         word_in('h1e);
-        for (int i = 0; i < 4; i++) word_in(value[16*i +: 16]);
-        repeat (4) word_in(0);
+        for (int i = 0; i < 8; i++) word_in(value[16*i +: 16]);
         deselect();
+    endtask
+
+    task automatic status(input bit [63:0] value);
+        status128({64'd0, value});
+    endtask
+
+    task automatic ps2_bytes(input bit [7:0] b0, input bit has_b1 = 0, input bit [7:0] b1 = 0);
+        uio = 1;
+        word_in('h05);
+        word_in({8'd0, b0});
+        if (has_b1) word_in({8'd0, b1});
+        deselect();
+    endtask
+
+    // Core-initiated status publications (F1 tape-sound toggle, CPR/SNA model
+    // selection) write all 128 status bits back to Main via UIO_GET_STATUS.
+    // Options above bit 63 (Right Shift in status[65:64]) must survive them.
+    task automatic status_upper_preserved;
+        bit [15:0] hdr;
+        bit [127:0] published;
+        status128(128'd2 << 64);
+        ps2_bytes(8'h11);          // Left Alt down
+        ps2_bytes(8'h05);          // F1 down -> toggles status[20]
+        ps2_bytes(8'hf0, 1, 8'h05);
+        ps2_bytes(8'hf0, 1, 8'h11);
+        repeat (16) @(negedge clk);
+        uio = 1;
+        word_in('h29);             // UIO_GET_STATUS
+        hdr = bus[15:0];
+        for (int i = 0; i < 8; i++) begin
+            word_in(16'd0);
+            published[16*i +: 16] = bus[15:0];
+        end
+        deselect();
+        if (hdr[7:4] != 4'hA || hdr[3:0] == 4'd0)
+            $fatal(1, "F1 did not publish status_req (hdr=%h)", hdr);
+        if (!published[20])
+            $fatal(1, "F1 did not toggle tape sound bit 20 (%h)", published[63:0]);
+        if (published[65:64] != 2'd2)
+            $fatal(1, "status publication cleared Right Shift bits [65:64]: got %0d", published[65:64]);
     endtask
 
     task automatic notice(input int expected);
@@ -319,6 +358,7 @@ module hps_loader_test;
         held_user_cart(8);
         held_user_cart('h48);
         board_uploads();
+        status_upper_preserved();
         $display("PASS Plus board uploads and clear, tape relock and firmware, tape, Dandanator, slot ROM, CPR and CRO host address boundaries");
         $finish;
     end

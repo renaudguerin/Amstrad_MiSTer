@@ -24,7 +24,7 @@ module hid
 	input        clk,
 
 	input [10:0] ps2_key,
-	input        right_shift_mod,
+	input  [1:0] right_shift_mod,
 	input        keypad_mod,
 
 	input  [6:0] joystick1,
@@ -37,9 +37,21 @@ module hid
 	output reg [9:0] Fn = 10'd0
 );
 
+wire row1 = (Y == 1);
+wire row2 = (Y == 2);
 wire row9 = (Y == 9);
 wire row6 = (Y == 6);
-assign X = ~(key[Y] | joy1 | joy2);
+// Track Right Shift separately and OR it into the matrix at readout so
+// overlapping keys (Left Shift, ISO backslash, Insert/keypad Copy) and live
+// mode changes cannot drop another held key or leave a matrix bit stuck.
+reg  rshift = 1'b0;
+wire rshift_shift     = rshift && (right_shift_mod == 2'd1);
+wire rshift_copy      = rshift && (right_shift_mod == 2'd2);
+wire rshift_backslash = rshift && !rshift_shift && !rshift_copy;
+wire [7:0] rshift_row = row1 ? {6'd0, rshift_copy, 1'b0} :
+                        row2 ? {1'b0, rshift_backslash, rshift_shift, 5'd0} :
+                               8'd0;
+assign X = ~(key[Y] | rshift_row | {1'b0, joy1} | {1'b0, joy2});
 
 //================================= Joysticks ===========================================
 
@@ -60,8 +72,9 @@ always @(posedge clk) begin
 	old_reset <= reset;
 
 	if(old_reset & ~reset) begin
-		key <= '{default:0};
-		Fn  <= 0;
+		key    <= '{default:0};
+		Fn     <= 0;
+		rshift <= 1'b0;
 	end
 
 	if(old_flg ^ ps2_key[10]) begin
@@ -149,11 +162,7 @@ always @(posedge clk) begin
 			8'h5D: key[2][3] <= press; // ] (\)
 			8'h0C: key[2][4] <= press & ~alt; // F4
 			8'h12: key[2][5] <= press; // LShift
-			8'h59: // RShift
-				if (right_shift_mod)
-					key[2][5] <= press; // Shift
-				else
-					key[2][6] <= press; // \
+			8'h59: rshift <= press; // RShift
 
 			8'h61: key[2][6] <= press; // \
 

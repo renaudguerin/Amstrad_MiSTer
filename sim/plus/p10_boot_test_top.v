@@ -515,7 +515,7 @@ module p10_boot_test_top #(
 		.plus_asic_rd(plus_asic_rd),
 		.plus_vec_byte(plus_vec_byte),
 		.plus_vec_valid(plus_vec_valid),
-		.right_shift_mod(1'b0),
+		.right_shift_mod(2'd0),
 		.keypad_mod(1'b0),
 		.ps2_key(11'd0),
 		.joy1_sel(),

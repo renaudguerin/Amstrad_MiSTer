@@ -40,9 +40,11 @@ assign HDMI_BOB_DEINT = 0;
 
 // Status Bit Map:
 // 0         1         2         3          4         5         6
-// 01234567890123456789012345678901 23456789012345678901234567890123
+// 01234567890123456789012345678901 23456789012345678901234567890123 45
 // 0123456789ABCDEFGHIJKLMNOPQRSTUV 0123456789ABCDEFGHIJKLMNOPQRSTUV
-// XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXXXXXX XX
+// X XXXXXXXXXXXXXXXXXXXX XXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXXXXXX XX  XX
+// Bit 22 (former OM, Right Shift) is retired; Right Shift uses [65:64] so
+// Keypad (N, bit 23) and AMX Mouse (L, bit 21) keep their saved bits.
 
 `include "build_id.v"
 localparam ENABLE_CRT_RESPONSE = 1;
@@ -106,7 +108,7 @@ localparam CONF_STR = {
 	"P4-;",
 	"P4OI,Joysticks swap,No,Yes;",
 	"P4O[62:61],SNAC,Off,Player 1,Player 2;",
-	"P4OM,Right Shift,Backslash,Shift;",
+	"P4O[65:64],Right Shift,Backslash,Shift,Copy;",
 	"P4ON,Keypad,Numbers,Symbols;",
 
 	"hAP5,ROMs;",
@@ -135,7 +137,7 @@ localparam CONF_STR = {
 wire clk_sys;
 wire locked;
 wire [15:0] status_menumask;
-wire st_right_shift_mod = status[22];
+wire  [1:0] st_right_shift_mod = status[65:64];
 wire st_keypad_mod = status[23];
 wire st_progressbar = status[31];
 
@@ -210,7 +212,7 @@ wire [24:0] ps2_mouse;
 wire  [1:0] buttons;
 wire  [6:0] joy1_usb;
 wire  [6:0] joy2_usb;
-wire [63:0] status;
+wire [127:0] status;
 
 wire        forced_scandoubler;
 wire [21:0] gamma_bus;
@@ -279,7 +281,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_in({64'd0,load_status_in}),
+	.status_in({status[127:64],load_status_in}),
 	.status_set(load_status_set),
 	.status_menumask(status_menumask),
 
@@ -710,7 +712,7 @@ wire plus_no_cartridge;
 plus_load_model load_model
 (
  .clk(clk_sys),
- .status(status),
+ .status(status[63:0]),
  .reset_apply(reset_apply),
  .fn_toggle(Fn[1]),
  .cpr_apply(cart_load_published),

@@ -106,6 +106,12 @@ On a keyboard without a numeric keypad, use **F1–F9** for CPC **f1–f9**,
 **ENTER** key. Both PC Enter keys send CPC **RETURN**. The **Keypad**
 setting leaves the dedicated navigation keys unchanged.
 
+**Insert** sends CPC **COPY**. With **Keypad → Symbols**, keypad **0** and
+**5** also send COPY. On compact keyboards you can set **Input → Right
+Shift** to **Copy**. The other choices are **Backslash** (default) and
+**Shift**. If you previously saved **Shift**, select it again and save
+your settings. The new three-way option uses a different pair of bits.
+
 With the OSD closed, **F11** requests a Multiface 2 interrupt and
 **Left Alt + F11** resets the machine.
 
@@ -125,7 +131,7 @@ classic CRTC before restoring a snapshot made by the core. See
 ### Classic Gate Array selection
 
 **Hardware → Gate Array** offers **40010** (the default) and **40007 (exp.)**,
-modeling an early Gate Array photographed in one CPC 464. They can differ in the first pixels after
+based on tests on a CPC 464. They can differ in the first pixels after
 a program changes the screen mode in the middle of a line, or cuts the horizontal
 sync short. Software that does neither looks the same on both. The choice is
 independent of Model and CRTC. Type 4 has its own Gate Array, so it greys this

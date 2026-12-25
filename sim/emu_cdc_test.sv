@@ -6,15 +6,18 @@ module emu_cdc_test;
     bit clk, stopped, locked, osd;
     bit reset_pin = 1, cart_req = 1;
     bit [6:0] pins = '1;
-    bit [63:0] status;
+    bit [127:0] status;
+    bit [10:0] ps2_key = 0;
+    bit [7:0] port_c = 8'd9;
     always #8 if (!stopped) clk = !clk;
 
     emu dut (.CLK_50M(clk), .RESET(reset_pin), .USER_IN(pins), .OSD_STATUS(osd));
     initial begin
         force dut.locked = locked;
         force dut.status = status;
+        force dut.ps2_key = ps2_key;
         force dut.sdram_cart_req = cart_req;
-        force dut.motherboard.portC = 8'd9; // read joystick 1 in the keyboard matrix
+        force dut.motherboard.portC = port_c; // matrix row selector
     end
 
     int failures, applies, grants, precharges, mode_sets;
@@ -58,6 +61,23 @@ module emu_cdc_test;
             $display("FAIL %s", message);
             failures++;
         end
+    endtask
+
+    task automatic send_key(input bit extended, input bit press, input bit [7:0] code);
+        ps2_key = {~ps2_key[10], press, extended, code};
+        repeat (2) @(negedge clk);
+    endtask
+
+    task automatic check_rows(input bit [7:0] exp_row1, input bit [7:0] exp_row2, input string what);
+        bit [7:0] r1, r2;
+        port_c = 8'd1;
+        #1 r1 = dut.motherboard.kbd_out;
+        port_c = 8'd2;
+        #1 r2 = dut.motherboard.kbd_out;
+        port_c = 8'd9;
+        #1;
+        check(r1 == exp_row1 && r2 == exp_row2,
+              $sformatf("%s: row1=%h (exp %h), row2=%h (exp %h)", what, r1, exp_row1, r2, exp_row2));
     endtask
 
     always @(posedge clk) if (dut.reset_apply) applies++;
@@ -112,6 +132,7 @@ module emu_cdc_test;
         check(dut.motherboard.kbd_out == 8'hfe, "held Up reaches keyboard row 9");
         osd = 1;
         #1 check(dut.motherboard.kbd_out == 8'hff, "local OSD masking remains immediate");
+        osd = 0;
 
         // Video sync menu decode in Amstrad.sv: OSD Full (0), CTM-644 (exp.) (1),
         // Raw CRT (2), Raw pixels (3) map to internal sync_filter 0, 3, 2, 1 for
@@ -128,6 +149,87 @@ module emu_cdc_test;
             end
             status[36:35] = 2'd0;
             #1;
+        end
+
+        // Right Shift mapping (status[65:64]: 0 Backslash, 1 Shift, 2 Copy,
+        // 3 falls back to Backslash) through emu -> motherboard -> hid.
+        // Matrix bits are active-low: row 1 bit 1 = Copy (0xfd),
+        // row 2 bit 5 = Shift (0xdf), bit 6 = Backslash (0xbf), bit 7 = Ctrl (0x7f).
+        begin
+            // Retired bit 22 must not select Shift.
+            status[22] = 1'b1;
+            status[65:64] = 2'd0;
+            send_key(0, 1, 8'h59);
+            check_rows(8'hff, 8'hbf, "Right Shift Backslash ignores retired bit 22");
+            // Overlap with ISO backslash (0x61).
+            send_key(0, 1, 8'h61);
+            send_key(0, 0, 8'h59);
+            check_rows(8'hff, 8'hbf, "ISO backslash stays held after Right Shift release");
+            send_key(0, 0, 8'h61);
+            check_rows(8'hff, 8'hff, "Backslash clears when both release");
+            status[22] = 1'b0;
+
+            // Right Shift as Shift + Left Shift overlap in both release orders.
+            status[65:64] = 2'd1;
+            send_key(0, 1, 8'h59);
+            check_rows(8'hff, 8'hdf, "Right Shift as Shift");
+            send_key(0, 1, 8'h12);
+            send_key(0, 0, 8'h59);
+            check_rows(8'hff, 8'hdf, "Left Shift stays held after Right Shift release");
+            send_key(0, 1, 8'h59);
+            send_key(0, 0, 8'h12);
+            check_rows(8'hff, 8'hdf, "Right Shift stays held after Left Shift release");
+            send_key(0, 0, 8'h59);
+            check_rows(8'hff, 8'hff, "Shift clears when both release");
+
+            // Right Shift as Copy + Insert overlap + Shift+Ctrl+Copy chord.
+            status[65:64] = 2'd2;
+            send_key(0, 1, 8'h59);
+            check_rows(8'hfd, 8'hff, "Right Shift as Copy");
+            send_key(1, 1, 8'h70); // Insert (extended 0x70)
+            send_key(0, 0, 8'h59);
+            check_rows(8'hfd, 8'hff, "Insert Copy stays held after Right Shift release");
+            send_key(1, 0, 8'h70);
+            check_rows(8'hff, 8'hff, "Copy clears when both release");
+
+            send_key(0, 1, 8'h12); // Left Shift
+            send_key(0, 1, 8'h14); // Left Ctrl
+            send_key(0, 1, 8'h59); // Right Shift -> Copy
+            check_rows(8'hfd, 8'h5f, "Left Shift + Ctrl + Right Shift Copy chord");
+            send_key(0, 0, 8'h59);
+            check_rows(8'hff, 8'h5f, "Releasing Copy preserves Left Shift + Ctrl");
+            send_key(0, 0, 8'h14);
+            send_key(0, 0, 8'h12);
+            check_rows(8'hff, 8'hff, "Chord releases cleanly");
+
+            // Out-of-range encoding 3 falls back to Backslash, matching Main.
+            status[65:64] = 2'd3;
+            send_key(0, 1, 8'h59);
+            check_rows(8'hff, 8'hbf, "Right Shift encoding 3 falls back to Backslash");
+            send_key(0, 0, 8'h59);
+            check_rows(8'hff, 8'hff, "Encoding 3 release");
+
+            // Switching modes while Right Shift is held must not strand keys.
+            status[65:64] = 2'd1;
+            send_key(0, 1, 8'h59);
+            check_rows(8'hff, 8'hdf, "Held Right Shift starts as Shift");
+            status[65:64] = 2'd2;
+            check_rows(8'hfd, 8'hff, "Held Right Shift switches cleanly to Copy");
+            status[65:64] = 2'd0;
+            check_rows(8'hff, 8'hbf, "Held Right Shift switches cleanly to Backslash");
+            send_key(0, 0, 8'h59);
+            check_rows(8'hff, 8'hff, "Held Right Shift releases after mode switches");
+
+            // Reset while Right Shift is held clears it.
+            status[65:64] = 2'd2;
+            send_key(0, 1, 8'h59);
+            check_rows(8'hfd, 8'hff, "Right Shift Copy held before reset");
+            reset_pin = 1;
+            repeat (6) @(negedge clk);
+            reset_pin = 0;
+            repeat (12) @(negedge clk);
+            check_rows(8'hff, 8'hff, "Reset clears held Right Shift");
+            status[65:64] = 2'd0;
         end
 
         // A PLL can lose lock while its output clock is absent.

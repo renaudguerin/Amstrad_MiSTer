@@ -352,7 +352,7 @@ module p10_dma_ppi_test_top (
 	(
 		.reset(reset),
 		.clk(clk),
-		.right_shift_mod(1'b0),
+		.right_shift_mod(2'd0),
 		.keypad_mod(1'b0),
 		.ps2_key(ps2_key_i),
 		.joystick1(joy1),

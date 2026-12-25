@@ -8,7 +8,7 @@ module sna_mem_drain_test;
     bit ioctl_download, ioctl_wr;
     bit [7:0] ioctl_dout;
     bit [26:0] ioctl_addr;
-    bit [63:0] status;
+    bit [127:0] status;
     bit RESET;
     emu dut (.CLK_50M(clk_sys), .RESET(RESET));
     initial begin

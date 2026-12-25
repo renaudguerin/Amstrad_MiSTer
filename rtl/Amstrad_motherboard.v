@@ -47,7 +47,7 @@ module Amstrad_motherboard #(
 
 	input   [6:0] joy1,
 	input   [6:0] joy2,
-	input         right_shift_mod,
+	input   [1:0] right_shift_mod,
 	input         keypad_mod,
 	input  [10:0] ps2_key,
 	output        joy1_sel,
