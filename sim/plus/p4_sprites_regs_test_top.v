@@ -13,6 +13,7 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 	input         hwrap,
 
 	// CPU memory bus into the enabled ASIC page.
+	input         phi_en_n,
 	input         asic_cs,
 	input         mem_wr,
 	input         mem_rd,
@@ -92,6 +93,7 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 	asic_regs regs (
 		.clk(clk),
 		.reset(reset),
+		.phi_en_n(phi_en_n),
 		.asic_cs(asic_cs),
 		.mem_wr(mem_wr),
 		.mem_rd(mem_rd),

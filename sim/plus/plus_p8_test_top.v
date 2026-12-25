@@ -362,10 +362,12 @@ module plus_p8_test_top (
 		.has_tape(model_has_tape)
 	);
 
+	wire plus_phi_en_n;
 	asic_regs aregs
 	(
 		.clk(clk),
 		.reset(seam_plus_asic_reset),
+		.phi_en_n(plus_phi_en_n),
 
 		.asic_cs(aregs_cs),
 		.mem_wr(aregs_mem_wr),
@@ -565,7 +567,7 @@ module plus_p8_test_top (
 		.CCLK_EN_P(plus_cclk_en_p),
 		.CCLK_EN_N(plus_cclk_en_n),
 		.PHI_N(),
-		.PHI_EN_N(),
+		.PHI_EN_N(plus_phi_en_n),
 		.PHI_EN_P(),
 		.RAS_N(),
 		.CASAD_N(),

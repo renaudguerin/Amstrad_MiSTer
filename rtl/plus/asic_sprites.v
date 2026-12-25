@@ -31,12 +31,12 @@
 // Every sprite has its own pixel memory with its own read port, so all sixteen
 // are looked up on every dot and nothing is fetched ahead. A dot lasts four
 // clocks. Counting the PIXEN edge that starts it as edge 0:
-//   edge 1  the ASIC page stores a CPU write
+//   edge 1  the ASIC page stores a position, palette or pixel write
 //   edge 2  each sprite registers its coverage and reads its source pixel
 //   edge 3  the winning colour is registered
 //   edge 4  the next PIXEN, where asic_video samples SPR_EN and SPR_RGB
-// CPU strobes change only on PHI enables, which are PIXEN edges, so every
-// page write lands on edge 1.
+// CPU strobes change only on PHI enables, which are PIXEN edges.
+// asic_regs holds back magnification until the next falling PHI.
 //
 // Behaviour choices:
 // - HARDWARE VERIFIED [ASIC-SPRITE-ROW]: moving an active sprite eight

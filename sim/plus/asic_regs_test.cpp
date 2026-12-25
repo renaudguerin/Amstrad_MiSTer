@@ -37,6 +37,7 @@ public:
 	Regs() : dut("asic_regs") {
 		dut.clk = 0;
 		dut.reset = 1;
+		dut.phi_en_n = 1; // one clock per CPU store in this fixture
 		dut.asic_cs = 0;
 		dut.mem_wr = 0;
 		dut.mem_rd = 0;
@@ -440,10 +441,12 @@ void a08_dcsr_raster_status(Regs& r) {
 }
 
 void a07_reset_contract(Regs& r) {
+	r.wr(0x2004, 0x0f);
+	if ((r.dut.spr_mag_view & 15) != 15) fail("a07: sprite not enabled before reset");
 	r.reset_pulse();
 	if (r.dut.ivr != 0x01) fail("a07: IVR POR bit0"); // §3/§7
-	// Magnification cleared at reset (§5): visible through nothing directly,
-	// but a subsequent read of the mirrors must show X/Y reset values (0).
+	// The engine must see magnification cleared at reset (§5).
+	if (r.dut.spr_mag_view) fail("a07: magnification not cleared");
 	if (r.rd(0x2000) != 0x00) fail("a07: X lo not cleared");
 	if (r.rd(0x2001) != 0x00) fail("a07: X hi not cleared");
 	if (r.rd(0x2003) != 0x00) fail("a07: Y hi not cleared");

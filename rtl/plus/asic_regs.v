@@ -41,6 +41,7 @@ module asic_regs
 	input        reset,
 
 	// CPU-side memory bus into the enabled page
+	input        phi_en_n,     // falling CPU clock enable, every four dots
 	input        asic_cs,      // Plus ASIC window select, independent of mem_rd and mem_wr
 	input        mem_wr,
 	input        mem_rd,
@@ -428,7 +429,12 @@ module asic_regs
 					3'd2: spr_y_lo[eff_addr[6:3]] <= eff_data;
 					// +3 stores Y high only (see the header)
 					3'd3: spr_y_hi[eff_addr[6:3]] <= eff_data[0];   // 9-bit signed
-					default: spr_mag[eff_addr[6:3]] <= eff_data[3:0]; // +4..+7 all write magnification
+					// HARDWARE VERIFIED [ASIC-SPRITE-ROW]: vertical 2x/4x changes lag Y by about four dots.
+					// MODEL LIMIT [ASIC-SPRITE-ROW]: sample both scales on the next falling PHI.
+					// T80pa asserts /WR just after a falling PHI and holds it
+					// through the next one, even in Fast. WAIT repeats the
+					// same store. Snapshot bytes have their own strobe.
+					default: if (sna_wr || phi_en_n) spr_mag[eff_addr[6:3]] <= eff_data[3:0];
 					endcase
 				end
 				else if (r_pal) begin

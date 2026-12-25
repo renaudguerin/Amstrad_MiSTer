@@ -951,6 +951,7 @@ asic_regs asic_page
 	.clk(clk),
 	.reset(plus_asic_reset),
 
+	.phi_en_n(plus_phi_en_n),
 	.asic_cs(plus_aspage_sel),
 	.mem_wr(mem_wr),
 	.mem_rd(mem_rd),

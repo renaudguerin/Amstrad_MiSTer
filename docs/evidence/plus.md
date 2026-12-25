@@ -17,6 +17,7 @@ probe programs named below are built from `scripts/diagnostics/`:
 | PA7, PA8, PA9, PA10 | `pa7_dma_overlap.py`, `pa8_dma_aperture.py`, `pa9_write_phase.py`, `pa10_dma_probe.py` |
 | B20 cartridges | `b20_dma_probe.py` |
 | YROW.CPR, MAG.CPR | [plus_sprite.asm](../../scripts/diagnostics/plus_sprite.asm) |
+| XMOVE.CPR | [plus_xmove.asm](../../scripts/diagnostics/plus_xmove.asm) |
 | PRI alias probe | `pri_alias_probe.py` |
 
 C0 values give the character in which a write or an event falls. SHAKER names
@@ -653,20 +654,36 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   photos show the old bars followed by the new bars on 15 lines in
   each direction within the overlap. None of the 3,584 overlap samples
   exposes the red background. A single missing dot could be unresolved.
+- **Measured:** the lower pair in IMG_5367 and IMG_5368 compares Y
+  against vertical 2×↔4×. The 6 µs between stores cancels the 96 dots
+  between panels. The magnification edges lie about four dots farther
+  right in both directions. Across nine paired edges per quantity,
+  the mean delays in the two photos are 4.17 and 3.97 dots for colour
+  (lines 4–31), 4.28 and 4.10 for coverage (lines 32–63).
 - **Basis:** revised Arnold V §2.1 says attribute writes leave the
   sprite enabled. It does not specify the first dot to change.
-- **Replayed by:** the [YROW and MAG replay](../../scripts/diagnostics/README.md#gx4000-sprite-attributes)
-  runs both cartridges on the production T80 and compares the entire
-  centre pattern against fixed controls with a free starting phase.
+- **Replayed by:** the [YROW, MAG and XMOVE replay](../../scripts/diagnostics/README.md#gx4000-sprite-attributes)
+  runs all three cartridges on the production T80 with a free starting
+  phase. XMOVE checks the bars and wings independently of the lower
+  panels, which must share one Y phase and one four-dot delay.
 - **Tested by:** `make -C sim/plus p4-sprites-regs` checks live Y,
   source rows and columns, shrinking and growing after the 2× edge,
-  and the bars and wings after X moves in both directions.
+  and the bars and wings after X moves in both directions. It checks
+  the delay through all four write aliases, including held stores.
+  `make -C sim/plus d5-asic-audit` checks the first affected RGB dot
+  for both directions of the vertical change at normal speed and Fast.
 - **Model limits:** X and Y take effect on the write dot. XMOVE fits
   equal timing but only brackets X changes between bar centres. A move
   by 32 dots between solid half-sprites paired with Y would isolate
   the transition. Only low X changed on an already visible sprite.
   Live coverage also admits a hidden sprite moved into range behind
   the beam. Move it there from ahead of the beam over red to test this.
+- **Model limits:** sample both scales on the next falling PHI, exactly
+  four 16 MHz dots (250 ns) after the start of a CPU store. The photos
+  establish a relative delay and cannot reliably distinguish adjacent
+  dots or time either register from /WR. Applying the same delay to
+  width fits MAG. Pair width, 1× and disable writes with Y to test
+  those cases, and sample RGB alongside /WR to resolve absolute timing.
 
 ### ASIC-DISPLAY-SKEW
 

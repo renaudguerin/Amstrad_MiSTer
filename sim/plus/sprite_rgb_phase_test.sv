@@ -29,6 +29,7 @@ module sprite_rgb_phase_lane (
 	wire acc_en, wr_en, spr_en, read_driven;
 
 	asic_regs page (
+		.phi_en_n(1'b1), // single-clock setup stores, magnification timing covered in P4
 		.clk(clock), .reset(reset), .asic_cs(1'b1), .mem_wr(mem_wr), .mem_rd(mem_rd),
 		.A(addr), .D_in(data), .D_out(cpu_data), .read_driven(read_driven),
 		.leg_pal_wr(1'b0), .leg_pal_addr(5'd0), .leg_pal_data(5'd0),
