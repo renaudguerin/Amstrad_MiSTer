@@ -170,8 +170,10 @@ Old MGL launchers can still use index 2 to load a classic set directly.
 
 Use **Load cart/ROM set** on the main menu. The first group's
 `GTGT` hint or BANKABLE ROMs select the cartridge path under the rules
-above. A successful cartridge load keeps the running Plus model, or selects
-6128+ if the core is running a classic CPC. The core loads up to eight
+above. A successful cartridge load starts the Plus model chosen in the
+menu without a separate reset. If the menu says **Off**, it keeps a
+running Plus model or starts a 6128+ from a classic CPC.
+The core loads up to eight
 512 KiB groups and starts with the first group in the file,
 which must contain a BANKABLE ROM. The cartridge program can switch groups
 using the cartridge-read protocol proposed in §5.3 of the CRO emulator

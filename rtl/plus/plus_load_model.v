@@ -1,8 +1,10 @@
-// The running Plus model is the menu value latched at reset_apply. Loading a
-// cartridge or a Plus snapshot selects a model only while the running model is
-// Off. The selection takes effect before the reset of that load is released,
-// and is published to Main so that the menu shows it. A snapshot of a classic
-// or unknown machine keeps the current model.
+// The running Plus model is the menu value latched at reset_apply. A valid
+// cartridge also applies the menu value, unless that is Off. With the menu Off
+// a cartridge keeps a running Plus model, and selects 6128+ on a classic. A
+// Plus snapshot selects its own model, only while the running model is Off. A
+// snapshot of a classic or unknown machine keeps the current model.
+// A load takes effect before its reset is released. A model that did not come
+// from the menu is published to Main so that the menu shows it.
 // hps_io only latches a request on a rising status_set; status itself changes
 // later, when Main echoes the request. Changed fields are held here until that
 // echo, and every publication includes the other live OSD fields. F1 uses the
@@ -39,9 +41,12 @@ module plus_load_model (
  wire fn_edge = fn_toggle && !old_fn;
  wire select_sna = sna_prepare && (sna_version >= 8'd3) &&
                    (sna_plus_model != 2'd0) && (plus_model == 2'd0);
- wire select_cpr = cpr_apply && cpr_image_valid && (plus_model == 2'd0);
  // The menu value, or a load selection that Main has not yet echoed.
  assign plus_model_requested = model_pending ? selected : status[34:33];
+ wire cpr_loaded = cpr_apply && cpr_image_valid;
+ wire apply_cpr = cpr_loaded && (plus_model_requested != 2'd0);
+ wire select_cpr = cpr_loaded && (plus_model_requested == 2'd0) &&
+                   (plus_model == 2'd0);
  wire effective_sound = sound_pending ? sound : status[20];
  // Reset/apply, detach, board clear and snapshot save are actions, not
  // settings. A delayed Main echo must not repeat one.
@@ -82,7 +87,7 @@ module plus_load_model (
    sound_pending <= 1'b1;
    publish_pending <= 1'b1;
   end
-  if (reset_apply) plus_model <= plus_model_requested;
+  if (reset_apply || apply_cpr) plus_model <= plus_model_requested;
   if (select_sna || select_cpr) begin
    plus_model <= select_sna ? sna_plus_model : 2'd2;
    selected <= select_sna ? sna_plus_model : 2'd2;

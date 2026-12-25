@@ -11,7 +11,7 @@ The core is in active development. Many games run, but compatibility is incomple
 1. Download the latest `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases).
 2. Copy it to `/media/fat/_Computer/` on the MiSTer SD card.
 3. For classic CPC models, copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. Choose English, French, Spanish or Danish under **Hardware → Firmware language** and apply it with **Reset & apply changes**. An older 160 KiB bundle supplies English only. Plus and GX4000 boot from a cartridge.
-4. Put disk images (`.DSK`), tapes (`.CDT`), cartridges (`.CPR` or `.CRO`) and CRO ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`. For a classic CPC, set **Hardware → Plus model** to **Off**, choose a **Model**, and select **Reset & apply changes**. To run a cartridge on a specific Plus model, select and apply that model before using **Load cart/ROM set**.
+4. Put disk images (`.DSK`), tapes (`.CDT`), cartridges (`.CPR` or `.CRO`) and CRO ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`. For a classic CPC, set **Hardware → Plus model** to **Off**, choose a **Model**, and select **Reset & apply changes**. To run a cartridge on a specific Plus model, select that model before using **Load cart/ROM set**.
 
 For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports up to 3.5 MiB of a `.CDT` file with `|TAPE` and `RUN"`. Tape seek and rewind are not supported. **Audio & Video → Tape sound** plays the tape signal, loading and saving, through the audio output; it is off by default.
 
@@ -29,7 +29,9 @@ A ROM without `RTYP` counts as BANKABLE. Otherwise the file is a classic ROM set
 A Plus machine runs only from a cartridge: resetting into a Plus model with
 none loaded shows **Plus needs a cartridge** and leaves the previous screen
 (not at core start, so a shortcut can load its cartridge first).
-A cartridge load selects 6128+ only while the running Plus model is Off.
+A cartridge starts on the **Plus model** chosen in the menu, even if you have
+not applied it. If the menu says **Off**, a running Plus model is kept, and a
+classic CPC switches to 6128+.
 A classic ROM set applies to the selected classic model. On a Plus machine,
 a classic set shows **ROM set needs classic CPC** and the previous cartridge
 stays available. A cartridge load preserves any applied classic ROM set. MiSTer

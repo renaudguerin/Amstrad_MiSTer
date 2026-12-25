@@ -521,6 +521,23 @@ std::vector<uint8_t> routed_cro(uint8_t low, bool bankable, uint32_t hint = 0,
     return build_riff_image({cro_group(first), cro_group({number("GTGT", 0x70)})}, "CRO ");
 }
 
+void test_pending_cartridge_model() {
+    Harness h;
+    h.initialize();
+    h.download(build_riff_image({{"cb00", {0x11}}}));
+    require(h.dut.plus_model == 2, "initial cartridge should start the 6128+");
+    const unsigned requests = h.model_requests;
+    h.dut.menu_plus_model = 1;  // Choose GX4000 without applying a reset.
+    h.download(routed_cro(0x79, true, 0, true), 0x48);
+    require(h.refusals == 1 && h.dut.plus_model == 2 && h.cpu_read(0, 0) == 0x11,
+            "refused CRO must keep both the 6128+ and its previous cartridge");
+    h.download(routed_cro(0x79, true), 0x48);
+    h.tick();  // The model samples publication on the next clock, still in reset.
+    require(h.dut.plus_model == 1 && h.cpu_read(0, 0) == 0x3e,
+            "valid CRO must start its cartridge on the chosen GX4000");
+    require(h.model_requests == requests, "neither load should override the menu choice");
+}
+
 void test_cro_entry_routing() {
     struct RouteCase {
         const char *name;
@@ -805,6 +822,7 @@ void test_ams_and_ams_case_boot() {
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     try {
+        test_pending_cartridge_model();
         test_cro_entry_routing();
         test_cro_boot();
         std::cout << "PASS: CRO boot, rollback after payload writes, and replacement\n";

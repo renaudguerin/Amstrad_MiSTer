@@ -2,8 +2,9 @@
 #include "verilated.h"
 #include <cstdlib>
 #include <iostream>
+#include <string>
 #include <vector>
-static void check(bool ok, const char* msg) {
+static void check(bool ok, const std::string& msg) {
  if (!ok) { std::cerr << "FAIL B16: " << msg << '\n'; std::exit(1); }
 }
 struct Bench {
@@ -77,9 +78,50 @@ int main(int argc,char**argv) {
    b.reset(); check(b.d.plus_model==3 && b.reset_menu(),"manual selection applies at reset");
   } else check(b.requests.empty(),"existing Plus model preserved without update");
  }
+ // A cartridge runs on the Plus model chosen in the menu, applied or not. With
+ // the menu Off it keeps a running Plus model, and a classic falls back to
+ // 6128+. Rows are the running model, columns the menu value.
+ const int cartridge_model[4][4]={{2,1,2,3},{1,1,2,3},{2,1,2,3},{3,1,2,3}};
+ for(int running=0;running<4;running++) for(int menu=0;menu<4;menu++) for(int valid=0;valid<2;valid++) {
+  const std::string at=" (running "+std::to_string(running)+", menu "+std::to_string(menu)+")";
+  Bench b; b.d.status=uint64_t(running)<<33; b.reset();
+  const uint64_t menu_word=(uint64_t(menu)<<33) | (13ULL<<45) | (1ULL<<35) | 0x12340;
+  b.d.status=menu_word; b.ticks(); check(b.requests.empty() && b.d.plus_model==running,"menu browsing does nothing"+at);
+  // A refused CRO leaves the previous image valid without publishing a new one.
+  b.d.cpr_apply=valid; b.tick(); b.d.cpr_apply=0;
+  const int expected=valid?cartridge_model[running][menu]:running;
+  check(b.d.plus_model==expected,"cartridge model on the clock after publication"+at);
+  b.ticks();
+  // Only the 6128+ fallback changes the menu. Any other load leaves Main's
+  // word alone, so an Off choice made on a running Plus stays pending.
+  const bool fallback=valid && !running && !menu;
+  check(b.requests.size()==fallback,"only the 6128+ fallback publishes"+at);
+  if(fallback) check(b.requests[0]==(menu_word|(2ULL<<33)),"fallback keeps settings"+at);
+  b.d.status=fallback?b.requests[0]:menu_word; b.ticks(100);
+  check(b.d.plus_model==expected && b.requests.size()==fallback,"model and menu settle"+at);
+  check(b.d.status_menumask>>3 & 1 ? expected==0 : expected!=0,"media rows follow the loaded machine"+at);
+  check(b.pending_menu()==(!fallback && menu!=expected),"only unapplied choices remain pending"+at);
+ }
+ // An F1 on the publication clock still sends one word, with the chosen model.
+ { Bench b; b.reset(); b.d.status=1ULL<<33; b.ticks();
+   b.d.fn_toggle=1; b.d.cpr_apply=1; b.tick(); b.d.fn_toggle=0; b.d.cpr_apply=0; b.ticks();
+   check(b.d.plus_model==1 && b.requests.size()==1 && b.requests[0]==((1ULL<<33)|(1ULL<<20)),"F1 with a cartridge load keeps the chosen model"); }
+ // Until Main echoes the fallback, status still reads Off. A second cartridge
+ // keeps 6128+. After the echo, a new menu choice counts again.
+ { Bench b; b.reset();
+   for(int n=0;n<2;n++) { b.d.cpr_apply=1; b.tick(); b.d.cpr_apply=0; b.ticks(); }
+   check(b.d.plus_model==2 && b.requests.size()==1,"second cartridge before the echo keeps the fallback");
+   b.d.status=b.requests[0]; b.ticks(); b.d.status=1ULL<<33; b.ticks();
+   b.d.cpr_apply=1; b.tick(); b.d.cpr_apply=0; b.ticks();
+   check(b.d.plus_model==1 && b.requests.size()==1,"menu choice after the echo selects the next cartridge's machine"); }
+ // A snapshot names its own machine, so it ignores an unapplied menu choice.
+ { Bench b; b.reset(); b.d.status=1ULL<<33; b.start(4); b.apply(2);
+   check(b.requests.size()==1 && (b.requests[0]>>33 & 3)==2,"Plus SNA on a classic overrides the unapplied choice"); }
+ { Bench b; b.d.status=2ULL<<33; b.reset(); b.d.status=1ULL<<33; b.start(5); b.apply(2);
+   check(b.requests.empty() && b.pending_menu(),"SNA on a running Plus leaves the choice pending"); }
  // Header specification the cited specification:
  // 6D types 4=6128+, 5=464+, 6=GX4000; zero/unknown retain menu policy.
- // Like a CPR, a Plus SNA selects its model only while the applied model is Off.
+ // A Plus SNA selects its model only while the applied model is Off.
  for(int initial=0;initial<4;initial++) for(int machine=0;machine<8;machine++) {
   Bench b; b.d.status=uint64_t(initial)<<33; b.reset(); b.start(machine);
   bool selects=initial==0 && machine>=4 && machine<=6;

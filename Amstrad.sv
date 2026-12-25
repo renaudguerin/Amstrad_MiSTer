@@ -797,8 +797,8 @@ wire        vram_ready;
 wire [14:0] vram_addr;
 
 // Plus model decode outputs are declared before the SDRAM bank select (HF-3).
-// plus_model comes from load_model: the menu value applied at reset_apply, or
-// a cartridge/SNA load selection made while the applied model was Off.
+// plus_load_model applies the menu choice on reset or cartridge load.
+// A Plus snapshot selects its model only when the running machine is classic.
 wire       plus_ram_128k;
 wire       plus_has_fdc;
 wire       plus_has_tape;
