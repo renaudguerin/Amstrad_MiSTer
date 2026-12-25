@@ -11,6 +11,10 @@
 //  internal tail (ADD HL,BC, INC HL) enters T1 up to 56 clocks before that
 //  edge, so T2 can still fall in the previous character. The sync flags and
 //  Gate Array counts are read a few clocks later, once the pins have moved.
+//
+//  Plus DMA must be idle from the hold to the capture. The file cannot say that
+//  a line's DMA is still due. A restore takes a high HSYNC as already served,
+//  so a save on the HSYNC rise would lose one line of DMA for good.
 //============================================================================
 
 module sna_save_capture
@@ -183,36 +187,30 @@ module sna_save_capture
 					end
 				end
 
-				S_ARMED: begin
+				// Hold the CPU at an instruction boundary and capture once the
+				// sample has settled. DMA can become due while the CPU is held.
+				// Then let go and try again at a later boundary.
+				S_ARMED, S_ALIGN: begin
 					if (!admit || save_req) begin
 						cancelled <= 1'b1;
+						hold      <= 1'b0;
 						state     <= S_IDLE;
 					end else if (insn_start_rising && !rampage_ok) begin
 						// The program paged in expansion RAM between request and
 						// boundary; the 128K dump would no longer match the header.
 						refused <= 1'b1;
 						state   <= S_IDLE;
-					end else if (insn_start_rising && snapshot_ready) begin
-						hold     <= 1'b1;
-						state    <= S_ALIGN;
-						if (sample_valid) begin
+					end else if (state == S_ALIGN || insn_start_rising) begin
+						hold  <= snapshot_ready;
+						state <= snapshot_ready ? S_ALIGN : S_ARMED;
+						if (snapshot_ready && sample_valid) begin
 							captured <= 1'b1;
 							header   <= assembled_header;
+							// No formatter on this path. An aborted save never reads
+							// this latch, so it needs neither a clear nor initial data.
 							if (plus_mode) plus_state <= plus_live;
 							state    <= S_HELD;
 						end
-					end
-				end
-
-				// Keep M1/T2 frozen until both timing owners have settled.
-				S_ALIGN: begin
-					if (sample_valid) begin
-						captured <= 1'b1;
-						header   <= assembled_header;
-						// No formatter on this path. An aborted save never reads
-						// this latch, so it needs neither a clear nor initial data.
-						if (plus_mode) plus_state <= plus_live;
-						state    <= S_HELD;
 					end
 				end
 

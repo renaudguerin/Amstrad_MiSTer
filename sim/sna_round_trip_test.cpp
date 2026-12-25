@@ -49,6 +49,7 @@ constexpr unsigned frame_clocks = 82 * 32 * clocks_per_character;
 struct Program {
     std::vector<uint8_t> ram = std::vector<uint8_t>(ram_size, 0);
     std::vector<uint8_t> header = std::vector<uint8_t>(header_size, 0);
+    std::vector<uint8_t> chunk;          // optional CPC+ payload
     unsigned at = 0;
     std::map<std::string, unsigned> label;
 
@@ -275,6 +276,10 @@ private:
 std::vector<uint8_t> image_of(const Program& p) {
     std::vector<uint8_t> image(p.header);
     image.insert(image.end(), p.ram.begin(), p.ram.end());
+    if (!p.chunk.empty()) {
+        for (unsigned b : {0x43, 0x50, 0x43, 0x2b, 0xf8, 0x08, 0, 0}) image.push_back(uint8_t(b));
+        image.insert(image.end(), p.chunk.begin(), p.chunk.end());
+    }
     return image;
 }
 
@@ -698,6 +703,77 @@ bool check_vsync_entry(bool plus, unsigned type) {
     return ok;
 }
 
+// DMA runs once per HSYNC rise. The file cannot say that a line's DMA is still
+// due, because the restore takes a high HSYNC as already served. A save that
+// holds the CPU just before the rise must therefore not capture on it, or every
+// later DMA interrupt comes one line late. INC BC ends between character edges,
+// which is what makes a save wait for the next one. A held HSYNC passes AE=0
+// again every 16 characters with nothing due, so AE cannot mark a fresh rise.
+bool check_dma_line() {
+    // INC BC takes two characters, so one of the two start positions ends an
+    // instruction just before the rise at C0=R2, whatever the handler takes.
+    struct Case { const char* name; bool held; unsigned start_c0, request_c0; };
+    bool ok = true;
+    for (const Case c : {Case{"request at R2-1, even start", false, 0, 45},
+                         Case{"request at R2-1, odd start", false, 1, 45},
+                         Case{"request in display", false, 0, 8},
+                         Case{"held HSYNC at AE=0", true, 9, 14}}) {
+        Program p(true, 3);
+        std::vector<uint8_t> regs = {63, 40, 46, 0x8e, 38, 0, 25, 30, 0, 7};
+        if (c.held) regs = {15, 10, 0, 0x80, 38, 0, 25, 30, 0, 7}; // [ASIC-HSYNC-COLLISION]
+        std::copy(regs.begin(), regs.end(), p.header.begin() + 0x43);
+        p.header[0xa9] = c.start_c0;
+        std::fill(p.ram.begin() + 0x8000, p.ram.end(), 0x03);  // INC BC
+        p.org(0x8000);
+        p.db({0xed, 0x56, 0xfb});                              // IM 1; EI
+        p.org(0x38);
+        p.db({0xfb, 0xc9});                                    // EI; RET
+        p.org(0x1000);
+        if (c.held) for (int i = 0; i < 64; ++i) p.db({0x10, 0x40}); // INT on every line
+        else p.db({0xff, 0x2f, 0x5a, 0x02, 0x33, 0x00, 0x11, 0x40}); // REPEAT; LOAD; LOAD; INT|LOOP
+        p.chunk.assign(0x8f8, 0);
+        p.chunk[0x8c0] = 255;   // PRI, outside the window
+        p.chunk[0x8d1] = 0x10;  // SAR0=1000. IVR=0: the acknowledge clears the INT
+        p.chunk[0x8df] = 1;     // channel 0 on
+        p.chunk[0x8f5] = 0xa0;
+        p.chunk[0x8f6] = 1;
+
+        const SavePoint sp = {c.name, 6 * 64 * clocks_per_character,
+            [=](const Bench& b, bool, const Program&) { return (b.obs.crtc & 0xff) == c.request_c0; },
+            [=](const std::vector<uint8_t>& s) {
+                return !c.held || ((s[0xb0] & 2) && !s[0xae]) ? std::string() : std::string("not held at AE=0");
+            }};
+        const Saved s = save(true, 3, p, sp);
+        Bench reference(true, 3), restored(true, 3);
+        start(reference, p);
+        for (uint64_t i = 0; i < s.edge; ++i) reference.tick();
+        restored.load(s.image, 64);
+        restored.until([&] { return restored.dut.sna_load; }, 4096, sp.name + ": apply");
+        restored.tick();
+        auto acknowledges = [](Bench& b) {
+            std::vector<int64_t> at;
+            bool old = false;
+            for (unsigned i = 0; i < 12 * 64 * clocks_per_character; ++i) {
+                b.tick();
+                const bool ack = m1_low(b.obs) && !((b.obs.cpu >> 26) & 1);
+                if (ack && !old) at.push_back(i);
+                old = ack;
+            }
+            return at;
+        };
+        const auto want = acknowledges(reference), got = acknowledges(restored);
+        require(want.empty() == c.held, sp.name + ": unexpected reference interrupts");
+        if (got == want) continue;
+        ok = false;
+        std::cout << "  " << c.name << ", saved C0=" << unsigned(s.image[0xa9]) << " AE="
+                  << unsigned(s.image[0xae]) << ": " << want.size() << " interrupts, restored "
+                  << got.size();
+        if (!want.empty() && !got.empty()) std::cout << ", first moved by " << got[0] - want[0] << " clocks";
+        std::cout << '\n';
+    }
+    return ok;
+}
+
 // A v1/v2 register file still programs R0. V3 counters must not affect it.
 void check_legacy(bool plus, unsigned type, const Saved& saved) {
     for (unsigned version : {1u, 2u}) {
@@ -723,27 +799,40 @@ int run(bool plus, unsigned type, const std::vector<std::string>& only) {
     const std::string machine = plus ? "Plus" : "CRTC" + std::to_string(type);
     const uint64_t window = 2 * frame_clocks;
 
+    auto selected = [&](const std::string& name) {
+        return only.empty() || std::find(only.begin(), only.end(), name) != only.end();
+    };
     std::vector<SavePoint> points;
     for (auto& sp : save_points(p, plus))
-        if (only.empty() || std::find(only.begin(), only.end(), sp.name) != only.end())
+        if (selected(sp.name))
             points.push_back(sp);
 
     int failures = 0;
-    if (type <= 1 && (only.empty() || std::find(only.begin(), only.end(), "vsync-match") != only.end())) {
+    bool ran_special = false;
+    if (type <= 1 && selected("vsync-match")) {
         if (type == 0) {
             for (auto point : {VsyncSave::Blocked, VsyncSave::Unmatched, VsyncSave::Expired})
                 if (!check_vsync_match(point)) ++failures;
         } else if (!check_vsync_match(VsyncSave::BeforeMid)) ++failures;
         std::cout << (failures ? "FAIL " : "PASS ") << machine << " vsync-match" << std::endl;
-        if (points.empty()) return failures ? 1 : 0;
+        ran_special = true;
     }
-    if (only.empty() || std::find(only.begin(), only.end(), "vsync-entry") != only.end()) {
+    if (selected("vsync-entry")) {
         const bool ok = check_vsync_entry(plus, type);
         failures += !ok;
         std::cout << (ok ? "PASS " : "FAIL ") << machine << " vsync-entry" << std::endl;
-        if (points.empty()) return failures ? 1 : 0;
+        ran_special = true;
     }
-    require(!points.empty(), "no matching save points");
+    if (plus && selected("dma-line")) {
+        const bool ok = check_dma_line();
+        failures += !ok;
+        std::cout << (ok ? "PASS " : "FAIL ") << machine << " dma-line" << std::endl;
+        ran_special = true;
+    }
+    if (points.empty()) {
+        require(ran_special, "no matching save points");
+        return failures ? 1 : 0;
+    }
     std::vector<Saved> saved;
     uint64_t last = 0;
     for (auto& sp : points) {

@@ -16,6 +16,7 @@ module b18_save_admission_test;
     reg dan_detach = 1'b0;
     reg dan_nce = 1'b1;
     reg save_req = 1'b0;
+    reg m1 = 1'b1, char_edge = 1'b1;
     reg [4:0] snap_mmu_rampage = 5'd3;
     reg [2:0] snap_mmu_rammap = 3'd0;
     reg save_ram128 = 1'b0;
@@ -64,7 +65,7 @@ module b18_save_admission_test;
         .halt_n(halt_n),
         .cpu_reg(cpu_reg),
         .hw_hdr({1080{1'b0}}),
-        .m1(1'b1), .char_edge(1'b1),
+        .m1(m1), .char_edge(char_edge),
         .hold(save_hold),
         .captured(captured),
         .refused(refused),
@@ -99,6 +100,16 @@ module b18_save_admission_test;
         step();
         insn_start = 1'b0;
         #1;
+    endtask
+
+    // Enter M1 with its character edge still to come, so that the save holds
+    // the CPU and waits.
+    task automatic boundary_before_edge;
+        char_edge = 1'b0;
+        m1 = 1'b0; step();
+        m1 = 1'b1; step();
+        instruction_boundary();
+        check(save_hold && !captured, "save must hold the CPU until the character edge");
     endtask
 
     task automatic load_cartridge;
@@ -198,6 +209,30 @@ module b18_save_admission_test;
         request_save();
         check(cancelled && !busy, "second press must cancel a postponed save");
         snapshot_ready = 1'b1;
+
+        // DMA can become due while the save holds the CPU. The save must let
+        // go, stay armed and capture at a later instruction. A second press
+        // must cancel it both during the hold and after the release.
+        for (int press = 0; press < 3; press++) begin
+            request_save();
+            boundary_before_edge();
+            if (press != 1) begin
+                snapshot_ready = 1'b0;
+                char_edge = 1'b1;
+                repeat (16) step();
+                check(busy && !save_hold && !captured, "DMA due at the edge must postpone the save");
+            end
+            if (press != 0) begin
+                request_save();
+                check(cancelled && !busy && !save_hold, "second press must cancel a held or postponed save");
+            end
+            snapshot_ready = 1'b1;
+            char_edge = 1'b1;
+            repeat (16) step();
+            instruction_boundary();
+            check(captured == (press == 0), "only an uncancelled postponed save may capture");
+            release_save();
+        end
 
         request_save();
         check(busy, "Plus save must arm before cartridge load starts");
