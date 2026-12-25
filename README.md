@@ -183,7 +183,7 @@ without enlarging the picture.
 - A USB or PS/2 mouse appears to software as a Kempston, Symbiface II and Multiplay mouse at once (**Expansions → Mouse (Kempston/SF2/MP)**, on by default; MP is Multiplay). **Expansions → AMX Mouse** instead turns mouse movement into joystick 1 signals, as the AMX mouse does through the joystick port, for AMX-era software such as AMX Art.
 - Plus and GX4000 cartridge loading, ASIC palette and sprites, split screen and scrolling, raster interrupts, and three channel audio DMA.
 - Selectable classic CRTC profiles and sync filtering.
-- Classic CPC and CPC+ snapshot loading. **Developer → Save snapshot** captures a classic, Plus or GX4000 machine to DDR3. Retrieve it with the [host tool](docs/README.md#snapshots).
+- Classic CPC and CPC+ snapshot loading. **Developer → Save snapshot** captures a classic, Plus or GX4000 machine to DDR3. [Getting the file](docs/README.md#snapshots) needs a MiSTer Main with Amstrad snapshot support or the host tool.
 
 Compatibility and hardware accuracy vary by title and feature. Please include the core release or commit, machine model, media, reproduction steps and a photograph or capture in [bug reports](https://github.com/renaudguerin/Amstrad_MiSTer/issues).
 

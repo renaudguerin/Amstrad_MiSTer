@@ -123,12 +123,12 @@ localparam CONF_STR = {
 	"P6,Developer;",
 	"P6-;",
 	"P6O[37],SSM markers,Off,On;",
-	"P6T[38],Save snapshot;",
+	"P6R[38],Save snapshot;",
 
 	"-;",
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
-	"I,Snapshot saved,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge,Plus ROM refused;",
+	"I,Snapshot captured in DDR3,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge,Plus ROM refused;",
 	"V,v",`BUILD_DATE
 };
 
@@ -205,6 +205,7 @@ wire        ioctl_wait;
 // driven beside the save logic below the SSM marker.
 reg         save_info_req = 1'b0;
 reg   [7:0] save_info = 8'd0;
+wire        save_done;
 
 wire [10:0] ps2_key;
 wire [24:0] ps2_mouse;
@@ -296,6 +297,12 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 	.ioctl_index(file_index),
 	.ioctl_file_ext(ioctl_file_ext),
 	.ioctl_wait(ioctl_wait),
+
+	// Ask Main to write the finished snapshot to SD. It checks the index, which
+	// is that of the "F6,SNA" entry, and reads the file from DDR3, so
+	// ioctl_upload and ioctl_din stay unused.
+	.ioctl_upload_req(save_done),
+	.ioctl_upload_index(8'd6),
 
 	.info_req(save_info_req),
 	.info(save_info)
@@ -1927,8 +1934,9 @@ assign DDRAM_CLK = clk_sys;
 // boundary while video timing continues. sna_save_capture associates the
 // CPU state with the selected CRTC's character edge. The save stream
 // reads RAM through the SDRAM cartridge port, publishes the image to
-// DDR3 at 0x3E000000 and releases the CPU. scripts/hardware-loop/sna_pull.py
-// retrieves the image over SSH.
+// DDR3 at 0x3E000000 and releases the CPU. save_done then asks Main to write
+// the file to SD. A Main without Amstrad support ignores the request, and
+// scripts/hardware-loop/sna_pull.py still retrieves the image over SSH.
 
 reg old_save_osd = 1'b0;
 always @(posedge clk_sys) old_save_osd <= status[38];
@@ -1955,7 +1963,7 @@ wire [2047:0]    save_header;
 wire [1035:0]    save_plus_state;
 wire [4:0]       save_asic_word_index;
 wire [63:0]      save_asic_word;
-wire             save_captured, save_refused, save_cancelled, save_done;
+wire             save_captured, save_refused, save_cancelled;
 
 sna_hw_header save_hw_header
 (
@@ -2136,7 +2144,8 @@ sna_ddr_mux save_ddr_mux
 	.ddram_busy(DDRAM_BUSY)
 );
 
-// OSD feedback, 1-based into the CONF_STR "I," entry: snapshot saved,
+// OSD feedback, 1-based into the CONF_STR "I," entry: snapshot captured
+// (a Main that writes the file reads this one and shows the file name instead),
 // refused, cancelled; cartridge refused (a refused CRO keeps the previous
 // cartridge, a refused CPR leaves none), cartridge loaded with ROMs it
 // cannot hold, or a classic ROM set loaded with ROMs it did not place;

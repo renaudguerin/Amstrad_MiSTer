@@ -78,8 +78,13 @@ and Gate Array before restoring a classic image. The file does not record
 the Gate Array. Supply the same firmware and expansion
 ROMs. For a Plus image, apply its model and load its cartridge first.
 
-**Developer → Save snapshot** publishes a v3 image to DDR3. The
-[host reader](../scripts/hardware-loop/sna_pull.py) copies it out over SSH.
+**Developer → Save snapshot** closes the menu, publishes a v3 image to DDR3
+and asks MiSTer Main to save it. A Main with Amstrad snapshot support
+writes `saves/Amstrad/snapshot_001.sna`, using the first free number, and
+shows the file name. The released Main has no such support yet. It shows
+"Snapshot captured in DDR3" and writes no file. The
+[host reader](../scripts/hardware-loop/sna_pull.py) copies the image out
+over SSH with either Main.
 The image contains a 256-byte header, 64 or 128 KiB of RAM and, on Plus
 and GX4000, a `CPC+` chunk. [Restore limits](known-issues.md)
 

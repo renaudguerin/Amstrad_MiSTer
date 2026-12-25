@@ -310,6 +310,109 @@ module hps_loader_test;
         notice(expected);
     endtask
 
+    // Save snapshot as Main sees it. The CPU stub never fetches, so supply the
+    // instruction boundary. Capture, stream, DDR3 port and hps_io are real.
+    localparam bit [63:0] CPC464 = 64'd2 << 4;
+    localparam bit [15:0] SNA_REQUEST = {8'd6, 8'd1}; // upload index of the SNA slot, pending
+    localparam bit [28:0] SLOT_WORD = 29'h07C0_0000;  // 0x3E000000 in 64-bit words
+    bit [63:0] slot_gen, slot_len;
+    int slot_writes;
+    always @(posedge clk) if (dut.DDRAM_WE && !dut.DDRAM_BUSY) begin
+        slot_writes++;
+        if (dut.DDRAM_ADDR == SLOT_WORD) slot_gen = dut.DDRAM_DIN;
+        if (dut.DDRAM_ADDR == SLOT_WORD + 1) slot_len = dut.DDRAM_DIN;
+    end
+
+    task automatic upload_request(input bit [15:0] expected, input string when_read);
+        uio = 1;
+        word_in('h3c);             // UIO_CHK_UPLOAD
+        if (bus[15:0] != expected)
+            $fatal(1, "upload request %h expected %h %s", bus[15:0], expected, when_read);
+        deselect();
+    endtask
+
+    task automatic press_save;
+        status(CPC464 | (64'd1 << 38));
+        status(CPC464);
+    endtask
+
+    task automatic start_save;
+        press_save();
+        force dut.m1 = 1'b0;
+        repeat (4) @(negedge clk);
+        force dut.m1 = 1'b1;
+        force dut.cpu_insn_start = 1'b1;
+        for (int i = 0; i < 4096 && slot_gen != '1; i++) @(negedge clk);
+        force dut.cpu_insn_start = 1'b0;
+        if (slot_gen != '1) $fatal(1, "save did not start");
+    endtask
+
+    task automatic finish_save(input bit [63:0] generation, input bit polling = 1);
+        int polls;
+        // Main polls on every pass of its loop, including during the save.
+        while (slot_gen == '1) begin
+            if (polling) upload_request(0, "before the file was complete");
+            repeat (500) @(negedge clk);
+            if (++polls > 20000) $fatal(1, "save did not finish");
+        end
+        if (slot_gen != generation || slot_len != 64'h4040)
+            $fatal(1, "slot generation %h length %h", slot_gen, slot_len);
+    endtask
+
+    task automatic snapshot_requests;
+        int prev;
+        status(CPC464 | 1);
+        status(CPC464);
+        notice(8); // left by the Plus reset above
+        upload_request(0, "before any save");
+
+        // The Dandanator attached above excludes saving.
+        press_save();
+        notice(2);
+        upload_request(0, "after a refused save");
+        status(CPC464 | (64'd1 << 32));
+        status(CPC464);
+        if (slot_writes != 0) $fatal(1, "a refused save wrote to DDR3");
+
+        start_save();
+        finish_save(1);
+        upload_request(SNA_REQUEST, "after a save");
+        upload_request(0, "after Main read the request");
+        notice(1); // for a Main that does not read requests
+        notice(0);
+
+        // A Main that does not read requests leaves one pending, not two.
+        slot_gen = 0;
+        start_save();
+        finish_save(2, 0);
+        slot_gen = 0;
+        start_save();
+        finish_save(3, 0);
+        upload_request(SNA_REQUEST, "after two saves");
+        upload_request(0, "after one read for two saves");
+        notice(1);
+
+        // A second press before the instruction boundary cancels.
+        prev = slot_writes;
+        press_save();
+        press_save();
+        notice(3);
+        upload_request(0, "after a cancelled save");
+        if (slot_writes != prev) $fatal(1, "a cancelled save wrote to DDR3");
+
+        // Reset part way through leaves an invalid slot and asks for nothing.
+        start_save();
+        repeat (20000) @(negedge clk);
+        status(CPC464 | 1);
+        status(CPC464);
+        repeat (20000) @(negedge clk);
+        if (slot_gen != '1) $fatal(1, "aborted save published a file");
+        upload_request(0, "after an aborted save");
+        notice(0);
+        release dut.m1;
+        release dut.cpu_insn_start;
+    endtask
+
     task automatic board_uploads;
         status(SLOT | 1);
         status(SLOT);
@@ -359,7 +462,8 @@ module hps_loader_test;
         held_user_cart('h48);
         board_uploads();
         status_upper_preserved();
-        $display("PASS Plus board uploads and clear, tape relock and firmware, tape, Dandanator, slot ROM, CPR and CRO host address boundaries");
+        snapshot_requests();
+        $display("PASS snapshot upload requests, Plus board uploads and clear, tape relock and firmware, tape, Dandanator, slot ROM, CPR and CRO host address boundaries");
         $finish;
     end
 endmodule

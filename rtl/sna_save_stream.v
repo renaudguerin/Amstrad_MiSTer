@@ -2,13 +2,11 @@
 //  SNA snapshot DDR3 save stream (B18 slice 4b).
 //
 //  Transport decision:
-//  The core writes the snapshot into a private DDR3 slot at
-//  0x3E000000 and a host script pulls it over SSH via /dev/mem; the C64-style
-//  ioctl_upload_req route was considered and is not preferable, because MiSTer
-//  Main polls UIO 0x3C only for C64/C128 and arcade NVRAM with bespoke per-core
-//  handlers, so it would need new Amstrad-specific Main code, and Main's
-//  automatic save-state copy to SD needs an FS load that would take over SD
-//  slot 0, which is drive A here (see the SNA save design "Why not SD directly").
+//  The core writes the snapshot into a private DDR3 slot at 0x3E000000.
+//  `done` then raises hps_io's upload request, and Main copies the slot to a
+//  file. With a Main that has no Amstrad handler, sna_pull.py reads the same
+//  slot over SSH. Main's automatic save-state copy is not used, because it needs
+//  an FS load that would take over SD slot 0, which is drive A here.
 //
 //  Publication order:
 //  1. word 0 = 64'hFFFF_FFFF_FFFF_FFFF (invalid generation)
