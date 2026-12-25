@@ -2667,13 +2667,60 @@ from 21 December](#machine-identification).
 - **Measured on published photographs.** SHAKER 2.6 D7 (0383–0387) moves R2
   between two values on alternate lines of a 100-line band. The
   [SHAKER](https://shaker.logonsystem.eu/) photographs show an original CPC
-  with CRTC 0 and its colour monitor. The specimen is not the one used from
-  21 December. Once settled, the text and checkerboard of the band stay sharp
-  on all five pages. The left paper edge is about 7 dots right of its
-  undisturbed line on A4 and 8 left on A5, read against the paper above and
-  below. The band's rows on A1–A3 gave no reliable edge. The D6 half-character
-  scroll (0381, 0382) alternates R3=5 and 4 as well, and its text is sharp in
-  the one scroll position that was photographed.
+  with CRTC 0 and its colour monitor, a different specimen from the one
+  below. Once settled, the text and checkerboard of the band look sharp
+  on all five pages. The left paper edge relative to the paper above and
+  below gave +7.2 dots on A4 and −8.5 on A5. The band's rows on A1–A3
+  gave no reliable edge. The D6 half-character scroll (0381, 0382)
+  alternates R3=5 and 4 as well. Its text is sharp in the one scroll
+  position that was photographed.
+- **Measured on 25 December 2026.** SHAKER 2.6 on a CPC 6128 identified
+  on screen as CRTC 0, with a CTM644. JPEGs 5355–5366 are in
+  `local/captures/shaker-ctm-6128-t0-20261225/previews/`. D7 A1–A5
+  (0383–0387, 5357–5361) show hex digits and B1–B5 (0388–038C, 5362–5366)
+  show bars. Both end in a checkerboard. Matching R2 captions do not
+  establish write order. The last two columns are comparisons for A only.
+
+  | D7 | R2 pair | Frame R2 | Checker A | Checker B | White exit A / B | MiSTer 902 | Receiver bench |
+  |---|---|---|---:|---:|---:|---:|---:|
+  | 1 | 2E/2F | 2E | −6.4 | −5.3 | −6.1 / −6.5 | −7 | −8 |
+  | 2 | 2E/30 | 2E | −13.7 | −13.5 | −14.3 / −14.5 | −15 | −16 |
+  | 3 | 2E/30 | 2F | +1.6 | +1.9 | +1.4 / +1.7 | +1 | 0 |
+  | 4 | 2E/31 | 30 | +3.3 | +3.5 | +3.6 / +3.3 | +2 | +1 |
+  | 5 | 2E/32 | 30 | −12.4 | −12.4 | −12.8 / −12.0 | −14 | −15 |
+
+  Each page has its own reference. The optical position averages the two
+  paper edges in the settled checker (roughly paper rows 138–160), relative
+  to a quadratic fitted above and below the band on each side. The eight-dot
+  checker repeat gives the local scale. White paper either side of the
+  return gives an independent check on the step. Allow about **±2 dots**
+  for absolute placement from the spread between sides and methods. The
+  decimals distinguish estimates. A single edge can be further out.
+
+  A smaller displacement alternates inside the paper. After accounting for
+  programmed checker flips and the repeated rows at eight-line joins, the
+  swing near the left, centre and right is about 0.3/0.5/0.7 dots peak to
+  peak on pair 1, 0.5/0.9/1.3–1.4 on 2–3 and 0.6/1.0–1.1/1.5 on 4–5.
+  The red bars confirm the increase across the screen, with slightly
+  smaller amplitudes. The outer rim is separate. The photographs do not
+  identify which sync tip goes with which row. In the earlier red bar
+  strip, the centre also drifts about 2½ dots left on B5, against less
+  than 0.3 dot on B1–B4.
+
+  D6 0381 (Mode 1, 5355) and 0382 (Mode 0, 5356) show coherent letters.
+  In four-character samples on the complete upper lines, odd ink rows
+  lie within half a dot of the mean of their neighbours. Whole letters drift
+  about two and four dots left respectively down the image relative to
+  the white field, with about a dot of geometric uncertainty. These
+  stills establish neither the scroll phase nor motion between fields.
+- **MiSTer check, 25 December 2026.** Build 902 (`6624cc76`, Type 0,
+  CRT response) gave the D7 offsets above at the first non-border pixel
+  on PNG rows 178–203 relative to row 90. Rows 212–218 agree. A5 moves
+  from −12 to −15 between rows 138 and 150 while A1–A4 hold steady.
+  This resembles the slower B5 entry, though the patterns differ. On
+  D6 Mode 1, all five sampled stem rows stayed at 196 in each of nine
+  samples where the earlier build alternated between 197 and 195.
+  There is no matching Mode 0 board capture here.
 - **Simulated, not measured.** The pulse widths and positions come from
   replaying the disk on this core: 256, 197, 133 and 69 clocks for R3=6, 5, 4
   and 3. No oscilloscope trace of the Gate Array output exists.
@@ -2686,16 +2733,25 @@ from 21 December](#machine-identification).
   clocks before half a line, where the pull is away from it. The pull is
   linear in the distance from that zero, up to a limit proportional to the
   tip's width above 18 clocks. Pulls add, and a constant bias gives the
-  free-run drift. The line follows the mean of the last two windows. A pull
-  that alternates from line to line therefore cancels, as D6 and D7 need, and
-  the return starts gently, as on D8 and HOLD: the first step of the D8 return
+  free-run drift. The line follows the mean of the last two windows. This
+  cancels the alternating component of the pull and starts the return
+  gently, as on D8 and HOLD. The first step of the D8 return
   is 0.3 dots off, against 2.6 without the mean. In this rule the pair of page
   02 drifts freely because its two pulls cancel. The photographs show the
   equal rates, not the cancellation.
 - **Tested by** `crt-response-test` and `crt-response-d3-sweep`.
-  `ctm644_alternating_sync` drives the D6 and D7 pulses, taken from both
-  programs on this core, and allows one dot between adjacent lines. It keeps
-  the A4 and A5 positions, a known miss, within 8 dots of the photographs.
+  `ctm644_alternating_sync` drives pulse patterns from the core's D6
+  and D7 replay. It checks registration and recovery and allows one dot
+  between adjacent settled lines. D6 covers equal and split R2 with R3
+  alternating between 5 and 4. Neither train identifies the photographed
+  phase. For D7 the bench averages the displayed RGB ramp displacement
+  over 60 settled lines relative to the undisturbed ramp. This sits
+  one dot left of the rendered MiSTer edge on all five A pages. The
+  regression ceiling against each A checker is **3 dots**, allowing the
+  two dots of optical uncertainty and that observed one-dot difference.
+  No offset is applied. B and the white exit corroborate the placement.
+  The published specimen retains its separate 8-dot limits against the
+  original +7 and −8 targets for A4 and A5.
   `ctm644_pairs` replays `crt_response_pair.h` within 6 dots RMS, except page
   06. `ctm644_pair06_settled` scores page 06 at field 32, once its picture
   repeats, and records a known miss. The sweep checks first and third fields
@@ -2709,13 +2765,18 @@ from 21 December](#machine-identification).
   On 06 the upper ruler moved 42 dots between its extremes on paper lines
   22–77. The CTM644 photograph shows a steady upper ruler.
 - **Open.** The slopes, limits, antiphase point and loop filter are fitted.
-  - D7 A4 and A5 settle at +1 and −15 dots, where the photographs show about
-    +7 and −8. The pull reaches its limit 20 dots from lock, and these pages
-    alternate by 48 and 64 dots. The two positions need a linear range of
-    about 25 dots, but a limit that high returns too fast after a gap (D8).
-    That monitor may also differ from ours. Photograph D7 A1–A5 on the CTM644
-    of 21 December with one camera position to tell a different monitor from a
-    wrong rule.
+  - D7 A4–A5 spacing is about 16 dots in both sets of photographs and on
+    MiSTer. The common shift differs. The 25 December controls A1–A3 also
+    lie slightly right of the MiSTer edge. They give no reason to move
+    A4 and A5 alone by five or six dots to fit the published left edge.
+    Extending the model's linear range from about 20 dots to 25 to fit
+    that edge also makes D8 return too fast. The specimen, setup and
+    choice of edge remain confounded. A single whole-dot shift per line
+    cannot reproduce the small swing that varies across the paper.
+    Repeat with a fixed camera, both edges, steady paper
+    at R2=30 and the wide pairs in both orders. Capture C-SYNC and an RGB
+    edge together to identify electrical phase. A burst across D6 scroll
+    phases would test whether the strokes stay together throughout.
   - Page 06 does not come to rest between bands. With both pictures placed on
     their own upper ruler, the model is 13.3 dots RMS away over paper lines
     22–214 at field 32, but its upper ruler moves 46 dots where the

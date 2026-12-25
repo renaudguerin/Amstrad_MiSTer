@@ -812,25 +812,30 @@ static void ctm644_p1() {
     }
     std::printf("PASS CTM644 P1: %d/%d/%d dots\n",d[99]-d[59],d[139]-d[99],d[199]-d[139]);
 }
-// HARDWARE VERIFIED [VID-CTM-TRACK]: sync that changes place on every other line moves the
-// whole picture. It does not tear it. SHAKER 2.6 D7 swaps R2 between two values on
-// alternate lines of a 100-line band. The published photographs of an original
-// CPC and colour monitor (0383..0387) keep the text and the checkerboard of the
-// band sharp once it has settled. The D6 half-character scroll (0381, 0382)
-// alternates the width as well. Its text is sharp in the scroll position
-// photographed; the other positions follow the same rule.
-// The pulses are those of both programs replayed on this core: D7 as clocks
-// from the position outside the band, D6 at R3=5/4 with R2 equal or one apart.
-// MODEL LIMIT [VID-CTM-TRACK]: A4 and A5 settle 6 and 7 dots left of the paper
-// edge in the photographs, a known miss. The ceiling stops it from growing.
+// HARDWARE VERIFIED [VID-CTM-TRACK]: SHAKER 2.6 on a CPC 6128, CRTC 0 and
+// CTM644 (2026-12-25). D7 A1..A5 (0383..0387, JPEGs 5357..5361) give the
+// settled checker position from both paper edges, relative to the same page
+// outside the band. D6 (0381/0382, 5355/5356) shows coherent letter strokes.
+// Replay the core's pulse patterns in clocks from the undisturbed rise.
+// D6 alternates R3=5/4 with R2 equal or one apart. The stills don't identify
+// scroll phase, so neither train has an absolute position target.
+// MODEL LIMIT [VID-CTM-TRACK]: one shift per line cannot reproduce the small
+// D7 alternation that grows across the screen. Keep the one-dot step limit.
 static void ctm644_alternating_sync() {
     constexpr int first=40, band=100, settled=40;
-    constexpr double ceiling=8;
-    struct Page { const char* name; Pulse even, odd; double photo=NAN; };
+    // Allow ~2 dots optical uncertainty plus the one dot between this ramp
+    // and build 902's rendered edge on all five pages. Don't shift the data.
+    // The published SHAKER specimen keeps its separate left-edge ceiling.
+    constexpr double ctmCeiling=2+1, publishedCeiling=8;
+    struct Page { const char* name; Pulse even, odd; double checker, published=NAN; };
     static const Page pages[]={
-        {"D7 A1",{0,256},{64,256}}, {"D7 A2",{0,256},{128,256}}, {"D7 A3",{-64,256},{64,256}},
-        {"D7 A4",{-128,256},{64,256},7}, {"D7 A5",{-128,256},{128,256},-8},
-        {"D6 same R2",{0,197},{0,133}}, {"D6 two R2",{-32,197},{32,133}}};
+        {"D7 A1",{   0,256},{ 64,256}, -6.4},
+        {"D7 A2",{   0,256},{128,256},-13.7},
+        {"D7 A3",{ -64,256},{ 64,256}, +1.6},
+        {"D7 A4",{-128,256},{ 64,256}, +3.3, +7},
+        {"D7 A5",{-128,256},{128,256},-12.4, -8},
+        {"D6 same R2",{0,197},{0,133},NAN},
+        {"D6 two R2",{-32,197},{32,133},NAN}};
     bool passed=true;
     for(const Page& p:pages) {
         Monitor m; m.lines=first+band+42;
@@ -839,19 +844,25 @@ static void ctm644_alternating_sync() {
             m.ga.push_back({long(n)*4096+512+q.rise,q.width});
         }
         const auto d=displayed(m);
-        int step=0;
-        double plateau=0;
+        const int base=d[first], recovered=d[first+band+40];
+        require(base!=INT_MIN && recovered!=INT_MIN,"alternating sync reference lines displayed",first);
+        int step=0, sum=0;
         for(int n=first+settled;n<first+band;n++) {
+            require(d[n-1]!=INT_MIN && d[n]!=INT_MIN,"alternating sync band displayed",n);
             step=std::max(step,std::abs(d[n]-d[n-1]));
-            plateau+=double(d[n])/(band-settled);
+            sum+=d[n]-base;
         }
-        // One dot is the display quantum.
-        const bool ok=step<=1 && d[first]==0 && std::abs(d[first+band+40])<=1 &&
-            (std::isnan(p.photo) || std::fabs(plateau-p.photo)<=ceiling);
-        std::printf("%s %s: adjacent lines within %d dots, plateau %+.1f\n",ok ? "PASS" : "FAIL",p.name,step,plateau);
+        const double plateau=double(sum)/(band-settled);
+        const bool ok=step<=1 && base==0 && std::abs(recovered)<=1 &&
+            (std::isnan(p.checker) || std::fabs(plateau-p.checker)<=ctmCeiling) &&
+            (std::isnan(p.published) || std::fabs(plateau-p.published)<=publishedCeiling);
+        std::printf("%s %s: adjacent lines within %d dots, plateau %+.1f",ok ? "PASS" : "FAIL",p.name,step,plateau);
+        if(!std::isnan(p.checker)) std::printf(", CTM644 error %+.1f (limit %.0f)",plateau-p.checker,ctmCeiling);
+        if(!std::isnan(p.published)) std::printf(", published error %+.1f (limit %.0f)",plateau-p.published,publishedCeiling);
+        std::puts("");
         passed &= ok;
     }
-    require(passed,"alternating sync moves the picture without tearing it",0);
+    require(passed,"alternating sync registration, coherence and recovery",0);
 }
 // PULSE.DSK (crt_response_pulse.h, HARDWARE VERIFIED [VID-CTM-WEAK]): which tips the sync
 // separator lets through. 69-clock extras move nothing beside a wider primary
