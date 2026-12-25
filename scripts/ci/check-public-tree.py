@@ -100,6 +100,8 @@ PUBLIC_SCRIPTS = {
     "scripts/diagnostics/plus_sprite.py",
     "scripts/diagnostics/plus_window_probe.asm",
     "scripts/diagnostics/plus_window_probe.py",
+    "scripts/diagnostics/plus_xentry.asm",
+    "scripts/diagnostics/plus_xmove.asm",
     "scripts/diagnostics/plus_hw_probes.asm",
     "scripts/diagnostics/plus_hw_probes.py",
     "scripts/diagnostics/plus_hw_probes_sim.cpp",

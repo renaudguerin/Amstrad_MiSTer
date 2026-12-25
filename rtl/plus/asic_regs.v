@@ -41,6 +41,7 @@ module asic_regs
 	input        reset,
 
 	// CPU-side memory bus into the enabled page
+	input        phi_en_n,     // falling CPU clock enable, every four dots
 	input        asic_cs,      // Plus ASIC window select, independent of mem_rd and mem_wr
 	input        mem_wr,
 	input        mem_rd,
@@ -115,10 +116,6 @@ module asic_regs
 	output   [6:0] snap_dcsr,    // DCSR without bit 3 (dma_exec)
 
 	output [159:0] spr_x_view,   // sprite n X[9:0] at [n*10 +: 10]
-	// Pulses on the first clock of a new X. Writing the value already held is
-	// not a move.
-	output reg       spr_x_moved,
-	output reg [3:0] spr_x_moved_idx,
 	output [143:0] spr_y_view,   // sprite n Y[8:0] at [n*9 +: 9]
 	output  [63:0] spr_mag_view, // sprite n magnification at [n*4 +: 4]
 
@@ -432,7 +429,12 @@ module asic_regs
 					3'd2: spr_y_lo[eff_addr[6:3]] <= eff_data;
 					// +3 stores Y high only (see the header)
 					3'd3: spr_y_hi[eff_addr[6:3]] <= eff_data[0];   // 9-bit signed
-					default: spr_mag[eff_addr[6:3]] <= eff_data[3:0]; // +4..+7 all write magnification
+					// HARDWARE VERIFIED [ASIC-SPRITE-ROW]: vertical 2x/4x changes lag Y by about four dots.
+					// MODEL LIMIT [ASIC-SPRITE-ROW]: sample both scales on the next falling PHI.
+					// T80pa asserts /WR just after a falling PHI and holds it
+					// through the next one, even in Fast. WAIT repeats the
+					// same store. Snapshot bytes have their own strobe.
+					default: if (sna_wr || phi_en_n) spr_mag[eff_addr[6:3]] <= eff_data[3:0];
 					endcase
 				end
 				else if (r_pal) begin
@@ -632,16 +634,6 @@ module asic_regs
 		.snap_addr  (snap_spr_addr),
 		.snap_rdata (snap_spr_read)
 	);
-
-	// Compare before the write lands. A strobe held for several clocks finds
-	// its own value from the second one, so each move gives one pulse.
-	wire [3:0] spr_n = eff_addr[6:3];
-	wire spr_x_differs = (eff_addr[2:0] == 3'd0) ? (spr_x_lo[spr_n] != eff_data) :
-	                     (eff_addr[2:0] == 3'd1) && (spr_x_hi[spr_n] != eff_data[1:0]);
-	always @(posedge clk) begin
-		spr_x_moved <= !reset && eff_cs && r_sprreg && spr_x_differs;
-		if (r_sprreg && eff_cs) spr_x_moved_idx <= spr_n;
-	end
 
 	// Any CPU cycle inside the sprite images (&4000-&4FFF), read or write
 	assign spr_acc_en   = asic_cs && (mem_rd || mem_wr) && (wsel == 2'b00);

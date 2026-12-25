@@ -13,6 +13,7 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 	input         hwrap,
 
 	// CPU memory bus into the enabled ASIC page.
+	input         phi_en_n,
 	input         asic_cs,
 	input         mem_wr,
 	input         mem_rd,
@@ -79,8 +80,6 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 	wire        spr_wr_en;
 	wire [11:0] spr_wr_addr;
 	wire [3:0]  spr_wr_data;
-	wire        spr_x_moved;
-	wire [3:0]  spr_x_moved_idx;
 
 	// B8-3: no legacy palette events in this fixture; shadows held at GA
 	// reset values (INKR=0, border=16) for the one-shot reset import only.
@@ -94,6 +93,7 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 	asic_regs regs (
 		.clk(clk),
 		.reset(reset),
+		.phi_en_n(phi_en_n),
 		.asic_cs(asic_cs),
 		.mem_wr(mem_wr),
 		.mem_rd(mem_rd),
@@ -131,8 +131,6 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(),
 		.snap_pal(), .snap_dcsr(),
 		.spr_x_view(spr_x_view),
-		.spr_x_moved(spr_x_moved),
-		.spr_x_moved_idx(spr_x_moved_idx),
 		.spr_y_view(spr_y_view),
 		.spr_mag_view(spr_mag_view),
 		.spr_pal_view(spr_pal_view),
@@ -170,8 +168,6 @@ module p4_sprites_regs_test_top #(parameter [9:0] H_ORIGIN_DOTS = 10'd0) (
 		.SPR_X(spr_x_view),
 		.SPR_Y(spr_y_view),
 		.SPR_MAG(spr_mag_view),
-		.SPR_X_MOVED(spr_x_moved),
-		.SPR_X_IDX(spr_x_moved_idx),
 		.SPR_PAL(spr_pal_view),
 		.ACC_EN(spr_acc_en),
 		.ACC_IDX(spr_acc_idx),

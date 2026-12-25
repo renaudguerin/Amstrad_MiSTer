@@ -30,7 +30,6 @@ module crt_response_test_top (
         .CLOCK(clk),.PIXEN(ce_16),.CLKEN(ce_16 && dot[3:0]==15),
         .HWRAP(ce_16 && dot==1023),.nRESET(!reset),.LINE(line[9:3]),.ROW(line[4:0]),
         .SPR_X(160'd16),.SPR_Y(144'd8),.SPR_MAG(64'd5),.SPR_PAL(180'h124),
-        .SPR_X_MOVED(1'b0),.SPR_X_IDX(4'd0),
         .ACC_EN(1'b0),.ACC_IDX(4'd0),.spr_wr_en(1'b1),.spr_wr_addr({4'd0,pixel}),.spr_wr_data(4'd1),
         .SPR_EN(spr_en),.SPR_RGB(spr_rgb),.SPR_IDX(),.SPR_WIN()
     );

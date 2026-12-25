@@ -478,12 +478,10 @@ void audit_ga_readback() {
     std::cout << "PASS PA1: production T80 from SDRAM 78/40/50/58/60/68/78; opcode palettes and PPI/CRTC/FDC controls" << std::endl;
 }
 
-// A CPU write to a sprite shows in the dot in which its strobe starts, and that
-// dot is a whole one: the strobe starts on the first clock after the 16 MHz dot
-// enable. asic_sprites relies on this for its three-clock pipeline. Sampled at
-// the registered RGB output, for X, colour and pixel writes, single and stacked
-// writes, in RAM code with normal waits and with Fast. The four padded copies of
-// the loop walk the CPU phases.
+// The CPU strobe starts on the first clock after the 16 MHz dot enable.
+// At registered RGB, X, colour and pixel writes show on that dot and
+// magnification four dots later (ASIC-SPRITE-ROW). Run RAM code with
+// normal waits and Fast. The four padded copies walk the CPU phases.
 void sprite_write_dot() {
     for (const bool fast : {false, true}) {
         Harness h;
@@ -508,12 +506,15 @@ void sprite_write_dot() {
         for (uint8_t b : {0xff,0,0xff,0x77,0xb3,0x51,0xa8,0xd4,
                           0x62,0x39,0x9c,0x46,0x2b,0x15,0x8a,0xcd}) out(0xbc00, b);
         out(0x7f00, 0xb8);
-        // Black screen and border. Every sprite pixel is colour 1; sprite 0's is 2.
+        // Black screen and border. Colour 1 except sprite 0 (green)
+        // and the bottom eight source rows of sprite 15 (yellow).
         for (unsigned a = 0x6400; a < 0x6422; ++a) write(a, 0);
         write(0x6422, 0x0f); write(0x6423, 0);
         write(0x6424, 0x00); write(0x6425, 0x0f);
+        write(0x6426, 0xf0); write(0x6427, 0x0f);
         emit({0x21,0x00,0x40, 0x36,1, 0x11,0x01,0x40, 0x01,0xff,0x0f, 0xed,0xb0});
         emit({0x21,0x00,0x40, 0x36,2, 0x11,0x01,0x40, 0x01,0xff,0x00, 0xed,0xb0});
+        emit({0x21,0x80,0x4f, 0x36,3, 0x11,0x81,0x4f, 0x01,0x7f,0x00, 0xed,0xb0});
         // 64x64 sprites tile 512x128 dots.
         for (unsigned n = 0; n < 16; ++n) {
             write(0x6000 + 8*n, 64 * (n & 7)); write(0x6001 + 8*n, (64 * (n & 7)) >> 8);
@@ -523,8 +524,11 @@ void sprite_write_dot() {
         for (unsigned pad = 0; pad < 4; ++pad) {
             for (unsigned i = 0; i < 6; ++i) {
                 write(0x6422, i & 1 ? 0x0f : 0xf0);       // colour 1: blue, red
-                write(0x6000, i & 1 ? 0 : 1);             // move sprite 0 by one dot
+                // Move between disjoint windows so every move away from
+                // green changes RGB. Overlap stays green (GX4000 XMOVE).
+                write(0x6000, i & 1 ? 0 : 128);
                 write(0x4000 + 17 * i, 2);                // same pixel value: access only
+                write(0x607c, i & 1 ? 0x0f : 0x0e);       // sprite 15 height: 4x, 2x
                 // Two adjacent bytes with no gap: PUSH DE at &6424, SP restored.
                 emit({0x31,0x24,0x64, 0x11,uint8_t(i & 1 ? 0xf0 : 0x0f),0, 0xd5});
             }
@@ -546,20 +550,26 @@ void sprite_write_dot() {
 
         // Colours as {R,G,B}. The palette low byte is {R,B}.
         constexpr unsigned kBlue = 0x00f, kRed = 0xf00, kGreen = 0x0f0;
-        enum { COLOUR, MOVE, PIXEL, KINDS };
-        const char *names[KINDS] = {"colour", "X", "pixel"};
+        constexpr unsigned kYellow = 0xff0;
+        enum { COLOUR, MOVE, PIXEL, GROW, SHRINK, KINDS };
+        const char *names[KINDS] = {"colour", "X", "pixel", "grow", "shrink"};
         unsigned shown[KINDS]{}, late = 0, off_phase = 0, strobes = 0;
         std::array<unsigned, 16> t_phase{};
         struct Pending { int due; unsigned kind, before; } wait{-1, 0, 0};
         bool strobe = false, dot_end = false;
         unsigned address = 0, data = 0, moved_x = 256, ring = 0;
-        for (unsigned n = 0; n < 5200000; ++n) {
+        unsigned yellow_run = 0;
+        for (unsigned n = 0; n < 9000000; ++n) {
             const bool now = d.dbg_asic_page_on && !d.dbg_mreq_n && !d.dbg_wr_n &&
                              (d.dbg_addr >> 14) == 1;
             const unsigned rgb = d.dbg_video_rgb;
             // The dot in progress is registered on the next dot enable.
-            if (wait.due >= 0 && dot_end && --wait.due < 0) {
-                if (rgb == wait.before) {
+            if (dot_end) yellow_run = rgb == kYellow ? yellow_run + 1 : 0;
+            if (wait.due >= 0 && dot_end) {
+                if (wait.due-- > 0)
+                    require(rgb == wait.before, "magnification changed before four dots");
+                else if (rgb == wait.before || (wait.kind == GROW && rgb != kBlue && rgb != kRed)
+                         || (wait.kind == SHRINK && rgb != 0)) {
                     if (late++ < 5)
                         std::cerr << (fast ? "Fast " : "normal ") << names[wait.kind]
                                   << " write not shown in its dot" << std::endl;
@@ -576,6 +586,11 @@ void sprite_write_dot() {
                     rgb != (data == 0x0f ? kBlue : kRed)) wait = {0, COLOUR, rgb};
                 else if (address == 0x6000 && data != moved_x && rgb == kGreen) wait = {0, MOVE, rgb};
                 else if (address >> 8 == 0x40 && rgb == kGreen) wait = {0, PIXEL, rgb};
+                // Yellow occupies lines 16..31 at 2x and 32..63 at 4x.
+                // Either change ends yellow. Allow five dots before the
+                // natural right edge of this otherwise solid 64-dot row.
+                else if (address == 0x607c && yellow_run && yellow_run <= 59)
+                    wait = {4, data == 0x0f ? GROW : SHRINK, rgb};
                 if (address == 0x6000) moved_x = data;
             }
             strobe = now;
@@ -587,14 +602,15 @@ void sprite_write_dot() {
         std::cout << (fast ? "Fast" : "Normal") << " page writes=" << strobes << " off the dot enable="
                   << off_phase << " dots of the microsecond used=" << phases << " shown: colour="
                   << shown[COLOUR] << " X=" << shown[MOVE] << " pixel=" << shown[PIXEL]
-                  << " late=" << late << std::endl;
-        require(!late, "a CPU sprite write missed the dot in which it started");
+                  << " grow=" << shown[GROW] << " shrink=" << shown[SHRINK] << " late=" << late << std::endl;
+        require(!late, "a CPU sprite write missed its expected dot");
         require(!off_phase, "a CPU page write started off the dot enable");
         for (unsigned k = 0; k < KINDS; ++k)
-            require(shown[k] >= 20, std::string("too few visible sprite writes: ") + names[k]);
+            require(shown[k] >= (k == GROW || k == SHRINK ? 1U : 20U),
+                    std::string("too few visible sprite writes: ") + names[k]);
         require(!fast || phases >= 4, "Fast did not walk the CPU phases");
     }
-    std::cout << "PASS production T80 sprite writes show in their own dot, normal and Fast" << std::endl;
+    std::cout << "PASS production T80 sprite write timing, normal and Fast" << std::endl;
 }
 
 int main(int argc,char **argv) {

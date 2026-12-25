@@ -57,7 +57,8 @@ public:
 	Bench(const Bench&) = delete;
 	Bench& operator=(const Bench&) = delete;
 
-	void tick(bool pixen, bool clken, bool hwrap) {
+	void tick(bool pixen, bool clken, bool hwrap, bool phi_en_n = false) {
+		dut.phi_en_n = phi_en_n;
 		dut.pixen = pixen ? 1 : 0;
 		dut.clken = clken ? 1 : 0;
 		dut.hwrap = hwrap ? 1 : 0;
@@ -76,13 +77,13 @@ public:
 		dut.eval();
 	}
 
-	// Setup write, outside any displayed line.
+	// Outside displayed lines, drive just the last clock of the store.
 	void page_write(unsigned address, unsigned value) {
 		dut.asic_cs = 1;
 		dut.mem_wr = 1;
 		dut.A = address & 0x3FFF;
 		dut.D_in = value & 0xFF;
-		tick(false, false, false);
+		tick(false, false, false, true);
 		bus_idle();
 	}
 
@@ -106,7 +107,7 @@ public:
 			dut.clk = 0;
 			dut.eval();
 			dots.push_back({dut.spr_en != 0, dut.spr_idx, dut.spr_rgb, dut.D_out});
-			tick(true, (x & 15) == 15, x == 1023);
+			tick(true, (x & 15) == 15, x == 1023, (x & 3) == 3);
 		}
 		return dots;
 	}
@@ -149,15 +150,15 @@ void require_row(const std::vector<Dot>& dots, unsigned from, unsigned to,
 
 // ASIC-SPRITE-ROW, MAG.CPR. Once past the 2x edge, shrinking hides
 // the remaining dots and growing reveals them again up to the 4x edge.
-// The write position is illustrative. MAG does not fix the CPU delay.
+// Use the four-dot delay inferred from the vertical XMOVE measurement.
 void live_width() {
 	Bench b;
 	sprite_zero(b);
 	b.page_write(0x2004, 0x0f); // 4x on both axes
-	const unsigned change = kX + 48;
-	require_row(b.line(12, {{change, 0x2004, true, 0x0b, 4}}),
+	const unsigned store = kX + 48, change = store + 4;
+	require_row(b.line(12, {{store, 0x2004, true, 0x0b, 4}}),
 	            kX, change, 3, "shrink beyond the narrow edge");
-	const auto dots = b.line(13, {{change, 0x2004, true, 0x0f, 4}});
+	const auto dots = b.line(13, {{store, 0x2004, true, 0x0f, 4}});
 	require_row(dots, kX, kX + 32, 3, "before growth", true);
 	for (unsigned x = kX + 32; x < change; ++x)
 		if (dots[x].on) fail("sprite visible past its 2x edge");
@@ -166,22 +167,42 @@ void live_width() {
 		if (dots[x].on) fail("sprite visible past its 4x edge");
 }
 
-// MAG.CPR distinguishes the two scales inside their common area too.
-// At offset 12 the two source indices are 3 and 6, on opposite bands.
-void live_scale() {
+// ASIC-SPRITE-ROW, XMOVE.CPR. At line 12 the two source rows are 3 and
+// 6. At line 40 only 4x covers. Check both edges for all four aliases
+// and hold the first write through another CPU clock as during WAIT.
+void live_height() {
 	Bench b;
 	sprite_zero(b);
 	b.page_write(0x2004, 0x0f);
-	auto height = b.line(12, {{kX + 12, 0x2004, true, 0x0e, 4}});
-	require_row(height, kX, kX + 12, 3, "4x height", true);
-	require_row(height, kX + 12, kX + 64, 6, "2x height", true);
+	for (unsigned address = 0x2004; address <= 0x2007; ++address) {
+		const std::vector<Access> stores = {
+			{kX + 8, address, true, 0xfe, 8},
+			{kX + 24, address, true, 0x0e, 4}, // same scale
+			{kX + 40, address, true, 0x0f, 4}
+		};
+		const auto colour = b.line(12, stores);
+		require_row(colour, kX, kX + 12, 3, "before 2x", true);
+		require_row(colour, kX + 12, kX + 44, 6, "2x height", true);
+		require_row(colour, kX + 44, kX + 64, 3, "back to 4x", true);
+		const auto coverage = b.line(40, stores);
+		require_row(coverage, kX, kX + 12, 10, "before shrink", true);
+		for (unsigned x = kX + 12; x < kX + 44; ++x)
+			if (coverage[x].on) fail("sprite visible below its 2x height");
+		require_row(coverage, kX + 44, kX + 64, 10, "after growth", true);
+	}
+}
 
+// MAG.CPR distinguishes the two scales inside their common area too.
+// At offset 12 the two source columns are 3 and 6, on opposite bands.
+void live_scale() {
+	Bench b;
+	sprite_zero(b);
 	// Transpose the row colours so that each column has its own colour.
 	for (unsigned k = 0; k < 256; ++k)
 		b.page_write(k, std::min(k % 16 + 1, 15U));
 	b.page_write(0x2004, 0x0f);
 	b.line(300);
-	auto width = b.line(12, {{kX + 12, 0x2004, true, 0x0b, 4}});
+	auto width = b.line(12, {{kX + 8, 0x2004, true, 0x0b, 4}});
 	require_row(width, kX + 8, kX + 12, 2, "4x column", true);
 	require_row(width, kX + 12, kX + 14, 6, "2x column", true);
 }
@@ -215,8 +236,33 @@ void late_y_write() {
 	require_row(dots, kX + 5, kX + 16, 3, "after a Y write inside the window", true);
 }
 
-// §2.1: an X write cuts the sprite, which shows again at the new position.
-// Writing the X it already has moves nothing, so it must not cut.
+// ASIC-SPRITE-ROW, XMOVE.CPR. The two positions have opposite eight-dot
+// bars in the overlap. Move halfway through a bar to expose the first
+// changed dot and check both wings as well as the overlap.
+void overlapping_x_moves() {
+	Bench b;
+	sprite_zero(b);
+	for (unsigned i = 0; i < 16; ++i)
+		b.page_write(i, 1 + (i / 2) % 2);
+	b.page_write(0x2000, 288 & 255);
+	b.page_write(0x2001, 1);
+	b.page_write(0x2004, 0x0f);
+	b.line(300);
+	for (unsigned to : {280U, 288U}) {
+		const unsigned from = to == 280 ? 288 : 280;
+		const auto dots = b.line(0, {{316, 0x2000, true, to & 255, 4}});
+		for (unsigned x = 280; x < 352; ++x) {
+			const unsigned origin = x < 316 ? from : to;
+			const bool lit = x >= origin && x < origin + 64;
+			if (dots[x].on != lit || (lit && (dots[x].sprite != 0 ||
+			    dots[x].rgb != row_rgb(((x - origin) / 8) % 2))))
+				fail("move to X=" + std::to_string(to) + ": wrong bar at dot " + std::to_string(x));
+		}
+	}
+}
+
+// Same-value rewrites leave the image intact. A move beyond the beam
+// leaves a gap until the new position.
 void x_writes() {
 	Bench b;
 	sprite_zero(b);
@@ -234,13 +280,12 @@ void x_writes() {
 	cut(5, kX, 0x2000, kX + 60, kX + 60);         // low byte
 	cut(7, kX + 60, 0x2001, 1, kX + 60 + 256);    // high byte
 
-	// Model limit: moving left behind the beam cuts even when the
-	// current dot would lie inside the newly positioned sprite.
+	// Model limit: apply the same rule at 1x.
 	b.page_write(0x2001, 0);
 	b.page_write(0x2000, kX);
 	b.line(300);
 	require_row(b.line(9, {{kX + 5, 0x2000, true, kX - 4, 4}}),
-	            kX, kX + 5, 9, "move behind the beam");
+	            kX, kX + 12, 9, "move behind the beam");
 	require_row(b.line(10), kX - 4, kX + 12, 10, "line after moving left");
 }
 
@@ -375,8 +420,10 @@ int main(int argc, char** argv) {
 #else
 		page_to_display();
 		late_y_write();
+		live_height();
 		live_width();
 		live_scale();
+		overlapping_x_moves();
 		x_writes();
 		pixel_access();
 		std::printf("PASS p4-sprites-regs: page to display, late Y, live width, X moves, and pixel access\n");

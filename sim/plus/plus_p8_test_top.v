@@ -362,10 +362,12 @@ module plus_p8_test_top (
 		.has_tape(model_has_tape)
 	);
 
+	wire plus_phi_en_n;
 	asic_regs aregs
 	(
 		.clk(clk),
 		.reset(seam_plus_asic_reset),
+		.phi_en_n(plus_phi_en_n),
 
 		.asic_cs(aregs_cs),
 		.mem_wr(aregs_mem_wr),
@@ -416,8 +418,6 @@ module plus_p8_test_top (
 		.snap_spr_rd(1'b0), .snap_spr_addr(11'd0), .snap_spr_rdata(),
 		.snap_pal(), .snap_dcsr(),
 		.spr_x_view(aregs_spr_x_view),
-		.spr_x_moved(),
-		.spr_x_moved_idx(),
 		.spr_y_view(aregs_spr_y_view),
 		.spr_mag_view(aregs_spr_mag_view),
 		.spr_pal_view(aregs_spr_pal_view),
@@ -567,7 +567,7 @@ module plus_p8_test_top (
 		.CCLK_EN_P(plus_cclk_en_p),
 		.CCLK_EN_N(plus_cclk_en_n),
 		.PHI_N(),
-		.PHI_EN_N(),
+		.PHI_EN_N(plus_phi_en_n),
 		.PHI_EN_P(),
 		.RAS_N(),
 		.CASAD_N(),

@@ -17,6 +17,38 @@ the gap to the right control clear.
 The [replay](plus_sprite.py) checks the fixed colours and requires
 one phase per frame for the entire 13 µs loop.
 
+[XMOVE](plus_xmove.asm) changes three sprite registers in one 26 µs loop.
+**HARDWARE VERIFIED [ASIC-SPRITE-ROW]** On a GX4000 (25 December 2026,
+IMG_5367–5369), moving X between 280 and 288 switches the stripe pattern
+within a line in both directions. No red gap is visible in the 56-dot
+overlap. Below, vertical magnification changes about four 16 MHz dots
+later than Y. The 6 µs between writes accounts for the 96 dots between
+panels, so the remaining offset measures the relative delay.
+
+**MODEL LIMIT [ASIC-SPRITE-ROW]** The replay checks every dot against
+the live X position, including both wings, and takes the lag as exactly four
+dots for both source colour (lines 4–31) and coverage (32–63). The photos
+cannot resolve a single missing dot or establish the exact X delay.
+X and Y/M therefore get separate results and free starting phases.
+Each must fit the whole frame, including the fixed controls, rails and
+rulers. One line advances the loop by 1024 mod 416 = 192 dots.
+
+[XENTRY](plus_xentry.asm) moves a 4× sprite between X=376 and 344.
+**HARDWARE VERIFIED [ASIC-SPRITE-ROW]** On a GX4000 (25 December 2026,
+IMG_5370), five lines in the right window start red, turn blue before
+halfway and turn white at dot 32. The sprite first appears after the
+beam has passed its new X. In the second half, where both positions
+cover the beam, ten colour changes agree with Y to about one dot.
+
+**MODEL LIMIT [ASIC-SPRITE-ROW]** The replay takes the delays as equal.
+The Y stores follow X by 48 dots and the Y window is 160 dots to the
+left, one 208-dot loop in total. Matching the striped key means Y=80.
+Fit that pattern over 60 lines and use its phase for every X dot.
+For moves to 344 at dots 8–24, check red at 3–6, blue at 25–28 and
+white at 40–55. Compare both directions of X against Y on separate
+lines with colour changes at dots 40–56. The rails, rulers, centre
+strips and guard must also match.
+
 ```sh
 # From the project root, with sjasmplus and GHDL on PATH.
 (
@@ -24,14 +56,21 @@ set -e
 out=$(mktemp -d)
 sjasmplus --raw="$out/YROW.CPR" scripts/diagnostics/plus_sprite.asm
 sjasmplus -DMAG --raw="$out/MAG.CPR" scripts/diagnostics/plus_sprite.asm
+sjasmplus --raw="$out/XMOVE.CPR" scripts/diagnostics/plus_xmove.asm
+sjasmplus --raw="$out/XENTRY.CPR" scripts/diagnostics/plus_xentry.asm
 make -C sim/plus d5-boot-build
-for probe in YROW MAG; do
+for probe in YROW MAG XMOVE XENTRY; do
     sim/plus/obj_dir/d5_boot/d5_boot --capture-cpr "$out/$probe.CPR" \
         --model GX4000 --frames 1 --settle-ms 250 --output "$out/$probe.raw"
     python3 scripts/diagnostics/plus_sprite.py "$probe" "$out/$probe.raw"
 done
 )
 ```
+
+The XMOVE cartridge used on the GX4000 has SHA-256
+`9374afad2a586e47fd4834ba0ae1af944ef5342fad5e1e18d1021cb5ea438486`.
+The XENTRY cartridge has SHA-256
+`8802d41746d62f20d25637224779476b983404cef21480bfdd5f172564c11bd9`.
 
 ## CPC 664 R4 rematch during vertical adjustment
 
