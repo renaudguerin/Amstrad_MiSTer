@@ -837,8 +837,9 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
 
 ### C0-R6-ZERO-BYTES
 
-- **Rule:** With R6=0 on the first line, each character shows border on its even
-  byte and display on its odd byte.
+- **Rule:** With R6=0 and no skew on the first raster, each displayed
+  character shows border on its even byte and picture on its odd byte.
+  See [C0-R6-SKEW](#c0-r6-skew) for the effect of R8.
 - **Measured:** Published SHAKER photographs of an original CPC with CRTC 0.
   AP 009C shows 40 dashes of eight dots across R1=40, with a pitch of 16.
   B7 01BC shows border on the even byte above `C`, display on the odd byte
@@ -850,9 +851,47 @@ one-clock fall. See C0-R3-JIT and C1-R3-JIT for the display evidence.
   `AP_CRTC0_D.webp` under `images/cpc/CPC/` on the SHAKER site.
 - **Open:** ACCC §18.3.2 p.191 gives opposite orders in its DE sentence and in
   its BORDER bullets. The photographs agree with the bullets. The first-half DE
-  mask is inferred. The phase of the HD6845S DE pin against CCLK, and R6=0 with
-  a nonzero skew, are not measured on a 664. With skew 1 or 2 the model shows
-  the whole line up to C0=R1.
+  mask is inferred. The phase of the HD6845S DE pin against CCLK remains open.
+
+### C0-R6-SKEW
+
+- **HARDWARE VERIFIED [C0-R6-SKEW]** On Type 0 with C4=C9=R6=0, R8
+  selects alternating picture and border bytes (`#00`), full picture
+  (`#10` or `#20`) or solid border (`#30`). Changing R8 within a line
+  changes the level within that line. The ordinary skew at the edge of
+  the display still applies.
+- **Measured on 19 December 2026:** LambdaMikel and Claude's
+  [CRTC LAB log](https://github.com/lambdamikel/cpc-crtc-lab/blob/70908b5268140ff7d6868ef9dba2cd7a47ef63c8/log/README.md)
+  records a Schneider CPC 464 with a CTM 644. Job 16 tested all four
+  values with R1=40 and 64. Job 19 switched between the three levels
+  within a line using either skew for full picture. In [job 24](https://github.com/lambdamikel/cpc-crtc-lab/blob/70908b5268140ff7d6868ef9dba2cd7a47ef63c8/images/controls.jpg)
+  the window vanished with R6=1 or fixed skew 1. The
+  [short example](https://github.com/lambdamikel/cpc-crtc-lab/blob/70908b5268140ff7d6868ef9dba2cd7a47ef63c8/images/example.png)
+  showed all three levels on that machine and three further Type 0
+  CPC 464s. The individual chip markings and Gate Array revisions are unknown.
+- **Replayed by** `make -C sim classic-seethru-test`. The production T80
+  runs [SEETHRU](../../scripts/diagnostics/seethru/seethru.asm) from
+  `#4006`, after the firmware wait. The default build matches the disk's
+  489-byte binary. With R0=63, R1=64 and R4=R9=0, the loop writes
+  `#00`, `#30`, then `#10` at 12-character intervals. A second build
+  substitutes `#20` for `#10` to exercise the other skew from job 19.
+  Both runs check the motherboard's Full output with the 40010 and
+  early serializers. The `#20` variant skips the leftmost character
+  where the line-end border moves. Its exact dot positions are predictions.
+  We have no original CPC capture of that modified binary.
+- **MiSTer comparison, 26 December 2026:** Build 922 (`cce5947b`),
+  CPC 6128, Type 0, 40010, CTM-644. Three native 768 × 273 captures of
+  disk option 3 matched. Rows 28–249 each show 12 pairs of eight yellow
+  dots and eight picture dots at x=176–367, solid yellow at x=368–559
+  and uninterrupted bars on either side. These CTM-644 coordinates
+  also match the Full output in simulation. The original CPC photographs
+  establish the effect.
+  Local record: `local/captures/crtc-lab-2026-12-26/seethru.png`.
+- **MODEL LIMIT [C0-R6-SKEW]** The skew taps sample the outgoing odd
+  byte. This preserves the terminal border byte when R1 exceeds R0
+  (French ACCC §19.2.4 p.196) and suppresses the R6 stripes elsewhere.
+  A DE trace against CCLK during skew changes on a known HD6845S or
+  UM6845 would distinguish this explanation from other sampling rules.
 
 ### C0-R3-JIT
 

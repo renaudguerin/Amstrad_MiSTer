@@ -510,7 +510,9 @@ end
 // permission, before either byte mask and skew (connector, §22 p.250).
 wire cursor_enable = hde && vde;
 // French §§17.6.2,19.2.4 pp.188,196. The substituted border masks
-// the terminal odd byte. Each skew tap samples the outgoing odd byte.
+// the terminal odd byte.
+// HARDWARE VERIFIED [C0-R6-SKEW] Skew 1 and 2 suppress the R6=0 stripes.
+// MODEL LIMIT [C0-R6-SKEW] Each skew tap samples the outgoing odd byte.
 wire odd_border = hcc == R0_h_total && R1_h_displayed > R0_h_total;
 wire raw_de = cursor_enable && !(late_byte ? odd_border : zero_mask);
 reg [1:0] skew;

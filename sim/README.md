@@ -20,7 +20,8 @@ make -C sim production-t80-test     # production CPU suite (GHDL and sjasmplus)
 ```
 
 The production CPU suite uses sjasmplus 1.24.0 for the CPC 664
-[Z1 and Z1L disk replays](../scripts/diagnostics/README.md#cpc-664-r4-rematch-during-vertical-adjustment)
+[Z1 and Z1L disk replays](../scripts/diagnostics/README.md#cpc-664-r4-rematch-during-vertical-adjustment),
+the [CRTC LAB Type 0 replay](../docs/evidence/classic.md#c0-r6-skew),
 and the [GX4000 sprite cartridges](../scripts/diagnostics/README.md#gx4000-sprite-attributes).
 CI builds it with `USE_LUA=0`. For a local run, put `sjasmplus` on PATH.
 

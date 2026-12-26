@@ -86,6 +86,19 @@ classic-r4-aperture-test: $(CLASSIC_R4_APERTURE_BIN)
 
 $(eval $(call classic_boundary_bench,$(CLASSIC_R4_APERTURE_BIN),classic_r4_aperture_test.cpp))
 
+# CRTC LAB, Type 0. Only the second replay changes the full-picture skew.
+SEETHRU_SRC := ../scripts/diagnostics/seethru/seethru
+SEETHRU := $(OBJ_DIR)/classic_seethru
+SEETHRU_BIN := $(SEETHRU)/classic_seethru_tests
+$(eval $(call classic_boundary_bench,$(SEETHRU_BIN),classic_seethru_test.cpp))
+$(SEETHRU_BIN): classic_disk_machine.h
+.PHONY: classic-seethru-test
+classic-seethru-test: $(SEETHRU_BIN) $(SEETHRU_SRC).asm $(SEETHRU_SRC).sha256
+	sjasmplus --nologo --msg=war --raw=$(SEETHRU)/SEETHRU.BIN $(SEETHRU_SRC).asm
+	sjasmplus --nologo --msg=war -DSKEW2 --raw=$(SEETHRU)/SKEW2.BIN $(SEETHRU_SRC).asm
+	cd $(SEETHRU) && shasum -a 256 -c $(abspath $(SEETHRU_SRC).sha256)
+	$< $(SEETHRU)/SEETHRU.BIN $(SEETHRU)/SKEW2.BIN
+
 # Replay both disk bodies from the CPC 664 with their original timing.
 R4_PROBE := ../scripts/diagnostics/classic_r4_rematch
 R4_REMATCH := $(OBJ_DIR)/classic_r4_rematch
