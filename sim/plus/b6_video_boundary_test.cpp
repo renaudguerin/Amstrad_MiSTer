@@ -6,7 +6,7 @@
 #include <algorithm>
 
 namespace {
-Program video_program(unsigned width, bool frequent_vsync = false, uint8_t r8 = 0) {
+Program video_program(unsigned width, bool frequent_vsync = false, uint8_t r8 = 0, uint8_t r9 = 7) {
     Program p = build_program();
     // Adapt the existing generator's explicit CRTC writes. Each match is a
     // complete OUT (C),A instruction sequence, not a patch to production state.
@@ -15,7 +15,7 @@ Program video_program(unsigned width, bool frequent_vsync = false, uint8_t r8 = 
     // active picture, independently of how the motherboard masks RGB.
     const uint8_t regs[] = {
         63, 40, 50, uint8_t(0x20|width), uint8_t(frequent_vsync ? 7 : 38), 0,
-        uint8_t(frequent_vsync ? 6 : 25), uint8_t(frequent_vsync ? 2 : 30), r8, 7
+        uint8_t(frequent_vsync ? 6 : 25), uint8_t(frequent_vsync ? 2 : 30), r8, r9
     };
     for (unsigned r=0; r<10; ++r) {
         std::vector<uint8_t> key{1,0,0xbc,0x3e,uint8_t(r),0xed,0x79,1,0,0xbd,0x3e};

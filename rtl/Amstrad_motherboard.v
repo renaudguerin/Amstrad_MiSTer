@@ -435,7 +435,7 @@ assign snap_printer_data = printer_data;
 wire legacy_crtc_hs, legacy_crtc_vs, legacy_crtc_de, legacy_crtc_field;
 wire legacy_crtc_restart, legacy_crtc_frame_field, legacy_crtc_progressive, legacy_cursor;
 wire type2_crtc_hs, type2_crtc_vs, type2_crtc_de;
-wire type4_crtc_hs, type4_crtc_vs, type4_crtc_de, type4_field;
+wire type4_crtc_hs, type4_crtc_vs, type4_crtc_de, type4_field, type4_frame_field;
 wire [13:0] legacy_ma, type2_ma;
 wire  [4:0] legacy_ra, type2_ra;
 wire  [7:0] legacy_crtc_dout, type2_crtc_dout;
@@ -640,12 +640,11 @@ wire        plus_hs_wrap_rearm;
 wire        hs_sel = plus_mode ? plus_crtc_hs : classic_crtc4 ? type4_crtc_hs : crtc_hs;
 wire        vs_sel = plus_mode ? plus_crtc_vs : classic_crtc4 ? type4_crtc_vs : crtc_vs;
 wire        de_sel = plus_mode ? plus_crtc_de : classic_crtc4 ? type4_crtc_de : crtc_de;
-// Board field tags for live video and scaler F1. Types 0/1 and Plus
-// supply a separate frame tag. Type 4 routes live FIELD to both, even
-// across R8 writes. Type 2 keeps parity internal and sends two zeros.
+// Live FIELD follows R8. The scaler samples F1 at each DE rise, so
+// keep the frame tag until the next origin. Type 2 sends two zeros.
 wire        plus_field, plus_frame_field, plus_progressive;
 wire source_field = plus_mode ? plus_field : classic_crtc4 ? type4_field : crtc_field;
-wire source_frame_field = plus_mode ? plus_frame_field : classic_crtc4 ? type4_field : crtc_frame_field;
+wire source_frame_field = plus_mode ? plus_frame_field : classic_crtc4 ? type4_frame_field : crtc_frame_field;
 
 wire plus_mode_update_en;
 wire integrated_romen_n;
@@ -843,7 +842,7 @@ crtc_type34 #(.ASIC_40226(1'b1)) crtc4 (
 	.VSYNC(type4_crtc_vs),
 	.DE(type4_crtc_de), .DE_PIXEL(), .HWRAP(),
 	.FIELD(type4_field),
-	.FRAME_FIELD(),
+	.FRAME_FIELD(type4_frame_field),
 	.PROGRESSIVE(),
 	.MA(type4_ma),
 	.RA(type4_ra),

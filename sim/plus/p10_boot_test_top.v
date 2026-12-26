@@ -157,6 +157,9 @@ module p10_boot_test_top #(
     output [23:0] b6_ascal_rgb,
     output b6_ascal_hs, b6_ascal_vs, b6_ascal_de, b6_ascal_ce
 `endif
+`ifdef B6_RESPONSE_HANDOFF
+    , output b6_ascal_f1
+`endif
     , input [1:0] b6_mode,
     output [1:0] b6_applied,
     output [20:0] b6_sync_observation,
@@ -176,7 +179,7 @@ module p10_boot_test_top #(
 	,
 	output reg  [4:0] b7_mutation_id,
 	output reg        b7_mutation_enable,
-	input             b7_crtc_type,
+	input      [1:0]  b7_crtc_type,
 	output     [11:0] b7_rgb,
 	output            b7_hsync,
 	output            b7_vsync,
@@ -528,7 +531,7 @@ module p10_boot_test_top #(
 		.early_ga(1'b0),
 		.crtc_type(
 `ifdef B7_DARK_SILICON_MUTATION
-			{1'b0, b7_crtc_type}
+			b7_crtc_type
 `else
 			2'd0
 `endif
@@ -897,7 +900,7 @@ module p10_boot_test_top #(
         .hs_in(mb_hsync), .vs_in(mb_vsync), .hblank_in(mb_hblank), .vblank_in(mb_vblank),
         .rgb_out(view_rgb), .plus_out(view_plus), .mode_out(view_mode),
         .raw_crt_out(view_raw), .native_cadence_out(view_native), .pixel_vblank_out(view_tag),
-        .field_out(view_field), .frame_field_out(), .progress_out(),
+        .field_out(view_field), .frame_field_out(b6_ascal_f1), .progress_out(),
         .hs_out(view_hs), .vs_out(view_vs), .hblank_out(view_hbl), .vblank_out(view_vbl)
     );
 `endif

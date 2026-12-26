@@ -207,6 +207,76 @@ bool frame(bool plus, bool leave_at_vs, bool control) {
     return ok;
 }
 
+// Type 4, Full display. The guest copies a RAM byte to R8 in a loop.
+// R9=14 gives eight lines per character row in IVM, 312 per field.
+bool type4_exit(bool blank) {
+    Harness h(false, 3);
+    auto& d = h.dut;
+    d.production_clocking = 1;
+    d.b6_mode = 0;
+    auto p = video_program(6, false, 3, 14);
+    size_t pc = kLoopPc;
+    for (int op : {1,0,0xbc,0x3e,8,0xed,0x79,           // select R8
+                   1,0,0xbd,0x3a,0,0x80,0xed,0x79,    // LD A,(&8000), OUT (C),A
+                   0x3a,0,8,0xc3,0,8})                // read and jump to &0800
+        p.code.at(pc++) = op;
+    constexpr int mode_byte = 0x20000 + 0x8000; // classic RAM at &8000
+    h.store(0, mode_byte, 3);
+    h.initialize(p, false);
+
+    // ASCAL samples F1 at DE rises. The last sample before VS selects
+    // the next field's line offset (sys/ascal.vhd, i_flm). The extra
+    // line before odd paper must put RA 1 just below RA 0.
+    bool de = false, vs = false, sampled = false, first = false;
+    int frames = 0, rows = 0, offset = 0, woven[2] = {-1,-1};
+    int checked = 0, wrong = 0;
+    bool clear = false;
+    // Check two settled fields, then clear R8 in even paper or in
+    // the following blank. F1 must hold through the top border until
+    // the next CRTC origin, even after the live FIELD pin falls.
+    const int limit = 2400*line;
+    int t = 0;
+    for (; t < limit; ++t) {
+        h.tick();
+        if (!d.b6_ascal_ce) continue;
+        if (!vs && d.b6_ascal_vs) {
+            ++frames;
+            offset = !sampled;
+            rows = 0;
+            first = true;
+        }
+        vs = d.b6_ascal_vs;
+        if (first && d.dbg_raw_de) {
+            first = false;
+            if ((frames == 2 || frames == 3) && d.dbg_video_ra < 2)
+                woven[d.dbg_video_ra] = 2*rows + offset;
+        }
+        if (!de && d.b6_ascal_de) {
+            sampled = d.b6_ascal_f1;
+            ++rows;
+            if (clear && !d.b6_consumer_field) {
+                if (frames == 5 && !first) break;
+                ++checked;
+                wrong += !sampled;
+            }
+        }
+        de = d.b6_ascal_de;
+        if (!clear && (blank ? frames == 5 && vs : frames == 4 && rows == 100)) {
+            if (!d.b6_consumer_field || !d.b6_ascal_f1) throw AuditFailure("expected even field");
+            h.store(0, mode_byte, 0);
+            clear = true;
+        }
+    }
+    if (t == limit) throw AuditFailure("Type 4 did not exit IVM");
+    bool ok = checked > 0 && !wrong && !sampled && !offset &&
+              woven[0] >= 0 && woven[1] == woven[0]+1;
+    std::cout << (ok ? "PASS" : "FAIL") << " Type 4 R8 clear in "
+              << (blank ? "VBL" : "display") << " woven=" << woven[0]
+              << "/" << woven[1] << " wrong F1=" << wrong << "/" << checked
+              << " next offset=" << offset << std::endl;
+    return ok;
+}
+
 // Free run starts after 4608 lines with normal HS, V1 selected and no raw,
 // Gate Array or Full VS. Hold all of that for longer. Type 1 and interlaced
 // Type 0 must still have no VS at the motherboard pins.
@@ -303,9 +373,11 @@ int main(int argc, char** argv) {
     try {
         bool ok = true;
         std::string which = argc > 1 ? argv[1] : "all";
+        if (which == "all" || which == "type4")
+            for (bool blank : {false, true}) ok &= type4_exit(blank);
         if (which != "all" && which != "normal" && which != "control" && which != "loss" &&
-            which != "type1" && which != "interlace")
-            throw AuditFailure("expected all, normal, control, loss, type1 or interlace");
+            which != "type1" && which != "interlace" && which != "type4")
+            throw AuditFailure("expected all, normal, control, loss, type1, interlace or type4");
         if (which == "all" || which == "normal" || which == "control") {
             for (bool plus : {false, true}) {
                 std::cout << (plus ? "Plus" : "classic1") << " control=" << (which == "control") << std::endl;
