@@ -327,9 +327,11 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 - **Replayed by:** `make -C sim/plus plus-openitems-hardware` (page 5),
   `make -C sim/plus plus-followup-hardware` (page 3),
   `make -C sim/plus b20-dma-hardware`. The last one matches every ST cell except
-  bit 3 in three of them, where the replay reads in the neighbouring
-  microsecond: PPR0 0F (hardware C8, replay C0), RAM 07 REPEAT (hardware C0,
-  replay C8) and 00 PAUSE 0 (hardware C8, replay C0).
+  bit 3 in three of them. PPR0 0F and 00 PAUSE 0 read C8 on hardware and
+  C0 in replay. RAM 07 REPEAT reads C0 on hardware and C8 in replay.
+  Changing the guest launch time can reproduce each table separately.
+  No single offset also preserves all the collision results. The original
+  launch phases are unknown.
 - **Source:** `local/captures/plus-openitems-20261208-hardware/IMG_4439.HEIC`;
   `IMG_4433` (Follow-up Probe page 3).
 - **Open:** CPU reads land at one phase of each microsecond, so the edges inside

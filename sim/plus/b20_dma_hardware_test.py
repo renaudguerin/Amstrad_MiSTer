@@ -46,9 +46,9 @@ TIMING = {
 }
 # DCSR bit 3 is the 1 us DMA execute flag (Open-items P5/6). ST is the first
 # poll that sees the channel stopped; it reads C8 only if that poll lands in
-# the STOP's execute bin. In these three cells the replay's read falls in the
-# other microsecond than the photographed one, although the poll counts
-# match; the follow-up P3/3 DI copies of the PPR and PAUSE lists (IMG_4433
+# the STOP's execute bin. These three readings differ despite matching
+# poll counts. The photos don't establish when the polling loop began.
+# The follow-up P3/3 DI copies of the PPR and PAUSE lists (IMG_4433
 # Sec-B rows 01, 05) read C0, and moving the PAUSE poll path by 2 us flips
 # row 03 between C8 and C0. Bit 3 alone is excused here; the other seven
 # bits stay exact. An XPASS means the replay now reproduces the read phase
