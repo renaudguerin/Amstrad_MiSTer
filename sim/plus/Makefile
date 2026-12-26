@@ -540,7 +540,7 @@ plus-sprite-ram-lint:
 # in SLOW_TESTS; `slow` runs only those; `full` runs both. The public targets
 # re-invoke make in parallel because GNU Make 3.81 (macOS) ignores -j set
 # inside a makefile; JOBS=1 gives serial, readable output.
-SLOW_TESTS := b6-response-handoff b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-asic-audit d5-tape-dma d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware plus-window-probe plus-status2-hardware plus-session-hardware d6read-hardware
+SLOW_TESTS := b6-response-handoff b6-video-boundary b6-dynamic b6-plus-layers b8-field b7-dark-silicon-audit b20-ack-diag b20-ack-matrix d5-cart-timing d5-sprite-probes d5-asic-audit d5-tape-dma d5-fdc-read b20-bus-diag b23-cpu-diff pa7-dma-overlap pa8-dma-aperture pa9-write-phase pa10-dma-phase b20-dma-hardware plus-batch-hardware plus-followup-hardware plus-openitems-hardware plus-window-probe plus-status2-hardware plus-session-hardware d6read-hardware
 
 # Original-Plus photographs: unchanged four-page CPR, production T80/ASIC.
 .PHONY: pa7-dma-overlap
@@ -1080,6 +1080,21 @@ d5-boot: d5-boot-build
 .PHONY: d5-cart-timing
 d5-cart-timing: d5-boot-build
 	$(D5_OBJ_DIR)/d5_boot --cart-timing
+
+# Replay the four GX4000 cartridges on the same production T80 as d5-cart-timing.
+.PHONY: d5-sprite-probes
+d5-sprite-probes: d5-boot-build
+	@set -eu; out=$$(mktemp -d); trap 'rm -rf "$$out"' EXIT; \
+	src=../../scripts/diagnostics; \
+	sjasmplus --raw="$$out/YROW.CPR" "$$src/plus_sprite.asm"; \
+	sjasmplus -DMAG --raw="$$out/MAG.CPR" "$$src/plus_sprite.asm"; \
+	sjasmplus --raw="$$out/XMOVE.CPR" "$$src/plus_xmove.asm"; \
+	sjasmplus --raw="$$out/XENTRY.CPR" "$$src/plus_xentry.asm"; \
+	for probe in YROW MAG XMOVE XENTRY; do \
+		$(D5_OBJ_DIR)/d5_boot --capture-cpr "$$out/$$probe.CPR" \
+			--model GX4000 --frames 1 --settle-ms 250 --output "$$out/$$probe.raw"; \
+		python3 "$$src/plus_sprite.py" "$$probe" "$$out/$$probe.raw"; \
+	done
 
 # Dedicated D5 variant with a GHDL model of the tape player.
 GHDL ?= ghdl

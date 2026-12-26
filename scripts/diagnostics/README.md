@@ -51,20 +51,7 @@ strips and guard must also match.
 
 ```sh
 # From the project root, with sjasmplus and GHDL on PATH.
-(
-set -e
-out=$(mktemp -d)
-sjasmplus --raw="$out/YROW.CPR" scripts/diagnostics/plus_sprite.asm
-sjasmplus -DMAG --raw="$out/MAG.CPR" scripts/diagnostics/plus_sprite.asm
-sjasmplus --raw="$out/XMOVE.CPR" scripts/diagnostics/plus_xmove.asm
-sjasmplus --raw="$out/XENTRY.CPR" scripts/diagnostics/plus_xentry.asm
-make -C sim/plus d5-boot-build
-for probe in YROW MAG XMOVE XENTRY; do
-    sim/plus/obj_dir/d5_boot/d5_boot --capture-cpr "$out/$probe.CPR" \
-        --model GX4000 --frames 1 --settle-ms 250 --output "$out/$probe.raw"
-    python3 scripts/diagnostics/plus_sprite.py "$probe" "$out/$probe.raw"
-done
-)
+make -C sim/plus d5-sprite-probes
 ```
 
 The XMOVE cartridge used on the GX4000 has SHA-256

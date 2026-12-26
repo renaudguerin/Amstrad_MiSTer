@@ -474,12 +474,12 @@ crtc-t80-old-test: $(CRTC_T80_OLD_BIN)
 production-t80-test: emu-powerup-test plus-rom-board-test t80-trace-test crtc-t80-test t80-freeze-test t80-irq-sample-test classic-irq-phase-test classic-mode-boundary-test classic-ga-464-test classic-gastock-test classic-ga-read-test classic-crtc-read-test classic-blank-release-test classic-pair06-pulses-test classic-ivm-address-test classic-r4-aperture-test classic-r4-rematch-test classic-rfd-aperture-test classic-parity-ivm-test classic-crtc1-probe-test classic-r3-position-test asic-r3-position-test video-window-origin-test classic-r2-phase-test b18-snapshot-test b18-plus-snapshot-test sna-round-trip-test crtc2-board-test crtc2-mode-split-test crtc4-board-test asic-r0-terminal-test asic-blank-alignment-test ssm-provider-test plus-production-t80-test ascal-field-test
 
 # Build the netlist in the parent graph before entering Plus, so parallel
-# production/full runs share it with the classic CPU fixtures. Keep both D5
+# production/full runs share it with the classic CPU fixtures. Keep the D5
 # CI benches in one Plus sub-make so they also share source preparation.
 plus-full: $(T80_NETLIST)
 .PHONY: plus-production-t80-test plus-d5-cart-timing
 plus-production-t80-test: $(T80_NETLIST)
-	"$(MAKE)" -C plus d5-cart-timing d5-fdc-read
+	"$(MAKE)" -C plus d5-cart-timing d5-fdc-read d5-sprite-probes
 
 # Retain the focused cartridge timing entry point.
 plus-d5-cart-timing: $(T80_NETLIST)
