@@ -276,7 +276,7 @@ end
 //
 // Format 2 uses former reserved bits: A[63:59]=observation[20:16],
 // B[63:48]=observation[15:0]. Observation: requested[1:0], applied[3:2],
-// line estimate CE4[12:4], hs4[13], SHIFT[14], no_hsync[15], mask[16],
+// line estimate CE4[12:4], reserved[13], SHIFT[14], no_hsync[15], mask[16],
 // arm[17], training syncs[19:18], reserved zero[20].
 // Ring layout, all little-endian 64-bit words from DDR_BASE:
 //   +0x00  magic | format version | ring entries

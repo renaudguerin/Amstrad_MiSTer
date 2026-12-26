@@ -133,7 +133,7 @@ reg  [4:0] pulse_left;      // rest of a pulse that started before its place
 reg        served;          // skip the ordinary place, this line has its pulse
 
 // SHIFT
-reg        byte_shift, byte_invert;
+reg        byte_shift;
 reg        masked_primary, recovered_shift;
 
 // Vertical
@@ -161,7 +161,7 @@ initial begin
     {edge_hold, fall_pos} = 0;
     {early_live, early_rise, early_count, early_repeat, early_far} = 0;
     {pulse_left, served} = 0;
-    {byte_shift, byte_invert, masked_primary, recovered_shift} = 0;
+    {byte_shift, masked_primary, recovered_shift} = 0;
     {line_gate, vs_line, vs_age, vs_lines} = 0;
     vs_left = 9'h1ff;
     {vs_rejecting, vs_rejected, short_due, short_open, short_done} = 0;
@@ -170,7 +170,7 @@ initial begin
 end
 
 assign SOURCE_MISSING = no_hsync;
-assign SYNC_OBSERVATION = {trained, on_origin, hs_masked, no_hsync, SHIFT, byte_invert, line_period};
+assign SYNC_OBSERVATION = {trained, on_origin, hs_masked, no_hsync, SHIFT, 1'b0, line_period};
 
 wire raw_rise = HSYNC_I && !hs_q;
 wire raw_fall = !HSYNC_I && hs_q;
@@ -541,19 +541,17 @@ end
 // Only the live Full path sees the recovered phase. The ordinary classifier
 // keeps running, so it is valid after a context change.
 wire recovery_live = BYTE_PHASE_RECOVERY && !H_CONTEXT_CLEAR && !no_hsync && !VSYNC_I;
-wire shift_level   = byte_shift || (recovered_shift && recovery_live);
-assign SHIFT = shift_level ^ byte_invert;
+assign SHIFT = byte_shift || (recovered_shift && recovery_live);
 
 always @(posedge CLK) begin
     if (CE_4) begin
-        if (line_fall && on_origin) begin
-            if (pos > 9'd28)                    byte_invert <= 0;
-            if (pos == 9'd15)                   byte_invert <= 1;
-            if (pos >= 9'd15 && pos < 9'd23)    byte_shift  <= 1;
-        end
+        // MODEL LIMIT [VID-SHIFT-RGB]: a 15-tick R2.JIT pulse gets no
+        // byte delay and leaves later pulses to set their own phase.
+        if (line_fall && on_origin && pos >= 9'd16 && pos < 9'd23)
+            byte_shift <= 1;
         if (pos == 0) begin
             masked_primary <= trained == 2'd3 && period_usable && raw_rise && hs_masked &&
-                              !on_origin && shift_level && !byte_invert;
+                              !on_origin && SHIFT;
         end else if (masked_primary && !HSYNC_I) begin
             masked_primary <= 0;
             if (pos == 9'd16 || pos == 9'd20)   recovered_shift <= 1;

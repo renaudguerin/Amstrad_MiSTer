@@ -62,7 +62,8 @@ Program dynamic_program() {
 // hSyncCount is line_pos, the line position of the previous CE4 tick. arm is
 // on_origin: the open pulse rose at the line origin, so its fall classifies
 // SHIFT. It is not a monitor-lock flag. line_time is pulse_ticks, the width of
-// an open pulse and then the time since its fall.
+// an open pulse and then the time since its fall. Keep the legacy hs4
+// column for readers of older traces. Bit 13 is now reserved and zero.
 class SyncTrace {
     std::ofstream out;
     std::array<unsigned,19> previous{};
@@ -82,7 +83,7 @@ public:
             d.dbg_raw_hsync,d.dbg_raw_vsync,d.b6_raw_tuple,d.b6_full_tuple,
             selected_tuple(d),d.b6_mixer_de,FILTER(line_period),
             FILTER(on_origin),FILTER(no_hsync),FILTER(hs_masked),
-            d.b6_shift,FILTER(byte_invert),FILTER(byte_shift),FILTER(line_hs),
+            d.b6_shift,(d.b6_sync_observation >> 13) & 1u,FILTER(byte_shift),FILTER(line_hs),
             FILTER(line_hs_q),r3_width(d),FILTER(trained)};
         const unsigned count=FILTER(line_pos);
         const bool ce4=d.rootp->p10_boot_test_top__DOT__mb__DOT__phi_en_n;
@@ -146,7 +147,7 @@ struct Samples {
     std::array<uint64_t,stages> ticks{},hs_edges{},hs_high{},blank{},shift{},lit{};
     uint64_t tuple_bad=0,byte_bad=0,mask_bad=0,mask_checks=0,mixer_bad=0,mixer_checks=0;
     uint64_t short_pulses=0,short_width_bad=0;
-    std::array<uint64_t,stages> armed_falls{},hs4_ticks{};
+    std::array<uint64_t,stages> armed_falls{};
 };
 Samples dynamic_run(unsigned machine,unsigned mode,bool probe,const std::string& trace_prefix,
                     const std::string& video_prefix) {
@@ -180,7 +181,7 @@ Samples dynamic_run(unsigned machine,unsigned mode,bool probe,const std::string&
         // Compare the production diagnostic port against independently probed
         // state. This catches disconnected ports and misordered filter-state bits.
         const unsigned expected_observation = d.b6_mode | (d.b6_applied << 2) |
-            (FILTER(line_period) << 4) | (FILTER(byte_invert) << 13) | (d.b6_shift << 14) |
+            (FILTER(line_period) << 4) | (d.b6_shift << 14) |
             (FILTER(no_hsync) << 15) | (FILTER(hs_masked) << 16) |
             (FILTER(on_origin) << 17) | (FILTER(trained) << 18);
         if(d.b6_sync_observation != expected_observation)
@@ -203,7 +204,7 @@ Samples dynamic_run(unsigned machine,unsigned mode,bool probe,const std::string&
         mixer_r=gamma_output;
         if(ce&&!old_ce){gamma_output=gamma_input;gamma_input=d.b6_color_rgb;}
         old_ce=ce;
-        const unsigned old_r3=r3_width(d), old_hs4=FILTER(byte_invert), old_size=FILTER(line_period);
+        const unsigned old_r3=r3_width(d), old_size=FILTER(line_period);
         const unsigned old_count=FILTER(line_pos);
         if(probe&&stage<=1&&stage>=0&&age<40000&&d.rootp->p10_boot_test_top__DOT__mb__DOT__phi_en_n && FILTER(line_hs_q)!=FILTER(line_hs))
             std::cerr<<"B22 machine="<<machine<<" mode="<<mode<<" edge tick="<<n<<" stage="<<stage<<" age="<<age<<" hs="<<unsigned(FILTER(line_hs))
@@ -213,15 +214,15 @@ Samples dynamic_run(unsigned machine,unsigned mode,bool probe,const std::string&
         const bool armed=d.b6_sync_observation>>17&1;
         h.tick();++pipeline_age;elapsed=n+1;
         const bool armed_fall=armed&&!(d.b6_sync_observation>>17&1);
-        if(probe && (old_r3!=r3_width(d)||old_hs4!=FILTER(byte_invert)||old_size!=FILTER(line_period)))
+        if(probe && (old_r3!=r3_width(d)||old_size!=FILTER(line_period)))
             std::cerr<<"B22 machine="<<machine<<" mode="<<mode<<" tick="<<n<<" stage="<<stage<<" R3="<<old_r3<<"->"<<unsigned(r3_width(d))
                      <<" C0="<<unsigned(CRTC(SNAP_HCC))<<" C3="<<unsigned(CRTC(SNAP_HSC))
                      <<" count="<<old_count<<"->"<<unsigned(FILTER(line_pos))
-                     <<" size="<<old_size<<"->"<<unsigned(FILTER(line_period))<<" hs4="<<old_hs4<<"->"<<unsigned(FILTER(byte_invert))<<" shift="<<unsigned(FILTER(byte_shift))<<'\n';
+                     <<" size="<<old_size<<"->"<<unsigned(FILTER(line_period))<<" shift="<<unsigned(FILTER(byte_shift))<<'\n';
         if(stage>=0&&age++>20000) {
             ++s.ticks[stage];
             const bool hs=d.b6_raw_tuple&2;
-            s.armed_falls[stage]+=armed_fall;s.hs4_ticks[stage]+=d.b6_sync_observation>>13&1;
+            s.armed_falls[stage]+=armed_fall;
             // Complete pulses wholly inside the measured short stage only.
             // French ACCC v1.11 §14.1 p.132: preprogrammed R3l is the
             // CRTC HSYNC duration in microseconds. Five at 64 MHz = 320 ticks.
@@ -288,8 +289,8 @@ int main(int argc,char**argv) {
                 failed|=!s.short_pulses||s.short_width_bad;
                 // Require SHIFT on the acquired type-0 and Plus traces.
                 // Type 1 needs two armed pulses to leave a fetch after the
-                // first. A prior HS4 classification can cancel SHIFT.
-                if(machine!=1||(s.armed_falls[1]>1&&!s.hs4_ticks[1]))failed|=!s.shift[1];
+                // first.
+                if(machine!=1||s.armed_falls[1]>1)failed|=!s.shift[1];
                 failed|=s.hs_edges[3]<=s.hs_edges[0]||!s.blank[5]||!s.lit[0];
                 // Only type0's five-character HS trace is the deliberate visible
                 // byte-shift discriminator. Type1 may not yet have acquired;
@@ -303,7 +304,7 @@ int main(int argc,char**argv) {
                 std::cout<<"B6 dynamic "<<(failed?"FAIL":"PASS")<<" machine="<<machine<<" mode="<<mode
                          <<" tuple="<<s.tuple_bad<<" byte="<<s.byte_bad<<" mask="<<s.mask_bad<<"/"<<s.mask_checks
                          <<" final_RGB="<<s.mixer_bad<<"/"<<s.mixer_checks<<" short_pulses="<<s.short_pulses<<" short_width_bad="<<s.short_width_bad<<" timing_vs_Full="<<timing_bad<<'\n';
-                for(unsigned k=0;k<stages;++k)std::cout<<"  "<<names[k]<<" ticks="<<s.ticks[k]<<" hs_edges="<<s.hs_edges[k]<<" hs_high="<<s.hs_high[k]<<" blank="<<s.blank[k]<<" armed_falls="<<s.armed_falls[k]<<" hs4_ticks="<<s.hs4_ticks[k]<<" shift_fetches="<<s.shift[k]<<" lit="<<s.lit[k]<<" Full_Raw_different="<<differences[k]<<'\n';
+                for(unsigned k=0;k<stages;++k)std::cout<<"  "<<names[k]<<" ticks="<<s.ticks[k]<<" hs_edges="<<s.hs_edges[k]<<" hs_high="<<s.hs_high[k]<<" blank="<<s.blank[k]<<" armed_falls="<<s.armed_falls[k]<<" shift_fetches="<<s.shift[k]<<" lit="<<s.lit[k]<<" Full_Raw_different="<<differences[k]<<'\n';
                 bad|=failed;
             }
         }

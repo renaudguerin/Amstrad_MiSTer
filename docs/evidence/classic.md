@@ -2462,6 +2462,23 @@ to distinguish the two release times.
   one byte late when the shift applies, and the raster follows.
 - **Replayed by:** `classic-r3-position-test`, `asic-r3-position-test`.
 - **Source:** `shaker-d3-late-paper-2026-11-27`.
+- MODEL LIMIT [VID-SHIFT-RGB]: Full applies its ordinary byte delay to
+  on-origin falls at ticks 16 through 22. A late R2.JIT rise at R3=4
+  leaves only 15 ticks. It gets no delay and cannot invert the position
+  of later lines. The separate extra byte still requires 16 ticks.
+- **Replay (26 December 2026):** `full-phase-test` drives the Type 0
+  R2.JIT pulse (rise four dots late, ACCC §14.9 p.146), then ordinary
+  widths 5 and 6 without a reset. It checks the Full RGB ramp. In a
+  production T80 replay on Types 0, 1 and 2, the CPU wrote R2=50 at
+  C0=50 and restored R2=100 each line. After that loop at R3=4, the old
+  filter placed ordinary R3=5 eight dots left of the same picture after
+  a loop at R3=5. Loading the same R3=5 snapshot after R2.JIT at R3=4
+  or ordinary R3=14 showed the same difference on frame two. Gate Array
+  RGB was identical in both comparisons.
+- **Open measurement:** Photograph a ruler on a CPC and CTM with
+  ordinary R3=4 beside R2.JIT at R3=4, then hold R3=5 with ordinary
+  R2. Compare the settled ruler with a run that skipped R2.JIT.
+  The stock SHAKER D3 photographs do not cover this transition.
 - **Open:** No photograph shows a line of the vertical border. The ACCC calls
   the displacement between widths five and six less precise than between four
   and five, so eight dots there is a choice and not a measured value. A width

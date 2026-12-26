@@ -1,4 +1,4 @@
-// Full presentation on the HSYNC pins used by SHAKER D6 (0381/0382).
+// Full presentation on SHAKER D6 (0381/0382) and R2.JIT HSYNC trains.
 // MODEL LIMIT [VID-FULL-PHASE-PAIR]. French ACCC v1.11 §14.4 p.135
 // gives the 4/5 displacement, the quarter-character cut and the midpoint.
 // The signed per-line delays are the Full model, not scope measurements.
@@ -28,7 +28,8 @@ module full_phase_test;
     // E (CLKEN) coincides with CE_4 and CE_16. The pin changes *after*
     // E+rise and E+rise+width. Use a native-dot ramp in the visible window.
     // A negative delay denotes ordinary display without a phase override.
-    task automatic line(input int rise, width, chars, delay_dots, input bit check_picture = 1);
+    task automatic line(input int rise, width, chars, delay_dots, input bit check_picture = 1,
+                        input int source_delay = -1);
         for (int t = 0; t < chars*64; ++t) begin
             ce4 = t%16 == 0;
             ce16 = t%4 == 0;
@@ -39,6 +40,9 @@ module full_phase_test;
             if (check_picture && t == 1400) begin
                 if (hb || vb || missing || source == 0)
                     $fatal(1, "no active picture for width %0d", width);
+                if (source_delay >= 0 && int'(rgb) - int'(source) != source_delay)
+                    $fatal(1, "width %0d after R2.JIT: expected %0d dots, got RGB %0d -> %0d",
+                           width, source_delay, rgb, source);
                 if (valid !== (delay_dots >= 0) ||
                     (valid && int'(source) - int'(phase_rgb) != delay_dots))
                     $fatal(1, "E+%0d width %0d: expected delay %0d, got valid %b RGB %0d -> %0d",
@@ -85,7 +89,23 @@ module full_phase_test;
         line(1, 336, 64, -1);
         clear = 0;
         pair(1, 336, 336, -1);  // steady width cannot establish a mix
-        $display("PASS Full phase pair on classic HSYNC pins");
+
+        // MODEL LIMIT [VID-SHIFT-RGB]. Type 0 R2.JIT delays the rise by
+        // four dots (French §14.9 p.146), leaving 15 CE_4 ticks at R3=4.
+        // Keep the native ramp there. When VSYNC anchors ordinary pulses
+        // again, widths 5 and 6 must recover their usual Full positions
+        // without a reset or an intervening wide sync.
+        for (int y = 0; y < 312; ++y) begin
+            vs = y < 3;
+            line(17, 240, 64, -1, y == 48, 0);
+        end
+        for (int y = 0; y < 42; ++y) begin
+            vs = y < 3;
+            line(1, 320, 64, -1, 0);
+        end
+        line(1, 320, 64, -1, 1, 8);
+        line(1, 384, 64, -1, 1, 0);
+        $display("PASS Full phase pair and RGB after R2.JIT on classic HSYNC pins");
         $finish;
     end
 endmodule

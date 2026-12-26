@@ -16,7 +16,7 @@ Layout, little-endian throughout, matching the RTL comment:
     word B  [15:0] sequence number  [47:16] core clock tick
 
 Format 2 adds sync_observation = {word A[63:59], word B[63:48]}:
-requested[1:0], applied[3:2], line estimate in CE4 ticks[12:4], hs4[13],
+requested[1:0], applied[3:2], line estimate in CE4 ticks[12:4], legacy hs4[13] (now zero),
 SHIFT[14], no_hsync[15], mask[16], arm[17], training_syncs[19:18], reserved[20].
 It shares the timestamp's HH-fetch-completion cut. Format 1 has no observation;
 its reserved bits are ignored and sync_observation is None.
