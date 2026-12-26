@@ -974,7 +974,7 @@ module p10_boot_test_top #(
 	assign b7_mode      = mb_mode;
 	assign b7_audio_l   = mb_audio_l;
 	assign b7_audio_r   = mb_audio_r;
-	assign b7_cpu_irq_n = mb.INT_n & ~force_irq;
+	assign b7_cpu_irq_n = mb.CPU.int_n;
 
 	// Runtime-selected corruptions are applied at module output boundaries,
 	// before the production ownership muxes.  Constants are deliberately

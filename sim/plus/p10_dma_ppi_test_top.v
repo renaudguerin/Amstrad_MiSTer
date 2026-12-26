@@ -131,6 +131,7 @@ module p10_dma_ppi_test_top (
 		.ROMEN_N(),
 		.RAMRD_N(),
 		.ROM(),
+		.type4(1'b0),
 		.pri(8'd0),
 		.crtc_line(9'd0),
 		.crtc_adj(1'b1),

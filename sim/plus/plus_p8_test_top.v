@@ -558,6 +558,7 @@ module plus_p8_test_top (
 		.IORQ_N(ga_iorq_n),
 		.HSYNC_I(video_hs),
 		.VSYNC_I(video_vs),
+		.type4(1'b0),
 		.pri(aregs_pri),
 		.crtc_line({video_line[5:0], video_row[2:0]}),
 		.crtc_adj(video_adj),

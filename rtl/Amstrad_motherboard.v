@@ -669,9 +669,8 @@ asic_ga_timing asic_ga
 	.HSYNC_I(classic_crtc4 ? type4_crtc_hs : plus_crtc_hs),
 	.VSYNC_I(classic_crtc4 ? type4_crtc_vs : plus_crtc_vs),
 
-	// Programmable raster interrupt: compares with {VC5..VC0, RC2..RC0} and
-	// fires on the trailing edge of the shaped HSYNC.
-	.pri(classic_crtc4 ? 8'd0 : asic_pri),
+	.type4(classic_crtc4),
+	.pri(asic_pri),
 	.crtc_line({plus_vc[5:0], plus_rc[2:0]}),
 	.crtc_adj(plus_adj),
 	.intack(integrated_timing & ~M1_n & asic_iorq),

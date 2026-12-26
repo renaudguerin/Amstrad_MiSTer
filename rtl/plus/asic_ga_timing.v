@@ -90,6 +90,7 @@ module asic_ga_timing
 	// the 16-bit VIDEOD word for asic_video.
 
 	// ---- Programmable raster interrupt ([ARNOLD-REV §2.4]) ----
+	input        type4,      // 40226 has only the compatible interrupt
 	input  [7:0] pri,        // &6800 storage (asic_regs)
 	input  [8:0] crtc_line,  // {VC5..VC0, RC2..RC0} from asic_video
 	input        crtc_adj,   // vertical-adjust active: PRI never fires
@@ -628,8 +629,9 @@ module asic_ga_timing
 	// restored HSYNC is dropped; header B4 carries any request already raised.
 	//------------------------------------------------------------------
 
+	wire pri_enabled = !type4 && (pri != 8'd0);
 	reg       pri_c_q;
-	wire pri_c = pri_hs_d && (pri != 8'd0) &&
+	wire pri_c = pri_hs_d && pri_enabled &&
 	             ((({1'b0, pri} == pri_line_d) && !pri_adj_d) ||
 	              (({1'b0, pri} == crtc_line) && !crtc_adj));
 	always @(posedge clk) pri_c_q <= pri_valid ? pri_c : 1'b1;
@@ -656,7 +658,7 @@ module asic_ga_timing
 	// the VSYNC resynchronisation both happen on a delayed HSYNC fall, so both
 	// assert INT_N one clock after CCLK_EN_N [ASIC-HSYNC-DEFER].
 	reg  cnt5; // counter top bit, delayed one clk (block below drives it)
-	wire classic_fire = (pri == 8'd0) && ~intcnt_comb[5] & cnt5;
+	wire classic_fire = !pri_enabled && ~intcnt_comb[5] & cnt5;
 
 	// PRI replaces delivery of the CPC-compatible request ([ARNOLD-REV §2.4];
 	// [KT]: "When the ASIC raster interrupt is active, there are no interrupts
@@ -669,7 +671,7 @@ module asic_ga_timing
 	// compatible one.
 	reg  classic_int_n;
 	reg  programmed_int_n;
-	assign INT_N = programmed_int_n & (classic_int_n | (pri != 8'd0));
+	assign INT_N = programmed_int_n & (classic_int_n | pri_enabled);
 
 	reg  raster_fire_pending;
 
@@ -708,8 +710,8 @@ module asic_ga_timing
 			// it and passes this module's part. The snapshot has no field for
 			// a masked compatible request. PRI is already restored, so give
 			// the request to the mechanism that PRI selects.
-			classic_int_n       <= ~(SNA_INT && (pri == 8'd0));
-			programmed_int_n    <= ~(SNA_INT && (pri != 8'd0));
+			classic_int_n       <= ~(SNA_INT && !pri_enabled);
+			programmed_int_n    <= ~(SNA_INT && pri_enabled);
 			raster_fire_pending <= 1'b0;
 		end
 		else begin
@@ -734,6 +736,10 @@ module asic_ga_timing
 			else if (classic_fire) begin
 				classic_int_n <= 1'b0;
 			end
+
+			// Reset into a 40226 discards only the Plus request, even
+			// if a deferred match would otherwise set it on this edge.
+			if (reset && type4) programmed_int_n <= 1'b1;
 		end
 	end
 

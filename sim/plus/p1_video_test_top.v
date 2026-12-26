@@ -118,6 +118,7 @@ module p1_video_test_top (
 		.IORQ_N(ga_iorq_n),
 		.HSYNC_I(crtc_hs),
 		.VSYNC_I(crtc_vs),
+		.type4(1'b0),
 		.pri(pri_value),
 		.crtc_line(pri_line),
 		.crtc_adj(crtc_adj),

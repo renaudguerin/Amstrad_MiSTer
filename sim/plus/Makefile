@@ -488,6 +488,7 @@ p10-dma-mobo-bench: $(P10DMAMOBO_TEST_BIN)
 b7-dark-silicon: b7-dark-silicon-audit
 
 b7-dark-silicon-audit: $(B7_TEST_BIN)
+	./$(B7_TEST_BIN) --reset-irq
 	@set -eu; \
 	plus0_sig=$$(./$(B7_TEST_BIN) --mode plus --crtc-type 0 --signature-only | awk '/^SIGNATURE / {print $$2}'); \
 	plus0_repeat=$$(./$(B7_TEST_BIN) --mode plus --crtc-type 0 --signature-only | awk '/^SIGNATURE / {print $$2}'); \

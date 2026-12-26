@@ -66,7 +66,7 @@ struct Program {
 	uint16_t handoff_pc = 0;
 };
 
-Program build_program() {
+Program build_program(uint8_t pri = 0) {
 	Program program{std::vector<uint8_t>(16384, 0x00), 0};
 	size_t pc = 0x0100;
 	auto emit = [&](uint8_t value) {
@@ -134,6 +134,11 @@ Program build_program() {
 	// MRER D4 clears any startup raster request. Otherwise the shared
 	// active-low CPU IRQ can hide the DMA interrupt for the entire run.
 	io_write(0x7f00, 0x92);
+	if (pri) {
+		mem_write(0x6800, pri);
+		emit(0x76); // HALT with interrupts disabled
+		return program;
+	}
 	io_write(0x7f00, 0x05);
 	io_write(0x7f00, 0x55);
 	io_write(0x7f00, 0x10);
@@ -412,6 +417,35 @@ private:
 	}
 };
 
+// A real Plus PRI match and an unreachable line on the same 56-line
+// raster. MRER has cleared both requests and the guest leaves DMA off.
+void check_reset_irq(bool type4, bool match) {
+	Harness h(true, 3);
+	auto& d = h.dut;
+	d.production_clocking = 1;
+	const auto program = build_program(match ? 24 : 100);
+	h.initialize(program, true);
+	h.download(build_cpr_image({{"cb00", program.code}, {"cb03", std::vector<uint8_t>(16384, 0)}}));
+	h.wait_for_reset_release();
+	h.run(32 * 4096);
+	if (d.b7_cpu_irq_n != !match) throw AuditFailure("wrong Plus IRQ before reset");
+
+	d.reset_btn = 1;
+	h.run(64);
+	if (type4) d.plus_model_i = 0;
+	h.run(65536);
+	d.reset_btn = 0;
+	h.wait_for_reset_release();
+	// Preserve the existing Plus warm reset until measured. Type 4
+	// has no programmed source. Observe before the guest's next MRER.
+	const bool expected_int_n = type4 || !match;
+	for (int i = 0; i < 4096; ++i) {
+		if (d.b7_cpu_irq_n != expected_int_n)
+			throw AuditFailure(type4 ? "Plus PRI leaked to Type 4 /INT" : "Plus warm reset changed /INT");
+		h.tick();
+	}
+}
+
 struct Options {
 	bool plus = true;
 	bool signature_only = false;
@@ -547,6 +581,12 @@ int evaluate(const Options& options, uint64_t signature, uint64_t baseline) {
 int main(int argc, char** argv) {
 	Verilated::commandArgs(argc, argv);
 	try {
+		if (argc == 2 && std::string(argv[1]) == "--reset-irq") {
+			for (bool type4 : {false, true})
+				for (bool match : {false, true}) check_reset_irq(type4, match);
+			std::cout << "PASS Plus and Type 4 reset /INT with and without PRI match\n";
+			return 0;
+		}
 		const Options options = parse_options(argc, argv);
 		const uint64_t baseline = options.signature_only ? 0 : parse_hash(options.baseline);
 		const uint64_t signature = run_fixture(options);

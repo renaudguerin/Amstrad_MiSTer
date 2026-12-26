@@ -96,6 +96,7 @@ public:
 
 	explicit PriBench() : dut("asic_ga_timing") {
 		dut.clk = 0;
+		dut.type4 = 0;
 		dut.pri = 0;
 		dut.crtc_line = 0;
 		dut.crtc_adj = 0;

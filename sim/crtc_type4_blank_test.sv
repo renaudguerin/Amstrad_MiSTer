@@ -28,6 +28,7 @@ module crtc_type4_blank_test;
 		.PHI_N(), .PHI_EN_N(), .PHI_EN_P(), .RAS_N(), .CAS_N(),
 		.CASAD_N(), .READY(), .CPU_N(), .MWE_N(), .E244_N(),
 		.ROMEN_N(), .RAMRD_N(), .ROM(),
+		.type4(1'b1),
 		.pri(8'd0), .crtc_line(9'd0), .crtc_adj(1'b0), .intack(1'b0),
 		.int_last_raster(), .HSYNC_O(), .VSYNC_O(), .SYNC_N(),
 		.INT_N(), .VBLANK(), .MODE_SYNC_EN(), .ASIC_MODE_SYNC_EN(ga_mode_update),

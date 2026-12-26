@@ -146,6 +146,7 @@ module asic_ga_diff_top (
 		.IORQ_N(IORQ_N),
 		.HSYNC_I(HSYNC_I),
 		.VSYNC_I(VSYNC_I),
+		.type4(1'b0),
 		.pri(8'd0),
 		.crtc_line(9'd0),
 		.crtc_adj(1'b0),
