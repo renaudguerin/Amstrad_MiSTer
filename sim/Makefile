@@ -306,18 +306,26 @@ $(DANDANATOR_NETLIST): ../rtl/dandanator/cpc_dandanator.vhd
 	mv $@.out $@
 	rm -f $@.tmp
 
+# The CDT header test only uses the player handshake, before the first pulse.
+TZX_NETLIST := $(OBJ_DIR)/plus_rom_board/tzxplayer.v
+$(TZX_NETLIST): ../rtl/tzxplayer.vhd Makefile
+	@mkdir -p "$(@D)"
+	$(GHDL) --synth --std=08 --out=verilog $< -e tzxplayer > $@.tmp
+	sed 's/^module tzxplayer/module tzxplayer_netlist/' $@.tmp > $@
+	rm -f $@.tmp
+
 .PHONY: plus-rom-board-test
 plus-rom-board-test: $(OBJ_DIR)/plus_rom_board/Vplus_rom_board_test
 	$<
 
 $(OBJ_DIR)/plus_rom_board/Vplus_rom_board_test: plus_rom_board_test.sv plus_rom_board_test.cpp \
-		plus/cartridge_test_image.h $(BOARD_RTL) $(DANDANATOR_NETLIST) ../files.qip emu-lint-waivers.vlt Makefile
+		plus/cartridge_test_image.h $(BOARD_RTL) $(DANDANATOR_NETLIST) $(TZX_NETLIST) ../files.qip emu-lint-waivers.vlt Makefile
 	@mkdir -p "$(@D)"
 	@printf '\140define BUILD_DATE "sim"\n' > "$(@D)/build_id.v"
-	$(VERILATOR) --cc --exe --build --language 1364-2001 +1800-2017ext+.sv -UVERILATOR +define+DANDANATOR_NETLIST \
+	$(VERILATOR) --cc --exe --build --language 1364-2001 +1800-2017ext+.sv -UVERILATOR +define+DANDANATOR_NETLIST +define+TZX_NETLIST \
 		--top-module plus_rom_board_test --Mdir "$(@D)" -I"$(@D)" -I.. \
 		-Wno-fatal -Wno-PINMISSING -Wno-TIMESCALEMOD emu-lint-waivers.vlt \
-		$< $(BOARD_RTL) $(DANDANATOR_NETLIST) plus_rom_board_test.cpp
+		$< $(BOARD_RTL) $(DANDANATOR_NETLIST) $(TZX_NETLIST) plus_rom_board_test.cpp
 
 .DELETE_ON_ERROR:
 

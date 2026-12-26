@@ -313,16 +313,61 @@ void plus_multiface(Machine& m) {
         expect(0x9023, 0x21, 0, "upper cartridge page beside the Multiface");
     }
 }
+
+// A held USER reset stops the CPU, so no fetch can break a loop of
+// spurious tape reads. Sweep two slots from a known CDT header read.
+void tape_reset() {
+    Machine m;
+    m.model(0);
+    m.upload(0, "ROM", {0xf3,                         // DI
+                        0x01,0x82,0xf7,0xed,0x49,     // PPI port C output
+                        0x01,0x10,0xf6,0xed,0x49,     // motor on
+                        0x76});                       // HALT
+    auto user = [&](bool down) {
+        m.d.enable = 1;
+        m.word(1); m.word(down ? 2 : 0); m.deselect();
+    };
+    for (int delay = 0; delay < 16; ++delay) {
+        m.run(2048); // let the ROM switch the motor on before inserting the tape
+        m.upload(4, "CDT", {'Z','X','T','a','p','e','!',0x1a,1,20,0x20,0,0});
+        // Each read returns one byte. Offsets 0,1,2 use words 0,0,1.
+        int reads = 0;
+        for (int i = 0; i < 512 && reads < 3; ++i) {
+            m.tick();
+            if (m.d.cmd == 5 && m.bank == 3) {
+                require(m.row == 0x800 && (m.d.sa & 0x1ff) == unsigned(reads / 2),
+                        "CDT did not restart at byte zero");
+                ++reads;
+            }
+        }
+        require(reads == 3, "missing CDT header reads");
+        m.run(delay);
+        user(true);
+        m.run(16); // let the admitted slot finish
+        int refresh = 0, tape = 0;
+        for (int i = 0; i < 1024; ++i) {
+            m.tick();
+            if (m.d.cmd == 1) ++refresh;
+            if (m.d.cmd == 5 && m.bank == 3) ++tape;
+        }
+        if (tape || !refresh) {
+            printf("USER delay %d: %d tape reads, %d refreshes\n", delay, tape, refresh);
+            throw std::runtime_error("expected refresh and no tape reads under USER reset");
+        }
+        user(false);
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     try {
+        tape_reset();
         Machine m;
         multiface(m);
         plus(m); // Leave the Dandanator attached across the model change.
         plus_multiface(m);
-        puts("PASS Plus expansion ROM M1, CRO contact, RAM under ROM, GX4000 and Multiface priority");
+        puts("PASS CDT restart and refresh, Plus expansion ROM M1, CRO contact, RAM under ROM, GX4000 and Multiface priority");
     } catch (const std::exception& e) {
         fprintf(stderr, "FAIL %s\n", e.what());
         return 1;

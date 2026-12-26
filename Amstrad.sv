@@ -873,7 +873,9 @@ sdram sdram
 	.tape_dout(tape_dout),
 	.tape_wr(tape_wr),
 	.tape_wr_ack(tape_wr_ack),
-	.tape_rd(tape_data_req ^ tape_data_ack),
+	// During restart the player follows ACK one clock late. An in-flight
+	// read may finish, but its ACK must not request another slot.
+	.tape_rd((tape_data_req ^ tape_data_ack) & ~tape_reset),
 	.tape_rd_ack(tape_data_ack)
 );
 

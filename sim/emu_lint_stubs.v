@@ -36,7 +36,16 @@ module tzxplayer #(
     input [7:0] host_tap_in,
     output tzx_req, loop_start, loop_next, stop, stop48k, cass_read, cass_running
 );
+`ifdef TZX_NETLIST
+tzxplayer_netlist player (
+    .clk(clk), .ce(ce), .restart_tape(restart_tape), .tzx_ack(tzx_ack),
+    .cass_motor(cass_motor), .host_tap_in(host_tap_in), .tzx_req(tzx_req),
+    .cass_read(cass_read), .cass_running(cass_running), .loop_start(loop_start),
+    .loop_next(loop_next), .stop(stop), .stop48k(stop48k)
+);
+`else
 assign {tzx_req, loop_start, loop_next, stop, stop48k, cass_read, cass_running} = 7'b0;
+`endif
 endmodule
 
 module z80ctc_top(
