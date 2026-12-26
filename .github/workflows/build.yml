@@ -330,7 +330,7 @@ jobs:
           "$GHDL_PREFIX/bin/ghdl" --version
           printf 'GHDL=%s/bin/ghdl\n' "$GHDL_PREFIX" >> "$GITHUB_ENV"
 
-      - name: Build pinned sjasmplus for the CPC 664 disk replays
+      - name: Build pinned sjasmplus for CPC 664 and GX4000 replays
         if: needs.production-t80-policy.outputs.scope == 'full'
         shell: bash
         env:
