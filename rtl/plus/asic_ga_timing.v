@@ -665,8 +665,8 @@ module asic_ga_timing
 	// caused by the standard CPC raster int").
 	// HARDWARE VERIFIED [ASIC-PRI-MASK]: PRI masks a pending compatible
 	// request without clearing it, and PRI=0 exposes it again.
-	// The two requests therefore need separate latches. A programmed request
-	// holds until an acknowledge or MRER clear, even if PRI changes. A raster
+	// The two requests therefore need separate latches. On Plus the programmed
+	// request holds until an acknowledge or MRER clear, even if PRI changes. A raster
 	// acknowledge clears both latches. A DMA acknowledge preserves the
 	// compatible one.
 	reg  classic_int_n;
@@ -737,9 +737,8 @@ module asic_ga_timing
 				classic_int_n <= 1'b0;
 			end
 
-			// Reset into a 40226 discards only the Plus request, even
-			// if a deferred match would otherwise set it on this edge.
-			if (reset && type4) programmed_int_n <= 1'b1;
+			// The 40226 has no programmed request.
+			if (type4) programmed_int_n <= 1'b1;
 		end
 	end
 
