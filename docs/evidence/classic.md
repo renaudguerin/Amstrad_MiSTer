@@ -2098,12 +2098,32 @@ timing, independently of that display policy.
 
 ### C2-VSYNC-MIDPOINT
 
-- **Rule:** In interlace the even field starts VSYNC at C0=R0/2
-  (ACCC §19.7.2 p.219). An R7 write during display follows §16.4.3 p.171.
-- **Replayed by:** `crtc-type2-test`.
-- **Open:** Row entry reserves the midpoint, and an R8 or R7 write that removes
-  the match cancels it. The order of a bus write on the midpoint needs a test
-  on an original CPC.
+- **HARDWARE VERIFIED [C2-VSYNC-MIDPOINT].** The original CPC Type 2
+  [SHAKER CO/F photograph](https://shaker.logonsystem.eu/images/cpc/CPC/CO_CRTC2_F.webp)
+  shows CPU-to-VSYNC words `7840 3C40 0050 7820 3C20 0060` twice, for
+  offsets +0 and +1. With R4=77 and R7=0 the odd row reads `0050`
+  and the even row reads `0060`. The photograph establishes the words.
+  The test disk version and the electrical onset were not measured.
+- **Replay, 27 December 2026.** On production T80, SHAKER 2.7 Module C,
+  O, page F (02DA), writes R7=0 at C0=1 on both fields with R8=3 and
+  R0=63. C4 is zero, C9 is zero on odd fields and one on even fields.
+  The even-field polls see VSYNC low at C0=25 and high at C0=41.
+  The photo cannot select a specific edge inside that window.
+  Immediate VSYNC returned `0050` on both even rows. Waiting
+  until C0=31 gives `0060` and leaves the other ten readings unchanged.
+  For this replay a direct dispatch after initialization bypassed the
+  menus and left the timing loop intact. The pin test `crtc-type2-test`
+  replays the six distinct R7 writes and polls from C0=25 every 16
+  characters. Both offsets give the same write positions, polls and
+  expected words. It also checks row entry and hidden pulses separately.
+- **MODEL LIMIT [C2-VSYNC-MIDPOINT].** Apply the even-field midpoint
+  (ACCC FR §19.7.1–2 p.219) to a visible match before R0/2, whether
+  created by row entry or by writing R7. Leaving interlace or losing
+  the match cancels a reservation. Keep the immediate or hidden trigger
+  of §16.4.3 p.171 for a write after the midpoint or during HSYNC.
+  A pin trace on an original Type 2 sweeping the write across the
+  midpoint and HSYNC would distinguish those cases and resolve ordering
+  on the midpoint itself.
 
 ### C2-HSYNC-PIN
 

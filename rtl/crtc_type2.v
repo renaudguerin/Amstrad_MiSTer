@@ -294,26 +294,28 @@ wire vsync_line_tick = CLKEN && line_end;
 wire vsync_match = (vsync_line_tick ? next_row : row) == compare_r7;
 wire vsync_admit = vsync_match && !vsync_matched &&
                    (vsync_line_tick || (write_selected && selected == 5'd7));
-// The new frame's parity takes effect before R7=0 is compared (ACCC §19.7.2
-// p.219). In either interlace mode the even field uses C0=R0/2.
-wire vsync_mid_on_line = vsync_line_tick && interlace_mode[0] &&
-                        !(frame_end ? next_frame_odd : frame_odd);
-wire vsync_mid_tick = CLKEN && next_hcc == {1'b0, h_total[7:1]};
-wire vsync_arm_mid = vsync_admit && vsync_mid_on_line && !vsync_mid_tick;
-// MODEL LIMIT [C2-VSYNC-MIDPOINT]: entering the matching row reserves the
-// midpoint. An R8 or R7 write that removes the match cancels the pending
-// VSYNC. The order of a bus write on the midpoint itself is not measured. An
-// R7 write that creates a match still follows §16.4.3.
+// The comparison on row entry sees the outgoing character's HSYNC (ACCC §15.6
+// p.157). HSYNC starting at C0=0 can still blank DE on that line.
+wire vsync_hidden = vsync_line_tick ? hsync_state :
+                    CLKEN ? hsync_next || hsync_end : hsync_state || hsync_released;
+
+// The incoming field decides parity at frame restart (ACCC FR §19.7.2 p.219).
+// HARDWARE VERIFIED [C2-VSYNC-MIDPOINT]: the live R7=0 test in
+// SHAKER CO reports a longer wait for VSYNC on even fields.
+wire [7:0] vsync_midpoint = {1'b0, h_total[7:1]};
+wire vsync_mid_tick = CLKEN && next_hcc == vsync_midpoint;
+wire vsync_odd = (vsync_line_tick && frame_end) ? next_frame_odd : frame_odd;
+// MODEL LIMIT [C2-VSYNC-MIDPOINT]: row entry and visible early R7
+// matches share the midpoint. Late or hidden writes retain §16.4.3.
+wire vsync_arm_mid = vsync_admit && interlace_mode[0] && !vsync_odd &&
+                     !vsync_mid_tick &&
+                     (vsync_line_tick || (hcc < vsync_midpoint && !vsync_hidden));
 wire vsync_mid_event = vsync_mid_pending && vsync_mid_tick && !vsync_line_tick &&
                        vsync_match && interlace_mode[0];
 wire vsync_event = (vsync_admit && !vsync_arm_mid) || vsync_mid_event;
 // The sixteen lines are counted at C0=0, also after a midpoint onset and when
 // the pin is hidden (ACCC §16.1 p.161).
 wire vsync_end = vsync_line_tick && vsc == 4'd15;
-// The comparison on row entry sees the outgoing character's HSYNC (ACCC §15.6
-// p.157). HSYNC starting at C0=0 can still blank DE on that line.
-wire vsync_hidden = vsync_line_tick ? hsync_state :
-                    CLKEN ? hsync_next || hsync_end : hsync_state || hsync_released;
 
 assign SNAP_ADDR = selected;
 assign SNAP_REGS = {cursor_addr_low, 2'd0, cursor_addr_high, start_addr[7:0],
@@ -424,7 +426,7 @@ always @(posedge CLOCK) begin
 		if (vsync_line_tick) odd_origin_ivm <= 0;
 		else if (enter_odd_origin_ivm) odd_origin_ivm <= 1;
 		if (!vsync_match || vsync_admit) vsync_matched <= vsync_match;
-		if (vsync_line_tick || vsync_mid_tick || !vsync_match || !interlace_mode[0])
+		if (vsync_admit || vsync_line_tick || vsync_mid_tick || !vsync_match || !interlace_mode[0])
 			vsync_mid_pending <= vsync_arm_mid;
 		if (vsync_event && (!vsync_counting || vsync_end)) begin
 			vsync_counting <= 1;

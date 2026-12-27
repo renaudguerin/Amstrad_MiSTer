@@ -10,6 +10,8 @@ module crtc_type2_test;
 	wire hs, vs, de;
 	wire [13:0] ma;
 	wire [4:0] ra;
+	wire [6:0] snap_row;
+	wire [4:0] snap_line;
 
 	crtc_type2 dut (
 		.CLOCK(clock), .CLKEN(clken), .nCLKEN(nclken), .nRESET(nreset),
@@ -19,7 +21,7 @@ module crtc_type2_test;
 		.SNA_ADDR('0), .SNA_REGS('0), .SNA_HCC('0), .SNA_ROW('0),
 		.SNA_LINE('0), .SNA_VTA('0), .SNA_HSC('0), .SNA_VSW('0),
 		.SNA_HS('0), .SNA_VS('0), .SNA_ADJ('0),
-		.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HCC(), .SNAP_ROW(), .SNAP_LINE(),
+		.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HCC(), .SNAP_ROW(snap_row), .SNAP_LINE(snap_line),
 		.SNAP_C5(), .SNAP_HSC(), .SNAP_VSW_ELAPSED(), .SNAP_IN_ADJ(),
 		.SNAP_HSYNC(), .SNAP_VSYNC_R(),
 		.HSYNC(hs), .VSYNC(vs), .DE(de), .MA(ma), .RA(ra));
@@ -84,6 +86,72 @@ module crtc_type2_test;
 			if (ma == 14'h1280 && ra == first_ra && de) return;
 		end
 		$fatal(1, "no frame at the programmed origin");
+	endtask
+
+	// C2-VSYNC-MIDPOINT. Replay CO 02DA from its live R7 write at C0=1.
+	// The photo distinguishes odd and even onset. The exact even edge
+	// follows ACCC FR §19.7.2 p.219.
+	task automatic verify_live_r7(input bit odd, input logic [7:0] r7, input int expected);
+		int word_seen;
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(8'h0e);
+		write_reg(0, 63);
+		write_reg(2, 46);
+		write_reg(4, 77);
+		write_reg(7, 127);
+		write_reg(8, 3);
+		write_reg(9, 7);
+		for (int tick = 0; tick < 3 * 78 * 8 * 64; tick++) begin
+			step(1);
+			if (ma == 14'h1280 && ra == {4'd0, odd} && de && snap_row == 0 && snap_line == 0)
+				break;
+		end
+		if (ma != 14'h1280 || ra != {4'd0, odd} || !de || snap_row != 0 || snap_line != 0 || vs)
+			$fatal(1, "CO: no clean field origin, odd=%b", odd);
+		// T80 writes on raster 0 of odd fields and raster 1 of even fields.
+		if (!odd) repeat (64) step(1);
+		step(1);
+		if (snap_row != 0 || snap_line != {4'd0, !odd})
+			$fatal(1, "CO: wrong live write raster, odd=%b", odd);
+		write_reg(7, r7);
+		// SHAKER starts at 0040, adds 0010 per IN and polls at C0=25,
+		// then every 16 characters. The production T80 replay supplies
+		// the polling schedule and the original CPC supplies the words.
+		word_seen = 64;
+		for (int x = 1; x <= 78 * 8 * 64; x++) begin
+			if (r7 == 0 && x <= 31 && vs !== (odd || x >= 31))
+				$fatal(1, "CO: live R7=0 odd=%b C0=%0d VSYNC=%b", odd, x, vs);
+			if (x >= 25 && (x - 25) % 16 == 0) begin
+				word_seen += 16;
+				if (vs) break;
+			end
+			step(1);
+		end
+		if (word_seen != expected)
+			$fatal(1, "CO: odd=%b R7=%0d got %04x expected %04x", odd, r7, word_seen, expected);
+	endtask
+
+	// MODEL LIMIT [C2-VSYNC-MIDPOINT]: withdrawing the match before
+	// the midpoint cancels it. A fresh match afterwards starts at once.
+	task automatic verify_r7_retrigger;
+		nreset = 0;
+		step(0);
+		nreset = 1;
+		set_timing(8'hf3);
+		write_reg(2, 24);
+		write_reg(7, 127);
+		write_reg(8, 3);
+		find_origin(1, 0);
+		repeat (4) step(1);
+		write_reg(7, 0);
+		repeat (5) step(1);
+		write_reg(7, 127);
+		repeat (10) step(1);
+		if (vs) $fatal(1, "cancelled R7 match reached VSYNC");
+		write_reg(7, 0);
+		if (!vs) $fatal(1, "lost R7 match after midpoint");
 	endtask
 
 	task automatic verify_mid_vsync(input logic [7:0] mode, sync_row, input bit ghost);
@@ -187,9 +255,10 @@ module crtc_type2_test;
 		repeat (80 * 32 + 2) step(1);
 		if (de || ra !== 5'd0 || vs)
 			$fatal(1, "expected extra line on the outgoing even field");
+		write_reg(8, 8'h30);
+		// Probe C4 after leaving interlace so the match is immediate.
 		write_reg(7, 20);
 		if (!vs) $fatal(1, "the extra line did not reach C4=20");
-		write_reg(8, 8'h30);
 		repeat (30) step(1);
 		if (de || ra !== 5'd1)
 			$fatal(1, "clearing IVM prematurely reset C4/C9 after the extra line");
@@ -791,6 +860,14 @@ module crtc_type2_test;
 		verify_ivm(7, 0);
 		verify_ivm(6, 1);
 		verify_ivm(6, 0);
+		// CO/F offsets +0 and +1 give the same six pin stimuli and words.
+		verify_live_r7(1, 60, 'h7840);
+		verify_live_r7(1, 30, 'h3c40);
+		verify_live_r7(1,  0, 'h0050);
+		verify_live_r7(0, 60, 'h7820);
+		verify_live_r7(0, 30, 'h3c20);
+		verify_live_r7(0,  0, 'h0060);
+		verify_r7_retrigger();
 		verify_mid_vsync(8'h31, 5, 0);
 		verify_mid_vsync(8'h33, 0, 0);
 		verify_mid_vsync(8'h32, 5, 0);
