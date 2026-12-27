@@ -8,7 +8,8 @@
 //  Serge Querne (Longshot / Logon System), https://shaker.logonsystem.eu
 //  CC BY-NC-ND 4.0. Section and page references use the French edition.
 //
-// HARDWARE VERIFIED here refers only to the 40489. No 40226 was measured.
+// HARDWARE VERIFIED here refers only to the 40489. Type 4 AO evidence
+// is for the displayed pattern. Its sampling edge remains a model limit.
 // Beyond the common rules in ACCC FR v1.11 §4.2 p.21 we assume the same
 // R0 zero entry and VSYNC wait [ASIC-R0-ZERO, ASIC-VSYNC-R0-ZERO], missed
 // terminal overflow [ASIC-R0-TERMINAL], R3l=0 collision [ASIC-HSYNC-COLLISION]
@@ -108,10 +109,8 @@ module crtc_type34 #(
 	output     [3:0] SNAP_VSC
 );
 
-// The 40489 samples R1 on character entry for row capture only. A split
-// always sees live R1. Only the 40489 omits the partial first line from
-// the IVM width count and supplies the monitor filter's wrap hint.
-localparam ROW_R1_ON_ENTRY = !ASIC_40226;
+// Only the 40489 omits the partial first line from the IVM width
+// count and supplies the monitor filter's wrap hint.
 localparam IVM_PARTIAL_LINE_UNCOUNTED = !ASIC_40226;
 localparam WRAP_REARM_EN = !ASIC_40226;
 
@@ -498,10 +497,11 @@ wire [4:0] ra_eff = {raster[4:3], (raster[2:0] + SCROLL_Y) & 3'd7};
 // With R9=7 it is the usual equality. In IVM the test is the last-line
 // decision C9 >= R9 (§19.8.4), including the even-parity overshoot line.
 //
-// HARDWARE VERIFIED [ASIC-R1-ENTRY]: an R1 write after C0 has reached R1 does
-// not cancel the capture (ACCC FR v1.11 §17.3 p.181).
-// MODEL LIMIT [ASIC-R1-ENTRY]: R1 is compared on entry to the character and
-// the result is used at its end. The physical write window is unmeasured.
+// ACCC FR v1.11 §17.3 p.181 allows another R1 match later on this line.
+// HARDWARE VERIFIED [ASIC-R1-ENTRY]: the 40489 keeps repeating the source
+// pattern after the late R1=63 write in SHAKER AO 009A.
+// MODEL LIMIT [ASIC-R1-ENTRY]: both ASICs compare R1 on character entry
+// for row capture at its end. A split uses live R1.
 reg r1_match_on_entry;
 always @(posedge CLOCK) begin
     if (!nRESET)
@@ -513,10 +513,9 @@ always @(posedge CLOCK) begin
         r1_match_on_entry <= (hcc_next == R1_h_displayed);
 end
 
-wire row_r1_match = ROW_R1_ON_ENTRY ? r1_match_on_entry : (hcc_r == R1_h_displayed);
 wire row_latch_done = ivm_active ? c9_done : (ra_eff >= R9_v_max_line);
 wire row_latch_event = CLKEN && !in_adj && !interlace_line &&
-                       row_r1_match &&
+                       r1_match_on_entry &&
                        row_latch_done;
 
 // Split screen: eight-bit line compare ([ARNOLD §2.3]). The capture is
