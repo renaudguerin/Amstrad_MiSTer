@@ -61,13 +61,16 @@ module crtc_type4_blank_test;
 		.SNAP_ADDR(), .SNAP_REGS(), .SNAP_HSC(), .SNAP_VSC());
 
 	wire de4;
+	wire [13:0] ma4;
+	wire [7:0] hcc4;
+	wire [4:0] ra4;
 	crtc_type34 #(.ASIC_40226(1'b1)) crtc4 (
 		.CLOCK(clock), .CLKEN(use_ga_mode ? ga_char : clken), .nRESET(nreset),
 		.ENABLE(crtc_write), .nCS(1'b0), .R_nW(1'b0),
 		.RS(crtc_data_port), .DI(crtc_data), .DO(),
 		.HSYNC(hs[1]), .VSYNC(vs[1]), .DE(de4), .DE_PIXEL(), .HWRAP(),
 		.HSYNC_WRAP_REARM(), .PROGRESSIVE(), .FIELD(), .FRAME_FIELD(),
-		.MA(), .RA(), .HCC(), .LINE(), .ROW(), .ADJ(),
+		.MA(ma4), .RA(ra4), .HCC(hcc4), .LINE(), .ROW(), .ADJ(),
 		.SPLT(8'd0), .SSA(14'd0), .SCROLL_Y(3'd0),
 		.SNA_LOAD(sna_load), .SNA_ADDR(5'd0), .SNA_REGS(regs), .SNA_HCC(sna_hcc),
 		.SNA_LINE(7'd0), .SNA_RASTER(5'd0), .SNA_VTA(5'd0),
@@ -283,6 +286,45 @@ module crtc_type4_blank_test;
 		end
 	endtask
 
+	// SHAKER AO 009A on the 40226 [ASIC-R1-ENTRY]. Repeat the source
+	// row when R1 changes from 64 to 63 inside character 63. The adjacent
+	// writes test the inferred sampling boundary via the next fetch address.
+	task automatic verify_row_address(input logic [7:0] stored, replacement,
+	                                  input int write_at, input logic [13:0] expected);
+		use_ga_mode = 0;
+		nreset = 0;
+		step(0, 0);
+		nreset = 1;
+		regs = 0;
+		regs[0*8 +: 8] = 63;
+		regs[1*8 +: 8] = stored;
+		regs[2*8 +: 8] = 46;
+		regs[3*8 +: 8] = 8'h8e;
+		regs[4*8 +: 8] = 38;
+		regs[6*8 +: 8] = 25;
+		regs[7*8 +: 8] = 30;
+		regs[9*8 +: 8] = 7;
+		regs[12*8 +: 8] = 8'h30;
+		sna_hcc = 0;
+		sna_hs = 0;
+		sna_load = 1;
+		step(0, 0);
+		sna_load = 0;
+		for (int ch = 0; ch < 8*64; ch++) begin
+			for (int tick = 1; tick <= 64; tick++) begin
+				// Select R1 on the first line. On the terminal raster
+				// release the data write 31 clocks before the next CCLK.
+				crtc_data_port = ch != 0;
+				crtc_data = ch == 0 ? 8'd1 : replacement;
+				crtc_write = (ch == 0 || ch == 7*64 + write_at) && tick >= 17 && tick <= 32;
+				step(tick % 4 == 0, tick == 64);
+			end
+		end
+		if (hcc4 !== 0 || ra4 !== 0 || ma4 !== expected)
+			$fatal(1, "AO R1=%0d to %0d at C0=%0d: next C0=%0d RA=%0d MA=%h expected %h",
+			       stored, replacement, write_at, hcc4, ra4, ma4, expected);
+	endtask
+
 	initial begin
 		step(0, 0);
 		nreset = 1;
@@ -356,7 +398,10 @@ module crtc_type4_blank_test;
 		verify_mode_change(3, 1, 2, 0, 8'ha6, '{1,1,1,2,2,3,3,2,2,3}, 12'h00f);
 		verify_mode_change(3, 2, 2, 0, 8'h2b, '{2,0,0,1,0,1,0,1,1,0}, 12'hf00);
 
-		$display("PASS CRTC4 horizontal blackout, Mode 2 lead, ink phase and mixed byte");
+		verify_row_address(64, 63, 62, 14'h303f); // inferred early control
+		verify_row_address(64, 63, 63, 14'h3000); // AO 009A repeated row
+		verify_row_address(63, 64, 63, 14'h303f); // inferred inverse control
+		$display("PASS CRTC4 horizontal blackout, Mode 2 lead, ink phase, mixed byte and AO row address");
 		$finish;
 	end
 endmodule

@@ -441,13 +441,30 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 ### ASIC-R1-ENTRY
 
-- **Rule:** the comparison of C0 with R1 for the row address is taken when the
-  character starts. A later R1 write does not change it. ACCC FR v1.11 §17.3
-  p.181.
-- **Measured:** original Plus, SHAKER AO 009A.
-- **Replayed by:** `make -C sim/plus run/asic_video_tests`.
-- **Open:** sampling on entry and using the result at the end of the character is
-  inferred. The physical write window is unmeasured.
+- **Rule**. Both ASICs compare C0 with R1 on entry to each character for
+  the next row address. Split capture uses live R1. ACCC FR v1.11 §17.3
+  p.181 says the condition applies “immédiatement sur une ligne” and can
+  recur on the same line. Applying a new match retroactively to the
+  current character contradicts the 009A display in the replay below.
+  Section 17.5.2 p.187 gives Types 3 and 4 a common deadline for R1=0
+  at the border. The diagram concerns blanking only.
+- **Measured**. [Original Plus](https://shaker.logonsystem.eu/images/cpc/CPC/AO_CRTC3_I.webp)
+  and [40226 on SHAKER AO 009A](https://shaker.logonsystem.eu/images/cpc/CPC/AO_CRTC4_I.webp).
+  On the 40226 the eight-line pattern continues into the lower display.
+  The [0099 control](https://shaker.logonsystem.eu/images/cpc/CPC/AO_CRTC4_H.webp)
+  also continues. These are observations of the image.
+- **Replay**. In the 40226 production CPU replay of 009A the program
+  changes R1 from 64 to 63 inside character 63 on the last raster.
+  Comparing at the end of that character advances the next row from
+  `3000` to `303F` and leaves only 14 repeats. Comparing at entry keeps
+  the source row and all 25 repeats. The 0099 control is unchanged.
+  The committed check `make -C sim crtc-type4-blank-test` isolates the
+  critical write from the program and checks the next fetch address.
+  Earlier and inverse writes test the inferred rule.
+  `make -C sim/plus run/asic_video_tests` checks the 40489.
+- **Open**. The address and sampling edge are inferred. Sweep the write
+  strobe across C0=63 on each ASIC with distinct bytes in both source
+  rows to measure the physical window.
 
 ### ASIC-ROW-LATCH
 
