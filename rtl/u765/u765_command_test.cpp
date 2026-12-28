@@ -115,7 +115,7 @@ std::string hex(const std::vector<unsigned>& values) {
     return Machine::text(r);
 }
 
-void insert(Machine& m, const Floppy& disk) {
+void insert(Machine& m, const Disk& disk) {
     m.mount(1, &disk);
     m.settle("mount");
     m.d.motor = 2;
@@ -461,8 +461,8 @@ void send_format(Machine& m, const Format& f) {
     for (unsigned v : {0x4du, 1u | f.side << 2, f.n, f.count, f.gap, f.filler}) m.out(v, "FORMAT");
 }
 
-Bytes formatted(const Floppy& disk, unsigned at, const Format& f) {
-    Bytes image = disk.image;
+// A standard image has one sector size per track and leaves the length bytes at 0.
+Bytes formatted(Bytes image, unsigned at, const Format& f, bool standard = false) {
     const Bytes ids = new_ids(f);
     const unsigned size = 128 << f.n;
     image[at + 0x14] = f.n;
@@ -472,6 +472,7 @@ Bytes formatted(const Floppy& disk, unsigned at, const Format& f) {
     std::fill_n(image.begin() + at + 0x18, 232, 0);
     for (unsigned s = 0; s < f.count; ++s) {
         std::copy_n(ids.begin() + 4 * s, 4, image.begin() + at + 0x18 + 8 * s);
+        if (standard) continue;
         image[at + 0x1e + 8 * s] = size & 255;
         image[at + 0x1f + 8 * s] = size >> 8;
     }
@@ -533,7 +534,7 @@ void format(std::vector<Track> tracks, const Format& f, bool standard = false, u
     m.settle("format");
     expect_status(r, {1 | f.side << 2, 0, 0, 0, 4, f.count, f.n});
     if (r.sent != 4 * f.count) fail("took " + std::to_string(r.sent) + " ID bytes");
-    const Bytes expected = formatted(disk, at, f);
+    const Bytes expected = formatted(disk.image, at, f, standard);
     differs(m.media[1], expected);
     if (f.count) use_sectors(m, f, expected, at);
 }
@@ -598,6 +599,51 @@ void format_motor_off() {
     expect_status(m.finish(3 * Machine::revolution), {0x41, 0x80, 0, 7, 0, 0x90, 2});
 }
 
+// A format program: SEEK, wait for its end, FORMAT, next cylinder. Blocks of
+// different lengths start and end inside a 512-byte unit of the SD side, which then
+// also holds the end of the track before or the header of the next one. Cylinder 4
+// is past the end of the image.
+void format_whole_disk() {
+    const std::vector<Format> layouts{{0, 1, 3}, {0, 1, 19, 0x2a}, {0, 5, 1}, {0, 0, 12, 0x1a, 0xf6}};
+    Disk disk(1, 1, 1, 1);
+    disk.image.assign(256, 0);
+    disk.put(0, "EXTENDED CPC DSK File\r\nDisk-Info\r\n");
+    disk.image[0x30] = 4;
+    disk.image[0x31] = 1;
+    std::vector<unsigned> starts;
+    for (const unsigned pages : {4u, 20u, 20u, 7u}) {
+        disk.image[0x34 + starts.size()] = pages;
+        starts.push_back(disk.image.size());
+        disk.image.resize(disk.image.size() + 256 * pages, 0x33);
+        disk.put(starts.back(), "Track-Info\r\n");
+        std::fill_n(disk.image.begin() + starts.back() + 0x0c, 244, 0);
+    }
+    Machine m;
+    insert(m, disk);
+    Bytes expected = disk.image;
+    for (unsigned c = 0; c < 5; ++c) {
+        const Format f = layouts[c % 4];
+        for (unsigned v : {0x0fu, 1u, c}) m.out(v, "SEEK");
+        // NEC, main status register: D1B is set from the SEEK command on.
+        if (!(m.msr() & 2)) fail("SEEK to " + std::to_string(c) + " does not show in the MSR");
+        std::vector<unsigned> end;
+        for (const std::uint64_t limit = m.now + Machine::revolution; end.size() != 2;) {
+            if (m.now > limit) fail("SEEK never ends");
+            m.out(0x08, "SENSE INTERRUPT STATUS");
+            end = m.finish(100000).status;
+        }
+        send_format(m, f);
+        const Result r = m.finish(6 * Machine::revolution, ~0u, new_ids(f));
+        if (c < 4) {
+            expect_status(r, {1, 0, 0, 0, 4, f.count, f.n});
+            expected = formatted(expected, starts[c], f);
+        } else
+            expect_status(r, {0x41, 2, 0, 0, 4, 0, f.n});
+    }
+    m.settle("format");
+    differs(m.media[1], expected);
+}
+
 }  // namespace
 
 int main() {
@@ -641,5 +687,6 @@ int main() {
     add("format_not_ready", format_not_ready);
     add("format_overrun", format_overrun);
     add("format_motor_off", format_motor_off);
+    add("format_whole_disk", format_whole_disk);
     return run_tests("u765_command_", tests);
 }

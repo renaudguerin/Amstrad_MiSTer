@@ -208,14 +208,12 @@ u765_dpram #(8, 9) sector_ram
 // Where each track's block is in the image and how long it is, both in units of 256
 // bytes. A track without a block has length 0.
 // single port buffer in RAM
-typedef struct packed {
-	logic  [7:0] pages;
-	logic [15:0] offset;
-} track_block_t;
-logic [23:0] image_track_blocks[1024]; // drive, cylinder, side
+logic [23:0] image_track_blocks[1024]; // {length, place} by drive, cylinder, side
 reg    [9:0] image_track_blocks_addr = 0;
 reg          image_track_blocks_wr;
-track_block_t image_track_blocks_out, image_track_blocks_in;
+reg   [23:0] image_track_blocks_out, image_track_blocks_in;
+wire   [7:0] table_pages = image_track_blocks_in[23:16];
+wire  [15:0] table_offset = image_track_blocks_in[15:0];
 
 always @(posedge clk_sys) begin
 	if (image_track_blocks_wr) begin
@@ -318,7 +316,7 @@ always @(posedge clk_sys) begin : sdcontrol
 				sd_buff_type <= UPD765_SD_BUFF_SECTOR;
 				sd_busy_mount <= 1;
 			end else if (sd_rd_tinfo != 2'b00) begin
-				sd_lba <= image_track_blocks_in.offset[15:1];
+				sd_lba <= table_offset[15:1];
 				sd_rd  <= sd_rd_tinfo;
 				sd_buff_type <= UPD765_SD_BUFF_TRACKINFO;
 				sd_busy_tinfo <= 1;
@@ -393,7 +391,8 @@ always @(posedge clk_sys) begin : fdc
 	reg [7:0] i_current_sector_pos[2][2]; //sector where the head currently positioned
 	reg [7:0] i_next_sector_pos[2][2];    //next sector where the head will positioned
 	reg       i_secinfo_valid[2][2];
-	track_block_t track_block[2][2]; // the block of the current cylinder
+	reg  [7:0] block_pages[2][2];   // the block of the current cylinder
+	reg [15:0] block_offset[2][2];
 	reg [7:0] ncn[2]; //new cylinder number
 	reg [7:0] pcn[2]; //present cylinder number
 	reg       disk_changed[2];
@@ -468,8 +467,7 @@ always @(posedge clk_sys) begin : fdc
 	logic [1:0] drive_ready, sector_ends, track_ends;
 	logic [15:0] field_size, lookup_size;
 	logic [7:0] track_pages;
-	track_block_t lookup_block;
-	track_block_t format_block;
+	logic [15:0] lookup_offset, format_offset;
 	logic [11:0] format_halves;
 	logic [4:0] format_entry;
 	logic format_fits, format_in_list, format_id;
@@ -490,7 +488,7 @@ always @(posedge clk_sys) begin : fdc
 	               image_ready[i_current_drive] && image_trackinfo_dirty[i_current_drive];
 	grant_lookup = metadata_free && !grant_scan && !grant_reload;
 
-	lookup_block = track_block[sector_search_ds0][sector_search_hds];
+	lookup_offset = block_offset[sector_search_ds0][sector_search_hds];
 	// The data bytes of the looked-up sector that the image stores in its field.
 	lookup_size = FIELD_SIZE(sector_n[sector_search_ds0][sector_search_hds]);
 	if (sector_length[sector_search_ds0][sector_search_hds] < lookup_size)
@@ -534,15 +532,16 @@ always @(posedge clk_sys) begin : fdc
 	// last sector: N, SC, GPL and D, the list of 29 sectors, then D in every field. The
 	// CPU sends the C, H, R and N of each sector. i_seek_pos tells which byte is next.
 	// The image cannot grow, so the block limits what a track can hold.
-	format_block = track_block[ds0][side];
+	format_offset = block_offset[ds0][side];
 	format_halves = i_sc[4:0] << i_n[2:0]; //128 bytes each
-	format_fits = i_sc <= 29 && !i_n[7:3] && format_halves[11:1] + format_halves[0] < format_block.pages;
+	format_fits = i_sc <= 29 && !i_n[7:3] && format_halves[11:1] + format_halves[0] < block_pages[ds0][side];
 	format_entry = i_seek_pos[7:3] - 5'd3;
-	format_in_list = i_seek_pos[23:8] == format_block.offset && i_seek_pos[7:3] >= 3;
+	format_in_list = i_seek_pos[23:8] == format_offset && i_seek_pos[7:3] >= 3;
 	format_id = format_in_list && format_entry < i_sc && !i_seek_pos[2];
-	if (i_seek_pos[23:8] != format_block.offset) format_byte = i_d;
+	if (i_seek_pos[23:8] != format_offset) format_byte = i_d;
 	else if (format_in_list)
 		format_byte = format_entry >= i_sc ? 8'd0 :
+		              !image_edsk[ds0] ? 8'd0 :
 		              i_seek_pos[2:0] == 6 ? {i_n == 0, 7'd0} :
 		              i_seek_pos[2:0] == 7 ? 8'd1 << i_n[2:0] >> 1 : 8'd0;
 	else case (i_seek_pos[1:0])
@@ -603,8 +602,7 @@ always @(posedge clk_sys) begin : fdc
 					else if (buff_addr >= 9'h34) begin
 						if (image_track_blocks_addr[8:1] != image_tracks[i_current_drive]) begin
 							image_track_blocks_wr <= 1;
-							image_track_blocks_out.pages <= track_pages;
-							image_track_blocks_out.offset <= i_track_offset;
+							image_track_blocks_out <= {track_pages, i_track_offset};
 							i_track_offset <= i_track_offset + track_pages;
 							image_scan_state[i_current_drive] <= 3;
 						end else begin
@@ -706,21 +704,22 @@ always @(posedge clk_sys) begin : fdc
 
 			4: // past this image's last track, the table still holds an earlier image's blocks
 			if (sd_arbiter_idle & !tinfo_wait) begin
-				track_block[i_current_drive][tinfo_hds] <= image_track_blocks_in;
+				block_pages[i_current_drive][tinfo_hds] <= table_pages;
+				block_offset[i_current_drive][tinfo_hds] <= table_offset;
 				if (image_ready[i_current_drive] && pcn[i_current_drive] < image_tracks[i_current_drive] &&
-				    image_track_blocks_in.pages) begin
+				    table_pages != 0) begin
 					sd_rd_tinfo[i_current_drive] <= 1;
 					seek_state[i_current_drive] <= 5;
 				end else begin
 					$display("reload trackinfo: empty track");
-					track_block[i_current_drive][tinfo_hds].pages <= 0;
+					block_pages[i_current_drive][tinfo_hds] <= 0;
 					tinfo_done = 1;
 				end
 			end
 
 			5:
 			if (sd_arbiter_idle & sd_rd_tinfo == 2'b00) begin
-				tinfo_addr <= {image_track_blocks_in.offset[0], 8'h16}; //gap3 length
+				tinfo_addr <= {table_offset[0], 8'h16}; //gap3 length
 				tinfo_wait <= 1;
 				seek_state[i_current_drive] <= 6;
 			end else begin
@@ -730,7 +729,7 @@ always @(posedge clk_sys) begin : fdc
 			6:
 			if (!tinfo_wait) begin
 				gap3[i_current_drive][tinfo_hds] <= tinfo_data;
-				tinfo_addr <= {image_track_blocks_in.offset[0], 8'h15}; //number of sectors
+				tinfo_addr <= {table_offset[0], 8'h15}; //number of sectors
 				tinfo_wait <= 1;
 				seek_state[i_current_drive] <= 7;
 			end
@@ -788,8 +787,8 @@ always @(posedge clk_sys) begin : fdc
 				// TrackInfo+256bytes, and another +256 bytes if sectors/track > 29 -
 				// Simon Owen's extension for Puffy's Saga and other Rubi's protected EDSK files
 				sector_offset[sector_search_ds0][sector_search_hds] <=
-					{lookup_block.offset + ((i_current_track_sectors[sector_search_ds0][sector_search_hds] > 29) ? 2'd2 : 2'd1), 8'd0};
-				tinfo_addr <= {lookup_block.offset[0], 8'h14}; //sector size
+					{lookup_offset + ((i_current_track_sectors[sector_search_ds0][sector_search_hds] > 29) ? 2'd2 : 2'd1), 8'd0};
+				tinfo_addr <= {lookup_offset[0], 8'h14}; //sector size
 				tinfo_hds <= sector_search_hds;
 				tinfo_ds0 <= sector_search_ds0;
 				tinfo_wait <= 1;
@@ -898,8 +897,8 @@ always @(posedge clk_sys) begin : fdc
 			end
 		end
 
-		m_status[UPD765_MAIN_D0B] <= seek_state[0] == 1 | seek_state[0] == 2 | int_state[0];
-		m_status[UPD765_MAIN_D1B] <= seek_state[1] == 1 | seek_state[1] == 2 | int_state[1];
+		m_status[UPD765_MAIN_D0B] <= i_seek_start[0] | seek_state[0] == 1 | seek_state[0] == 2 | int_state[0];
+		m_status[UPD765_MAIN_D1B] <= i_seek_start[1] | seek_state[1] == 1 | seek_state[1] == 2 | int_state[1];
 		m_status[UPD765_MAIN_CB] <= state != COMMAND_IDLE;
 
 `ifdef U765_DEBUG
@@ -1064,6 +1063,7 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_READ_ID:
 			begin
 				int_state <= '{ 0, 0 };
+				i_format <= 0;
 				state <= COMMAND_READ_ID1;
 			end
 
@@ -1433,7 +1433,7 @@ always @(posedge clk_sys) begin : fdc
 						status[1] <= 8'h02; //not writeable
 						state <= COMMAND_READ_RESULTS;
 					end else if (index_passed) begin
-						i_seek_pos <= {format_block.offset, 8'h14};
+						i_seek_pos <= {format_offset, 8'h14};
 						i_sector_size <= 16'hEC + {format_halves, 7'd0};
 						i_bytes_to_read <= 16'hEC + {format_halves, 7'd0};
 						i_timeout <= OVERRUN_TIMEOUT;

@@ -116,14 +116,21 @@ void write_b(unsigned c, unsigned r, int extra) {
     }
 }
 
+// FORMAT TRACK with the geometry of `disk`. The IDs are what Machine::finish sends.
+void send_format(Machine& m, unsigned drive, const Disk& disk) {
+    for (unsigned v : {0x4du, drive, disk.n, disk.sectors, 0x1eu, 0x99u}) m.out(v, "FORMAT");
+}
+
 // NEC uPD765A, Seek: the controller takes other commands while a drive steps. B's
 // SEEK ends, and its Track-Info request goes up, around each SD request of a
 // sector command on A. A must transfer its own sector and B must load its track.
-void overlapped_seek(unsigned opcode, unsigned sector) {
+void overlapped_seek(unsigned opcode, unsigned sector, std::vector<int> leads = {}) {
     // The command on A starts at a fixed clock, so its requests do too. B's SEEK
     // starts at `seek_at`, or never when that is 0. A step takes longer than any
     // of the commands takes to make its requests.
-    constexpr std::uint64_t command_at = 1200000;
+    // FORMAT waits for the index pulse, so A first turns until just before it.
+    const bool format = opcode == 0x4d;
+    const std::uint64_t command_at = format ? 12900000 : 1200000;
     Bytes data;
     const auto run = [&](Machine& m, std::uint64_t seek_at, const std::string& what) {
         m.mount(0, &disk_a);
@@ -134,16 +141,19 @@ void overlapped_seek(unsigned opcode, unsigned sector) {
         m.d.fast = 0;
         for (unsigned v : {0x03u, 0x1fu, 0x02u}) m.out(v, "SPECIFY 15 ms steps");
         m.requests.clear();
+        m.d.motor = format;
         if (seek_at) {
             m.run_to(seek_at);
-            m.d.motor = 2;
+            m.d.motor = 2 | format;
             for (unsigned v : {0x0fu, 1u, 1u}) m.out(v, "SEEK B 1");
         }
         m.run_to(command_at);
         m.d.motor = 1;  // B steps without turning, so its sector 1 stays next
-        m.command(opcode, 0, 0, sector, what);
-        const Result r = m.finish(Machine::revolution);
-        if (!r.finished || r.status.size() != 7 || r.status[0] != 0x40 || r.status[1] != 0x80)
+        if (format) send_format(m, 0, disk_a);
+        else m.command(opcode, 0, 0, sector, what);
+        const Result r = m.finish((format ? 3 : 1) * Machine::revolution);
+        if (!r.finished || r.status.size() != 7 || r.status[0] != (format ? 0 : 0x40) ||
+            r.status[1] != (format ? 0 : 0x80))
             fail(what + ": command on A gives " + Machine::text(r));
         if (r.data.size() != (opcode == 0x46 ? 256u : 0u))
             fail(what + ": unexpected data length on A: " + Machine::text(r));
@@ -153,6 +163,7 @@ void overlapped_seek(unsigned opcode, unsigned sector) {
 
     Machine alone;
     run(alone, 0, "A alone");
+    if (format) alone.requests.pop_back();  // Track-Info, after the command
     if (alone.requests.empty()) fail("A alone: no SD requests to overlap");
     // One 15 ms step, from the start of the SEEK to B's request.
     Machine seek;
@@ -172,11 +183,18 @@ void overlapped_seek(unsigned opcode, unsigned sector) {
     if (opcode == 0x45)
         for (unsigned i = 0; i < 256; ++i)
             expected[0x100 + 256 * sector + i] = Machine::written(i);
+    if (format) {
+        for (unsigned i = 0; i < 36; ++i) expected[0x118 + i / 4 * 8 + i % 4] = Machine::written(i);
+        expected[0x117] = 0x99;
+        std::fill_n(expected.begin() + 0x200, 9 * 256, 0x99);
+    }
 
     // Clocks from B's request to A's: every enable around the same moment, then
     // while B waits for the host, and while B's data arrives.
-    std::vector<int> leads{1000, 3000, 5000};
-    for (int lead = -40; lead <= 40; lead += 8) leads.push_back(lead);
+    if (leads.empty()) {
+        leads = {1000, 3000, 5000};
+        for (int lead = -40; lead <= 40; lead += 8) leads.push_back(lead);
+    }
     for (unsigned request = 0; request < alone.requests.size(); ++request) {
         for (const int lead : leads) {
             const std::string what = "A request " + std::to_string(request) + ", B " +
@@ -274,6 +292,8 @@ void change_during_command(unsigned opcode, const Disk* next) {
         if (opcode == 0x4a) {
             m.out(opcode, "READ ID");
             m.out(1, "READ ID");
+        } else if (opcode == 0x4d) {
+            send_format(m, 1, disk_b);
         } else {
             m.command(opcode, 1, 0, 1, "sector command");
         }
@@ -281,20 +301,23 @@ void change_during_command(unsigned opcode, const Disk* next) {
     };
     Machine probe;
     started(probe);
-    probe.finish(Machine::revolution);
+    probe.finish(3 * Machine::revolution);
+    const bool format = opcode == 0x4d;       // a turn takes long to simulate
+    if (format) probe.requests.pop_back();    // Track-Info, after the command
 
     std::vector<std::uint64_t> offsets{100, 20000, 40000};  // before the ID
     for (const std::uint64_t at : probe.requests)            // every clock around each request
-        for (std::uint64_t k = at - 20; k < at + 20; ++k) offsets.push_back(k - start);
+        for (std::uint64_t k = at - 20; k < at + 20; k += format ? 13 : 1)
+            offsets.push_back(k - start);
     if (!probe.transfers.empty())                            // CPU transfer, then the gap
-        for (unsigned k = 0; k < 50000; k += 1511) offsets.push_back(probe.transfers[0] - start + k);
+        for (unsigned k = 0; k < 50000; k += format ? 12500 : 1511) offsets.push_back(probe.transfers[0] - start + k);
 
     for (unsigned i = 0; i < offsets.size(); ++i) {
         const std::string what = name(next) + std::to_string(offsets[i]);
         Machine m;
         started(m);
         m.change(1, next, start + offsets[i]);
-        const Result r = m.finish(1500000);
+        const Result r = m.finish(offsets[i] + 1500000);
         for (unsigned n = 0; n < r.data.size(); ++n)
             if (r.data[n] != disk_b.payload(0, 0, 1, n)) fail(what + ": byte from another disk");
         if (!r.finished || r.status.size() != 7 || r.status[0] != 0x49 || r.status[1])
@@ -356,6 +379,11 @@ int main() {
         {"eject_b_during_write_data", [] { change_during_command(0x45, nullptr); }},
         {"replace_b_during_read_id", [] { change_during_command(0x4a, &disk_new); }},
         {"eject_b_during_read_id", [] { change_during_command(0x4a, nullptr); }},
+        {"replace_b_during_format", [] { change_during_command(0x4d, &disk_new); }},
+        {"eject_b_during_format", [] { change_during_command(0x4d, nullptr); }},
+        // FORMAT takes two turns, so it only samples what WRITE DATA sweeps.
+        {"format_a_while_a_seek_on_b_ends", [] { overlapped_seek(0x4d, 0, {0}); }},
+        {"format_a_while_b_waits_for_the_host", [] { overlapped_seek(0x4d, 0, {3000}); }},
         {"replace_b_during_seek", [] { change_during_seek(&disk_new); }},
         {"eject_b_during_seek", [] { change_during_seek(nullptr); }},
     });
