@@ -2552,6 +2552,10 @@ to distinguish the two release times.
   does not fit in the track's block, or has more than the 29 sectors of its list,
   is refused with NW, as on a write-protected disk. An overrun during the IDs
   leaves the old layout, where a real drive has already erased part of the track.
+- **Past the end of the image:** SEEK steps until PCN is NCN and knows nothing of the
+  disk (uPD765A data sheet). The head then stands over a track without IDs, and
+  FORMAT is refused there. Leaving it on the last cylinder would let a 42-track
+  format overwrite that cylinder.
 - **Tested by:** `u765-test`, the `format_` cases of `u765_command_test.cpp`. They
   build the expected image from the EDSK specification.
 - **Open:** The controller asks for the IDs without waiting for each sector to come

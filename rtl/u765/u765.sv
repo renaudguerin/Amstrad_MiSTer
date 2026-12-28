@@ -1052,7 +1052,7 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_SEEK_EXEC1:
 			if (~old_wr & wr & a0) begin
 				ncn[ds0] <= din;
-				if ((motor[ds0] && ready[ds0] && image_ready[ds0] && din<image_tracks[ds0]) || !din) begin
+				if (drive_ready[ds0] || !din) begin
 					i_seek_start[ds0] <= 1;
 				end else begin
 					//Seek error

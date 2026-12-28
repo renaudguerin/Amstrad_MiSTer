@@ -235,6 +235,30 @@ void replace_with_fewer_cylinders() {
     m.expect_sector(1, 1, "last cylinder");
 }
 
+// NEC uPD765A, Seek: the controller steps until PCN is NCN and knows nothing of the
+// disk. A disk with fewer cylinders has no ID there, and its last one stays as it is.
+void seek_past_the_last_cylinder() {
+    static const Disk disk(2, 1, 9, 40, 2);
+    Machine m;
+    m.mount(1, &disk);
+    m.settle("mount B");
+    m.d.motor = 2;
+    for (unsigned c : {39u, 40u}) {
+        for (unsigned v : {0x0fu, 1u, c}) m.out(v, "SEEK B");
+        m.settle("SEEK B");
+        m.out(0x08, "SENSE INTERRUPT STATUS");
+        const Result arrived = m.finish(100000);
+        if (arrived.status != std::vector<unsigned>{0x21, c})
+            fail("SEEK B " + std::to_string(c) + " gives " + Machine::text(arrived));
+    }
+    m.command(0x45, 1, 39, 1, "WRITE DATA");
+    const Result write = m.finish(3 * Machine::revolution);
+    m.settle("WRITE DATA");
+    if (m.media[1] != disk.image) fail("WRITE DATA changed the last cylinder");
+    if (!write.finished || write.status.size() != 7 || write.status[0] != 0x41 || write.status[1] != 1)
+        fail("expected a missing address mark, got " + Machine::text(write));
+}
+
 // B's disk changes while a command runs on it. The command must end as not
 // ready, return bytes of the old disk only, and leave the new disk unwritten.
 void change_during_command(unsigned opcode, const Disk* next) {
@@ -325,6 +349,7 @@ int main() {
         {"write_a1_while_a_seek_on_b_ends", [] { overlapped_seek(0x45, 1); }},
         {"write_a2_while_a_seek_on_b_ends", [] { overlapped_seek(0x45, 2); }},
         {"replace_b_with_fewer_cylinders", replace_with_fewer_cylinders},
+        {"seek_past_the_last_cylinder", seek_past_the_last_cylinder},
         {"replace_b_during_read_data", [] { change_during_command(0x46, &disk_new); }},
         {"eject_b_during_read_data", [] { change_during_command(0x46, nullptr); }},
         {"replace_b_during_write_data", [] { change_during_command(0x45, &disk_new); }},
