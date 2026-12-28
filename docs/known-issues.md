@@ -8,6 +8,7 @@ The core remains experimental. The [latest release](https://github.com/renaudgue
 - Snapshot saves go to DDR3. [Getting the file](README.md#snapshots) needs a Main with Amstrad snapshot support or the host tool. Snapshots leave out ROM and cartridge images, so use the same firmware, expansion ROMs and cartridge when restoring.
 - Snapshots use standard SNA v3 fields. The first frame can differ while the video address history rebuilds. Interlace field phase and the CRTC 3 sixteen-frame status bit restart at their power-on phase and can stay offset.
 - For raster-sensitive programs, save and reload at **Original** speed. In **Fast**, the CPU can resume up to three T-states (0.75 µs) later relative to the picture because SNA v3 omits the CPU position within a character. A save retried during Plus sound DMA can add further delay.
+- Formatting a disk from the CPC appears to succeed but leaves the DSK file unchanged. Create blank images on another computer.
 - CDT tape support is basic and has no seek or rewind.
 
 For a reproducible issue, report the exact release or commit, machine model, disk or cartridge, settings, expected and observed result, and a photograph or capture where useful.
