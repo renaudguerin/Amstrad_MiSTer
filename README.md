@@ -19,10 +19,10 @@ See [ROM setup and expansion slots](roms/README.md) for firmware overrides, load
 
 ### Blank disks
 
-MiSTer cannot create or enlarge a disk image, so formatting on the CPC works
-inside the space that the DSK file already has. Copy one of these to
-`/media/fat/Games/Amstrad/` under a new name. Both have room for any format that
-fits on a real disk:
+The core cannot create or enlarge a disk image, so formatting on the CPC works
+only within the space that the DSK file already has. Copy one of these to
+`/media/fat/Games/Amstrad/` under a new name. Every track has room for the larger
+formats, within the sides and tracks of each image:
 
 - [`blank-3-inch.dsk`](disks/blank-3-inch.dsk): one side, 42 tracks. It is formatted
   as DATA (178K), so you can `SAVE` to it at once.
