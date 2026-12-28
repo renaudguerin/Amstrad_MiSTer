@@ -439,6 +439,7 @@ always @(posedge clk_sys) begin : fdc
 	reg [15:0] i_track_offset;
 	reg [19:0] i_timeout;
 	reg i_format, i_rtrack, i_write, i_rw_deleted;
+	reg i_new_mark; //WRITE: the sector list has another address mark or a bad CRC
 	reg i_mark; //WRITE: storing the address mark and not the data
 	reg i_data_bad; //the data CRC of the current sector
 	reg [7:0] status[4]; //st0-3
@@ -515,7 +516,7 @@ always @(posedge clk_sys) begin : fdc
 
 	// What passes under the selected head on this enable.
 	// MODEL LIMIT [FDC-ONE-HEAD]: a drive with a one-sided disk has one head and
-	// ignores the side signal. Its tracks have no single-density (FM) marks.
+	// ignores the side signal. No track has single-density (FM) marks [FDC-SECTORS].
 	drive_ready = motor & ready & {image_ready[1], image_ready[0]};
 	for (int i=0; i<2; i++)
 		seeking[i] = i_seek_start[i] || seek_state[i] == 1 || seek_state[i] == 2;
@@ -654,6 +655,7 @@ always @(posedge clk_sys) begin : fdc
 		int_state <= '{ 0, 0 };
 		int_st0 <= '{ 0, 0 };
 		ready_seen <= 0;
+		i_seek_busy <= 0;
 		seek_state <= '{ 0, 0 };
 		i_seek_start <= '{ 0, 0 };
 		disk_changed <= '{ 0, 0 };
@@ -919,9 +921,9 @@ always @(posedge clk_sys) begin : fdc
 		// A drive shows busy until SENSE INTERRUPT STATUS takes the end of its seek.
 		m_status[UPD765_MAIN_D0B] <= seeking[0] | (int_state[0] & int_st0[0][5]);
 		m_status[UPD765_MAIN_D1B] <= seeking[1] | (int_state[1] & int_st0[1][5]);
-		// The controller still shows busy for some 35 us after these two commands
-		// (exerciser recal_nr). It takes the next command all the same.
-		if (i_byte_clk_en && i_seek_busy) i_seek_busy <= i_seek_busy - 1'd1;
+		// The controller still shows busy some 20 us after these two commands (exerciser
+		// recal_nr), here for 32 to 64 us. It takes the next command all the same.
+		if (i_byte_clk_en && i_current_drive && i_seek_busy) i_seek_busy <= i_seek_busy - 1'd1;
 		m_status[UPD765_MAIN_CB] <= state != COMMAND_IDLE || i_seek_busy;
 
 `ifdef U765_DEBUG
@@ -1010,6 +1012,7 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SENSE_INTERRUPT_STATUS1:
 			if (~old_rd & rd & a0) begin
+				ds0 <= !int_state[0]; //the other drive can finish before the next read
 				if (int_state[0] | int_state[1]) begin
 					m_data <= int_state[0] ? {int_st0[0], 3'd0} : {int_st0[1], 3'd1};
 					state <= COMMAND_SENSE_INTERRUPT_STATUS2;
@@ -1021,8 +1024,8 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SENSE_INTERRUPT_STATUS2:
 			if (~old_rd & rd & a0) begin
-				m_data <= int_state[0] ? ncn[0] : ncn[1]; //the head has arrived there, or is not ready
-				int_state[int_state[0] ? 0 : 1] <= 0;
+				m_data <= ncn[ds0]; //the head has arrived there, or is not ready
+				int_state[ds0] <= 0;
 				state <= COMMAND_IDLE;
 			end
 
@@ -1077,7 +1080,7 @@ always @(posedge clk_sys) begin : fdc
 					i_seek_start[din[0]] <= 1;
 					int_st0[din[0]] <= !drive_ready[din[0]] ? ST0_SEEK_NOT_READY :
 					                   pcn[din[0]] > 77 ? ST0_SEEK_NO_TRACK_0 : ST0_SEEK_END;
-					i_seek_busy <= 3;
+					i_seek_busy <= 2;
 					state <= COMMAND_IDLE;
 				end
 			end
@@ -1086,16 +1089,16 @@ always @(posedge clk_sys) begin : fdc
 			begin
 				if (~old_wr & wr & a0) begin
 					ds0 <= din[0];
-					int_state[din[0]] <= 0;
 					state <= COMMAND_SEEK_EXEC1;
 				end
 			end
 
 			COMMAND_SEEK_EXEC1:
 			if (~old_wr & wr & a0) begin
-				i_seek_busy <= 3;
+				i_seek_busy <= 2;
 				if (drive_ready[ds0]) begin
 					ncn[ds0] <= din;
+					int_state[ds0] <= 0;
 					int_st0[ds0] <= ST0_SEEK_END;
 					i_seek_start[ds0] <= 1;
 				end else begin
@@ -1256,6 +1259,9 @@ always @(posedge clk_sys) begin : fdc
 					if (wrong_mark && i_sk) state <= COMMAND_RW_NEXT;
 					else begin
 						i_data_bad <= data_bad;
+						// The list has room for 29 sectors.
+						i_new_mark <= i_write && i_current_sector_pos[ds0][side] < 29 &&
+						              {sector_st1[ds0][side], sector_st2[ds0][side]} != {9'd0, i_rw_deleted, 6'd0};
 						m_status[UPD765_MAIN_EXM] <= 1;
 						state <= COMMAND_RW_WEAK;
 					end
@@ -1390,14 +1396,14 @@ always @(posedge clk_sys) begin : fdc
 
 			// A write gives the field a new address mark and CRC. The sector list has them
 			// as ST1 and ST2, so the image and the loaded track need a change when they
-			// differ. The list has room for 29 sectors.
+			// differ. By now another sector can be under the head.
 			COMMAND_RW_MARK:
 			if (!sd_busy_sector && sd_rd_sector == 2'b00 && sd_wr_sector == 2'b00) begin
 				state <= COMMAND_RW_NEXT;
 				if (i_mark) begin
 					i_mark <= 0;
 					image_trackinfo_dirty[ds0] <= 1;
-				end else if (i_sector < 29 && {sector_st1[ds0][side], sector_st2[ds0][side]} != {9'd0, i_rw_deleted, 6'd0}) begin
+				end else if (i_new_mark) begin
 					i_mark <= 1;
 					i_seek_pos <= {block_offset[ds0][side], i_sector[4:0] + 5'd3, 3'd4};
 					i_sector_size <= 2;

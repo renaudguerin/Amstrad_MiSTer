@@ -378,11 +378,41 @@ void recalibrate_not_ready() {
     for (unsigned v : {0x07u, 1u}) m.out(v, "RECALIBRATE");
     m.clocks(64 * 20);  // 20 us, a CALL and two register pairs
     if ((m.msr() & 0xf0) != 0x90) fail("not busy after RECALIBRATE");
-    expect_sense(sense(m), {0x69, 0});
     m.clocks(64 * 100);
+    if (m.msr() != 0x82) fail("still busy 120 us after RECALIBRATE");
+    expect_sense(sense(m), {0x69, 0});
     if (m.msr() != 0x80) fail("still busy after SENSE INTERRUPT STATUS");
     for (unsigned v : {0x0fu, 1u, 5u}) m.out(v, "SEEK");
     expect_sense(sense(m), {0x69, 0});
+}
+
+// Each drive reports the end of its own seek once, whenever the other one arrives: here
+// drive A arrives before, between and after the two reads of drive B's result.
+void two_seeks() {
+    const Disk disk(1, 1, 1, 40);
+    for (unsigned us = 0; us < 60; us += 5) {
+        Machine m;
+        m.mount(0, &disk);
+        insert(m, disk);
+        m.d.fast = 0;
+        m.d.motor = 3;
+        for (unsigned v : {0x03u, 0xdfu, 0x02u}) m.out(v, "SPECIFY 3 ms steps");
+        for (unsigned v : {0x0fu, 1u, 2u}) m.out(v, "SEEK B 2");
+        while (m.msr() & 0x02 && m.d.snap_pcn_b != 2) m.clocks(64);
+        m.clocks(64 * 4000);
+        for (unsigned v : {0x0fu, 0u, 1u}) m.out(v, "SEEK A 1");
+        while (m.d.snap_pcn_a != 1) m.clocks(1);  // the last step, which takes 3 ms
+        m.clocks(64 * (2960 + us));
+        m.out(0x08, "SENSE INTERRUPT STATUS");
+        Bytes got{std::uint8_t(m.in(true))};
+        m.clocks(64 * 15);
+        got.push_back(m.in(true));
+        m.clocks(64 * 200);
+        const Bytes next = sense(m), a{0x20, 1}, b{0x21, 2};
+        if (!((got == a && next == b) || (got == b && next == a)))
+            fail("the results after " + std::to_string(us) + " us are wrong");
+        expect_sense(sense(m), {0x80});
+    }
 }
 
 // ST3 shows READY only while the disk turns (drive_status1).
@@ -408,8 +438,6 @@ void ready_interrupts() {
     Machine m;
     insert(m, data_disk());
     m.d.motor = 0;
-    sense(m), sense(m);
-    expect_sense(sense(m), {0x80});
     m.d.motor = 2;
     m.clocks(1000);
     if (m.msr() != 0x80) fail("a change of READY looks like a seek");
@@ -426,7 +454,6 @@ void ready_interrupt_before_a_command() {
     Machine m;
     insert(m, data_disk());
     m.d.motor = 0;
-    sense(m), sense(m);
     m.d.motor = 2;
     m.clocks(1000);
     for (unsigned v : {0x0fu, 1u, 3u}) m.out(v, "SEEK");
@@ -469,7 +496,7 @@ void differs(const Bytes& got, const Bytes& expected) {
 
 // A write also writes the address mark and the CRC of the data field, which the image
 // keeps in ST1 and ST2 of the sector list. The first case is test_write2.
-void write_marks(unsigned opcode, const Track& track, unsigned first, unsigned count, bool standard) {
+void write_marks(unsigned opcode, const Track& track, unsigned first, unsigned count, bool standard, unsigned latency) {
     Floppy disk({track, ids(0, 1, 0x41, 9)});
     if (standard) {
         disk.put(0, "MV - CPCEMU Disk-File\r\n");
@@ -478,12 +505,15 @@ void write_marks(unsigned opcode, const Track& track, unsigned first, unsigned c
     }
     Machine m;
     insert(m, disk);
+    m.latency = latency;
     const unsigned c = track[0].c, r = track[first].r, end = track[first + count - 1].r;
     const auto send = [&](unsigned op) {
         for (unsigned v : {op, 1u, c, 0u, r, 2u, end, 0x2au, 0xffu}) m.out(v, "command");
         return m.finish(20 * Machine::revolution);
     };
+    // A card that takes 10 ms stores the data once the next sector is under the head.
     expect_status(send(opcode), {0x41, 0x80, 0, c, 0, end, 2});
+    m.latency = 200;
     m.settle("write");
     Bytes expected = disk.image;
     for (unsigned s = 0; s < count; ++s) {
@@ -821,6 +851,7 @@ int main() {
     tests.push_back({"read_id_keeps_the_id", read_id_keeps_the_id});
     tests.push_back({"recalibrate_steps", recalibrate_steps});
     tests.push_back({"recalibrate_not_ready", recalibrate_not_ready});
+    tests.push_back({"two_seeks", two_seeks});
     tests.push_back({"drive_status", drive_status});
     tests.push_back({"ready_interrupts", ready_interrupts});
     tests.push_back({"ready_interrupt_before_a_command", ready_interrupt_before_a_command});
@@ -829,14 +860,17 @@ int main() {
     Track damaged = plain, thirty = ids(0, 0, 1, 30);
     damaged[3].st1 = damaged[3].st2 = 0x20;
     const auto marks = [&](const char* name, unsigned opcode, const Track& track, unsigned first,
-                           unsigned count, bool standard = false) {
-        tests.push_back({name, [=] { write_marks(opcode, track, first, count, standard); }});
+                           unsigned count, bool standard = false, unsigned latency = 200) {
+        tests.push_back({name, [=] { write_marks(opcode, track, first, count, standard, latency); }});
     };
     marks("write_deleted_mark", 0x49, plain, 0, 1);
     marks("write_deleted_marks", 0x49, plain, 2, 3);
     marks("write_deleted_mark_in_a_standard_image", 0x49, plain, 8, 1, true);
     marks("write_removes_deleted_marks", 0x45, deleted_marks(), 0, 4);
     marks("write_repairs_the_crc", 0x45, damaged, 3, 1);
+    marks("write_deleted_marks_slow_card", 0x49, deleted_marks(), 0, 3, false, 640000);
+    marks("write_removes_deleted_marks_slow_card", 0x45, deleted_marks(), 1, 3, false, 640000);
+    marks("write_repairs_the_crc_slow_card", 0x45, damaged, 3, 1, false, 640000);
     marks("write_sector_30", 0x49, thirty, 29, 1);
     const std::vector<unsigned> read{0x46, 1, 0x0b, 0, 0xc1, 2, 0xc1, 0x2a, 0xff};
     std::vector<unsigned> write = read;
