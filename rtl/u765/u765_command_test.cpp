@@ -347,6 +347,43 @@ void no_answer(std::vector<unsigned> command, bool motor_off) {
     if (m.media[1] != data_disk().image) fail("the disk was written");
 }
 
+// The motor stops while the host has yet to take an SD request. The host serves it
+// once, the block arrives whole, and the other drive can still mount a disk.
+void motor_off_with_a_request(bool write) {
+    const Floppy other({ids(0, 0, 1, 2)});
+    Machine m;
+    insert(m, data_disk());
+    m.latency = 5000;
+    for (unsigned v : {write ? 0x45u : 0x46u, 1u, 0x0bu, 0u, 0xc1u, 2u, 0xc1u, 0x2au, 0xffu})
+        m.out(v, "command");
+    m.wait_for_request("sector");
+    if (write) {
+        for (unsigned i = 0; !m.d.sd_wr; ++i) {
+            if (i > 600) fail("no write request");
+            const unsigned phase = m.msr() & 0xf0;
+            if (phase != 0xb0) { m.clocks(500); continue; }
+            m.d.a0 = 1;
+            m.d.din = 0x77;
+            m.d.nWR = 0;
+            for (unsigned k = 0; k < 64 && !m.d.sd_wr; ++k) {
+                if (k == 32) m.d.nWR = 1;
+                m.clocks(1);
+            }
+        }
+    }
+    m.d.motor = 0;
+    m.clocks(32);
+    m.d.nWR = 1;
+    expect_status(m.finish(400000), {0x49, 0, 0, 0x0b, 0, 0xc1, 2});
+    m.settle("motor off");
+    Bytes expected = data_disk().image;
+    if (write) std::fill_n(expected.begin() + data_disk().offsets[0][0], 512, 0x77);
+    if (m.media[1] != expected) fail("the disk differs");
+    m.mount(0, &other);
+    m.settle("mount the other drive");
+    if (m.media[1] != expected) fail("the mount changed the disk");
+}
+
 // READ TRACK goes on after an error, and an overrun in a later sector keeps it (NEC).
 void overrun_keeps_earlier_errors() {
     Machine m;
@@ -419,6 +456,8 @@ int main() {
     tests.push_back({"read_motor_off", [=] { no_answer(read, true); }});
     tests.push_back({"write_motor_off", [=] { no_answer(write, true); }});
     tests.push_back({"read_id_motor_off", [] { no_answer({0x4a, 1}, true); }});
+    tests.push_back({"read_request_motor_off", [] { motor_off_with_a_request(false); }});
+    tests.push_back({"write_request_motor_off", [] { motor_off_with_a_request(true); }});
     tests.push_back({"overrun_keeps_earlier_errors", overrun_keeps_earlier_errors});
     tests.push_back({"search_time", search_time});
     tests.push_back({"weak_copies", weak_copies});

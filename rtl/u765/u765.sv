@@ -415,7 +415,7 @@ always @(posedge clk_sys) begin : fdc
 	reg [7:0] gap3[2][2];
 	reg[15:0] sector_length[2][2]; // Actual data length
 	reg[16:0] sector_byte_pos[2][2]; // Head position in the sector
-	reg[16:0] sector_end_pos[2][2]; // Head position of the end of the sector
+	reg[16:0] sector_in_gap[2][2]; // Head position a quarter into the sector's GAP3
 	reg[16:0] sector_gap_end[2][2]; // Head position of the end of its GAP3
 
 	reg old_wr, old_rd;
@@ -466,7 +466,6 @@ always @(posedge clk_sys) begin : fdc
 	logic id_crc_bad, id_match, no_data_field, wrong_mark, data_bad;
 	logic [1:0] drive_ready, sector_ends, track_ends;
 	logic [15:0] field_size, lookup_size;
-	logic [16:0] lookup_end;
 
 	metadata_free = image_scan_state[0] < 2 && image_scan_state[1] < 2 &&
 	                seek_state[0] < 3 && seek_state[1] < 3 &&
@@ -480,12 +479,10 @@ always @(posedge clk_sys) begin : fdc
 	               image_ready[i_current_drive] && image_trackinfo_dirty[i_current_drive];
 	grant_lookup = metadata_free && !grant_scan && !grant_reload;
 
-	// Where the data of the looked-up sector ends: at its field's end, or before it
-	// when the image stores less.
+	// The data bytes of the looked-up sector that the image stores in its field.
 	lookup_size = FIELD_SIZE(sector_n[sector_search_ds0][sector_search_hds]);
 	if (sector_length[sector_search_ds0][sector_search_hds] < lookup_size)
 		lookup_size = sector_length[sector_search_ds0][sector_search_hds];
-	lookup_end = SECTOR_EXTRA_DATA_LEN - 1 + lookup_size;
 
 	// The end of a sector's GAP3, and of the track, on each side of the current
 	// drive. The track is at least one turn long.
@@ -827,8 +824,10 @@ always @(posedge clk_sys) begin : fdc
 			*/
 				i_secinfo_valid[sector_search_ds0][sector_search_hds] <= 1;
 				i_current_sector_pos[sector_search_ds0][sector_search_hds] <= i_next_sector_pos[sector_search_ds0][sector_search_hds];
-				sector_end_pos[sector_search_ds0][sector_search_hds] <= lookup_end;
-				sector_gap_end[sector_search_ds0][sector_search_hds] <= lookup_end + gap3[sector_search_ds0][sector_search_hds];
+				sector_in_gap[sector_search_ds0][sector_search_hds] <= lookup_size +
+					(SECTOR_EXTRA_DATA_LEN - 1 + (gap3[sector_search_ds0][sector_search_hds]>>2));
+				sector_gap_end[sector_search_ds0][sector_search_hds] <= lookup_size +
+					(SECTOR_EXTRA_DATA_LEN - 1 + gap3[sector_search_ds0][sector_search_hds]);
 				sector_search_state <= 0;
 			end else if (i_current_sector + 1 >= i_current_track_sectors[sector_search_ds0][sector_search_hds]) begin
 				//an unformatted track turns without IDs
@@ -887,9 +886,11 @@ always @(posedge clk_sys) begin : fdc
 
 		// A command ends as not ready when its disk goes, because the new header is
 		// only scanned once this state machine is idle. A byte already offered is
-		// transferred first, or the CPU would take ST0 for data.
+		// transferred first, or the CPU would take ST0 for data. The arbiter takes a
+		// pending request first, because only a sector command withdraws it.
 		// MODEL LIMIT [FDC-SECTORS]: a motor that stops has the same effect at once.
-		if (!drive_ready[ds0] && !m_status[UPD765_MAIN_RQM] && executing) begin
+		if (!drive_ready[ds0] && !m_status[UPD765_MAIN_RQM] && executing &&
+		    sd_rd_sector == 2'b00 && sd_wr_sector == 2'b00) begin
 			status[0] <= 8'h48;
 			status[1] <= 0;
 			status[2] <= 0;
@@ -1321,7 +1322,7 @@ always @(posedge clk_sys) begin : fdc
 			//End of reading/writing sector, what's next?
 			COMMAND_RW_NEXT:
 			if (!sd_busy_sector && sd_rd_sector == 2'b00 && sd_wr_sector == 2'b00 &&
-			    sector_byte_pos[ds0][side] >= (sector_end_pos[ds0][side] + (gap3[ds0][side]>>2))) // in GAP3
+			    sector_byte_pos[ds0][side] >= sector_in_gap[ds0][side])
 			begin
 `ifdef U765_DEBUG
 				dbg_chksum <= chksum;
