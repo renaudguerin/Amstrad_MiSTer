@@ -48,12 +48,12 @@ module plus_load_model (
  wire select_cpr = cpr_loaded && (plus_model_requested == 2'd0) &&
                    (plus_model == 2'd0);
  wire effective_sound = sound_pending ? sound : status[20];
- // Reset/apply, detach, board clear and snapshot save are actions, not
+ // Reset/apply, detach, board clear, snapshot save and new disk are actions, not
  // settings. A delayed Main echo must not repeat one.
  wire [63:0] effective_status = {status[63:35], plus_model_requested,
                                1'b0,
                                status[31:21], effective_sound, status[19:0]} &
-                               ~((64'h1 << 41) | (64'h1 << 38) | 64'h1);
+                               ~((64'h1 << 60) | (64'h1 << 41) | (64'h1 << 38) | 64'h1);
  always @(posedge clk) begin
   old_fn <= fn_toggle;
   old_reset_apply <= reset_apply;

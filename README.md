@@ -29,6 +29,13 @@ formats, within the sides and tracks of each image:
 - [`blank-80-tracks.dsk`](disks/blank-80-tracks.dsk): two sides, 80 tracks,
   unformatted. It is for formats that need a ROM such as ParaDOS.
 
+**Developer → New blank disk in A** creates a copy of the first one in the core's
+games folder, as `blank_001.dsk` or the first free number, and puts it in drive A.
+MiSTer Main has to write the file, and the released Main cannot do it yet. It shows
+"MiSTer Main cannot create disks" and changes nothing. The
+[proposed Main change](https://github.com/renaudguerin/Main_MiSTer/tree/amstrad-new-disk)
+adds it.
+
 ### Plus cartridges
 
 **Load cart/ROM set** is available on every model. A `.CPR` always
@@ -101,7 +108,7 @@ hides both. Those media rows and the ROM page follow the running model.
 - **ROMs** loads individual ROMs into classic slots or the shared
   [32-slot Plus board](roms/README.md#plus-upper-roms) on the 6128+ and
   464+. The GX4000 hides this page.
-- **Developer**: SSM markers and snapshot saving.
+- **Developer**: SSM markers, snapshot saving and new blank disks.
 
 Changes to Plus model, Model, Firmware language, CRTC, Gate Array and
 Distributor take effect when the machine resets. **Reset & apply changes** appears on

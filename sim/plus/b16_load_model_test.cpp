@@ -65,13 +65,13 @@ int main(int argc,char**argv) {
    check(b.d.plus_model==0 && b.requests.empty(),"invalid CPR must preserve classic mode"); }
  // B16 contract: Off -> 6128+ before CPR reset countdown releases; no Main echo.
  for(int model=0;model<4;model++) {
-  Bench b; b.d.status=(uint64_t(model)<<33) | (13ULL<<45) | (1ULL<<44) | (1ULL<<41) | (1ULL<<32) | (1ULL<<38) | 0x12341;
+  Bench b; b.d.status=(uint64_t(model)<<33) | (13ULL<<45) | (1ULL<<44) | (1ULL<<60) | (1ULL<<41) | (1ULL<<32) | (1ULL<<38) | 0x12341;
   b.reset(); b.d.cpr_apply=1; b.tick(); b.d.cpr_apply=0; b.ticks();
   check(b.d.plus_model==(model ? model:2),"CPR Off must select 6128+ without waiting for Main");
   check(!b.d.apply_pending,"a load selection is not a pending menu change");
   if(!model) {
    check(b.requests.size()==1,"CPR publishes one update");
-   check(b.requests.back()==((b.d.status | (2ULL<<33)) & ~((1ULL<<32)|(1ULL<<38)|(1ULL<<41)|1ULL)),"CPR preserves settings without replaying reset/save/clear triggers");
+   check(b.requests.back()==((b.d.status | (2ULL<<33)) & ~((1ULL<<32)|(1ULL<<38)|(1ULL<<41)|(1ULL<<60)|1ULL)),"CPR preserves settings without replaying reset/save/clear/new disk triggers");
    b.d.status=b.requests.back(); b.ticks();
    b.d.status=(b.d.status & ~(3ULL<<33)) | (3ULL<<33); b.ticks();
    check(b.d.plus_model==2 && b.pending_menu(),"manual selection after echo waits for reset");

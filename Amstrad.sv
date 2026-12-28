@@ -124,11 +124,14 @@ localparam CONF_STR = {
 	"P6-;",
 	"P6O[37],SSM markers,Off,On;",
 	"P6R[38],Save snapshot;",
+	// Main creates the file and mounts it. The core only shows a message, for a
+	// Main without this function.
+	"h4P6R[60],New blank disk in A;",
 
 	"-;",
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
-	"I,Snapshot captured in DDR3,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge,Plus ROM refused;",
+	"I,Snapshot captured in DDR3,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge,Plus ROM refused,MiSTer Main cannot create disks;",
 	"V,v",`BUILD_DATE
 };
 
@@ -2151,10 +2154,13 @@ sna_ddr_mux save_ddr_mux
 // cartridge, a refused CPR leaves none), cartridge loaded with ROMs it
 // cannot hold, or a classic ROM set loaded with ROMs it did not place;
 // a CRO routed to the classic path on a Plus machine names that reason;
-// a Plus model released from reset without a cartridge says so.
+// a Plus model released from reset without a cartridge says so;
+// a new disk was requested (a Main that creates it drops this message).
 // CONF_STR text must not contain ';' or ','. hps_io latches `info` on the
 // rising edge of `info_req`.
+reg old_new_disk = 1'b0;
 always @(posedge clk_sys) begin
+	old_new_disk  <= status[60];
 	save_info_req <= 1'b0;
 	if (save_done) begin
 		save_info     <= 8'd1;
@@ -2186,6 +2192,10 @@ always @(posedge clk_sys) begin
 	end
 	else if (board_refused) begin
 		save_info     <= 8'd9;
+		save_info_req <= 1'b1;
+	end
+	else if (status[60] & ~old_new_disk) begin
+		save_info     <= 8'd10;
 		save_info_req <= 1'b1;
 	end
 end
