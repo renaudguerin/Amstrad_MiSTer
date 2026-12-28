@@ -1127,7 +1127,6 @@ u765 u765
 	.a0(cpu_addr[0] | (u765_sel & fdc_io_wr)),
 	.ready(u765_ready),
 	.motor({motor,motor}),
-	.available(2'b11),
 	.nRD(~(u765_sel & fdc_io_rd)),
 	.nWR(~(u765_sel & fdc_io_wr)),
 	.din(cpu_dout),

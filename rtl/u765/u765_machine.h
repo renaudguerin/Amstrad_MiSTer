@@ -90,7 +90,6 @@ public:
 
     Machine() {
         d.nRD = d.nWR = 1;
-        d.available = 3;
         d.fast = 1;
         d.reset = 1;
         clocks(800);

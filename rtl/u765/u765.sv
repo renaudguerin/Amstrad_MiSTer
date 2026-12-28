@@ -34,7 +34,6 @@ module u765 #(parameter CYCLES = 20'd4000, SPECCY_SPEEDLOCK_HACK = 0)
 	input            reset,	    // reset
 	input      [1:0] ready,     // disk is inserted in MiST(er)
 	input      [1:0] motor,     // drive motor
-	input      [1:0] available, // drive available (fake ready signal for SENSE DRIVE command)
 	input            fast,      // "Fast" mode - immediate seek and sector read/write
 	input            a0,
 	input            nRD,       // i/o read
@@ -80,6 +79,10 @@ localparam UPD765_MAIN_CB  = 4;
 localparam UPD765_MAIN_EXM = 5;
 localparam UPD765_MAIN_DIO = 6;
 localparam UPD765_MAIN_RQM = 7;
+
+localparam [7:3] ST0_SEEK_END        = 5'b00100;
+localparam [7:3] ST0_SEEK_NOT_READY  = 5'b01101;
+localparam [7:3] ST0_SEEK_NO_TRACK_0 = 5'b01110; // equipment check
 
 localparam UPD765_SD_BUFF_TRACKINFO = 1'd0;
 localparam UPD765_SD_BUFF_SECTOR = 1'd1;
@@ -399,7 +402,9 @@ always @(posedge clk_sys) begin : fdc
 	reg [2:0] next_weak_sector[2];
 	reg [2:0] seek_state[2];
 	reg       i_seek_start[2];
-	reg       int_state[2];
+	reg       int_state[2]; //an interrupt waits for SENSE INTERRUPT STATUS
+	reg [7:3] int_st0[2];   //its ST0
+	reg [1:0] i_seek_busy;  //counts down after a SEEK or RECALIBRATE command
 
 	// sector search
 	reg       sector_search_ds0;
@@ -668,11 +673,14 @@ always @(posedge clk_sys) begin : fdc
 				seek_state[i_current_drive] <= 3; // reload trackinfo if the track changed
 
 			1: if (pcn[i_current_drive] == ncn[i_current_drive]) begin
-					int_state[i_current_drive] <= 1;
+					if (!int_st0[i_current_drive][3]) begin //else already reported as not ready
+						int_state[i_current_drive] <= 1;
+						if (!drive_ready[i_current_drive]) int_st0[i_current_drive] <= ST0_SEEK_NOT_READY;
+					end
 					seek_state[i_current_drive] <= 0; 
 				end else begin
 					image_trackinfo_dirty[i_current_drive] <= 1;  // re-read trackinfo for the new track
-					if (fast) begin
+					if (fast || !drive_ready[i_current_drive]) begin
 						pcn[i_current_drive] <= ncn[i_current_drive];
 					end else begin
 						if (pcn[i_current_drive] > ncn[i_current_drive]) pcn[i_current_drive] <= pcn[i_current_drive] - 1'd1;
@@ -903,7 +911,10 @@ always @(posedge clk_sys) begin : fdc
 
 		m_status[UPD765_MAIN_D0B] <= i_seek_start[0] | seek_state[0] == 1 | seek_state[0] == 2 | int_state[0];
 		m_status[UPD765_MAIN_D1B] <= i_seek_start[1] | seek_state[1] == 1 | seek_state[1] == 2 | int_state[1];
-		m_status[UPD765_MAIN_CB] <= state != COMMAND_IDLE;
+		// The controller still shows busy for some 35 us after these two commands
+		// (exerciser recal_nr). It takes the next command all the same.
+		if (i_byte_clk_en && i_seek_busy) i_seek_busy <= i_seek_busy - 1'd1;
+		m_status[UPD765_MAIN_CB] <= state != COMMAND_IDLE || i_seek_busy;
 
 `ifdef U765_DEBUG
 		if (~old_rd & rd & ~a0) begin
@@ -937,6 +948,7 @@ always @(posedge clk_sys) begin : fdc
 					i_sk <= din[5];
 					i_format <= 0;
 					i_mark <= 0;
+					i_seek_busy <= 0;
 
 `ifdef U765_DEBUG
 					dbg_cmd <= din;
@@ -975,11 +987,8 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SENSE_INTERRUPT_STATUS1:
 			if (~old_rd & rd & a0) begin
-				if (int_state[0]) begin
-					m_data <= ( ncn[0] == pcn[0] && ready[0] && image_ready[0] ) ? 8'h20 : 8'h68; //drive A: interrupt
-					state <= COMMAND_SENSE_INTERRUPT_STATUS2;
-				end else if (int_state[1]) begin
-					m_data <= ( ncn[1] == pcn[1] && ready[1] && image_ready[1] ) ? 8'h21 : 8'h69; //drive B: interrupt
+				if (int_state[0] | int_state[1]) begin
+					m_data <= int_state[0] ? {int_st0[0], 3'd0} : {int_st0[1], 3'd1};
 					state <= COMMAND_SENSE_INTERRUPT_STATUS2;
 				end else begin
 					m_data <= 8'h80;
@@ -989,7 +998,7 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SENSE_INTERRUPT_STATUS2:
 			if (~old_rd & rd & a0) begin
-				m_data <= int_state[0] ? pcn[0] : pcn[1];
+				m_data <= int_state[0] ? ncn[0] : ncn[1]; //the head has arrived there, or is not ready
 				int_state[int_state[0] ? 0 : 1] <= 0;
 				state <= COMMAND_IDLE;
 			end
@@ -1008,7 +1017,7 @@ always @(posedge clk_sys) begin : fdc
 			if (~old_rd & rd & a0) begin
 				m_data <= { 1'b0,
 							(ready[ds0] & image_wp[ds0]) | disk_changed[ds0], //bit6:WP (also "disc changed" latch)
-							available[ds0],//ready
+							drive_ready[ds0],                   //ready
 							image_ready[ds0] & !pcn[ds0],       //track 0
 							image_ready[ds0] & image_sides[ds0],//two sides
 							image_ready[ds0] & hds,             //head address
@@ -1034,13 +1043,20 @@ always @(posedge clk_sys) begin : fdc
 				state <= COMMAND_IDLE;
 			end
 
+			// Without a turning disk RECALIBRATE and SEEK end at once. RECALIBRATE still
+			// sets PCN to 0, and gives up after 77 steps.
+			// MODEL LIMIT [FDC-SEEK]: PCN is also where the head is. The head reaches
+			// track 0 in these two cases, where a real one stays short of it.
 			COMMAND_RECALIBRATE:
 			begin
 				if (~old_wr & wr & a0) begin
 					ds0 <= din[0];
-					int_state[din[0]] <= 0;
+					int_state[din[0]] <= !drive_ready[din[0]];
 					ncn[din[0]] <= 0;
 					i_seek_start[din[0]] <= 1;
+					int_st0[din[0]] <= !drive_ready[din[0]] ? ST0_SEEK_NOT_READY :
+					                   pcn[din[0]] > 77 ? ST0_SEEK_NO_TRACK_0 : ST0_SEEK_END;
+					i_seek_busy <= 3;
 					state <= COMMAND_IDLE;
 				end
 			end
@@ -1056,11 +1072,13 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SEEK_EXEC1:
 			if (~old_wr & wr & a0) begin
-				ncn[ds0] <= din;
-				if (drive_ready[ds0] || !din) begin
+				i_seek_busy <= 3;
+				if (drive_ready[ds0]) begin
+					ncn[ds0] <= din;
+					int_st0[ds0] <= ST0_SEEK_END;
 					i_seek_start[ds0] <= 1;
 				end else begin
-					//Seek error
+					int_st0[ds0] <= ST0_SEEK_NOT_READY;
 					int_state[ds0] <= 1;
 				end
 				state <= COMMAND_IDLE;

@@ -687,7 +687,6 @@ module p10_boot_test_top #(
 		.reset(sys_reset),
 		.ready(fdc_ready),
 		.motor({dbg_motor, dbg_motor}),
-		.available(2'b11),
 		.fast(1'b0),
 		.a0(cpu_addr[0] | (dbg_fdc_data_sel & fdc_io_wr)),
 		.nRD(~(dbg_fdc_data_sel & fdc_io_rd)),

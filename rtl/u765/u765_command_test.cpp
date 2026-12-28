@@ -331,6 +331,77 @@ void read_id_keeps_the_id() {
     expect_status(m.finish(2 * Machine::revolution), {0x41, 1, 0, 0x0c, 0x0c, 0x0c, 0x0c});
 }
 
+Bytes sense(Machine& m) {
+    m.out(0x08, "SENSE INTERRUPT STATUS");
+    const Result r = m.finish(100000);
+    return Bytes(r.status.begin(), r.status.end());
+}
+Bytes seek_end(Machine& m) {
+    for (const std::uint64_t end = m.now + 3 * Machine::revolution; m.now < end;) {
+        const Bytes got = sense(m);
+        if (got.size() == 2 && got[0] & 0x20) return got;
+    }
+    fail("the head never arrives");
+}
+void expect_sense(const Bytes& got, const Bytes& expected) {
+    std::string text;
+    for (unsigned v : got) text += " " + std::to_string(v);
+    if (got != expected) fail("SENSE INTERRUPT STATUS gives" + text);
+}
+
+// RECALIBRATE steps 77 times at most (recal_test, recal_test2). NEC: with no track 0
+// by then it reports an equipment check.
+void recalibrate_steps() {
+    const Disk disk(1, 1, 1, 80);
+    for (unsigned c : {39u, 77u, 78u, 79u}) {
+        Machine m;
+        insert(m, disk);
+        for (unsigned v : {0x0fu, 1u, c}) m.out(v, "SEEK");
+        expect_sense(seek_end(m), {0x21, std::uint8_t(c)});
+        for (unsigned v : {0x07u, 1u}) m.out(v, "RECALIBRATE");
+        expect_sense(seek_end(m), {std::uint8_t(c > 77 ? 0x71 : 0x21), 0});
+        for (unsigned v : {0x07u, 1u}) m.out(v, "RECALIBRATE");
+        expect_sense(seek_end(m), {0x21, 0});
+    }
+}
+
+// With the motor off a RECALIBRATE ends at once and is not ready. The controller still
+// shows busy for a moment after the command (recal_nr). SEEK is the same (seek_nr).
+void recalibrate_not_ready() {
+    const Disk disk(1, 1, 1, 80);
+    Machine m;
+    m.d.fast = 0;
+    insert(m, disk);
+    for (unsigned v : {0x0fu, 1u, 3u}) m.out(v, "SEEK");
+    expect_sense(seek_end(m), {0x21, 3});
+    m.d.motor = 0;
+    for (unsigned v : {0x07u, 1u}) m.out(v, "RECALIBRATE");
+    m.clocks(64 * 20);  // 20 us, a CALL and two register pairs
+    if ((m.msr() & 0xf0) != 0x90) fail("not busy after RECALIBRATE");
+    expect_sense(sense(m), {0x69, 0});
+    m.clocks(64 * 100);
+    if (m.msr() != 0x80) fail("still busy after SENSE INTERRUPT STATUS");
+    for (unsigned v : {0x0fu, 1u, 5u}) m.out(v, "SEEK");
+    expect_sense(sense(m), {0x69, 0});
+}
+
+// ST3 shows READY only while the disk turns (drive_status1).
+void drive_status() {
+    Machine m;
+    m.d.motor = 2;
+    const auto ready = [&] {
+        for (unsigned v : {0x04u, 1u}) m.out(v, "SENSE DRIVE STATUS");
+        const Result r = m.finish(100000);
+        if (r.status.size() != 1 || (r.status[0] & 3) != 1) fail("got " + Machine::text(r));
+        return r.status[0] & 0x20;
+    };
+    if (ready()) fail("ready without a disk");
+    insert(m, data_disk());
+    if (!ready()) fail("not ready with a turning disk");
+    m.d.motor = 0;
+    if (ready()) fail("ready with the motor off");
+}
+
 // Without the MFM bit a command looks for single-density marks, and these disks have
 // none (read_id_low, read_data_low; MODEL for WRITE DATA).
 void single_density() {
@@ -710,6 +781,9 @@ int main() {
     for (const Case& test : cases()) tests.push_back({test.name, [&test] { check(test); }});
     tests.push_back({"not_ready", not_ready});
     tests.push_back({"read_id_keeps_the_id", read_id_keeps_the_id});
+    tests.push_back({"recalibrate_steps", recalibrate_steps});
+    tests.push_back({"recalibrate_not_ready", recalibrate_not_ready});
+    tests.push_back({"drive_status", drive_status});
     tests.push_back({"single_density", single_density});
     const Track plain = ids(0, 0, 0x41, 9);
     Track damaged = plain, thirty = ids(0, 0, 1, 30);

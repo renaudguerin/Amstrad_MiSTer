@@ -35,7 +35,6 @@ public:
         dut_->reset = 0;
         dut_->ready = 0;
         dut_->motor = 0;
-        dut_->available = 3;
         dut_->fast = 0;
         dut_->a0 = 0;
         dut_->nRD = 1;
@@ -342,7 +341,7 @@ void test_writes_ignore_a0() {
     bench.wait_until("result phase after A0=0 parameter", [&] {
         return (bench.status() & 0xd0) == 0xd0;
     });
-    bench.expect_equal("ST3 ready bit from available drive", 0x20,
+    bench.expect_equal("ST3 of an empty drive", 0,
                        bench.read_data());
     bench.wait_until("idle after SENSE DRIVE STATUS", [&] {
         return bench.status() == 0x80;
@@ -1184,7 +1183,7 @@ struct EdskDriveContextRun {
         write(static_cast<std::uint8_t>(drive & 1));
         wait_status(0xd0, 0xd0, 2000, "SENSE DRIVE STATUS result phase not reached");
         const auto st3 = read();
-        check((st3 & 0x3f) == (0x30u | (drive & 1)), "ST3 unexpected after SENSE DRIVE STATUS");
+        check((st3 & 0x3f) == (0x10u | (drive & 1)), "ST3 unexpected after SENSE DRIVE STATUS");
         wait_status(0xff, 0x80, 64, "controller did not return idle after SENSE DRIVE STATUS");
         qualify(ds0() == (drive & 1), "command ds0 did not match SENSE DRIVE STATUS selection");
         std::cout << "SELECT ds0=" << ds0() << " st3=" << unsigned(st3) << " ce=" << ce << "\n";

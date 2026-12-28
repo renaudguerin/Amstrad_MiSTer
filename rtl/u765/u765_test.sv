@@ -5,7 +5,6 @@ module u765_test
 	input            reset,	    // reset
 	input      [1:0] ready,     // disk is inserted in MiST(er)
 	input      [1:0] motor,     // drive motor
-	input      [1:0] available, // drive available (fake ready signal for SENSE DRIVE command)
 	input            fast,      // "Fast" mode - immediate seek and sector read/write
 	input            a0,
 	input            nRD,       // i/o read
@@ -36,7 +35,6 @@ u765 #(4000) u765 (
 	.reset(reset),
 	.ready(ready),
 	.motor(motor),
-	.available(available),
 	.fast(fast),
 	// Production CPC board mapping: both A0 write aliases select data.
 	.a0(a0 | ~nWR),
