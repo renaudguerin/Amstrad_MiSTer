@@ -49,6 +49,10 @@ struct Floppy : Disk {
         image[0x31] = tracks.size();
         for (unsigned side = 0; side < tracks.size(); ++side) {
             const Track& track = tracks[side];
+            if (track.empty() && tracks.size() == 2) {  // no block in the file
+                offsets.emplace_back();
+                continue;
+            }
             const unsigned at = image.size();
             image.resize(at + 256);
             put(at, "Track-Info\r\n");
@@ -97,6 +101,12 @@ std::vector<Field> operator+(std::vector<Field> a, const std::vector<Field>& b) 
     return a;
 }
 
+std::vector<Field> turns(unsigned count, unsigned sectors, unsigned bytes) {
+    std::vector<Field> fields;
+    for (unsigned i = 0; i < count * sectors; ++i) fields.push_back({0, i % sectors, bytes});
+    return fields;
+}
+
 std::string hex(const std::vector<unsigned>& values) {
     Result r;
     r.status = values;
@@ -121,7 +131,7 @@ void check(const Case& test) {
     insert(m, disk);
     const bool write = (test.command[0] & 0x1f) == 5;
     for (unsigned v : test.command) m.out(v, "command");
-    const Result r = m.finish(6 * Machine::revolution);
+    const Result r = m.finish(20 * Machine::revolution);
     m.settle("command");
     expect_status(r, test.status);
 
@@ -160,6 +170,9 @@ const std::vector<Case>& cases() {
          {0x41, 0x80, 0, 0x0b, 0, 0xc9, 2}},  // read_data_eot
         {"read_n0", {ids(0x0f, 0, 1, 16, 0)}, {0x46, 1, 0x0f, 0, 1, 0, 1, 0x2a, 1}, {{0, 0, 80}},
          {0x41, 0x80, 0, 0x0f, 0, 1, 0}},  // check_dtl2
+        {"read_n0_stored_as_80", {{{0x0f, 0, 1, 0, 0, 0, 80}, {0x0f, 0, 2, 0, 0, 0, 80}}},
+         {0x46, 1, 0x0f, 0, 1, 0, 2, 0x2a, 0xff}, {{0, 0, 80}, {0, 1, 80}},
+         {0x41, 0x80, 0, 0x0f, 0, 2, 0}},  // check_dtl2, format_test
         {"read_past_the_field", {four}, {0x46, 1, 0, 0, 0xaa, 3, 0xaa, 0x2a, 0xff}, {{0, 0, 1024}},
          {0x41, 0x20, 0x20, 0, 0, 0xaa, 3}},  // read_de_data
 
@@ -220,6 +233,8 @@ const std::vector<Case>& cases() {
          {0x41, 0x84, 0, 0x0b, 0, 1, 2}},  // read_track2
         {"track_wraps", {data}, {0x42, 1, 0x0b, 0, 9, 2, 0x14, 0x2a, 0xff},
          run(0, 0, 9) + run(0, 0, 9) + run(0, 0, 2), {0x41, 0x84, 0, 0x0b, 0, 0x14, 2}},  // read_track4
+        {"track_eot_0", {ids(0x0f, 0, 1, 16, 0)}, {0x42, 1, 0x0f, 0, 1, 0, 0, 0x2a, 0xff},
+         turns(16, 16, 80), {0x41, 0x84, 0, 0x0f, 0, 0, 0}},  // read_track0
         {"track_n_above_8", {data}, {0x42, 1, 0xee, 0xdd, 0xcc, 0xbb, 1, 0x2a, 0xff},
          {{0, 0, 32768}}, {0x41, 0xa4, 0x20, 0xee, 0xdd, 1, 0xbb}},  // read_track6
         {"track_n0", {data}, {0x42, 1, 0x0b, 0, 1, 0, 1, 0x2a, 0x80}, {{0, 0, 80}},
@@ -267,6 +282,9 @@ const std::vector<Case>& cases() {
         {"read_no_data_field", {{{0, 0, 1, 2, 1, 1, 0}, {0, 0, 2, 2}}},
          {0x46, 1, 0, 0, 1, 2, 2, 0x2a, 0xff}, {}, {0x41, 1, 1, 0, 0, 1, 2}},  // NEC
 
+        {"read_side_1_of_a_disk_with_side_0_unformatted", {none, ids(0, 1, 1, 9)},
+         {0x46, 5, 0, 1, 1, 2, 1, 0x2a, 0xff}, {{1, 0}}, {0x45, 0x80, 0, 0, 1, 1, 2}},  // NEC
+
         {"one_head_reads_side_0", {ten[0]}, {0x46, 5, 0x0a, 0, 1, 2, 1, 0x2a, 0xff}, {{0, 0}},
          {0x45, 0x80, 0, 0x0a, 0, 1, 2}},  // MODEL
         {"one_head_mt", {ten[0]}, {0xc6, 1, 0x0a, 0, 1, 2, 9, 0x2a, 0xff}, run(0, 0, 9),
@@ -310,31 +328,80 @@ void read_id_keeps_the_id() {
     expect_status(m.finish(2 * Machine::revolution), {0x41, 1, 0, 0x0c, 0x0c, 0x0c, 0x0c});
 }
 
-// The CPU leaves `taken` bytes and stops, with the motor on or off. The disk still
-// turns, so the command ends in an overrun (read_data_ov, read_data_c, read_data_rc,
-// test_write_ov, test_write_rc).
-void overrun(unsigned opcode, unsigned taken, bool motor_off) {
+// The CPU does not answer, so the command ends in an overrun (read_data_ov,
+// test_write_ov). The motor stops instead: the drive is not ready (read_data_rc;
+// MODEL for the others, where the exerciser records no result).
+void no_answer(std::vector<unsigned> command, bool motor_off) {
     Machine m;
     insert(m, data_disk());
-    for (unsigned v : {opcode, 1u, 0x0bu, 0u, 0xc1u, 2u, 0xc1u, 0x2au, 0xffu}) m.out(v, "command");
-    if (motor_off && !taken) m.d.motor = 0;
-    if (taken && m.finish(Machine::revolution, taken).data.size() != taken) fail("no data");
+    for (unsigned v : command) m.out(v, "command");
     if (motor_off) m.d.motor = 0;
     m.clocks(Machine::revolution);
     const Result r = m.finish(100000);
-    if (!r.data.empty()) fail("data after the overrun: " + Machine::text(r));
-    expect_status(r, {0x41, 0x10, 0, 0x0b, 0, 0xc1, 2});
-    m.settle("overrun");
+    if (!r.data.empty()) fail("data after the end: " + Machine::text(r));
+    std::vector<unsigned> expected{motor_off ? 0x49u : 0x41u, motor_off ? 0u : 0x10u, 0};
+    if (command.size() == 9) expected.insert(expected.end(), {0x0b, 0, 0xc1, 2});
+    else expected.insert(expected.end(), {0, 0, 0, 0});
+    expect_status(r, expected);
+    m.settle("no answer");
     if (m.media[1] != data_disk().image) fail("the disk was written");
 }
 
-// The motor stops as soon as READ ID starts (read_id_rc).
-void read_id_motor_off() {
+// READ TRACK goes on after an error, and an overrun in a later sector keeps it (NEC).
+void overrun_keeps_earlier_errors() {
     Machine m;
     insert(m, data_disk());
-    for (unsigned v : {0x4au, 1u}) m.out(v, "READ ID");
-    m.d.motor = 0;
-    expect_status(m.finish(Machine::revolution), {1, 0, 0, 0x0b, 0, 0xc1, 2});
+    for (unsigned v : {0x42u, 1u, 0x0bu, 0u, 1u, 3u, 2u, 0x2au, 0xffu}) m.out(v, "command");
+    if (m.finish(4 * Machine::revolution, 1025).data.size() != 1025) fail("no second sector");
+    m.clocks(Machine::revolution);
+    expect_status(m.finish(100000), {0x41, 0x34, 0x20, 0x0b, 0, 2, 3});
+}
+
+// A search ends within two turns, also on a track with one full 8K sector.
+void search_time() {
+    const Floppy disk({{{0, 0, 1, 6}}});
+    Machine m;
+    insert(m, disk);
+    for (unsigned v : {0x46u, 1u, 0u, 0u, 2u, 6u, 2u, 0x2au, 0xffu}) m.out(v, "command");
+    expect_status(m.finish(36000000), {0x41, 4, 0, 0, 0, 2, 6});  // 562 ms, two turns of 8K
+}
+
+// An image can hold several readings of a weak sector. Each read takes the next.
+void weak_copies() {
+    const Floppy disk({{{0, 0, 1, 2, 0x20, 0x20, 1536}}});
+    Machine m;
+    insert(m, disk);
+    for (unsigned copy : {0u, 1u, 2u, 0u}) {
+        for (unsigned v : {0x46u, 1u, 0u, 0u, 1u, 2u, 1u, 0x2au, 0xffu}) m.out(v, "command");
+        const Result r = m.finish(3 * Machine::revolution);
+        expect_status(r, {0x41, 0x20, 0x20, 0, 0, 1, 2});
+        for (unsigned i = 0; i < 512; ++i)
+            if (r.data.at(i) != stored_byte(0, 0, copy * 512 + i))
+                fail("copy " + std::to_string(copy) + ": wrong byte " + std::to_string(i));
+    }
+}
+
+void write_protected() {
+    Machine m;
+    m.d.img_wp = 1;
+    insert(m, data_disk());
+    for (unsigned v : {0x45u, 1u, 0x0bu, 0u, 0xc1u, 2u, 0xc1u, 0x2au, 0xffu}) m.out(v, "command");
+    expect_status(m.finish(100000), {0x41, 2, 0, 0x0b, 0, 0xc1, 2});
+    if (m.media[1] != data_disk().image) fail("the disk was written");
+}
+
+// The host may answer after more than a turn. The FDC waits instead of losing data.
+void slow_host(unsigned opcode) {
+    Machine m;
+    insert(m, data_disk());
+    m.latency = 16000000;  // 250 ms
+    for (unsigned v : {opcode, 1u, 0x0bu, 0u, 0xc1u, 2u, opcode == 0x42 ? 2u : 0xc2u, 0x2au, 0xffu})
+        m.out(v, "command");
+    const Result r = m.finish(16 * Machine::revolution);
+    if (opcode == 0x42) expect_status(r, {0x41, 0x84, 0, 0x0b, 0, 2, 2});
+    else expect_status(r, {0x41, 0x80, 0, 0x0b, 0, 0xc2, 2});
+    for (unsigned i = 0; i < 1024; ++i)
+        if (r.data.at(i) != stored_byte(0, i / 512, i % 512)) fail("wrong byte " + std::to_string(i));
 }
 
 }  // namespace
@@ -344,11 +411,19 @@ int main() {
     for (const Case& test : cases()) tests.push_back({test.name, [&test] { check(test); }});
     tests.push_back({"not_ready", not_ready});
     tests.push_back({"read_id_keeps_the_id", read_id_keeps_the_id});
-    tests.push_back({"read_overrun", [] { overrun(0x46, 0, false); }});
-    tests.push_back({"read_overrun_motor_off", [] { overrun(0x46, 0, true); }});
-    tests.push_back({"read_two_bytes_motor_off", [] { overrun(0x46, 2, true); }});
-    tests.push_back({"write_overrun", [] { overrun(0x45, 0, false); }});
-    tests.push_back({"write_overrun_motor_off", [] { overrun(0x45, 0, true); }});
-    tests.push_back({"read_id_motor_off", read_id_motor_off});
+    const std::vector<unsigned> read{0x46, 1, 0x0b, 0, 0xc1, 2, 0xc1, 0x2a, 0xff};
+    std::vector<unsigned> write = read;
+    write[0] = 0x45;
+    tests.push_back({"read_overrun", [=] { no_answer(read, false); }});
+    tests.push_back({"write_overrun", [=] { no_answer(write, false); }});
+    tests.push_back({"read_motor_off", [=] { no_answer(read, true); }});
+    tests.push_back({"write_motor_off", [=] { no_answer(write, true); }});
+    tests.push_back({"read_id_motor_off", [] { no_answer({0x4a, 1}, true); }});
+    tests.push_back({"overrun_keeps_earlier_errors", overrun_keeps_earlier_errors});
+    tests.push_back({"search_time", search_time});
+    tests.push_back({"weak_copies", weak_copies});
+    tests.push_back({"write_protected", write_protected});
+    tests.push_back({"read_slow_host", [] { slow_host(0x46); }});
+    tests.push_back({"track_slow_host", [] { slow_host(0x42); }});
     return run_tests("u765_command_", tests);
 }

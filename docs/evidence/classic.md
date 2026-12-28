@@ -2528,8 +2528,10 @@ to distinguish the two release times.
 - **Where they disagree:** The data sheet forbids MT and SK with READ TRACK and
   makes DTL the length for N = 0. The exerciser records a head change, skipped
   sectors and 80 bytes. The RTL follows the exerciser.
-- **Inferred:** The disk turns until the current command ends when the motor stops.
-  The exerciser records an overrun, or a normal READ ID result, but no time.
+- **Inferred:** When the motor stops during a command, the drive is no longer ready
+  and the command ends with ST0 = 48, as it does when its disk is removed. The
+  exerciser notes `48 00 00` for READ DATA, but does not check it. A real drive
+  takes some time to drop READY. The RTL drops it at once.
 - **Tested by:** `u765-test`, in `u765_command_test.cpp`. The exerciser cannot be
   redistributed, so the bench rebuilds its layouts.
 - **Open:** We have not run the exerciser on an original machine. A run on a CPC

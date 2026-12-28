@@ -405,7 +405,6 @@ always @(posedge clk_sys) begin : fdc
 	reg       sector_search_ds0;
 	reg       sector_search_hds;
 	reg [2:0] sector_search_state;
-	reg [7:0] sector_pos[2][2];    // current sector on the track
 	reg[31:0] sector_offset[2][2]; // sector start offset in the image file
 	reg [7:0] sector_c[2][2];      // C
 	reg [7:0] sector_h[2][2];      // H
@@ -417,6 +416,7 @@ always @(posedge clk_sys) begin : fdc
 	reg[15:0] sector_length[2][2]; // Actual data length
 	reg[16:0] sector_byte_pos[2][2]; // Head position in the sector
 	reg[16:0] sector_end_pos[2][2]; // Head position of the end of the sector
+	reg[16:0] sector_gap_end[2][2]; // Head position of the end of its GAP3
 
 	reg old_wr, old_rd;
 	reg [7:0] i_track_size;
@@ -430,8 +430,8 @@ always @(posedge clk_sys) begin : fdc
 	reg [2:0] i_substate;
 	reg [15:0] i_track_offset;
 	reg [19:0] i_timeout;
-	reg [7:0] i_head_timer;
 	reg i_rtrack, i_write, i_rw_deleted;
+	reg i_data_bad; //the data CRC of the current sector
 	reg [7:0] status[4]; //st0-3
 	state_t state;
 	reg i_current_drive;
@@ -460,12 +460,13 @@ always @(posedge clk_sys) begin : fdc
 	// owner. At most one claim is granted per enable. The scan goes first because
 	// it replaces what the others read, then the reload, which the lookup of the
 	// same drive depends on.
-	logic metadata_free, grant_scan, grant_reload, grant_lookup;
+	logic metadata_free, grant_scan, grant_reload, grant_lookup, tinfo_done;
 	logic [1:0] track_ready;
 	logic executing, side, head_moves, id_passed, index_passed;
 	logic id_crc_bad, id_match, no_data_field, wrong_mark, data_bad;
-	logic [1:0] drive_ready;
-	logic [15:0] field_size;
+	logic [1:0] drive_ready, sector_ends, track_ends;
+	logic [15:0] field_size, lookup_size;
+	logic [16:0] lookup_end;
 
 	metadata_free = image_scan_state[0] < 2 && image_scan_state[1] < 2 &&
 	                seek_state[0] < 3 && seek_state[1] < 3 &&
@@ -479,6 +480,22 @@ always @(posedge clk_sys) begin : fdc
 	               image_ready[i_current_drive] && image_trackinfo_dirty[i_current_drive];
 	grant_lookup = metadata_free && !grant_scan && !grant_reload;
 
+	// Where the data of the looked-up sector ends: at its field's end, or before it
+	// when the image stores less.
+	lookup_size = FIELD_SIZE(sector_n[sector_search_ds0][sector_search_hds]);
+	if (sector_length[sector_search_ds0][sector_search_hds] < lookup_size)
+		lookup_size = sector_length[sector_search_ds0][sector_search_hds];
+	lookup_end = SECTOR_EXTRA_DATA_LEN - 1 + lookup_size;
+
+	// The end of a sector's GAP3, and of the track, on each side of the current
+	// drive. The track is at least one turn long.
+	for (int i=0; i<2; i++) begin
+		sector_ends[i] = i_byte_clk_en && i_secinfo_valid[i_current_drive][i] &&
+		                 sector_byte_pos[i_current_drive][i] >= sector_gap_end[i_current_drive][i];
+		track_ends[i] = sector_ends[i] && i_rpm_timer[i_current_drive][i] == TRACK_TIME &&
+		                i_current_sector_pos[i_current_drive][i] + 1 >= i_current_track_sectors[i_current_drive][i];
+	end
+
 	// What passes under the selected head on this enable.
 	// MODEL LIMIT [FDC-ONE-HEAD]: a drive with a one-sided disk has one head and
 	// ignores the side signal.
@@ -489,9 +506,7 @@ always @(posedge clk_sys) begin : fdc
 	             !image_trackinfo_dirty[ds0];
 	id_passed = head_moves && i_current_track_sectors[ds0][side] != 0 &&
 	            sector_byte_pos[ds0][side] == SECTOR_IDAM_POS + SECTOR_IDAM_LENGTH;
-	index_passed = head_moves && sector_byte_pos[ds0][side] >= sector_end_pos[ds0][side] + gap3[ds0][side] &&
-	               i_current_sector_pos[ds0][side] + 1 >= i_current_track_sectors[ds0][side] &&
-	               i_rpm_timer[ds0][side] >= TRACK_TIME;
+	index_passed = head_moves && track_ends[side];
 
 	// An image marks a bad ID CRC with DE alone, a bad data CRC with DE and DD,
 	// and an ID without a data field with MA and MD.
@@ -504,7 +519,7 @@ always @(posedge clk_sys) begin : fdc
 	field_size = FIELD_SIZE(sector_n[ds0][side]);
 	data_bad = !i_write && ((sector_st1[ds0][side][5] && sector_st2[ds0][side][5]) ||
 	                        sector_n[ds0][side] != i_n ||
-	                        sector_length[ds0][side] < field_size);
+	                        sector_length[ds0][side] < TRANSFER_SIZE(sector_n[ds0][side]));
 
 	buff_wr <= 0;
 	buff_wait <= 0;
@@ -614,6 +629,7 @@ always @(posedge clk_sys) begin : fdc
 		old_rd <= rd;
 
 		//seek
+		tinfo_done = 0; //the Track-Info of one side is loaded, or it has none
 		case(seek_state[i_current_drive])
 			0: // idle state
 			if (i_seek_start[i_current_drive]) begin
@@ -652,6 +668,7 @@ always @(posedge clk_sys) begin : fdc
 				$display("reload trackinfo: drive %d track %d", i_current_drive, pcn[i_current_drive]);
 				sector_byte_pos[i_current_drive] <= '{ 0, 0 };
 				i_current_track_sectors[i_current_drive] <= '{ 0, 0 };
+				i_secinfo_valid[i_current_drive] <= '{ 0, 0 };
 				next_weak_sector[i_current_drive] <= 0;
 				image_track_offsets_addr <= { i_current_drive, pcn[i_current_drive], 1'b0 };
 				tinfo_ds0 <= i_current_drive;
@@ -668,9 +685,7 @@ always @(posedge clk_sys) begin : fdc
 					seek_state[i_current_drive] <= 5;
 				end else begin
 					$display("reload trackinfo: empty track");
-					i_current_track_sectors[i_current_drive][tinfo_hds] <= 0;
-					image_trackinfo_dirty[i_current_drive] <= 0;
-					seek_state[i_current_drive] <= 0;
+					tinfo_done = 1;
 				end
 			end
 
@@ -689,7 +704,6 @@ always @(posedge clk_sys) begin : fdc
 				tinfo_addr <= {image_track_offsets_in[0], 8'h15}; //number of sectors
 				tinfo_wait <= 1;
 				seek_state[i_current_drive] <= 7;
-				i_secinfo_valid[i_current_drive][tinfo_hds] <= 0;
 			end
 
 			7:
@@ -703,18 +717,22 @@ always @(posedge clk_sys) begin : fdc
 				end else
 					i_next_sector_pos[i_current_drive][tinfo_hds] <= i_current_sector_pos[i_current_drive][tinfo_hds];
 
-				if (tinfo_hds == image_sides[i_current_drive]) begin
-					image_trackinfo_dirty[i_current_drive] <= 0;
-					seek_state[i_current_drive] <= 0;
-				end else begin //read TrackInfo from the other head if 2 sided
-					image_track_offsets_addr <= { i_current_drive, pcn[i_current_drive], 1'b1 };
-					tinfo_hds <= 1;
-					tinfo_wait <= 1;
-					seek_state[i_current_drive] <= 4;
-				end
+				tinfo_done = 1;
 			end
 
 		endcase
+
+		if (tinfo_done) begin
+			if (tinfo_hds == image_sides[i_current_drive]) begin
+				image_trackinfo_dirty[i_current_drive] <= 0;
+				seek_state[i_current_drive] <= 0;
+			end else begin //read TrackInfo from the other head if 2 sided
+				image_track_offsets_addr <= { i_current_drive, pcn[i_current_drive], 1'b1 };
+				tinfo_hds <= 1;
+				tinfo_wait <= 1;
+				seek_state[i_current_drive] <= 4;
+			end
+		end
 
 		//sector search
 		case(sector_search_state)
@@ -809,15 +827,14 @@ always @(posedge clk_sys) begin : fdc
 			*/
 				i_secinfo_valid[sector_search_ds0][sector_search_hds] <= 1;
 				i_current_sector_pos[sector_search_ds0][sector_search_hds] <= i_next_sector_pos[sector_search_ds0][sector_search_hds];
-				sector_end_pos[sector_search_ds0][sector_search_hds] <= SECTOR_EXTRA_DATA_LEN - 1 +
-					(FIELD_SIZE(sector_n[sector_search_ds0][sector_search_hds]) < sector_length[sector_search_ds0][sector_search_hds] ?
-					 FIELD_SIZE(sector_n[sector_search_ds0][sector_search_hds]) : sector_length[sector_search_ds0][sector_search_hds]);
+				sector_end_pos[sector_search_ds0][sector_search_hds] <= lookup_end;
+				sector_gap_end[sector_search_ds0][sector_search_hds] <= lookup_end + gap3[sector_search_ds0][sector_search_hds];
 				sector_search_state <= 0;
 			end else if (i_current_sector + 1 >= i_current_track_sectors[sector_search_ds0][sector_search_hds]) begin
 				//an unformatted track turns without IDs
 				i_secinfo_valid[sector_search_ds0][sector_search_hds] <= 1;
 				i_current_sector_pos[sector_search_ds0][sector_search_hds] <= i_next_sector_pos[sector_search_ds0][sector_search_hds];
-				sector_end_pos[sector_search_ds0][sector_search_hds] <= 0;
+				sector_gap_end[sector_search_ds0][sector_search_hds] <= 0;
 				sector_search_state <= 0;
 			end else begin
 				sector_offset[sector_search_ds0][sector_search_hds] <= sector_offset[sector_search_ds0][sector_search_hds] + sector_length[sector_search_ds0][sector_search_hds];
@@ -828,11 +845,9 @@ always @(posedge clk_sys) begin : fdc
 		endcase
 
 		//disk rotation
-		// MODEL LIMIT [FDC-SECTORS]: the disk coasts after the motor stops, long
-		// enough for the current command to end.
-		if (motor[i_current_drive] || (executing && ds0 == i_current_drive)) begin
+		if (motor[i_current_drive]) begin
 			for (int i=0; i<2 ;i++) begin
-				if (i_secinfo_valid[i_current_drive][i])
+				if (i_secinfo_valid[i_current_drive][i] && i_rpm_timer[i_current_drive][i] != TRACK_TIME)
 					i_rpm_timer[i_current_drive][i] <= i_rpm_timer[i_current_drive][i] + 1'd1;
 
 `ifdef U765_DEBUG
@@ -842,28 +857,19 @@ always @(posedge clk_sys) begin : fdc
 				if (sector_byte_pos[i_current_drive][i] == SECTOR_DATA_START)  dbg_sector_state[i_current_drive][i] <= SECTOR_DATA;
 `endif
 
-				if (i_secinfo_valid[i_current_drive][i] & i_byte_clk_en) begin
+				if (i_secinfo_valid[i_current_drive][i] & i_byte_clk_en)
 					sector_byte_pos[i_current_drive][i] <= sector_byte_pos[i_current_drive][i] + 1'd1;
 
-					if (sector_byte_pos[i_current_drive][i] >= (sector_end_pos[i_current_drive][i] + gap3[i_current_drive][i])) begin
-						if ((i_current_sector_pos[i_current_drive][i] == i_current_track_sectors[i_current_drive][i] - 1'd1) ||
-						 (i_current_track_sectors[i_current_drive][i] == 0))
-						begin
-							// end of last sector
-							if (i_rpm_timer[i_current_drive][i] >= TRACK_TIME) begin
-								// end of track after 200ms
-								i_next_sector_pos[i_current_drive][i] <= 0;
-								sector_byte_pos[i_current_drive][i] <= 0;
-								i_secinfo_valid[i_current_drive][i] <= 0;
-								i_rpm_timer[i_current_drive][i] <= 0;
-							end
-						end
-						else begin
-							i_next_sector_pos[i_current_drive][i] <= i_current_sector_pos[i_current_drive][i] + 1'd1;
-							sector_byte_pos[i_current_drive][i] <= 0;
-							i_secinfo_valid[i_current_drive][i] <= 0;
-						end
-					end
+				if (track_ends[i]) begin
+					i_next_sector_pos[i_current_drive][i] <= 0;
+					sector_byte_pos[i_current_drive][i] <= 0;
+					i_secinfo_valid[i_current_drive][i] <= 0;
+					i_rpm_timer[i_current_drive][i] <= 0;
+				end else if (sector_ends[i] &&
+				             i_current_sector_pos[i_current_drive][i] + 1 < i_current_track_sectors[i_current_drive][i]) begin
+					i_next_sector_pos[i_current_drive][i] <= i_current_sector_pos[i_current_drive][i] + 1'd1;
+					sector_byte_pos[i_current_drive][i] <= 0;
+					i_secinfo_valid[i_current_drive][i] <= 0;
 				end
 			end
 		end
@@ -879,11 +885,11 @@ always @(posedge clk_sys) begin : fdc
 		end
 `endif
 
-		// A command cannot outlive its disk. The new header is only scanned once
-		// this state machine is idle, so end the command with the result it would
-		// have given for a drive that was not ready at the start. A byte already
-		// offered is transferred first, or the CPU would take ST0 for data.
-		if (!image_ready[ds0] && !m_status[UPD765_MAIN_RQM] && executing) begin
+		// A command ends as not ready when its disk goes, because the new header is
+		// only scanned once this state machine is idle. A byte already offered is
+		// transferred first, or the CPU would take ST0 for data.
+		// MODEL LIMIT [FDC-SECTORS]: a motor that stops has the same effect at once.
+		if (!drive_ready[ds0] && !m_status[UPD765_MAIN_RQM] && executing) begin
 			status[0] <= 8'h48;
 			status[1] <= 0;
 			status[2] <= 0;
@@ -1184,10 +1190,7 @@ always @(posedge clk_sys) begin : fdc
 					if (wrong_mark) status[2][6] <= 1;
 					if (wrong_mark && i_sk) state <= COMMAND_RW_NEXT;
 					else begin
-						if (data_bad) begin
-							status[1][5] <= 1;
-							status[2][5] <= 1;
-						end
+						i_data_bad <= data_bad;
 						m_status[UPD765_MAIN_EXM] <= 1;
 						state <= COMMAND_RW_WEAK;
 					end
@@ -1211,7 +1214,7 @@ always @(posedge clk_sys) begin : fdc
 				end
 			end else begin
 				if (SPECCY_SPEEDLOCK_HACK & 
-					 i_sector == 2 & !pcn[ds0] & ~hds & status[1][5] & status[2][5])
+					 i_sector == 2 & !pcn[ds0] & ~hds & i_data_bad)
 					next_weak_sector[ds0] <= next_weak_sector[ds0] + 1'd1;
 				else begin
 					next_weak_sector[ds0] <= 0;
@@ -1239,6 +1242,10 @@ always @(posedge clk_sys) begin : fdc
 			if (!sd_busy_sector & sd_rd_sector == 2'b00 & sd_wr_sector == 2'b00) begin
 				if (!i_bytes_to_read) begin
 					//end of the current sector, with i_seek_pos one past its last byte
+					if (i_data_bad) begin
+						status[1][5] <= 1;
+						status[2][5] <= 1;
+					end
 					if (i_write && buff_addr && i_seek_pos <= image_size[ds0]) begin
 						i_write_prev <= 0;
 						sd_wr_sector[ds0] <= 1;
@@ -1246,8 +1253,7 @@ always @(posedge clk_sys) begin : fdc
 					state <= COMMAND_RW_NEXT;
 				end else if (!i_timeout) begin
 					status[0] <= 8'h40;
-					status[1] <= 8'h10; //overrun
-					status[2] <= status[2] & 8'h40;
+					status[1][4] <= 1; //overrun
 					state <= COMMAND_READ_RESULTS;
 				end else if (~m_status[UPD765_MAIN_RQM]) begin
 					/*if (i_byte_clk_en)*/ m_status[UPD765_MAIN_RQM] <= 1;
@@ -1260,7 +1266,7 @@ always @(posedge clk_sys) begin : fdc
 					//weak sector is cyl 0, head 0, sector 2
 					m_data <= (SPECCY_SPEEDLOCK_HACK &
 								i_sector == 2 & !pcn[ds0] & ~hds &
-								status[1][5] & status[2][5] & !i_bytes_to_read[14:4]) ?
+								i_data_bad & !i_bytes_to_read[14:4]) ?
 						 buff_data_in << next_weak_sector[ds0] : buff_data_in;
 
 `ifdef U765_DEBUG
