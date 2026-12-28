@@ -450,7 +450,7 @@ always @(posedge clk_sys) begin : fdc
 	reg [7:0] i_d;
 
 	reg i_mt;
-	//reg i_mfm;
+	reg i_mfm;
 	reg i_sk;
 
 	// The track-block table and the Track-Info RAM serve three operations: the
@@ -505,13 +505,13 @@ always @(posedge clk_sys) begin : fdc
 
 	// What passes under the selected head on this enable.
 	// MODEL LIMIT [FDC-ONE-HEAD]: a drive with a one-sided disk has one head and
-	// ignores the side signal.
+	// ignores the side signal. Its tracks have no single-density (FM) marks.
 	drive_ready = motor & ready & {image_ready[1], image_ready[0]};
 	executing = state >= COMMAND_RW_START && state <= COMMAND_READ_ID_SEARCH;
 	side = hds & image_sides[ds0];
 	head_moves = i_byte_clk_en && i_current_drive == ds0 && i_secinfo_valid[ds0][side] &&
 	             !image_trackinfo_dirty[ds0];
-	id_passed = head_moves && i_current_track_sectors[ds0][side] != 0 &&
+	id_passed = head_moves && i_mfm && i_current_track_sectors[ds0][side] != 0 &&
 	            sector_byte_pos[ds0][side] == SECTOR_IDAM_POS + SECTOR_IDAM_LENGTH;
 	index_passed = head_moves && track_ends[side];
 
@@ -929,7 +929,7 @@ always @(posedge clk_sys) begin : fdc
 
 				if (~old_wr & wr & a0 & !image_scan_state[0] & !image_scan_state[1]) begin
 					i_mt <= din[7];
-					//i_mfm <= din[6];
+					i_mfm <= din[6];
 					i_sk <= din[5];
 
 `ifdef U765_DEBUG

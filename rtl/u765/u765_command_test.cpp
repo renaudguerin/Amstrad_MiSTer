@@ -329,6 +329,24 @@ void read_id_keeps_the_id() {
     expect_status(m.finish(2 * Machine::revolution), {0x41, 1, 0, 0x0c, 0x0c, 0x0c, 0x0c});
 }
 
+// Without the MFM bit a command looks for single-density marks, and these disks have
+// none (read_id_low, read_data_low; MODEL for WRITE DATA).
+void single_density() {
+    const Floppy disk({ids(0, 0, 0x41, 9)});
+    Machine m;
+    insert(m, disk);
+    for (unsigned opcode : {0x06u, 0x05u}) {
+        for (unsigned v : {opcode, 1u, 0u, 0u, 0x41u, 2u, 0x41u, 0x2au, 0xffu}) m.out(v, "command");
+        const Result r = m.finish(3 * Machine::revolution);
+        expect_status(r, {0x41, 1, 0, 0, 0, 0x41, 2});
+        if (!r.data.empty() || r.sent) fail("moved data");
+    }
+    for (unsigned v : {0x0au, 1u}) m.out(v, "READ ID");
+    expect_status(m.finish(3 * Machine::revolution), {0x41, 1, 0, 0, 0, 0x41, 2});
+    m.settle("command");
+    if (m.media[1] != disk.image) fail("the disk was written");
+}
+
 // The CPU does not answer, so the command ends in an overrun (read_data_ov,
 // test_write_ov). The motor stops instead: the drive is not ready (read_data_rc;
 // MODEL for the others, where the exerciser records no result).
@@ -651,6 +669,7 @@ int main() {
     for (const Case& test : cases()) tests.push_back({test.name, [&test] { check(test); }});
     tests.push_back({"not_ready", not_ready});
     tests.push_back({"read_id_keeps_the_id", read_id_keeps_the_id});
+    tests.push_back({"single_density", single_density});
     const std::vector<unsigned> read{0x46, 1, 0x0b, 0, 0xc1, 2, 0xc1, 0x2a, 0xff};
     std::vector<unsigned> write = read;
     write[0] = 0x45;
