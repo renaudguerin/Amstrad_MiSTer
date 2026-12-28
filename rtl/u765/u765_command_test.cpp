@@ -432,36 +432,72 @@ void drive_status() {
     if (ready()) fail("ready with the motor off");
 }
 
-// A drive that becomes ready, or stops being ready, interrupts (sense_intr2). NEC: ST0
-// has C0, and NR if the drive is not ready now. SENSE INTERRUPT STATUS takes one event.
+// A drive that becomes ready, or stops being ready, interrupts. NEC: ST0 has C0, and NR if
+// the drive is not ready now. The controller polls every 2 ms, so an event is late by up to
+// that. A later one replaces it. sense_intr2 expects C0 just after the motor stops, and has
+// the stop of the test before it in the way when the exerciser runs as a whole.
 void ready_interrupts() {
     Machine m;
     insert(m, data_disk());
-    m.d.motor = 0;
-    m.d.motor = 2;
-    m.clocks(1000);
+    const auto motor = [&](unsigned on) { m.d.motor = on; m.clocks(64 * 3000); };
+    motor(2);
     if (m.msr() != 0x80) fail("a change of READY looks like a seek");
     expect_sense(sense(m), {0xc1, 0});
     expect_sense(sense(m), {0x80});
+    motor(0), motor(2);
     m.d.motor = 0;
+    expect_sense(sense(m), {0xc1, 0});
+    m.clocks(64 * 3000);
     expect_sense(sense(m), {0xc9, 0});
     expect_sense(sense(m), {0x80});
 }
 
-// MODEL: a program that starts the motor and seeks finds the end of its seek, without
-// the change of READY before it.
-void ready_interrupt_before_a_command() {
+// A CPC loop that waits for the interrupt can take 32 us a turn, a whole fraction of the
+// poll's 2048 us. It must see the change at any phase between the two.
+void ready_interrupt_in_a_loop() {
     Machine m;
     insert(m, data_disk());
     m.d.motor = 0;
-    m.d.motor = 2;
-    m.clocks(1000);
+    m.clocks(64 * 3000);
+    for (unsigned us = 0; us < 32; ++us) {
+        while (sense(m) != Bytes{0x80}) {}
+        m.d.motor ^= 2;
+        m.clocks(64 * us);
+        for (unsigned turn = 0;; ++turn) {
+            if (turn == 200) fail("no interrupt in 6 ms at phase " + std::to_string(us));
+            const std::uint64_t next = m.now + 64 * 32;
+            m.out(0x08, "SENSE INTERRUPT STATUS");
+            m.clocks(64 * 10);
+            if (m.in(true) != 0x80) break;
+            m.clocks(next - m.now);
+        }
+        m.in(true);
+    }
+}
+
+// MODEL: a program that starts the motor and seeks finds the end of its seek, without
+// the change of READY before it, whether or not the controller has polled it by then.
+// When the motor stops, that end still comes first.
+void ready_interrupt_before_a_command() {
+    for (unsigned us : {0u, 3000u}) {
+        Machine m;
+        m.mount(0, &data_disk());
+        insert(m, data_disk());
+        m.d.motor = 3;
+        m.clocks(64 * us);
+        for (unsigned v : {0x0fu, 1u, 3u}) m.out(v, "SEEK");
+        m.clocks(64 * 50000);
+        expect_sense(sense(m), {0x21, 3});
+        expect_sense(sense(m), {0x80});
+    }
+    Machine m;
+    insert(m, data_disk());
     for (unsigned v : {0x0fu, 1u, 3u}) m.out(v, "SEEK");
     m.clocks(64 * 50000);
-    expect_sense(sense(m), {0x21, 3});
-    expect_sense(sense(m), {0x80});
     m.d.motor = 0;
-    m.clocks(1000);
+    m.clocks(64 * 3000);
+    expect_sense(sense(m), {0x21, 3});
+    m.clocks(64 * 3000);
     for (unsigned v : {0x04u, 1u}) m.out(v, "SENSE DRIVE STATUS");
     m.finish(100000);
     expect_sense(sense(m), {0x80});
@@ -854,6 +890,7 @@ int main() {
     tests.push_back({"two_seeks", two_seeks});
     tests.push_back({"drive_status", drive_status});
     tests.push_back({"ready_interrupts", ready_interrupts});
+    tests.push_back({"ready_interrupt_in_a_loop", ready_interrupt_in_a_loop});
     tests.push_back({"ready_interrupt_before_a_command", ready_interrupt_before_a_command});
     tests.push_back({"single_density", single_density});
     const Track plain = ids(0, 0, 0x41, 9);
