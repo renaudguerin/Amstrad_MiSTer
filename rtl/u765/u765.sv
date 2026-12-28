@@ -210,19 +210,24 @@ u765_dpram #(8, 9) sector_ram
 	.q_b(buff_data_in)
 );
 
-//track offset buffer
-//single port buffer in RAM
-logic [15:0] image_track_offsets[1024]; //offset of tracks * 256 * 2 drives
-reg    [9:0] image_track_offsets_addr = 0;
-reg          image_track_offsets_wr;
-reg   [15:0] image_track_offsets_out, image_track_offsets_in;
+// Where each track's block is in the image and how long it is, both in units of 256
+// bytes. A track without a block has length 0.
+// single port buffer in RAM
+typedef struct packed {
+	logic  [7:0] pages;
+	logic [15:0] offset;
+} track_block_t;
+logic [23:0] image_track_blocks[1024]; // drive, cylinder, side
+reg    [9:0] image_track_blocks_addr = 0;
+reg          image_track_blocks_wr;
+track_block_t image_track_blocks_out, image_track_blocks_in;
 
 always @(posedge clk_sys) begin
-	if (image_track_offsets_wr) begin
-		image_track_offsets[image_track_offsets_addr] <= image_track_offsets_out;
-		image_track_offsets_in <= image_track_offsets_out;
+	if (image_track_blocks_wr) begin
+		image_track_blocks[image_track_blocks_addr] <= image_track_blocks_out;
+		image_track_blocks_in <= image_track_blocks_out;
 	end else begin
-		image_track_offsets_in <= image_track_offsets[image_track_offsets_addr];
+		image_track_blocks_in <= image_track_blocks[image_track_blocks_addr];
 	end
 end
 
@@ -318,7 +323,7 @@ always @(posedge clk_sys) begin : sdcontrol
 				sd_buff_type <= UPD765_SD_BUFF_SECTOR;
 				sd_busy_mount <= 1;
 			end else if (sd_rd_tinfo != 2'b00) begin
-				sd_lba <= image_track_offsets_in[15:1];
+				sd_lba <= image_track_blocks_in.offset[15:1];
 				sd_rd  <= sd_rd_tinfo;
 				sd_buff_type <= UPD765_SD_BUFF_TRACKINFO;
 				sd_busy_tinfo <= 1;
@@ -393,6 +398,7 @@ always @(posedge clk_sys) begin : fdc
 	reg [7:0] i_current_sector_pos[2][2]; //sector where the head currently positioned
 	reg [7:0] i_next_sector_pos[2][2];    //next sector where the head will positioned
 	reg       i_secinfo_valid[2][2];
+	track_block_t track_block[2][2]; // the block of the current cylinder
 	reg [7:0] ncn[2]; //new cylinder number
 	reg [7:0] pcn[2]; //present cylinder number
 	reg       disk_changed[2];
@@ -404,7 +410,7 @@ always @(posedge clk_sys) begin : fdc
 	// sector search
 	reg       sector_search_ds0;
 	reg       sector_search_hds;
-	reg [2:0] sector_search_state;
+	reg [1:0] sector_search_state;
 	reg[31:0] sector_offset[2][2]; // sector start offset in the image file
 	reg [7:0] sector_c[2][2];      // C
 	reg [7:0] sector_h[2][2];      // H
@@ -453,7 +459,7 @@ always @(posedge clk_sys) begin : fdc
 	//reg i_mfm;
 	reg i_sk;
 
-	// The track-offset table and the Track-Info RAM serve three operations: the
+	// The track-block table and the Track-Info RAM serve three operations: the
 	// header scan of a new image, the Track-Info reload of a drive and the lookup
 	// of a sector ID. Each claims both as it leaves its idle or waiting state and
 	// releases them as it returns, so these states are the only record of the
@@ -466,6 +472,11 @@ always @(posedge clk_sys) begin : fdc
 	logic id_crc_bad, id_match, no_data_field, wrong_mark, data_bad;
 	logic [1:0] drive_ready, sector_ends, track_ends;
 	logic [15:0] field_size, lookup_size;
+	logic [7:0] track_pages;
+	track_block_t lookup_block;
+
+	// An extended image lists the length of each track, a standard one has one for all.
+	track_pages = image_edsk[i_current_drive] ? buff_data_in : i_track_size;
 
 	metadata_free = image_scan_state[0] < 2 && image_scan_state[1] < 2 &&
 	                seek_state[0] < 3 && seek_state[1] < 3 &&
@@ -479,6 +490,7 @@ always @(posedge clk_sys) begin : fdc
 	               image_ready[i_current_drive] && image_trackinfo_dirty[i_current_drive];
 	grant_lookup = metadata_free && !grant_scan && !grant_reload;
 
+	lookup_block = track_block[sector_search_ds0][sector_search_hds];
 	// The data bytes of the looked-up sector that the image stores in its field.
 	lookup_size = FIELD_SIZE(sector_n[sector_search_ds0][sector_search_hds]);
 	if (sector_length[sector_search_ds0][sector_search_hds] < lookup_size)
@@ -521,7 +533,7 @@ always @(posedge clk_sys) begin : fdc
 	buff_wr <= 0;
 	buff_wait <= 0;
 	tinfo_wait <= 0;
-	image_track_offsets_wr <= 0;
+	image_track_blocks_wr <= 0;
 	snap_pcn_r <= pcn;
 
 	old_mounted <= img_mounted;
@@ -546,7 +558,7 @@ always @(posedge clk_sys) begin : fdc
 				if (grant_scan) begin
 					sd_rd_mount[i_current_drive] <= 1;
 					i_track_offset<= 16'h1; //offset 100h
-					image_track_offsets_addr <= {i_current_drive, 9'd0};
+					image_track_blocks_addr <= {i_current_drive, 9'd0};
 					buff_addr <= 0;
 					buff_wait <= 1;
 					image_scan_state[i_current_drive] <= 2;
@@ -567,15 +579,11 @@ always @(posedge clk_sys) begin : fdc
 					else if (buff_addr == 9'h31) image_sides[i_current_drive] <= buff_data_in[1];
 					else if (buff_addr == 9'h33) i_track_size <= buff_data_in;
 					else if (buff_addr >= 9'h34) begin
-						if (image_track_offsets_addr[8:1] != image_tracks[i_current_drive]) begin
-							image_track_offsets_wr <= 1;
-							if (image_edsk[i_current_drive]) begin
-								image_track_offsets_out <= buff_data_in ? i_track_offset : 16'd0;
-								i_track_offset <= i_track_offset + buff_data_in;
-							end else begin
-								image_track_offsets_out <= i_track_offset;
-								i_track_offset <= i_track_offset + i_track_size;
-							end
+						if (image_track_blocks_addr[8:1] != image_tracks[i_current_drive]) begin
+							image_track_blocks_wr <= 1;
+							image_track_blocks_out.pages <= track_pages;
+							image_track_blocks_out.offset <= i_track_offset;
+							i_track_offset <= i_track_offset + track_pages;
 							image_scan_state[i_current_drive] <= 3;
 						end else begin
 							image_ready[i_current_drive] <= 1;
@@ -590,7 +598,7 @@ always @(posedge clk_sys) begin : fdc
 				sd_rd_mount <= 0;
 			end
 			3: begin
-					image_track_offsets_addr <= image_track_offsets_addr + { ~image_sides[i_current_drive], image_sides[i_current_drive] };
+					image_track_blocks_addr <= image_track_blocks_addr + { ~image_sides[i_current_drive], image_sides[i_current_drive] };
 					image_scan_state[i_current_drive] <= 2;
 				end
 		endcase
@@ -667,28 +675,30 @@ always @(posedge clk_sys) begin : fdc
 				i_current_track_sectors[i_current_drive] <= '{ 0, 0 };
 				i_secinfo_valid[i_current_drive] <= '{ 0, 0 };
 				next_weak_sector[i_current_drive] <= 0;
-				image_track_offsets_addr <= { i_current_drive, pcn[i_current_drive], 1'b0 };
+				image_track_blocks_addr <= { i_current_drive, pcn[i_current_drive], 1'b0 };
 				tinfo_ds0 <= i_current_drive;
 				tinfo_hds <= 0;
 				tinfo_wait <= 1;
 				seek_state[i_current_drive] <= 4;
 			end
 
-			4: // past this image's last track, the table still holds an earlier image's offsets
+			4: // past this image's last track, the table still holds an earlier image's blocks
 			if (sd_arbiter_idle & !tinfo_wait) begin
+				track_block[i_current_drive][tinfo_hds] <= image_track_blocks_in;
 				if (image_ready[i_current_drive] && pcn[i_current_drive] < image_tracks[i_current_drive] &&
-				    image_track_offsets_in) begin
+				    image_track_blocks_in.pages) begin
 					sd_rd_tinfo[i_current_drive] <= 1;
 					seek_state[i_current_drive] <= 5;
 				end else begin
 					$display("reload trackinfo: empty track");
+					track_block[i_current_drive][tinfo_hds].pages <= 0;
 					tinfo_done = 1;
 				end
 			end
 
 			5:
 			if (sd_arbiter_idle & sd_rd_tinfo == 2'b00) begin
-				tinfo_addr <= {image_track_offsets_in[0], 8'h16}; //gap3 length
+				tinfo_addr <= {image_track_blocks_in.offset[0], 8'h16}; //gap3 length
 				tinfo_wait <= 1;
 				seek_state[i_current_drive] <= 6;
 			end else begin
@@ -698,7 +708,7 @@ always @(posedge clk_sys) begin : fdc
 			6:
 			if (!tinfo_wait) begin
 				gap3[i_current_drive][tinfo_hds] <= tinfo_data;
-				tinfo_addr <= {image_track_offsets_in[0], 8'h15}; //number of sectors
+				tinfo_addr <= {image_track_blocks_in.offset[0], 8'h15}; //number of sectors
 				tinfo_wait <= 1;
 				seek_state[i_current_drive] <= 7;
 			end
@@ -724,7 +734,7 @@ always @(posedge clk_sys) begin : fdc
 				image_trackinfo_dirty[i_current_drive] <= 0;
 				seek_state[i_current_drive] <= 0;
 			end else begin //read TrackInfo from the other head if 2 sided
-				image_track_offsets_addr <= { i_current_drive, pcn[i_current_drive], 1'b1 };
+				image_track_blocks_addr <= { i_current_drive, pcn[i_current_drive], 1'b1 };
 				tinfo_hds <= 1;
 				tinfo_wait <= 1;
 				seek_state[i_current_drive] <= 4;
@@ -752,27 +762,20 @@ always @(posedge clk_sys) begin : fdc
 
 			1:
 			begin
-				image_track_offsets_addr <= { sector_search_ds0, pcn[sector_search_ds0], sector_search_hds };
-				tinfo_wait <= 1;
-				sector_search_state <= 2;
-			end
-
-			2:
-			if (~tinfo_wait) begin
 				i_current_sector <= 0;
 				// TrackInfo+256bytes, and another +256 bytes if sectors/track > 29 -
 				// Simon Owen's extension for Puffy's Saga and other Rubi's protected EDSK files
 				sector_offset[sector_search_ds0][sector_search_hds] <=
-					{image_track_offsets_in + ((i_current_track_sectors[sector_search_ds0][sector_search_hds] > 29) ? 2'd2 : 2'd1), 8'd0};
-				tinfo_addr <= {image_track_offsets_in[0], 8'h14}; //sector size
+					{lookup_block.offset + ((i_current_track_sectors[sector_search_ds0][sector_search_hds] > 29) ? 2'd2 : 2'd1), 8'd0};
+				tinfo_addr <= {lookup_block.offset[0], 8'h14}; //sector size
 				tinfo_hds <= sector_search_hds;
 				tinfo_ds0 <= sector_search_ds0;
 				tinfo_wait <= 1;
-				sector_search_state <= 3;
+				sector_search_state <= 2;
 			end
 
 			//process trackInfo + sectorInfo
-			3:
+			2:
 			if (~tinfo_wait) begin
 				if (tinfo_addr[7:0] == 8'h14) begin
 					if (!image_edsk[sector_search_ds0]) sector_length[sector_search_ds0][sector_search_hds] <= 16'h80 << tinfo_data[2:0];
@@ -786,7 +789,7 @@ always @(posedge clk_sys) begin : fdc
 					sector_length[sector_search_ds0][sector_search_hds] <= 16'h200;
 					sector_st1[sector_search_ds0][sector_search_hds] <= 0;
 					sector_st2[sector_search_ds0][sector_search_hds] <= 0;
-					sector_search_state <= 4;
+					sector_search_state <= 3;
 				end else begin
 					//process sector info list
 					case (tinfo_addr[2:0])
@@ -799,7 +802,7 @@ always @(posedge clk_sys) begin : fdc
 						6: if (image_edsk[sector_search_ds0]) sector_length[sector_search_ds0][sector_search_hds][7:0] <= tinfo_data;
 						7: begin
 								if (image_edsk[sector_search_ds0]) sector_length[sector_search_ds0][sector_search_hds][15:8] <= tinfo_data;
-								sector_search_state <= 4;
+								sector_search_state <= 3;
 							end
 					endcase
 					tinfo_addr <= tinfo_addr + 1'd1;
@@ -808,7 +811,7 @@ always @(posedge clk_sys) begin : fdc
 			end
 
 			//found the sector?
-			4:
+			3:
 			if (i_current_sector == i_next_sector_pos[sector_search_ds0][sector_search_hds] &&
 			    i_current_track_sectors[sector_search_ds0][sector_search_hds] != 0) begin
 			/*
@@ -838,7 +841,7 @@ always @(posedge clk_sys) begin : fdc
 			end else begin
 				sector_offset[sector_search_ds0][sector_search_hds] <= sector_offset[sector_search_ds0][sector_search_hds] + sector_length[sector_search_ds0][sector_search_hds];
 				i_current_sector <= i_current_sector + 1'd1;
-				sector_search_state <= 3;
+				sector_search_state <= 2;
 			end
 
 		endcase
