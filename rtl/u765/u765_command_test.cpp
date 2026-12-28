@@ -226,6 +226,8 @@ const std::vector<Case>& cases() {
          {0x41, 0xa4, 0x20, 0x0b, 0, 1, 0}},  // read_track5
         {"track_data_error_goes_on", {data}, {0x42, 1, 0x0b, 0, 1, 3, 2, 0x2a, 0xff},
          {{0, 0, 1024}, {0, 1, 1024}}, {0x41, 0xa4, 0x20, 0x0b, 0, 2, 3}},  // read_track14
+        {"track_n_below_the_field", {data}, {0x42, 1, 0x0b, 0, 1, 1, 2, 0x2a, 0xff},
+         {{0, 0, 256}, {0, 1, 256}}, {0x41, 0xa4, 0x20, 0x0b, 0, 2, 1}},  // NEC
         {"track_unformatted", {none}, {0x42, 1, 0x0b, 0, 1, 2, 1, 0x2a, 0xff}, {},
          {0x41, 1, 0, 0x0b, 0, 1, 2}},  // read_track_unform
         {"track_skips_deleted", {marks}, {0x62, 1, 0x0a, 0, 1, 2, 2, 0x2a, 0xff}, {{0, 0}},
@@ -243,6 +245,13 @@ const std::vector<Case>& cases() {
          {0x45, 0x80, 0, 2, 1, 1, 2}},  // test_write_mt
         {"write_has_no_skip", {marks}, {0x65, 1, 0x0a, 0, 1, 2, 3, 0x2a, 0xff}, run(0, 0, 3),
          {0x41, 0x80, 0, 0x0a, 0, 3, 2}},  // test_write_sk
+
+        // An image may store less than the field, as Prehistorik II does. A write
+        // stays inside it, also when it ends on the last byte of an SD block.
+        {"write_short_field", {{{0, 0, 1, 2, 0, 0, 155}, {0, 0, 2, 2}}},
+         {0x45, 1, 0, 0, 1, 2, 1, 0x2a, 0xff}, {{0, 0, 155}}, {0x41, 0x80, 0, 0, 0, 1, 2}},  // NEC
+        {"write_field_of_511_bytes", {{{0, 0, 1, 2, 0, 0, 511}, {0, 0, 2, 2}}},
+         {0x45, 1, 0, 0, 1, 2, 1, 0x2a, 0xff}, {{0, 0, 511}}, {0x41, 0x80, 0, 0, 0, 1, 2}},  // NEC
 
         {"read_id_past_the_field", {four}, {0x4a, 1}, {}, {1, 0, 0, 0, 0, 0xaa, 3}},  // read_id_de
         {"read_id_unformatted", {none}, {0x4a, 1}, {}, {0x41, 1, 0, 0, 0, 0, 0}},  // read_id_unform

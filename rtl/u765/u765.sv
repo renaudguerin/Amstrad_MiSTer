@@ -465,6 +465,7 @@ always @(posedge clk_sys) begin : fdc
 	logic executing, side, head_moves, id_passed, index_passed;
 	logic id_crc_bad, id_match, no_data_field, wrong_mark, data_bad;
 	logic [1:0] drive_ready;
+	logic [15:0] field_size;
 
 	metadata_free = image_scan_state[0] < 2 && image_scan_state[1] < 2 &&
 	                seek_state[0] < 3 && seek_state[1] < 3 &&
@@ -500,9 +501,10 @@ always @(posedge clk_sys) begin : fdc
 	           sector_r[ds0][side] == i_r && sector_n[ds0][side] == i_n;
 	wrong_mark = !i_write && (sector_st2[ds0][side][6] ^ i_rw_deleted);
 	// The CRC is also wrong when the command reads another length than the field has.
+	field_size = FIELD_SIZE(sector_n[ds0][side]);
 	data_bad = !i_write && ((sector_st1[ds0][side][5] && sector_st2[ds0][side][5]) ||
 	                        sector_n[ds0][side] != i_n ||
-	                        sector_length[ds0][side] < FIELD_SIZE(sector_n[ds0][side]));
+	                        sector_length[ds0][side] < field_size);
 
 	buff_wr <= 0;
 	buff_wait <= 0;
@@ -1194,14 +1196,14 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_RW_WEAK:
 			if (image_edsk[ds0] &&
-				(i_sector_size == { i_bytes_to_read, 1'b0 } || // 2 weak sectors
-				(i_sector_size == ({ i_bytes_to_read, 1'b0 } + i_bytes_to_read)) || // 3 weak sectors
-				(i_sector_size == { i_bytes_to_read, 2'b00 } ))) begin // 4 weak sectors
+				(i_sector_size == { field_size, 1'b0 } || // 2 weak sectors
+				(i_sector_size == ({ field_size, 1'b0 } + field_size)) || // 3 weak sectors
+				(i_sector_size == { field_size, 2'b00 } ))) begin // 4 weak sectors
 				//if sector data == 2,3,4x sector size, then handle multiple version of the same sector (weak sectors)
 				//otherwise extra data is considered as GAP data
 				if (i_weak_sector != next_weak_sector[ds0]) begin
-					i_seek_pos <= i_seek_pos + i_bytes_to_read;
-					i_sector_size <= i_sector_size - i_bytes_to_read;
+					i_seek_pos <= i_seek_pos + field_size;
+					i_sector_size <= i_sector_size - field_size;
 					i_weak_sector <= i_weak_sector + 1'd1;
 				end else begin
 					next_weak_sector[ds0] <= next_weak_sector[ds0] + 1'd1;
@@ -1250,7 +1252,7 @@ always @(posedge clk_sys) begin : fdc
 				end else if (~m_status[UPD765_MAIN_RQM]) begin
 					/*if (i_byte_clk_en)*/ m_status[UPD765_MAIN_RQM] <= 1;
 				end else if (~i_write & ~old_rd & rd & a0 & ~buff_wait) begin
-					if (&buff_addr) begin
+					if (&buff_addr && i_sector_size) begin
 						//sector continues on the next LBA
 						state <= COMMAND_RW_LOAD;
 					end
@@ -1275,7 +1277,7 @@ always @(posedge clk_sys) begin : fdc
 					i_bytes_to_read <= i_bytes_to_read - 1'd1;
 					i_timeout <= OVERRUN_TIMEOUT;
 				end else if (i_write & ~old_wr & wr & a0) begin
-					buff_wr <= 1;
+					buff_wr <= i_sector_size != 0; //an image may store less than the field
 					buff_data_out <= din;
 					i_timeout <= OVERRUN_TIMEOUT;
 					m_status[UPD765_MAIN_RQM] <= 0;
@@ -1297,7 +1299,7 @@ always @(posedge clk_sys) begin : fdc
 					i_seek_pos <= i_seek_pos + 1'd1;
 				end
 				i_bytes_to_read <= i_bytes_to_read - 1'd1;
-				if (&buff_addr) begin
+				if (&buff_addr && i_sector_size) begin
 					//sector continues on the next LBA
 					//so write out the current before reading the next
 					if (i_seek_pos < image_size[ds0]) begin
