@@ -57,6 +57,8 @@ localparam CONF_STR = {
 	// at reset (hardware_apply_pending).
 	"h4S0,DSK,Mount A:;",
 	"h4S1,DSK,Mount B:;",
+	// Main creates and mounts the file (support/amstrad); the core ignores the bit.
+	"h4R[60],New blank disk in A;",
 	"h5F4,CDT,Load tape;",
 	"F8,CPRCRO,Load cart/ROM set;",
 	"F6,SNA,Load snapshot;",
