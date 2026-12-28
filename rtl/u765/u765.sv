@@ -406,7 +406,8 @@ always @(posedge clk_sys) begin : fdc
 	reg       i_seek_start[2];
 	reg       int_state[2]; //an interrupt waits for SENSE INTERRUPT STATUS
 	reg [7:3] int_st0[2];   //its ST0
-	reg [1:0] ready_seen;   //READY of each drive when it was last reported
+	reg [1:0] ready_seen;   //READY of each drive when it was last polled
+	reg [6:0] i_poll_cnt;   //bytes since the last poll, which is due at 64
 	reg [1:0] i_seek_busy;  //counts down after a SEEK or RECALIBRATE command
 
 	// sector search
@@ -656,6 +657,7 @@ always @(posedge clk_sys) begin : fdc
 		int_st0 <= '{ 0, 0 };
 		ready_seen <= 0;
 		i_seek_busy <= 0;
+		i_poll_cnt <= 0;
 		seek_state <= '{ 0, 0 };
 		i_seek_start <= '{ 0, 0 };
 		disk_changed <= '{ 0, 0 };
@@ -924,6 +926,7 @@ always @(posedge clk_sys) begin : fdc
 		// The controller still shows busy some 20 us after these two commands (exerciser
 		// recal_nr), here for 32 to 64 us. It takes the next command all the same.
 		if (i_byte_clk_en && i_current_drive && i_seek_busy) i_seek_busy <= i_seek_busy - 1'd1;
+		if (i_byte_clk_en && i_current_drive && !i_poll_cnt[6]) i_poll_cnt <= i_poll_cnt + 1'd1;
 		m_status[UPD765_MAIN_CB] <= state != COMMAND_IDLE || i_seek_busy;
 
 `ifdef U765_DEBUG
@@ -993,14 +996,18 @@ always @(posedge clk_sys) begin : fdc
 					endcase
 				end else begin
 					if (~old_rd & rd & a0) m_data <= 8'hff;
-					// Between commands a drive interrupts when its READY changes, once its
-					// last interrupt has been taken.
-					for (int i=0; i<2; i++)
-						if (!int_state[i] && !seeking[i] && drive_ready[i] != ready_seen[i]) begin
-							ready_seen[i] <= drive_ready[i];
-							int_state[i] <= 1;
-							int_st0[i] <= drive_ready[i] ? ST0_READY : ST0_NOT_READY;
-						end
+					// Between commands the controller polls the drives every 2.048 ms, or as
+					// soon as a command ends. A change of READY interrupts, and replaces an
+					// older one. The end of a seek goes first.
+					if (i_poll_cnt[6]) begin
+						i_poll_cnt <= 0;
+						for (int i=0; i<2; i++)
+							if (!seeking[i] && !(int_state[i] && int_st0[i][5]) && drive_ready[i] != ready_seen[i]) begin
+								ready_seen[i] <= drive_ready[i];
+								int_state[i] <= 1;
+								int_st0[i] <= drive_ready[i] ? ST0_READY : ST0_NOT_READY;
+							end
+					end
 				end
 			end
 

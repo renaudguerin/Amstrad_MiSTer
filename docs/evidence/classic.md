@@ -2584,17 +2584,19 @@ to distinguish the two release times.
 
 ### FDC-READY
 
-- **Rule:** Between commands the controller polls the drives. A drive that becomes
-  ready, or stops being ready, interrupts. SENSE INTERRUPT STATUS then returns
-  ST0 = C0, with NR set if the drive is not ready, and takes one event for each
-  command. These events do not show in the drive-busy bits of the main status.
-- **Basis:** The uPD765A data sheet, and `sense_intr2` of the exerciser that
-  FDC-SECTORS describes.
-- **Inferred:** Any other command drops an event that waits. A program that starts the
-  motor and seeks then finds the end of its seek first. The data sheet does not say
-  what happens to the event. A real motor also takes time to reach READY, and here it
-  is ready at once.
-- **Tested by:** `u765-test`, cases `ready_interrupts` and
+- **Rule:** Between commands the controller polls the drives every 2.048 ms. A drive
+  that becomes ready, or stops being ready, interrupts. SENSE INTERRUPT STATUS then
+  returns ST0 = C0, with NR set if the drive is not ready. A later change replaces
+  one that has not been read. These events do not show in the drive-busy bits of the
+  main status.
+- **Basis:** The uPD765A data sheet, which gives 1.024 ms at 8 MHz, and `sense_intr2`
+  of the exerciser that FDC-SECTORS describes. It expects C0 just after the motor
+  stops, also when the test before it has stopped the motor unread.
+- **Inferred:** The end of a seek is not replaced. Any other command drops an event
+  that waits, so a program that starts the motor and seeks finds the end of its seek
+  first. The data sheet does not say what happens to the event. A real motor also
+  takes time to reach READY and to lose it, and here both happen at once.
+- **Tested by:** `u765-test`, cases `ready_interrupts`, `ready_interrupt_in_a_loop` and
   `ready_interrupt_before_a_command`.
 - **Open:** On a real CPC, start the motor, wait a second, send SEEK, then read SENSE
   INTERRUPT STATUS until it returns 80. The list of results settles the inferred rule.
