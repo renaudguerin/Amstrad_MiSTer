@@ -1093,7 +1093,6 @@ struct EdskDriveContextRun {
     }
 
     auto& root() { return *bench.dut().rootp; }
-    unsigned state() { return root().u765_test__DOT__u765__DOT__fdc__DOT__state; }
     unsigned ds0() { return root().u765_test__DOT__u765__DOT__ds0; }
     void check(bool ok, const std::string& why) { if (!ok) throw TestFailure(why); }
     void qualify(bool ok, const std::string& why) { if (!ok) throw TestFailure("inconclusive: " + why); }
@@ -1220,16 +1219,14 @@ struct EdskDriveContextRun {
             write(v);
         bool exec_entered = false;
         for (unsigned i = 0; i < 64; ++i) {
-            if (state() == 8 || state() == 9) {
-                check((bench.status() & 0xc0) == 0x40, "accepted B read lacks read direction/RQM-low phase");
-                std::cout << "B_ACCEPTED ce=" << ce << " state=" << state()
-                          << " msr=" << unsigned(bench.status()) << "\n";
+            if ((bench.status() & 0xd0) == 0x50) {
+                std::cout << "B_ACCEPTED ce=" << ce << " msr=" << unsigned(bench.status()) << "\n";
                 exec_entered = true;
                 break;
             }
             step();
         }
-        qualify(exec_entered, "B READ R2 did not pass EXEC1 within 64 ce");
+        qualify(exec_entered, "B READ R2 was not accepted within 64 ce");
 
         bool first_served = false;
         for (unsigned wait = 0; wait < 20000 && !first_served; ++wait) {

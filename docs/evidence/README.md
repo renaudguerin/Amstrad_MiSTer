@@ -5,7 +5,7 @@ is still inferred, carries a short marker with an ID. The ID is a heading in
 one of these pages:
 
 - [Classic CPC](classic.md): CRTC types 0, 1, 2 and 4, the 40010 and
-  early Gate Arrays, and the board around them.
+  early Gate Arrays, the floppy disc controller, and the board around them.
 - [Plus and GX4000](plus.md): the 40489 ASIC.
 
 An entry records what was measured, on which machine, with which test program,

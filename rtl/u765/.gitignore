@@ -1,4 +1,4 @@
 obj_dir
-obj_dir_media
+obj_dir_*
 u765_tb
 u765.vcd

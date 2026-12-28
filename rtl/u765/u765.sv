@@ -113,22 +113,20 @@ typedef enum
  COMMAND_READ_DELETED_DATA,
  COMMAND_READ_DATA,
 
- COMMAND_RW_DATA_EXEC, // 6
- COMMAND_RW_DATA_EXEC1,
- COMMAND_RW_DATA_EXEC2,
- COMMAND_RW_DATA_EXEC3,
- COMMAND_RW_DATA_EXEC4,
- COMMAND_RW_DATA_EXEC5,
- COMMAND_RW_DATA_EXEC_WEAK,
- COMMAND_RW_DATA_EXEC6,
- COMMAND_RW_DATA_EXEC7,
- COMMAND_RW_DATA_EXEC8,
+ COMMAND_RW_START,
+ COMMAND_RW_SEARCH,
+ COMMAND_RW_FOUND,
+ COMMAND_RW_WEAK,
+ COMMAND_RW_LOAD,
+ COMMAND_RW_TRANSFER,
+ COMMAND_RW_STORED,
+ COMMAND_RW_NEXT,
+ COMMAND_READ_ID_SEARCH, // 14, last state that needs the disk
 
- COMMAND_READ_ID, // 16
+ COMMAND_READ_ID,
  COMMAND_READ_ID1,
- COMMAND_READ_ID_WAIT_ID,
 
- COMMAND_FORMAT_TRACK, // 19
+ COMMAND_FORMAT_TRACK,
  COMMAND_FORMAT_TRACK1,
  COMMAND_FORMAT_TRACK2,
  COMMAND_FORMAT_TRACK3,
@@ -138,30 +136,30 @@ typedef enum
  COMMAND_FORMAT_TRACK7,
  COMMAND_FORMAT_TRACK8,
 
- COMMAND_SCAN_EQUAL, // 28
+ COMMAND_SCAN_EQUAL,
  COMMAND_SCAN_LOW_OR_EQUAL,
  COMMAND_SCAN_HIGH_OR_EQUAL,
 
- COMMAND_RECALIBRATE, // 31
+ COMMAND_RECALIBRATE,
 
- COMMAND_SENSE_INTERRUPT_STATUS, // 32
+ COMMAND_SENSE_INTERRUPT_STATUS,
  COMMAND_SENSE_INTERRUPT_STATUS1,
  COMMAND_SENSE_INTERRUPT_STATUS2,
 
- COMMAND_SPECIFY, // 35
+ COMMAND_SPECIFY,
  COMMAND_SPECIFY_WR,
 
- COMMAND_SENSE_DRIVE_STATUS, // 37
+ COMMAND_SENSE_DRIVE_STATUS,
  COMMAND_SENSE_DRIVE_STATUS_RD,
 
- COMMAND_SEEK, // 39
+ COMMAND_SEEK,
  COMMAND_SEEK_EXEC1,
 
- COMMAND_SETUP, // 41
+ COMMAND_SETUP,
 
- COMMAND_READ_RESULTS, // 42
+ COMMAND_READ_RESULTS,
 
- COMMAND_INVALID, // 43
+ COMMAND_INVALID,
  COMMAND_INVALID1
 } state_t;
 
@@ -356,13 +354,20 @@ reg  [7:0] snap_pcn_r[2];
 assign snap_pcn_a = snap_pcn_r[0];
 assign snap_pcn_b = snap_pcn_r[1];
 
-function [15:0] SECTOR_SIZE;
-	input [3:0] n;
-	input [15:0] stored_size;
-	reg [15:0] logical_size;
+// Bytes in a data field formatted with size code N.
+function [15:0] FIELD_SIZE;
+	input [7:0] n;
 	begin
-		logical_size = (16'h80 << (n[3] ? 4'h8 : n[2:0]));
-		SECTOR_SIZE = logical_size < stored_size ? logical_size : stored_size;
+		FIELD_SIZE = |n[7:3] ? 16'h8000 : 16'h80 << n[2:0];
+	end
+endfunction
+
+// Bytes that a command with size code N moves.
+// MODEL LIMIT [FDC-SECTORS]: N=0 moves 80 bytes, whatever DTL says.
+function [15:0] TRANSFER_SIZE;
+	input [7:0] n;
+	begin
+		TRANSFER_SIZE = n ? FIELD_SIZE(n) : 16'd80;
 	end
 endfunction
 
@@ -415,12 +420,11 @@ always @(posedge clk_sys) begin : fdc
 
 	reg old_wr, old_rd;
 	reg [7:0] i_track_size;
-	reg [7:0] i_sector_c, i_sector_h, i_sector_r, i_sector_n;
-	reg [7:0] i_sector_st1, i_sector_st2;
 	reg [15:0] i_sector_size;
 	reg [7:0] i_current_sector;
 	reg [7:0] i_sector;
-	reg i_scanning;
+	reg [7:0] i_track_pos; //READ TRACK: position of the next sector to take
+	reg i_index_seen, i_id_seen; //since the current sector search began
 	reg [2:0] i_weak_sector;
 	reg [15:0] i_bytes_to_read;
 	reg [2:0] i_substate;
@@ -429,21 +433,21 @@ always @(posedge clk_sys) begin : fdc
 	reg [7:0] i_head_timer;
 	reg i_rtrack, i_write, i_rw_deleted;
 	reg [7:0] status[4]; //st0-3
-	state_t state, i_command;
+	state_t state;
 	reg i_current_drive;
 	reg [3:0] i_srt; //stepping rate
 //	reg [3:0] i_hut; //head unload time
 //	reg [6:0] i_hlt; //head load time
+	// The ID that a command looks for. It advances with the sectors, and the
+	// result phase returns it.
 	reg [7:0] i_c;
 	reg [7:0] i_h;
 	reg [7:0] i_r;
 	reg [7:0] i_n;
 	reg [7:0] i_eot;
 	//reg [7:0] i_gpl;
-	reg [7:0] i_dtl;
 	reg [7:0] i_sc;
 	//reg [7:0] i_d;
-	reg i_bc; //bad cylinder
 
 	reg i_mt;
 	//reg i_mfm;
@@ -458,6 +462,9 @@ always @(posedge clk_sys) begin : fdc
 	// same drive depends on.
 	logic metadata_free, grant_scan, grant_reload, grant_lookup;
 	logic [1:0] track_ready;
+	logic executing, side, head_moves, id_passed, index_passed;
+	logic id_crc_bad, id_match, no_data_field, wrong_mark, data_bad;
+	logic [1:0] drive_ready;
 
 	metadata_free = image_scan_state[0] < 2 && image_scan_state[1] < 2 &&
 	                seek_state[0] < 3 && seek_state[1] < 3 &&
@@ -470,6 +477,32 @@ always @(posedge clk_sys) begin : fdc
 	               !i_seek_start[i_current_drive] &&
 	               image_ready[i_current_drive] && image_trackinfo_dirty[i_current_drive];
 	grant_lookup = metadata_free && !grant_scan && !grant_reload;
+
+	// What passes under the selected head on this enable.
+	// MODEL LIMIT [FDC-ONE-HEAD]: a drive with a one-sided disk has one head and
+	// ignores the side signal.
+	drive_ready = motor & ready & {image_ready[1], image_ready[0]};
+	executing = state >= COMMAND_RW_START && state <= COMMAND_READ_ID_SEARCH;
+	side = hds & image_sides[ds0];
+	head_moves = i_byte_clk_en && i_current_drive == ds0 && i_secinfo_valid[ds0][side] &&
+	             !image_trackinfo_dirty[ds0];
+	id_passed = head_moves && i_current_track_sectors[ds0][side] != 0 &&
+	            sector_byte_pos[ds0][side] == SECTOR_IDAM_POS + SECTOR_IDAM_LENGTH;
+	index_passed = head_moves && sector_byte_pos[ds0][side] >= sector_end_pos[ds0][side] + gap3[ds0][side] &&
+	               i_current_sector_pos[ds0][side] + 1 >= i_current_track_sectors[ds0][side] &&
+	               i_rpm_timer[ds0][side] >= TRACK_TIME;
+
+	// An image marks a bad ID CRC with DE alone, a bad data CRC with DE and DD,
+	// and an ID without a data field with MA and MD.
+	id_crc_bad = sector_st1[ds0][side][5] && !sector_st2[ds0][side][5];
+	no_data_field = sector_st1[ds0][side][0] && sector_st2[ds0][side][0];
+	id_match = sector_c[ds0][side] == i_c && sector_h[ds0][side] == i_h &&
+	           sector_r[ds0][side] == i_r && sector_n[ds0][side] == i_n;
+	wrong_mark = !i_write && (sector_st2[ds0][side][6] ^ i_rw_deleted);
+	// The CRC is also wrong when the command reads another length than the field has.
+	data_bad = !i_write && ((sector_st1[ds0][side][5] && sector_st2[ds0][side][5]) ||
+	                        sector_n[ds0][side] != i_n ||
+	                        sector_length[ds0][side] < FIELD_SIZE(sector_n[ds0][side]));
 
 	buff_wr <= 0;
 	buff_wait <= 0;
@@ -759,7 +792,8 @@ always @(posedge clk_sys) begin : fdc
 
 			//found the sector?
 			4:
-			if (i_current_sector == i_next_sector_pos[sector_search_ds0][sector_search_hds]) begin
+			if (i_current_sector == i_next_sector_pos[sector_search_ds0][sector_search_hds] &&
+			    i_current_track_sectors[sector_search_ds0][sector_search_hds] != 0) begin
 			/*
 				$display("found sector no. %d (C=%d H=%d R=%d N=%d ST1=%d ST2=%d length=%d)", 
 					i_current_sector, 
@@ -773,11 +807,12 @@ always @(posedge clk_sys) begin : fdc
 			*/
 				i_secinfo_valid[sector_search_ds0][sector_search_hds] <= 1;
 				i_current_sector_pos[sector_search_ds0][sector_search_hds] <= i_next_sector_pos[sector_search_ds0][sector_search_hds];
-				sector_end_pos[sector_search_ds0][sector_search_hds] <= SECTOR_SIZE(sector_n[sector_search_ds0][sector_search_hds], sector_length[sector_search_ds0][sector_search_hds]) + SECTOR_EXTRA_DATA_LEN - 1;
+				sector_end_pos[sector_search_ds0][sector_search_hds] <= SECTOR_EXTRA_DATA_LEN - 1 +
+					(FIELD_SIZE(sector_n[sector_search_ds0][sector_search_hds]) < sector_length[sector_search_ds0][sector_search_hds] ?
+					 FIELD_SIZE(sector_n[sector_search_ds0][sector_search_hds]) : sector_length[sector_search_ds0][sector_search_hds]);
 				sector_search_state <= 0;
-			end else if (i_current_sector == i_current_track_sectors[sector_search_ds0][sector_search_hds] - 1) begin
-				$display("sector no. %d not found!", i_next_sector_pos[sector_search_ds0][sector_search_hds]);
-				//this shouldn't happen
+			end else if (i_current_sector + 1 >= i_current_track_sectors[sector_search_ds0][sector_search_hds]) begin
+				//an unformatted track turns without IDs
 				i_secinfo_valid[sector_search_ds0][sector_search_hds] <= 1;
 				i_current_sector_pos[sector_search_ds0][sector_search_hds] <= i_next_sector_pos[sector_search_ds0][sector_search_hds];
 				sector_end_pos[sector_search_ds0][sector_search_hds] <= 0;
@@ -791,7 +826,9 @@ always @(posedge clk_sys) begin : fdc
 		endcase
 
 		//disk rotation
-		if (motor[i_current_drive]) begin
+		// MODEL LIMIT [FDC-SECTORS]: the disk coasts after the motor stops, long
+		// enough for the current command to end.
+		if (motor[i_current_drive] || (executing && ds0 == i_current_drive)) begin
 			for (int i=0; i<2 ;i++) begin
 				if (i_secinfo_valid[i_current_drive][i])
 					i_rpm_timer[i_current_drive][i] <= i_rpm_timer[i_current_drive][i] + 1'd1;
@@ -844,11 +881,9 @@ always @(posedge clk_sys) begin : fdc
 		// this state machine is idle, so end the command with the result it would
 		// have given for a drive that was not ready at the start. A byte already
 		// offered is transferred first, or the CPU would take ST0 for data.
-		if (!image_ready[ds0] && !m_status[UPD765_MAIN_RQM] &&
-		    ((state >= COMMAND_RW_DATA_EXEC && state <= COMMAND_RW_DATA_EXEC8) ||
-		     state == COMMAND_READ_ID_WAIT_ID)) begin
-			status[0] <= 8'h40;
-			status[1] <= 8'b101;
+		if (!image_ready[ds0] && !m_status[UPD765_MAIN_RQM] && executing) begin
+			status[0] <= 8'h48;
+			status[1] <= 0;
 			status[2] <= 0;
 			state <= COMMAND_READ_RESULTS;
 		end else
@@ -872,9 +907,9 @@ always @(posedge clk_sys) begin : fdc
 					casez (din[7:0])
 						8'b???_00110: state <= COMMAND_READ_DATA;
 						8'b???_01100: state <= COMMAND_READ_DELETED_DATA;
-						8'b??0_00101: state <= COMMAND_WRITE_DATA;
-						8'b??0_01001: state <= COMMAND_WRITE_DELETED_DATA;
-						8'b0??_00010: state <= COMMAND_READ_TRACK;
+						8'b???_00101: state <= COMMAND_WRITE_DATA;
+						8'b???_01001: state <= COMMAND_WRITE_DELETED_DATA;
+						8'b???_00010: state <= COMMAND_READ_TRACK;
 						8'b0?0_01010: state <= COMMAND_READ_ID;
 						8'b0?0_01101: state <= COMMAND_FORMAT_TRACK;
 						8'b???_10001: state <= COMMAND_SCAN_EQUAL;
@@ -901,10 +936,10 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_SENSE_INTERRUPT_STATUS1:
 			if (~old_rd & rd & a0) begin
 				if (int_state[0]) begin
-					m_data <= ( ncn[0] == pcn[0] && ready[0] && image_ready[0] ) ? 8'h20 : 8'he8; //drive A: interrupt
+					m_data <= ( ncn[0] == pcn[0] && ready[0] && image_ready[0] ) ? 8'h20 : 8'h68; //drive A: interrupt
 					state <= COMMAND_SENSE_INTERRUPT_STATUS2;
 				end else if (int_state[1]) begin
-					m_data <= ( ncn[1] == pcn[1] && ready[1] && image_ready[1] ) ? 8'h21 : 8'he9; //drive B: interrupt
+					m_data <= ( ncn[1] == pcn[1] && ready[1] && image_ready[1] ) ? 8'h21 : 8'h69; //drive B: interrupt
 					state <= COMMAND_SENSE_INTERRUPT_STATUS2;
 				end else begin
 					m_data <= 8'h80;
@@ -1000,62 +1035,50 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_READ_ID1:
 			if (~old_wr & wr & a0) begin
 				ds0 <= din[0];
-				if (~motor[din[0]] | ~ready[din[0]] | ~image_ready[din[0]]) begin
-					status[0] <= 8'h40;
-					status[1] <= 8'b101;
-					status[2] <= 0;
-					state <= COMMAND_READ_RESULTS;
-				end else	if (din[2] & ~image_sides[din[0]]) begin
-					status[0] <= 8'h48; //no side B
-					status[1] <= 0;
-					status[2] <= 0;
+				hds <= din[2];
+				status[0] <= 0;
+				status[1] <= 0;
+				status[2] <= 0;
+				i_index_seen <= 0;
+				i_id_seen <= 0;
+				if (!drive_ready[din[0]]) begin
+					status[0] <= 8'h48;
 					state <= COMMAND_READ_RESULTS;
 				end else begin
-					hds <= din[2];
 					m_status[UPD765_MAIN_RQM] <= 0;
-					state <= COMMAND_READ_ID_WAIT_ID;
+					state <= COMMAND_READ_ID_SEARCH;
 				end
 			end
 
-			COMMAND_READ_ID_WAIT_ID:
-			if (!image_trackinfo_dirty[ds0] & i_byte_clk_en) begin
-/*
-				if (sector_byte_pos[ds0][hds] == SECTOR_SYNC2_START) begin
-					m_status[UPD765_MAIN_EXM] <= 0;
-					m_status[UPD765_MAIN_DIO] <= 0;
-				end
-*/
-				if (sector_byte_pos[ds0][hds] == SECTOR_SYNC1_END || sector_byte_pos[ds0][hds] == SECTOR_SYNC2_END + 1) begin
+			COMMAND_READ_ID_SEARCH:
+			begin
+				if (head_moves && (sector_byte_pos[ds0][side] == SECTOR_SYNC1_END ||
+				                   sector_byte_pos[ds0][side] == SECTOR_SYNC2_END + 1)) begin
 					m_status[UPD765_MAIN_EXM] <= 1;
 					m_status[UPD765_MAIN_DIO] <= 1;
 				end
-				if (i_current_track_sectors[ds0][hds] == 0) begin
-					//empty track
-					i_sector_c <= pcn[ds0];
-					i_sector_h <= {7'd0, hds};
-					i_sector_r <= 8'h00;
-					i_sector_n <= 8'h00;
-					status[0] <= 8'h40;
-					status[1] <= 8'b101;
-					status[2] <= 0;
-					state <= COMMAND_READ_RESULTS;
-				end else if (sector_byte_pos[ds0][hds] == (SECTOR_IDAM_POS + SECTOR_IDAM_LENGTH) && i_secinfo_valid[ds0][hds]) begin
-					// now after the ID
-					i_sector_c <= sector_c[ds0][hds];
-					i_sector_h <= sector_h[ds0][hds];
-					i_sector_r <= sector_r[ds0][hds];
-					i_sector_n <= sector_n[ds0][hds];
-					status[0] <= 0;
-					status[1] <= 0;
-					status[2] <= 0;
-					state <= COMMAND_READ_RESULTS;
+				if (id_passed) begin
+					i_id_seen <= 1;
+					if (!id_crc_bad) begin
+						i_c <= sector_c[ds0][side];
+						i_h <= sector_h[ds0][side];
+						i_r <= sector_r[ds0][side];
+						i_n <= sector_n[ds0][side];
+						state <= COMMAND_READ_RESULTS;
+					end
+				end else if (index_passed) begin
+					i_index_seen <= 1;
+					if (i_index_seen) begin
+						status[0] <= 8'h40;
+						status[1] <= i_id_seen ? 8'h04 : 8'h01; //no data, missing address mark
+						state <= COMMAND_READ_RESULTS;
+					end
 				end
 			end
 
 			COMMAND_READ_TRACK:
 			begin
 				int_state <= '{ 0, 0 };
-				i_command <= COMMAND_RW_DATA_EXEC;
 				state <= COMMAND_SETUP;
 				{i_rtrack, i_write, i_rw_deleted} <= 3'b100;
 			end
@@ -1063,7 +1086,6 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_WRITE_DATA:
 			begin
 				int_state <= '{ 0, 0 };
-				i_command <= COMMAND_RW_DATA_EXEC;
 				state <= COMMAND_SETUP;
 				{i_rtrack, i_write, i_rw_deleted} <= 3'b010;
 			end
@@ -1071,7 +1093,6 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_WRITE_DELETED_DATA:
 			begin
 				int_state <= '{ 0, 0 };
-				i_command <= COMMAND_RW_DATA_EXEC;
 				state <= COMMAND_SETUP;
 				{i_rtrack, i_write, i_rw_deleted} <= 3'b011;
 			end
@@ -1079,7 +1100,6 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_READ_DATA:
 			begin
 				int_state <= '{ 0, 0 };
-				i_command <= COMMAND_RW_DATA_EXEC;
 				state <= COMMAND_SETUP;
 				{i_rtrack, i_write, i_rw_deleted} <= 3'b000;
 			end
@@ -1087,122 +1107,92 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_READ_DELETED_DATA:
 			begin
 				int_state <= '{ 0, 0 };
-				i_command <= COMMAND_RW_DATA_EXEC;
 				state <= COMMAND_SETUP;
 				{i_rtrack, i_write, i_rw_deleted} <= 3'b001;
 			end
 
-			COMMAND_RW_DATA_EXEC:
+			// READ DATA, READ DELETED DATA, WRITE DATA, WRITE DELETED DATA and READ
+			// TRACK share one sequence. Search for the ID in C, H, R and N, move its
+			// data field, then step R. READ TRACK takes the sectors in track order
+			// and only compares their IDs. ST1 and ST2 collect what happens.
+			// MODEL LIMIT [FDC-SECTORS]: at R = EOT a multi-track command with an even
+			// H changes head once, with H+1 and R = 1.
+			COMMAND_RW_START:
 			if (i_write & image_wp[ds0]) begin
 				status[0] <= 8'h40;
 				status[1] <= 8'h02; //not writeable
-				status[2] <= 0;
 				state <= COMMAND_READ_RESULTS;
 			end else begin
 				m_status[UPD765_MAIN_RQM] <= 0;
-				state <= COMMAND_RW_DATA_EXEC1;
+				if (!image_trackinfo_dirty[ds0]) begin
+					m_status[UPD765_MAIN_DIO] <= ~i_write;
+					if (i_rtrack) i_r <= 1;
+					i_track_pos <= 0;
+					i_index_seen <= 0;
+					i_id_seen <= 0;
+					state <= COMMAND_RW_SEARCH;
+				end
 			end
 
-			COMMAND_RW_DATA_EXEC1:
+			// A search ends at the second index pulse.
+			COMMAND_RW_SEARCH:
+			if (id_passed) begin
+				i_id_seen <= 1;
+				if (i_rtrack ? i_current_sector_pos[ds0][side] == i_track_pos : id_match)
+					state <= COMMAND_RW_FOUND;
+				else if (!i_rtrack && sector_c[ds0][side] != i_c) begin
+					status[2][4] <= 1; //wrong cylinder
+					if (sector_c[ds0][side] == 8'hff) status[2][1] <= 1; //bad cylinder
+				end
+			end else if (index_passed) begin
+				i_index_seen <= 1;
+				if (i_index_seen) begin
+					status[0] <= 8'h40;
+					if (i_id_seen) status[1][2] <= 1; //no data
+					else status[1][0] <= 1; //missing address mark
+					state <= COMMAND_READ_RESULTS;
+				end
+			end
+
+			COMMAND_RW_FOUND:
 			begin
-				if (!image_trackinfo_dirty[ds0] && metadata_free) begin
-					m_status[UPD765_MAIN_DIO] <= ~i_write;
-					if (i_rtrack) i_r <= 0;
-					// If the current track is empty/unformatted (or intentionally treated as empty),
-					// do not enter the sector scan/data state machine. Return an error immediately.
-					if (i_current_track_sectors[ds0][hds] == 0) begin
-						i_sector_c <= i_c;
-						i_sector_h <= i_h;
-						i_sector_r <= i_r;
-						i_sector_n <= i_n;
-						status[0] <= 8'h40;
-						status[1] <= 8'h05; // missing address mark + no data
-						status[2] <= 8'h00;
-						state <= COMMAND_READ_RESULTS;
-					end else begin
-						i_bc <= 1;
-						state <= COMMAND_RW_DATA_EXEC2;
+				i_index_seen <= 0;
+				i_id_seen <= 0;
+				i_sector <= i_current_sector_pos[ds0][side];
+				i_sector_size <= sector_length[ds0][side];
+				i_seek_pos <= sector_offset[ds0][side];
+				i_bytes_to_read <= TRANSFER_SIZE(i_n);
+				i_timeout <= OVERRUN_TIMEOUT;
+				i_weak_sector <= 0;
+`ifdef U765_DEBUG
+				chksum <= 0;
+`endif
+				status[2][4] <= 0;
+				status[2][1] <= 0;
+				if (i_rtrack && !id_match) status[1][2] <= 1;
+				if (id_crc_bad) status[1][5] <= 1;
+				if (no_data_field) begin
+					status[1][0] <= 1; //missing address mark in data field
+					status[2][0] <= 1;
+				end
+				if (no_data_field || (id_crc_bad && !i_rtrack)) begin
+					status[0] <= 8'h40;
+					state <= COMMAND_READ_RESULTS;
+				end else begin
+					if (wrong_mark) status[2][6] <= 1;
+					if (wrong_mark && i_sk) state <= COMMAND_RW_NEXT;
+					else begin
+						if (data_bad) begin
+							status[1][5] <= 1;
+							status[2][5] <= 1;
+						end
+						m_status[UPD765_MAIN_EXM] <= 1;
+						state <= COMMAND_RW_WEAK;
 					end
 				end
 			end
 
-			COMMAND_RW_DATA_EXEC2:
-			if (i_secinfo_valid[ds0][hds]) begin
-				i_scanning <= 0;
-				i_sector <= i_current_sector_pos[ds0][hds];
-				state <= COMMAND_RW_DATA_EXEC3;
-			end
-
-			//process trackInfo + sectorInfo
-			COMMAND_RW_DATA_EXEC3:
-			if (i_secinfo_valid[ds0][hds] && i_byte_clk_en) begin
-				i_sector <= i_current_sector_pos[ds0][hds];
-
-				if (i_sector != i_current_sector_pos[ds0][hds]) begin
-					$display("checking sector %d - C: %d H: %d R: %d N: %d ST1: %d ST2: %d length: %d",
-					i_current_sector_pos[ds0][hds], 
-					sector_c[ds0][hds],
-					sector_h[ds0][hds],
-					sector_r[ds0][hds],
-					sector_n[ds0][hds],
-					sector_st1[ds0][hds],
-					sector_st2[ds0][hds],
-					sector_length[ds0][hds]);
-				end
-
-				if ((i_current_sector_pos[ds0][hds] == i_current_track_sectors[ds0][hds] - 1) &&
-				    (sector_byte_pos[ds0][hds] == (sector_end_pos[ds0][hds] + gap3[ds0][hds] - 1)) &&
-					(ds0 == i_current_drive)) begin
-					$display("passed index mark, pass: %d", i_scanning);
-					// passed index mark
-					if (i_scanning) begin
-						//sector not found or end of track
-						status[0] <= i_rtrack ? 8'h00 : 8'h40;
-						status[1] <= i_rtrack ? 8'h00 : 8'h04;
-						status[2] <= i_rtrack | ~i_bc ? 8'h00 : (sector_c[ds0][hds] == 8'hff ? 8'h02 : 8'h10); //bad/wrong cylinder
-						state <= COMMAND_READ_RESULTS;
-					end else
-						i_scanning <= 1;
-				end else if (sector_byte_pos[ds0][hds] == (SECTOR_IDAM_POS + SECTOR_IDAM_LENGTH)) begin
-					// after the ID field, let's go to compare requested and actual fields
-					i_sector_c <= sector_c[ds0][hds];
-					i_sector_h <= sector_h[ds0][hds];
-					i_sector_r <= sector_r[ds0][hds];
-					i_sector_n <= sector_n[ds0][hds];
-					i_sector_st1 <= sector_st1[ds0][hds];
-					i_sector_st2 <= sector_st2[ds0][hds];
-					i_sector_size <= sector_length[ds0][hds];
-					i_seek_pos <= sector_offset[ds0][hds];
-					state <= COMMAND_RW_DATA_EXEC4;
-				end
-			end
-
-			//found the sector?
-			COMMAND_RW_DATA_EXEC4:
-			if ((i_rtrack && i_current_sector_pos[ds0][hds] == i_r) ||
-			    (~i_rtrack && i_sector_c == i_c && i_sector_r == i_r && i_sector_h == i_h && (i_sector_n == i_n || !i_n)))
-			begin
-				//sector found in the sector info list
-				if (i_sk & ~i_rtrack & (i_rw_deleted ^ i_sector_st2[6])) begin
-					state <= COMMAND_RW_DATA_EXEC8;
-				end else begin
-					$display("sector found r/R : %d/%d pos: %d", i_r, i_sector_r, sector_byte_pos[ds0][hds]);
-					i_bytes_to_read <= i_n ? SECTOR_SIZE(i_n, 16'hFFFF) : i_dtl;
-					i_timeout <= OVERRUN_TIMEOUT;
-					m_status[UPD765_MAIN_EXM] <= 1;
-					i_weak_sector <= 0;
-`ifdef U765_DEBUG
-					chksum <= 0;
-`endif
-					state <= COMMAND_RW_DATA_EXEC_WEAK;
-				end
-			end else begin
-				//try the next sector in the sectorinfo list
-				if (i_sector_c == i_c) i_bc <= 0;
-				state <= COMMAND_RW_DATA_EXEC3;
-			end
-
-			COMMAND_RW_DATA_EXEC_WEAK:
+			COMMAND_RW_WEAK:
 			if (image_edsk[ds0] &&
 				(i_sector_size == { i_bytes_to_read, 1'b0 } || // 2 weak sectors
 				(i_sector_size == ({ i_bytes_to_read, 1'b0 } + i_bytes_to_read)) || // 3 weak sectors
@@ -1215,35 +1205,35 @@ always @(posedge clk_sys) begin : fdc
 					i_weak_sector <= i_weak_sector + 1'd1;
 				end else begin
 					next_weak_sector[ds0] <= next_weak_sector[ds0] + 1'd1;
-					state <= COMMAND_RW_DATA_EXEC5;
+					state <= COMMAND_RW_LOAD;
 				end
 			end else begin
 				if (SPECCY_SPEEDLOCK_HACK & 
-					 i_sector == 2 & !pcn[ds0] & ~hds & i_sector_st1[5] & i_sector_st2[5])
+					 i_sector == 2 & !pcn[ds0] & ~hds & status[1][5] & status[2][5])
 					next_weak_sector[ds0] <= next_weak_sector[ds0] + 1'd1;
 				else begin
 					next_weak_sector[ds0] <= 0;
 				end
-				state <= COMMAND_RW_DATA_EXEC5;
+				state <= COMMAND_RW_LOAD;
 			end
 
-			// EXEC5, 6 and 8 keep a sector request up until the arbiter has taken
+			// LOAD, TRANSFER and NEXT keep a sector request up until the arbiter has taken
 			// it, which can wait for the other drive's Track-Info.
 
 			//Read the LBA for the sector into the RAM
-			COMMAND_RW_DATA_EXEC5:
+			COMMAND_RW_LOAD:
 			if (!sd_busy_sector & sd_rd_sector == 2'b00 & sd_wr_sector == 2'b00) begin
 				sd_rd_sector[ds0] <= 1;
 				buff_addr <= i_seek_pos[8:0];
 				buff_wait <= 1;
-				state <= COMMAND_RW_DATA_EXEC6;
+				state <= COMMAND_RW_TRANSFER;
 			end else if (sd_busy_sector) begin
 				sd_rd_sector <= 0;
 				sd_wr_sector <= 0;
 			end
 
 			//Read from/write to Speccy
-			COMMAND_RW_DATA_EXEC6:
+			COMMAND_RW_TRANSFER:
 			if (!sd_busy_sector & sd_rd_sector == 2'b00 & sd_wr_sector == 2'b00) begin
 				if (!i_bytes_to_read) begin
 					//end of the current sector, with i_seek_pos one past its last byte
@@ -1251,24 +1241,24 @@ always @(posedge clk_sys) begin : fdc
 						i_write_prev <= 0;
 						sd_wr_sector[ds0] <= 1;
 					end
-					state <= COMMAND_RW_DATA_EXEC8;
+					state <= COMMAND_RW_NEXT;
 				end else if (!i_timeout) begin
 					status[0] <= 8'h40;
 					status[1] <= 8'h10; //overrun
-					status[2] <= i_sector_st2 | (i_rw_deleted ? 8'h40 : 8'h0);
+					status[2] <= status[2] & 8'h40;
 					state <= COMMAND_READ_RESULTS;
 				end else if (~m_status[UPD765_MAIN_RQM]) begin
 					/*if (i_byte_clk_en)*/ m_status[UPD765_MAIN_RQM] <= 1;
 				end else if (~i_write & ~old_rd & rd & a0 & ~buff_wait) begin
 					if (&buff_addr) begin
 						//sector continues on the next LBA
-						state <= COMMAND_RW_DATA_EXEC5;
+						state <= COMMAND_RW_LOAD;
 					end
 					//Speedlock: fuzz 'weak' sectors last bytes
 					//weak sector is cyl 0, head 0, sector 2
 					m_data <= (SPECCY_SPEEDLOCK_HACK &
 								i_sector == 2 & !pcn[ds0] & ~hds &
-								i_sector_st1[5] & i_sector_st2[5] & !i_bytes_to_read[14:4]) ?
+								status[1][5] & status[2][5] & !i_bytes_to_read[14:4]) ?
 						 buff_data_in << next_weak_sector[ds0] : buff_data_in;
 
 `ifdef U765_DEBUG
@@ -1289,7 +1279,7 @@ always @(posedge clk_sys) begin : fdc
 					buff_data_out <= din;
 					i_timeout <= OVERRUN_TIMEOUT;
 					m_status[UPD765_MAIN_RQM] <= 0;
-					state <= COMMAND_RW_DATA_EXEC7;
+					state <= COMMAND_RW_STORED;
 				end else begin
 					i_timeout <= i_timeout - 1'd1;
 				end
@@ -1298,7 +1288,7 @@ always @(posedge clk_sys) begin : fdc
 				sd_wr_sector <= 0;
 			end
 
-			COMMAND_RW_DATA_EXEC7:
+			COMMAND_RW_STORED:
 			begin
 				if (i_sector_size) begin
 					i_sector_size <= i_sector_size - 1'd1;
@@ -1314,42 +1304,41 @@ always @(posedge clk_sys) begin : fdc
 						i_write_prev <= 1; // seek pos advanced to the next sector, but must write the previous
 						sd_wr_sector[ds0] <= 1;
 					end
-					state <= COMMAND_RW_DATA_EXEC5;
+					state <= COMMAND_RW_LOAD;
 				end else begin
-					state <= COMMAND_RW_DATA_EXEC6;
+					state <= COMMAND_RW_TRANSFER;
 				end
 			end
 
 			//End of reading/writing sector, what's next?
-			COMMAND_RW_DATA_EXEC8:
-			if (!sd_busy_sector && sd_rd_sector == 2'b00 && sd_wr_sector == 2'b00 && 
-			    sector_byte_pos[ds0][hds] >= (sector_end_pos[ds0][hds] + (gap3[ds0][hds]>>2))) // in GAP3
-
+			COMMAND_RW_NEXT:
+			if (!sd_busy_sector && sd_rd_sector == 2'b00 && sd_wr_sector == 2'b00 &&
+			    sector_byte_pos[ds0][side] >= (sector_end_pos[ds0][side] + (gap3[ds0][side]>>2))) // in GAP3
 			begin
 `ifdef U765_DEBUG
 				dbg_chksum <= chksum;
 `endif
-				if (~i_rtrack & ~(i_sk & (i_rw_deleted ^ i_sector_st2[6])) &
-					((i_sector_st1[5] & i_sector_st2[5]) | (i_rw_deleted ^ i_sector_st2[6]))) begin
-					//deleted mark or crc error
+				state <= COMMAND_RW_SEARCH;
+				if (~i_rtrack & status[2][5]) begin
+					//data CRC error
 					status[0] <= 8'h40;
-					status[1] <= i_sector_st1;
-					status[2] <= i_sector_st2 | (i_rw_deleted ? 8'h40 : 8'h0);
 					state <= COMMAND_READ_RESULTS;
-				end else	if ((i_rtrack ? i_sector : i_sector_r) == i_eot) begin
-					//end of cylinder
-					status[0] <= i_rtrack ? 8'h00 : 8'h40;
-					status[1] <= 8'h80;
-					status[2] <= (i_rw_deleted ^ i_sector_st2[6]) ? 8'h40 : 8'h0;
+				end else if (~i_rtrack & ~i_sk & status[2][6]) begin
+					//the other address mark: a normal end after this sector
 					state <= COMMAND_READ_RESULTS;
+				end else if (i_r != i_eot) begin
+					i_r <= i_r + 1'd1;
+					i_track_pos <= i_track_pos + 1 >= i_current_track_sectors[ds0][side] ? 8'd0 : i_track_pos + 1'd1;
+				end else if (i_mt & ~i_h[0]) begin
+					hds <= ~hds;
+					i_h[0] <= 1;
+					i_r <= 1;
+					i_track_pos <= 0;
 				end else begin
-					//read the next sector (multi-sector transfer)
-					if (i_mt & image_sides[ds0]) begin
-						hds <= ~hds;
-						i_h <= ~i_h;
-					end
-					if (~i_mt | hds | ~image_sides[ds0]) i_r <= i_r + 1'd1;
-					state <= COMMAND_RW_DATA_EXEC2;
+					//end of cylinder
+					status[0] <= 8'h40;
+					status[1][7] <= 1;
+					state <= COMMAND_READ_RESULTS;
 				end
 			end else if (sd_busy_sector) begin
 				sd_rd_sector <= 0;
@@ -1478,22 +1467,16 @@ always @(posedge clk_sys) begin : fdc
 							i_substate <= 7;
 						end
 					7: begin
-							i_dtl <= din;
+							//DTL has no effect in MFM
 							i_substate <= 0;
-							if (~motor[ds0] | ~ready[ds0] | ~image_ready[ds0]) begin
-								status[0] <= 8'h40;
-								status[1] <= 8'b101;
-								status[2] <= 0;
+							status[0] <= 0;
+							status[1] <= 0;
+							status[2] <= 0;
+							if (!drive_ready[ds0]) begin
+								status[0] <= 8'h48;
 								state <= COMMAND_READ_RESULTS;
-							end else if (hds & ~image_sides[ds0]) begin
-								hds <= 0;
-								status[0] <= 8'h48; //no side B
-								status[1] <= 0;
-								status[2] <= 0;
-								state <= COMMAND_READ_RESULTS;
-							end else begin
-								state <= i_command;
-							end
+							end else
+								state <= COMMAND_RW_START;
 						end
 				endcase
 			end
@@ -1518,19 +1501,19 @@ always @(posedge clk_sys) begin : fdc
 								i_substate <= 3;
 							end
 						3: begin
-								m_data <= i_sector_c;
+								m_data <= i_c;
 								i_substate <= 4;
 							end
 						4: begin
-								m_data <= i_sector_h;
+								m_data <= i_h;
 								i_substate <= 5;
 							end
 						5: begin
-								m_data <= i_sector_r;
+								m_data <= i_r;
 								i_substate <= 6;
 							end
 						6: begin
-								m_data <= i_sector_n;
+								m_data <= i_n;
 								state <= COMMAND_IDLE;
 							end
 						7: ;//not happen

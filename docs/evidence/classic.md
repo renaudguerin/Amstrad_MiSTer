@@ -2510,6 +2510,41 @@ to distinguish the two release times.
   on a Type 4 machine to check whether its integrated part also takes the
   PPI byte.
 
+## Floppy disc controller
+
+### FDC-SECTORS
+
+- **Rule:** READ DATA, READ DELETED DATA, WRITE DATA, WRITE DELETED DATA and
+  READ TRACK share one sequence. The command's C, H, R and N advance with the
+  sectors and are the ID in the result. At R = EOT, a multi-track command with
+  an even H changes head once, with H+1 and R = 1. Otherwise the command ends
+  with EN, because the CPC does not drive TC. A search ends at the second index
+  pulse.
+- **Basis:** Kevin Thacker's NEC765 exerciser for the CPC (2002). Its source
+  records the expected result bytes and lists a real CPC+ among the development
+  machines, but does not say which values were read from it. The NEC uPD765A data
+  sheet settles the cases that the exerciser leaves out: a bad ID CRC and a
+  missing data field.
+- **Where they disagree:** The data sheet forbids MT and SK with READ TRACK and
+  makes DTL the length for N = 0. The exerciser records a head change, skipped
+  sectors and 80 bytes. The RTL follows the exerciser.
+- **Inferred:** The disk turns until the current command ends when the motor stops.
+  The exerciser records an overrun, or a normal READ ID result, but no time.
+- **Tested by:** `u765-test`, in `u765_command_test.cpp`. The exerciser cannot be
+  redistributed, so the bench rebuilds its layouts.
+- **Open:** We have not run the exerciser on an original machine. A run on a CPC
+  with a second drive and a blank disk would settle the values. FORMAT does not
+  write, the three SCAN commands are not implemented, and neither are FM reads or
+  the interrupts for a change of READY.
+
+### FDC-ONE-HEAD
+
+- **Rule:** The drive for a one-sided disk image has one head, so it ignores the
+  side signal. A command for head 1 then finds the IDs of side 0.
+- **Basis:** The built-in 3-inch drives have one head. No measurement covers it.
+- **Tested by:** `u765-test`, cases `one_head_reads_side_0` and `one_head_mt`.
+- **Open:** A READ ID with head 1 on a 6128 with its built-in drive would settle it.
+
 ## Filter and presentation
 
 ### VID-SHIFT-RGB

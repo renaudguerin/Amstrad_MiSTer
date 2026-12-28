@@ -1,0 +1,345 @@
+// What sector commands transfer and which seven result bytes end them, per track
+// layout [FDC-SECTORS]. u765_machine.h describes the host.
+//
+// Expected values come from Kevin Thacker's uPD765 exerciser (2002), whose name
+// for the test follows each case. Cases marked NEC follow the uPD765A data sheet.
+// Cases marked MODEL check our own reading of [FDC-ONE-HEAD]. The exerciser itself
+// is not redistributable, so the layouts are rebuilt here.
+#include "u765_machine.h"
+
+double sc_time_stamp() { return 0; }
+
+namespace {
+
+struct Sector {
+    unsigned c, h, r, n;
+    unsigned st1 = 0, st2 = 0;  // flags of the EDSK sector list
+    int length = -1;            // stored bytes, 128 << n by default
+    unsigned bytes() const { return length < 0 ? 128u << n : length; }
+};
+using Track = std::vector<Sector>;
+
+Track ids(unsigned c, unsigned h, unsigned first, unsigned count, unsigned n = 2) {
+    Track track;
+    for (unsigned i = 0; i < count; ++i) track.push_back({c, h, first + i, n});
+    return track;
+}
+
+// Cylinder &0A of the exerciser: sectors 2, 4, 6 and 8 have a deleted-data mark.
+Track deleted_marks() {
+    Track track = ids(0x0a, 0, 1, 9);
+    for (unsigned i = 1; i < 9; i += 2) track[i].st2 = 0x40;
+    return track;
+}
+
+std::uint8_t stored_byte(unsigned side, unsigned index, unsigned i) {
+    return 11 + side * 97 + index * 23 + i * 3 + i / 256;
+}
+
+// One cylinder. The controller compares IDs only with the command, so the C in the
+// IDs need not be the physical cylinder.
+struct Floppy : Disk {
+    std::vector<Track> tracks;
+    std::vector<std::vector<unsigned>> offsets;
+
+    explicit Floppy(std::vector<Track> tracks_) : Disk(1, 1, 1, 1), tracks(std::move(tracks_)) {
+        image.assign(256, 0);
+        put(0, "EXTENDED CPC DSK File\r\nDisk-Info\r\n");
+        image[0x30] = 1;
+        image[0x31] = tracks.size();
+        for (unsigned side = 0; side < tracks.size(); ++side) {
+            const Track& track = tracks[side];
+            const unsigned at = image.size();
+            image.resize(at + 256);
+            put(at, "Track-Info\r\n");
+            image[at + 0x11] = side;
+            image[at + 0x14] = 2;
+            image[at + 0x15] = track.size();
+            image[at + 0x16] = 0x2a;
+            offsets.emplace_back();
+            for (unsigned s = 0; s < track.size(); ++s) {
+                const Sector& sector = track[s];
+                const unsigned field[8] = {sector.c,   sector.h,   sector.r, sector.n,
+                                           sector.st1, sector.st2, sector.bytes() & 255,
+                                           sector.bytes() >> 8};
+                std::copy(field, field + 8, image.begin() + at + 0x18 + 8 * s);
+                offsets.back().push_back(image.size());
+                for (unsigned i = 0; i < sector.bytes(); ++i)
+                    image.push_back(stored_byte(side, s, i));
+            }
+            image.resize((image.size() + 255) / 256 * 256);
+            image[0x34 + side] = (image.size() - at) / 256;
+        }
+    }
+};
+
+// `bytes` transferred for the sector at `index` on `side`. Only the stored bytes
+// have a known value.
+struct Field {
+    unsigned side, index, bytes = 512;
+};
+
+struct Case {
+    const char* name;
+    std::vector<Track> tracks;
+    std::vector<unsigned> command;
+    std::vector<Field> fields;
+    std::vector<unsigned> status;
+};
+
+std::vector<Field> run(unsigned side, unsigned first, unsigned count, unsigned step = 1) {
+    std::vector<Field> fields;
+    for (unsigned i = 0; i < count; ++i) fields.push_back({side, first + i * step});
+    return fields;
+}
+std::vector<Field> operator+(std::vector<Field> a, const std::vector<Field>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+std::string hex(const std::vector<unsigned>& values) {
+    Result r;
+    r.status = values;
+    r.finished = true;
+    return Machine::text(r);
+}
+
+void insert(Machine& m, const Floppy& disk) {
+    m.mount(1, &disk);
+    m.settle("mount");
+    m.d.motor = 2;
+}
+
+void expect_status(const Result& r, const std::vector<unsigned>& expected) {
+    if (!r.finished || r.status != expected)
+        fail("got " + Machine::text(r) + "; expected" + hex(expected).substr(16));
+}
+
+void check(const Case& test) {
+    const Floppy disk(test.tracks);
+    Machine m;
+    insert(m, disk);
+    const bool write = (test.command[0] & 0x1f) == 5;
+    for (unsigned v : test.command) m.out(v, "command");
+    const Result r = m.finish(6 * Machine::revolution);
+    m.settle("command");
+    expect_status(r, test.status);
+
+    Bytes expected = disk.image;
+    unsigned at = 0;
+    for (const Field& field : test.fields) {
+        const unsigned stored = disk.tracks[field.side][field.index].bytes();
+        for (unsigned i = 0; i < field.bytes; ++i, ++at) {
+            if (write) {
+                expected[disk.offsets[field.side][field.index] + i] = Machine::written(at);
+            } else if (i < stored) {
+                if (at >= r.data.size()) fail("got " + Machine::text(r));
+                if (r.data[at] != stored_byte(field.side, field.index, i))
+                    fail("wrong byte " + std::to_string(at));
+            }
+        }
+    }
+    if (!write && r.data.size() != at)
+        fail("got " + Machine::text(r) + ", expected " + std::to_string(at));
+    if (m.media[1] != expected) fail("the disk differs from what was written");
+}
+
+const std::vector<Case>& cases() {
+    static const Track none;
+    static const Track data = ids(0x0b, 0, 0xc1, 9), twelve{{0xff, 0, 0xc1, 2}, {0x14, 0, 0x14, 2}},
+                       four{{0, 0, 0xaa, 3, 0, 0, 512}}, marks = deleted_marks();
+    static const std::vector<Track> two{ids(2, 0, 1, 9), ids(2, 1, 1, 9)},
+        one{ids(1, 0, 0x41, 9), ids(1, 1, 1, 9)}, zero{ids(0, 0, 0x41, 9), ids(0, 1, 0x41, 9)},
+        three{ids(3, 0, 1, 9), ids(4, 1, 1, 9)}, five{ids(5, 1, 1, 9), ids(5, 0, 1, 9)},
+        high{ids(0x19, 0xfe, 1, 9), ids(0x19, 0xff, 1, 9)}, ten{ids(0x0a, 0, 1, 9), ids(0x0a, 1, 1, 9)};
+    static const std::vector<Case> list{
+        // A read ends at EOT, because the CPC does not drive TC.
+        {"read_one", {data}, {0x46, 1, 0x0b, 0, 0xc1, 2, 0xc1, 0x2a, 0xff}, {{0, 0}},
+         {0x41, 0x80, 0, 0x0b, 0, 0xc1, 2}},  // read_data
+        {"read_to_eot", {data}, {0x46, 1, 0x0b, 0, 0xc1, 2, 0xc9, 0x2a, 0xff}, run(0, 0, 9),
+         {0x41, 0x80, 0, 0x0b, 0, 0xc9, 2}},  // read_data_eot
+        {"read_n0", {ids(0x0f, 0, 1, 16, 0)}, {0x46, 1, 0x0f, 0, 1, 0, 1, 0x2a, 1}, {{0, 0, 80}},
+         {0x41, 0x80, 0, 0x0f, 0, 1, 0}},  // check_dtl2
+        {"read_past_the_field", {four}, {0x46, 1, 0, 0, 0xaa, 3, 0xaa, 0x2a, 0xff}, {{0, 0, 1024}},
+         {0x41, 0x20, 0x20, 0, 0, 0xaa, 3}},  // read_de_data
+
+        // A search compares C, H, R and N, and returns the command's ID when it fails.
+        {"read_other_h", {data}, {0x46, 1, 0x0b, 0xaa, 0xc1, 2, 0xc1, 0x2a, 0xff}, {},
+         {0x41, 4, 0, 0x0b, 0xaa, 0xc1, 2}},  // read_data2
+        {"read_other_n", {data}, {0x46, 1, 0x0b, 0, 0xc1, 3, 0xc1, 0x2a, 0xff}, {},
+         {0x41, 4, 0, 0x0b, 0, 0xc1, 3}},  // read_data3
+        {"read_other_r", {data}, {0x46, 1, 0x0b, 0, 0xca, 2, 0xca, 0x2a, 0xff}, {},
+         {0x41, 4, 0, 0x0b, 0, 0xca, 2}},  // nodata1
+        {"read_unformatted", {none}, {0x46, 1, 8, 0, 0x41, 2, 0x41, 0x2a, 0xff}, {},
+         {0x41, 1, 0, 8, 0, 0x41, 2}},  // read_data_unform
+        {"read_cylinder_ff", {twelve}, {0x46, 1, 0xff, 0, 0xc1, 2, 0xc1, 0x2a, 0xff}, {{0, 0}},
+         {0x41, 0x80, 0, 0xff, 0, 0xc1, 2}},  // bad_cylinder
+        {"read_bad_cylinder", {twelve}, {0x46, 1, 0x0c, 0, 0xc1, 2, 0xc1, 0x2a, 0xff}, {},
+         {0x41, 4, 0x12, 0x0c, 0, 0xc1, 2}},  // bad2_cylinder
+        {"read_wrong_cylinder", {data}, {0x46, 1, 0x0a, 0, 0xc1, 2, 0xc1, 0x2a, 0xff}, {},
+         {0x41, 4, 0x10, 0x0a, 0, 0xc1, 2}},  // bad3_cylinder
+        {"write_bad_cylinder", {twelve}, {0x45, 1, 0, 0, 0xc1, 2, 0xc1, 0x2a, 0xff}, {},
+         {0x41, 4, 0x12, 0, 0, 0xc1, 2}},  // bad5_cylinder
+
+        // The other data mark ends a command after its sector, or is skipped with SK.
+        {"read_stops_at_deleted", {marks}, {0x46, 1, 0x0a, 0, 1, 2, 9, 0x2a, 0xff}, run(0, 0, 2),
+         {1, 0, 0x40, 0x0a, 0, 2, 2}},  // read_data_noskip
+        {"read_skips_deleted", {marks}, {0x66, 1, 0x0a, 0, 1, 2, 9, 0x2a, 0xff}, run(0, 0, 5, 2),
+         {0x41, 0x80, 0x40, 0x0a, 0, 9, 2}},  // read_data_skip
+        {"read_skips_only_sector", {marks}, {0x66, 1, 0x0a, 0, 2, 2, 2, 0x2a, 0xff}, {},
+         {0x41, 0x80, 0x40, 0x0a, 0, 2, 2}},  // read_data_skip2
+        {"read_deleted_stops_at_data", {marks}, {0x4c, 1, 0x0a, 0, 1, 2, 1, 0x2a, 0xff}, {{0, 0}},
+         {1, 0, 0x40, 0x0a, 0, 1, 2}},  // read_data_using_deleted_data
+        {"read_deleted_skips_data", {marks}, {0x6c, 1, 0x0a, 0, 2, 2, 8, 0x2a, 0xff},
+         run(0, 1, 4, 2), {0x41, 0x80, 0x40, 0x0a, 0, 8, 2}},  // read_del_data_skip
+
+        // MT goes to the other head once, at EOT, when the command's H is even.
+        {"mt_read_both_sides", two, {0xc6, 1, 2, 0, 1, 2, 9, 0x2a, 0xff},
+         run(0, 0, 9) + run(1, 0, 9), {0x45, 0x80, 0, 2, 1, 9, 2}},  // read_data_mt3
+        {"mt_read_head_1", two, {0xc6, 5, 2, 1, 1, 2, 9, 0x2a, 0xff}, run(1, 0, 9),
+         {0x45, 0x80, 0, 2, 1, 9, 2}},  // read_data_mt4
+        {"mt_read_past_the_last_sector", two, {0xc6, 1, 2, 0, 1, 2, 0x0a, 0x2a, 0xff},
+         run(0, 0, 9), {0x41, 4, 0, 2, 0, 0x0a, 2}},  // read_data_mt5
+        {"mt_read_low_eot", two, {0xc6, 1, 2, 0, 1, 2, 3, 0x2a, 0xff}, run(0, 0, 3) + run(1, 0, 3),
+         {0x45, 0x80, 0, 2, 1, 3, 2}},  // read_data_mt6
+        {"mt_read_r1_missing", zero, {0xc6, 1, 0, 0, 0x41, 2, 0x49, 0x2a, 0xff}, run(0, 0, 9),
+         {0x45, 4, 0, 0, 1, 1, 2}},  // read_data_mt
+        {"mt_read_other_ids", one, {0xc6, 1, 1, 0, 0x41, 2, 0x49, 0x2a, 0xff},
+         run(0, 0, 9) + run(1, 0, 9), {0x45, 4, 0, 1, 1, 0x0a, 2}},  // read_data_mt2
+        {"mt_read_other_cylinder", three, {0xc6, 1, 3, 0, 1, 2, 9, 0x2a, 0xff}, run(0, 0, 9),
+         {0x45, 4, 0x10, 3, 1, 1, 2}},  // read_data_mt7
+        {"mt_read_head_1_h0", five, {0xc6, 5, 5, 0, 1, 2, 3, 0x2a, 0xff},
+         run(1, 0, 3) + run(0, 0, 3), {0x41, 0x80, 0, 5, 1, 3, 2}},  // read_data_mt8
+        {"mt_read_head_0_h1", five, {0xc6, 1, 5, 1, 1, 2, 3, 0x2a, 0xff}, run(0, 0, 3),
+         {0x41, 0x80, 0, 5, 1, 3, 2}},  // read_data_mt9
+        {"mt_read_h_fe", high, {0xc6, 1, 0x19, 0xfe, 1, 2, 9, 0x2a, 0xff},
+         run(0, 0, 9) + run(1, 0, 9), {0x45, 0x80, 0, 0x19, 0xff, 9, 2}},  // read_data_mt10
+
+        // READ TRACK takes the fields in track order and counts R from 1.
+        {"track_ignores_r", {data}, {0x42, 1, 0x0b, 0, 0xc2, 2, 1, 0x2a, 0xff}, {{0, 0}},
+         {0x41, 0x84, 0, 0x0b, 0, 1, 2}},  // read_track2
+        {"track_wraps", {data}, {0x42, 1, 0x0b, 0, 9, 2, 0x14, 0x2a, 0xff},
+         run(0, 0, 9) + run(0, 0, 9) + run(0, 0, 2), {0x41, 0x84, 0, 0x0b, 0, 0x14, 2}},  // read_track4
+        {"track_n_above_8", {data}, {0x42, 1, 0xee, 0xdd, 0xcc, 0xbb, 1, 0x2a, 0xff},
+         {{0, 0, 32768}}, {0x41, 0xa4, 0x20, 0xee, 0xdd, 1, 0xbb}},  // read_track6
+        {"track_n0", {data}, {0x42, 1, 0x0b, 0, 1, 0, 1, 0x2a, 0x80}, {{0, 0, 80}},
+         {0x41, 0xa4, 0x20, 0x0b, 0, 1, 0}},  // read_track5
+        {"track_data_error_goes_on", {data}, {0x42, 1, 0x0b, 0, 1, 3, 2, 0x2a, 0xff},
+         {{0, 0, 1024}, {0, 1, 1024}}, {0x41, 0xa4, 0x20, 0x0b, 0, 2, 3}},  // read_track14
+        {"track_unformatted", {none}, {0x42, 1, 0x0b, 0, 1, 2, 1, 0x2a, 0xff}, {},
+         {0x41, 1, 0, 0x0b, 0, 1, 2}},  // read_track_unform
+        {"track_skips_deleted", {marks}, {0x62, 1, 0x0a, 0, 1, 2, 2, 0x2a, 0xff}, {{0, 0}},
+         {0x41, 0x80, 0x40, 0x0a, 0, 2, 2}},  // read_track7
+        {"track_reads_deleted", {marks}, {0x42, 1, 0x0a, 0, 1, 2, 2, 0x2a, 0xff}, run(0, 0, 2),
+         {0x41, 0x80, 0x40, 0x0a, 0, 2, 2}},  // read_track8
+        {"mt_track", zero, {0xc2, 1, 0x0a, 0, 1, 2, 1, 0x2a, 0xff}, {{0, 0}, {1, 0}},
+         {0x45, 0x84, 0, 0x0a, 1, 1, 2}},  // read_track9
+        {"mt_track_head_1_h0", zero, {0xc2, 5, 0x0a, 0, 1, 2, 1, 0x2a, 0xff}, {{1, 0}, {0, 0}},
+         {0x41, 0x84, 0, 0x0a, 1, 1, 2}},  // read_track11
+
+        {"write_one", {data}, {0x45, 1, 0x0b, 0, 0xc2, 2, 0xc2, 0x2a, 0xff}, {{0, 1}},
+         {0x41, 0x80, 0, 0x0b, 0, 0xc2, 2}},  // test_write
+        {"mt_write", two, {0xc5, 1, 2, 0, 1, 2, 1, 0x2a, 0xff}, {{0, 0}, {1, 0}},
+         {0x45, 0x80, 0, 2, 1, 1, 2}},  // test_write_mt
+        {"write_has_no_skip", {marks}, {0x65, 1, 0x0a, 0, 1, 2, 3, 0x2a, 0xff}, run(0, 0, 3),
+         {0x41, 0x80, 0, 0x0a, 0, 3, 2}},  // test_write_sk
+
+        {"read_id_past_the_field", {four}, {0x4a, 1}, {}, {1, 0, 0, 0, 0, 0xaa, 3}},  // read_id_de
+        {"read_id_unformatted", {none}, {0x4a, 1}, {}, {0x41, 1, 0, 0, 0, 0, 0}},  // read_id_unform
+
+        {"read_bad_data_crc", {{{0, 0, 1, 2, 0x20, 0x20}, {0, 0, 2, 2}}},
+         {0x46, 1, 0, 0, 1, 2, 2, 0x2a, 0xff}, {{0, 0}}, {0x41, 0x20, 0x20, 0, 0, 1, 2}},  // NEC
+        {"read_bad_id_crc", {{{0, 0, 1, 2, 0x20, 0}, {0, 0, 2, 2}}},
+         {0x46, 1, 0, 0, 1, 2, 2, 0x2a, 0xff}, {}, {0x41, 0x20, 0, 0, 0, 1, 2}},  // NEC
+        {"write_bad_id_crc", {{{0, 0, 1, 2, 0x20, 0}, {0, 0, 2, 2}}},
+         {0x45, 1, 0, 0, 1, 2, 2, 0x2a, 0xff}, {}, {0x41, 0x20, 0, 0, 0, 1, 2}},  // NEC
+        {"read_id_skips_bad_id_crc", {{{0, 0, 1, 2, 0x20, 0}, {0, 0, 2, 2}}},
+         {0x4a, 1}, {}, {1, 0, 0, 0, 0, 2, 2}},  // NEC
+        {"read_no_data_field", {{{0, 0, 1, 2, 1, 1, 0}, {0, 0, 2, 2}}},
+         {0x46, 1, 0, 0, 1, 2, 2, 0x2a, 0xff}, {}, {0x41, 1, 1, 0, 0, 1, 2}},  // NEC
+
+        {"one_head_reads_side_0", {ten[0]}, {0x46, 5, 0x0a, 0, 1, 2, 1, 0x2a, 0xff}, {{0, 0}},
+         {0x45, 0x80, 0, 0x0a, 0, 1, 2}},  // MODEL
+        {"one_head_mt", {ten[0]}, {0xc6, 1, 0x0a, 0, 1, 2, 9, 0x2a, 0xff}, run(0, 0, 9),
+         {0x45, 4, 0, 0x0a, 1, 1, 2}},  // MODEL
+    };
+    return list;
+}
+
+const Floppy& data_disk() {
+    static const Floppy disk({ids(0x0b, 0, 0xc1, 9), ids(0x0b, 1, 0xc1, 9)});
+    return disk;
+}
+
+// A drive that is not ready returns the ID of the command (read_nr_data,
+// test_write_nr, read_track_nr). READ ID returns the last command's (read_id_nr).
+// SENSE INTERRUPT STATUS after a SEEK shows the same bit (seek_nr).
+void not_ready() {
+    Machine m;
+    insert(m, data_disk());
+    m.d.motor = 0;
+    for (unsigned opcode : {0x46u, 0x4cu, 0x45u, 0x49u, 0x42u}) {
+        for (unsigned v : {opcode, 1u, 0u, 0u, 0xaau, 3u, 0xaau, 0x2au, 0xffu}) m.out(v, "command");
+        expect_status(m.finish(100000), {0x49, 0, 0, 0, 0, 0xaa, 3});
+    }
+    for (unsigned v : {0x4au, 1u}) m.out(v, "READ ID");
+    expect_status(m.finish(100000), {0x49, 0, 0, 0, 0, 0xaa, 3});
+    m.mount(1, nullptr);
+    for (unsigned v : {0x0fu, 1u, 0x27u, 0x08u}) m.out(v, "SEEK");
+    const Result sis = m.finish(100000);
+    if (sis.status != std::vector<unsigned>{0x69, 0}) fail("SEEK gives " + Machine::text(sis));
+}
+
+// A failed READ ID keeps the ID of the command before it (read_id2_unform).
+void read_id_keeps_the_id() {
+    const Floppy disk({Track()});
+    Machine m;
+    insert(m, disk);
+    for (unsigned v : {0x46u, 1u, 0x0cu, 0x0cu, 0x0cu, 0x0cu, 0x0cu, 0x2au, 0xffu}) m.out(v, "read");
+    expect_status(m.finish(2 * Machine::revolution), {0x41, 1, 0, 0x0c, 0x0c, 0x0c, 0x0c});
+    for (unsigned v : {0x4au, 1u}) m.out(v, "READ ID");
+    expect_status(m.finish(2 * Machine::revolution), {0x41, 1, 0, 0x0c, 0x0c, 0x0c, 0x0c});
+}
+
+// The CPU leaves `taken` bytes and stops, with the motor on or off. The disk still
+// turns, so the command ends in an overrun (read_data_ov, read_data_c, read_data_rc,
+// test_write_ov, test_write_rc).
+void overrun(unsigned opcode, unsigned taken, bool motor_off) {
+    Machine m;
+    insert(m, data_disk());
+    for (unsigned v : {opcode, 1u, 0x0bu, 0u, 0xc1u, 2u, 0xc1u, 0x2au, 0xffu}) m.out(v, "command");
+    if (motor_off && !taken) m.d.motor = 0;
+    if (taken && m.finish(Machine::revolution, taken).data.size() != taken) fail("no data");
+    if (motor_off) m.d.motor = 0;
+    m.clocks(Machine::revolution);
+    const Result r = m.finish(100000);
+    if (!r.data.empty()) fail("data after the overrun: " + Machine::text(r));
+    expect_status(r, {0x41, 0x10, 0, 0x0b, 0, 0xc1, 2});
+    m.settle("overrun");
+    if (m.media[1] != data_disk().image) fail("the disk was written");
+}
+
+// The motor stops as soon as READ ID starts (read_id_rc).
+void read_id_motor_off() {
+    Machine m;
+    insert(m, data_disk());
+    for (unsigned v : {0x4au, 1u}) m.out(v, "READ ID");
+    m.d.motor = 0;
+    expect_status(m.finish(Machine::revolution), {1, 0, 0, 0x0b, 0, 0xc1, 2});
+}
+
+}  // namespace
+
+int main() {
+    Tests tests;
+    for (const Case& test : cases()) tests.push_back({test.name, [&test] { check(test); }});
+    tests.push_back({"not_ready", not_ready});
+    tests.push_back({"read_id_keeps_the_id", read_id_keeps_the_id});
+    tests.push_back({"read_overrun", [] { overrun(0x46, 0, false); }});
+    tests.push_back({"read_overrun_motor_off", [] { overrun(0x46, 0, true); }});
+    tests.push_back({"read_two_bytes_motor_off", [] { overrun(0x46, 2, true); }});
+    tests.push_back({"write_overrun", [] { overrun(0x45, 0, false); }});
+    tests.push_back({"write_overrun_motor_off", [] { overrun(0x45, 0, true); }});
+    tests.push_back({"read_id_motor_off", read_id_motor_off});
+    return run_tests("u765_command_", tests);
+}
