@@ -134,11 +134,12 @@ PUBLIC_RTL_ASSETS = {
     "rtl/GA40010/40010-simplified_V03.pdf", "rtl/u765/test.dsk",
     "rtl/T80/README",
 }
+PUBLIC_DISKS = {"disks/make_blank.py", "disks/blank-3-inch.dsk", "disks/blank-80-tracks.dsk"}
 LINK = re.compile(r"!?\[[^]]*\]\(([^)]+)\)")
 
 
 def allowed(path):
-    if path in TOP | PUBLIC_DOCS | PUBLIC_GITHUB | PUBLIC_SCRIPTS | PUBLIC_SIM_DOCS | PUBLIC_ROMS | PUBLIC_RTL_ASSETS:
+    if path in TOP | PUBLIC_DOCS | PUBLIC_GITHUB | PUBLIC_SCRIPTS | PUBLIC_SIM_DOCS | PUBLIC_ROMS | PUBLIC_RTL_ASSETS | PUBLIC_DISKS:
         return True
     if path.startswith("rtl/"):
         return Path(path).suffix in {".v", ".sv", ".vhd", ".qip", ".cpp", ".h"} or Path(path).name in {"Makefile", ".gitignore"}

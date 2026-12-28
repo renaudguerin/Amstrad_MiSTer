@@ -17,6 +17,18 @@ For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and
 
 See [ROM setup and expansion slots](roms/README.md) for firmware overrides, loading a `.rom` or `.eNN` file into a slot, and CRO ROM sets (`.cro`).
 
+### Blank disks
+
+MiSTer cannot create or enlarge a disk image, so formatting on the CPC works
+inside the space that the DSK file already has. Copy one of these to
+`/media/fat/Games/Amstrad/` under a new name. Both have room for any format that
+fits on a real disk:
+
+- [`blank-3-inch.dsk`](disks/blank-3-inch.dsk): one side, 42 tracks. It is formatted
+  as DATA (178K), so you can `SAVE` to it at once.
+- [`blank-80-tracks.dsk`](disks/blank-80-tracks.dsk): two sides, 80 tracks,
+  unformatted. It is for formats that need a ROM such as ParaDOS.
+
 ### Plus cartridges
 
 **Load cart/ROM set** is available on every model. A `.CPR` always
