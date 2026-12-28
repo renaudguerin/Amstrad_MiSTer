@@ -2535,9 +2535,27 @@ to distinguish the two release times.
 - **Tested by:** `u765-test`, in `u765_command_test.cpp`. The exerciser cannot be
   redistributed, so the bench rebuilds its layouts.
 - **Open:** We have not run the exerciser on an original machine. A run on a CPC
-  with a second drive and a blank disk would settle the values. FORMAT does not
-  write, the three SCAN commands are not implemented, and neither are FM reads or
-  the interrupts for a change of READY.
+  with a second drive and a blank disk would settle the values. The three SCAN
+  commands are not implemented, and neither are FM reads or the interrupts for a
+  change of READY.
+
+### FDC-FORMAT
+
+- **Rule:** FORMAT TRACK starts at an index pulse, takes four ID bytes per sector
+  and ends at a later index pulse. It replaces the track's sector list and
+  fills every sector with D. The result has the C of the last command, H = 4, the
+  number of sectors in R, and N.
+- **Basis:** The uPD765A data sheet for the sequence. It gives the ID bytes of the
+  result no meaning, so their values come from the exerciser (`format1`,
+  `format_nr`) that FDC-SECTORS describes.
+- **Choice, not hardware:** MiSTer cannot enlarge a mounted image. A layout that
+  does not fit in the track's block, or has more than the 29 sectors of its list,
+  is refused with NW, as on a write-protected disk. An overrun during the IDs
+  leaves the old layout, where a real drive has already erased part of the track.
+- **Tested by:** `u765-test`, the `format_` cases of `u765_command_test.cpp`. They
+  build the expected image from the EDSK specification.
+- **Open:** The controller asks for the IDs without waiting for each sector to come
+  round. We know of no program that depends on that time.
 
 ### FDC-ONE-HEAD
 

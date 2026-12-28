@@ -24,7 +24,6 @@
 //GAP, CRC generation
 //WRITE DELETE should write the Deleted Address Mark to the SectorInfo
 //SCAN commands
-//real FORMAT (but this would require squeezing/expanding the image file)
 
 //for accurate head stepping rate, set CYCLES to cycles/ms
 //8MHz = 4000 (default)
@@ -121,20 +120,16 @@ typedef enum
  COMMAND_RW_TRANSFER,
  COMMAND_RW_STORED,
  COMMAND_RW_NEXT,
- COMMAND_READ_ID_SEARCH, // 14, last state that needs the disk
+
+ COMMAND_FORMAT_START,
+ COMMAND_FORMAT_END,
+ COMMAND_READ_ID_SEARCH, // 16, last state that needs the disk
 
  COMMAND_READ_ID,
  COMMAND_READ_ID1,
 
  COMMAND_FORMAT_TRACK,
- COMMAND_FORMAT_TRACK1,
- COMMAND_FORMAT_TRACK2,
- COMMAND_FORMAT_TRACK3,
- COMMAND_FORMAT_TRACK4,
- COMMAND_FORMAT_TRACK5,
- COMMAND_FORMAT_TRACK6,
- COMMAND_FORMAT_TRACK7,
- COMMAND_FORMAT_TRACK8,
+ COMMAND_FORMAT_SETUP,
 
  COMMAND_SCAN_EQUAL,
  COMMAND_SCAN_LOW_OR_EQUAL,
@@ -436,7 +431,7 @@ always @(posedge clk_sys) begin : fdc
 	reg [2:0] i_substate;
 	reg [15:0] i_track_offset;
 	reg [19:0] i_timeout;
-	reg i_rtrack, i_write, i_rw_deleted;
+	reg i_format, i_rtrack, i_write, i_rw_deleted;
 	reg i_data_bad; //the data CRC of the current sector
 	reg [7:0] status[4]; //st0-3
 	state_t state;
@@ -451,9 +446,9 @@ always @(posedge clk_sys) begin : fdc
 	reg [7:0] i_r;
 	reg [7:0] i_n;
 	reg [7:0] i_eot;
-	//reg [7:0] i_gpl;
+	reg [7:0] i_gpl; //FORMAT: GAP3 length, sectors per track and filler byte
 	reg [7:0] i_sc;
-	//reg [7:0] i_d;
+	reg [7:0] i_d;
 
 	reg i_mt;
 	//reg i_mfm;
@@ -474,6 +469,11 @@ always @(posedge clk_sys) begin : fdc
 	logic [15:0] field_size, lookup_size;
 	logic [7:0] track_pages;
 	track_block_t lookup_block;
+	track_block_t format_block;
+	logic [11:0] format_halves;
+	logic [4:0] format_entry;
+	logic format_fits, format_in_list, format_id;
+	logic [7:0] format_byte;
 
 	// An extended image lists the length of each track, a standard one has one for all.
 	track_pages = image_edsk[i_current_drive] ? buff_data_in : i_track_size;
@@ -529,6 +529,28 @@ always @(posedge clk_sys) begin : fdc
 	data_bad = !i_write && ((sector_st1[ds0][side][5] && sector_st2[ds0][side][5]) ||
 	                        sector_n[ds0][side] != i_n ||
 	                        sector_length[ds0][side] < TRANSFER_SIZE(sector_n[ds0][side]));
+
+	// FORMAT writes a track's block from byte &14 of its Track-Info to the end of the
+	// last sector: N, SC, GPL and D, the list of 29 sectors, then D in every field. The
+	// CPU sends the C, H, R and N of each sector. i_seek_pos tells which byte is next.
+	// The image cannot grow, so the block limits what a track can hold.
+	format_block = track_block[ds0][side];
+	format_halves = i_sc[4:0] << i_n[2:0]; //128 bytes each
+	format_fits = i_sc <= 29 && !i_n[7:3] && format_halves[11:1] + format_halves[0] < format_block.pages;
+	format_entry = i_seek_pos[7:3] - 5'd3;
+	format_in_list = i_seek_pos[23:8] == format_block.offset && i_seek_pos[7:3] >= 3;
+	format_id = format_in_list && format_entry < i_sc && !i_seek_pos[2];
+	if (i_seek_pos[23:8] != format_block.offset) format_byte = i_d;
+	else if (format_in_list)
+		format_byte = format_entry >= i_sc ? 8'd0 :
+		              i_seek_pos[2:0] == 6 ? {i_n == 0, 7'd0} :
+		              i_seek_pos[2:0] == 7 ? 8'd1 << i_n[2:0] >> 1 : 8'd0;
+	else case (i_seek_pos[1:0])
+		0: format_byte = i_n;
+		1: format_byte = i_sc;
+		2: format_byte = i_gpl;
+		3: format_byte = i_d;
+	endcase
 
 	buff_wr <= 0;
 	buff_wait <= 0;
@@ -897,6 +919,7 @@ always @(posedge clk_sys) begin : fdc
 			status[0] <= 8'h48;
 			status[1] <= 0;
 			status[2] <= 0;
+			if (i_format) image_trackinfo_dirty[ds0] <= 1; //the new header may be stored
 			state <= COMMAND_READ_RESULTS;
 		end else
 		case(state)
@@ -1092,35 +1115,35 @@ always @(posedge clk_sys) begin : fdc
 			begin
 				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
-				{i_rtrack, i_write, i_rw_deleted} <= 3'b100;
+				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b0100;
 			end
 
 			COMMAND_WRITE_DATA:
 			begin
 				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
-				{i_rtrack, i_write, i_rw_deleted} <= 3'b010;
+				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b0010;
 			end
 
 			COMMAND_WRITE_DELETED_DATA:
 			begin
 				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
-				{i_rtrack, i_write, i_rw_deleted} <= 3'b011;
+				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b0011;
 			end
 
 			COMMAND_READ_DATA:
 			begin
 				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
-				{i_rtrack, i_write, i_rw_deleted} <= 3'b000;
+				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b0000;
 			end
 
 			COMMAND_READ_DELETED_DATA:
 			begin
 				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
-				{i_rtrack, i_write, i_rw_deleted} <= 3'b001;
+				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b0001;
 			end
 
 			// READ DATA, READ DELETED DATA, WRITE DATA, WRITE DELETED DATA and READ
@@ -1245,7 +1268,7 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_RW_TRANSFER:
 			if (!sd_busy_sector & sd_rd_sector == 2'b00 & sd_wr_sector == 2'b00) begin
 				if (!i_bytes_to_read) begin
-					//end of the current sector, with i_seek_pos one past its last byte
+					//end of the current sector or format, with i_seek_pos one past its last byte
 					if (i_data_bad) begin
 						status[1][5] <= 1;
 						status[2][5] <= 1;
@@ -1254,7 +1277,11 @@ always @(posedge clk_sys) begin : fdc
 						i_write_prev <= 0;
 						sd_wr_sector[ds0] <= 1;
 					end
-					state <= COMMAND_RW_NEXT;
+					state <= i_format ? COMMAND_FORMAT_END : COMMAND_RW_NEXT;
+				end else if (i_format && !format_id) begin
+					buff_wr <= 1;
+					buff_data_out <= format_byte;
+					state <= COMMAND_RW_STORED;
 				end else if (!i_timeout) begin
 					status[0] <= 8'h40;
 					status[1][4] <= 1; //overrun
@@ -1289,6 +1316,7 @@ always @(posedge clk_sys) begin : fdc
 				end else if (i_write & ~old_wr & wr & a0) begin
 					buff_wr <= i_sector_size != 0; //an image may store less than the field
 					buff_data_out <= din;
+					if (i_format && &i_seek_pos[1:0]) i_r <= i_r + 1'd1; //one more sector
 					i_timeout <= OVERRUN_TIMEOUT;
 					m_status[UPD765_MAIN_RQM] <= 0;
 					state <= COMMAND_RW_STORED;
@@ -1360,66 +1388,72 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_FORMAT_TRACK:
 			begin
 				int_state <= '{ 0, 0 };
-				if (~old_wr & wr & a0) begin
-					ds0 <= din[0];
-					state <= COMMAND_FORMAT_TRACK1;
+				state <= COMMAND_FORMAT_SETUP;
+				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b1010;
+			end
+
+			COMMAND_FORMAT_SETUP:
+			if (~old_wr & wr & a0) begin
+				i_substate <= i_substate + 1'd1;
+				case (i_substate)
+					0: begin
+							ds0 <= din[0];
+							hds <= din[2];
+						end
+					1: i_n <= din;
+					2: i_sc <= din;
+					3: i_gpl <= din;
+					default: begin
+							i_d <= din;
+							i_substate <= 0;
+							status[0] <= 0;
+							status[1] <= 0;
+							status[2] <= 0;
+							// The result has the C of the last command, H = 4, the number of
+							// sectors in R, and N.
+							i_h <= 8'd4;
+							i_r <= 0;
+							if (!drive_ready[ds0]) begin
+								status[0] <= 8'h48;
+								state <= COMMAND_READ_RESULTS;
+							end else
+								state <= COMMAND_FORMAT_START;
+						end
+				endcase
+			end
+
+			// MODEL LIMIT [FDC-FORMAT]: a layout that does not fit in the image is
+			// refused like a write-protected disk.
+			COMMAND_FORMAT_START:
+			begin
+				m_status[UPD765_MAIN_RQM] <= 0;
+				if (!image_trackinfo_dirty[ds0]) begin
+					if (image_wp[ds0] || !format_fits) begin
+						status[0] <= 8'h40;
+						status[1] <= 8'h02; //not writeable
+						state <= COMMAND_READ_RESULTS;
+					end else if (index_passed) begin
+						i_seek_pos <= {format_block.offset, 8'h14};
+						i_sector_size <= 16'hEC + {format_halves, 7'd0};
+						i_bytes_to_read <= 16'hEC + {format_halves, 7'd0};
+						i_timeout <= OVERRUN_TIMEOUT;
+						i_data_bad <= 0;
+						m_status[UPD765_MAIN_EXM] <= 1;
+						state <= COMMAND_RW_LOAD;
+					end
 				end
 			end
 
-			COMMAND_FORMAT_TRACK1: //doesn't modify the media
-			if (~old_wr & wr & a0) begin
-				i_n <= din;
-				state <= COMMAND_FORMAT_TRACK2;
-			end
-
-			COMMAND_FORMAT_TRACK2:
-			if (~old_wr & wr & a0) begin
-				i_sc <= din;
-				state <= COMMAND_FORMAT_TRACK3;
-			end
-
-			COMMAND_FORMAT_TRACK3:
-			if (~old_wr & wr & a0) begin
-				//i_gpl <= din;
-				state <= COMMAND_FORMAT_TRACK4;
-			end
-
-			COMMAND_FORMAT_TRACK4:
-			if (~old_wr & wr & a0) begin
-				//i_d <= din;
-				m_status[UPD765_MAIN_EXM] <= 1;
-				state <= COMMAND_FORMAT_TRACK5;
-			end
-
-			COMMAND_FORMAT_TRACK5:
-			if (!i_sc) begin
-				status[0] <= 0;
-				status[1] <= 0;
-				status[2] <= 0;
-				state <= COMMAND_READ_RESULTS;
-			end else	if (~old_wr & wr & a0) begin
-				i_c <= din;
-				state <= COMMAND_FORMAT_TRACK6;
-			end
-
-			COMMAND_FORMAT_TRACK6:
-			if (~old_wr & wr & a0) begin
-				i_h <= din;
-				state <= COMMAND_FORMAT_TRACK7;
-			end
-
-			COMMAND_FORMAT_TRACK7:
-			if (~old_wr & wr & a0) begin
-				i_r <= din;
-				state <= COMMAND_FORMAT_TRACK8;
-			end
-
-			COMMAND_FORMAT_TRACK8:
-			if (~old_wr & wr & a0) begin
-				i_n <= din;
-				i_sc <= i_sc - 1'd1;
-				i_r <= i_r + 1'd1;
-				state <= COMMAND_FORMAT_TRACK5;
+			// The command ends at an index pulse. The drive then loads the new layout.
+			COMMAND_FORMAT_END:
+			if (!sd_busy_sector && sd_rd_sector == 2'b00 && sd_wr_sector == 2'b00) begin
+				if (index_passed) begin
+					image_trackinfo_dirty[ds0] <= 1;
+					state <= COMMAND_READ_RESULTS;
+				end
+			end else if (sd_busy_sector) begin
+				sd_rd_sector <= 0;
+				sd_wr_sector <= 0;
 			end
 
 			COMMAND_SCAN_EQUAL:

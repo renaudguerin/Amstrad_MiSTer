@@ -74,6 +74,7 @@ struct Disk {
 struct Result {
     Bytes data;
     std::vector<unsigned> status;
+    unsigned sent = 0;  // bytes that the command took from the CPU
     bool finished = false;
 };
 
@@ -186,10 +187,10 @@ public:
     // Byte `i` that a WRITE DATA command sends.
     static std::uint8_t written(unsigned i) { return 0x5a + i + i / 256; }
 
-    // Follows the MSR to the end of a command.
-    Result finish(std::uint64_t limit, unsigned stop_after = ~0u) {
+    // Follows the MSR to the end of a command. The CPU sends `bytes` when it has
+    // any, and stops answering after them.
+    Result finish(std::uint64_t limit, unsigned stop_after = ~0u, const Bytes& bytes = {}) {
         Result result;
-        unsigned sent = 0;
         const std::uint64_t end = now + limit;
         while (now < end) {
             const unsigned phase = msr() & 0xf0;
@@ -197,8 +198,10 @@ public:
                 result.data.push_back(in(true));
                 if (result.data.size() == stop_after) return result;
             } else if (phase == 0xb0) {
+                if (!bytes.empty() && result.sent == bytes.size()) continue;
                 d.a0 = 1;
-                d.din = written(sent++);
+                d.din = bytes.empty() ? written(result.sent) : bytes[result.sent];
+                ++result.sent;
                 d.nWR = 0;
                 clocks(32);
                 d.nWR = 1;

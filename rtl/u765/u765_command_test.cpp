@@ -1,5 +1,6 @@
 // What sector commands transfer and which seven result bytes end them, per track
-// layout [FDC-SECTORS]. u765_machine.h describes the host.
+// layout [FDC-SECTORS], and what FORMAT TRACK leaves in the image [FDC-FORMAT].
+// u765_machine.h describes the host.
 //
 // Expected values come from Kevin Thacker's uPD765 exerciser (2002), whose name
 // for the test follows each case. Cases marked NEC follow the uPD765A data sheet.
@@ -441,6 +442,162 @@ void slow_host(unsigned opcode) {
         if (r.data.at(i) != stored_byte(0, i / 512, i % 512)) fail("wrong byte " + std::to_string(i));
 }
 
+// FORMAT TRACK. Everything a track needs is in its block of the image, so the new
+// layout must fit there. The expected bytes follow the EDSK specification. The
+// result comes from format1 and format_nr: H is 4 and R counts the sectors.
+struct Format {
+    unsigned side, n, count;
+    unsigned gap = 0x4a, filler = 0xe5;
+};
+
+Bytes new_ids(const Format& f) {
+    Bytes ids;
+    for (unsigned s = 0; s < f.count; ++s)
+        for (unsigned v : {7u, f.side, 0x90u + (s * 5) % 32, f.n}) ids.push_back(v);
+    return ids;
+}
+
+void send_format(Machine& m, const Format& f) {
+    for (unsigned v : {0x4du, 1u | f.side << 2, f.n, f.count, f.gap, f.filler}) m.out(v, "FORMAT");
+}
+
+Bytes formatted(const Floppy& disk, unsigned at, const Format& f) {
+    Bytes image = disk.image;
+    const Bytes ids = new_ids(f);
+    const unsigned size = 128 << f.n;
+    image[at + 0x14] = f.n;
+    image[at + 0x15] = f.count;
+    image[at + 0x16] = f.gap;
+    image[at + 0x17] = f.filler;
+    std::fill_n(image.begin() + at + 0x18, 232, 0);
+    for (unsigned s = 0; s < f.count; ++s) {
+        std::copy_n(ids.begin() + 4 * s, 4, image.begin() + at + 0x18 + 8 * s);
+        image[at + 0x1e + 8 * s] = size & 255;
+        image[at + 0x1f + 8 * s] = size >> 8;
+    }
+    std::fill_n(image.begin() + at + 256, f.count * size, f.filler);
+    return image;
+}
+
+void differs(const Bytes& got, const Bytes& expected) {
+    for (unsigned i = 0; i < expected.size(); ++i)
+        if (got.at(i) != expected[i]) {
+            char text[80];
+            std::snprintf(text, sizeof text, "image byte %x is %02x, expected %02x", i, got[i], expected[i]);
+            fail(text);
+        }
+}
+
+// Each new sector then reads as filler, takes a write and returns it.
+void use_sectors(Machine& m, const Format& f, Bytes expected, unsigned at) {
+    const Bytes ids = new_ids(f);
+    const unsigned size = 128 << f.n, moved = f.n ? size : 80, unit = 1 | f.side << 2;
+    for (unsigned s : {0u, f.count - 1}) {
+        const unsigned c = ids[4 * s], h = ids[4 * s + 1], r = ids[4 * s + 2];
+        const auto send = [&](unsigned opcode) {
+            for (unsigned v : {opcode, unit, c, h, r, f.n, r, 0x2au, 0xffu}) m.out(v, "command");
+            return m.finish(3 * Machine::revolution);
+        };
+        const std::vector<unsigned> good{0x40 | unit, 0x80, 0, c, h, r, f.n};
+        Result got = send(0x46);
+        expect_status(got, good);
+        if (got.data != Bytes(moved, f.filler)) fail("a new sector does not hold the filler");
+        expect_status(send(0x45), good);
+        got = send(0x46);
+        expect_status(got, good);
+        for (unsigned i = 0; i < moved; ++i) {
+            if (got.data.at(i) != Machine::written(i)) fail("a new sector loses a write");
+            expected[at + 256 + s * size + i] = Machine::written(i);
+        }
+    }
+    m.settle("use");
+    differs(m.media[1], expected);
+}
+
+void format(std::vector<Track> tracks, const Format& f, bool standard = false, unsigned spare = 0) {
+    Floppy disk(std::move(tracks));
+    // `spare` more pages belong to the block of side 0, which is the last one.
+    disk.image.resize(disk.image.size() + 256 * spare, 0x33);
+    disk.image[0x34] += spare;
+    unsigned at = 256;
+    if (f.side) at += 256 * disk.image[0x34];
+    if (standard) {
+        disk.put(0, "MV - CPCEMU Disk-File\r\n");
+        disk.image[0x33] = disk.image[0x34];
+        disk.image[0x34] = disk.image[0x35] = 0;
+    }
+    Machine m;
+    insert(m, disk);
+    send_format(m, f);
+    const Result r = m.finish(6 * Machine::revolution, ~0u, new_ids(f));
+    m.settle("format");
+    expect_status(r, {1 | f.side << 2, 0, 0, 0, 4, f.count, f.n});
+    if (r.sent != 4 * f.count) fail("took " + std::to_string(r.sent) + " ID bytes");
+    const Bytes expected = formatted(disk, at, f);
+    differs(m.media[1], expected);
+    if (f.count) use_sectors(m, f, expected, at);
+}
+
+// The image cannot grow, so a layout that does not fit is refused like a
+// write-protected disk (MODEL).
+void format_refused(std::vector<Track> tracks, const Format& f, bool protect = false) {
+    const Floppy disk(std::move(tracks));
+    Machine m;
+    m.d.img_wp = protect;
+    insert(m, disk);
+    send_format(m, f);
+    const Result r = m.finish(3 * Machine::revolution, ~0u, new_ids(f));
+    m.settle("format");
+    expect_status(r, {0x41 | f.side << 2, 2, 0, 0, 4, 0, f.n});
+    if (r.sent) fail("took ID bytes");
+    differs(m.media[1], disk.image);
+}
+
+void format_not_ready() {
+    Machine m;
+    insert(m, data_disk());
+    m.d.motor = 0;
+    send_format(m, {0, 2, 9});
+    const Result r = m.finish(100000, ~0u, new_ids({0, 2, 9}));
+    expect_status(r, {0x49, 0, 0, 0, 4, 0, 2});  // format_nr
+    if (r.sent) fail("took ID bytes");
+}
+
+// The CPU stops in the middle of the IDs. The track keeps its old layout.
+void format_overrun() {
+    Machine m;
+    insert(m, data_disk());
+    send_format(m, {0, 2, 9});
+    const Result r = m.finish(6 * Machine::revolution, ~0u, Bytes(10, 1));
+    expect_status(r, {0x41, 0x10, 0, 0, 4, 2, 2});
+    m.settle("overrun");
+    differs(m.media[1], data_disk().image);
+    for (unsigned v : {0x46u, 1u, 0x0bu, 0u, 0xc1u, 2u, 0xc1u, 0x2au, 0xffu}) m.out(v, "read");
+    expect_status(m.finish(3 * Machine::revolution), {0x41, 0x80, 0, 0x0b, 0, 0xc1, 2});
+}
+
+// The motor stops when the new header is in the image and the filler is not. The
+// controller then uses the layout that the image has.
+void format_motor_off() {
+    const Format f{0, 2, 9};
+    Machine m;
+    insert(m, data_disk());
+    send_format(m, f);
+    const Bytes ids = new_ids(f);
+    unsigned sent = 0;
+    for (const std::uint64_t limit = m.now + 3 * Machine::revolution; !m.d.sd_wr;) {
+        if (m.now > limit) fail("no write request");
+        if ((m.msr() & 0xf0) == 0xb0 && sent < ids.size()) m.out(ids[sent++], "ID");
+    }
+    m.d.motor = 0;
+    const Result r = m.finish(400000);
+    if (r.status.size() != 7 || r.status[0] != 0x49) fail("got " + Machine::text(r));
+    m.settle("motor off");
+    m.d.motor = 2;
+    for (unsigned v : {0x46u, 1u, 7u, 0u, 0x90u, 2u, 0x90u, 0x2au, 0xffu}) m.out(v, "read");
+    expect_status(m.finish(3 * Machine::revolution), {0x41, 0x80, 0, 7, 0, 0x90, 2});
+}
+
 }  // namespace
 
 int main() {
@@ -464,5 +621,25 @@ int main() {
     tests.push_back({"write_protected", write_protected});
     tests.push_back({"read_slow_host", [] { slow_host(0x46); }});
     tests.push_back({"track_slow_host", [] { slow_host(0x42); }});
+    const Track nine = ids(0, 0, 1, 9), back = ids(0, 1, 1, 9);
+    const auto add = [&](const char* name, std::function<void()> run) { tests.push_back({name, run}); };
+    add("format_side_0", [=] { format({nine, back}, {0, 2, 9}); });
+    add("format_side_1", [=] { format({nine, back}, {1, 2, 9}); });
+    add("format_standard_image", [=] { format({nine, back}, {1, 2, 9}, true); });
+    add("format_fewer_sectors", [=] { format({nine, back}, {0, 2, 8, 0x50, 0x00}); });
+    add("format_larger_sectors", [=] { format({nine, back}, {0, 3, 4}); });
+    add("format_most_sectors", [=] { format({nine, back}, {0, 0, 29, 0x1a}); });
+    add("format_no_sectors", [=] { format({nine, back}, {0, 2, 0}); });
+    add("format_unformatted_track", [=] { format({Track()}, {0, 2, 10}, false, 24); });
+    add("format_ten_sectors_refused", [=] { format_refused({nine, back}, {0, 2, 10}); });
+    add("format_one_page_over_refused", [=] { format_refused({nine, back}, {0, 1, 19}); });
+    add("format_half_page_over_refused", [=] { format_refused({ids(0, 0, 1, 4, 0), back}, {0, 0, 5}); });
+    add("format_no_room_refused", [=] { format_refused({nine, Track()}, {1, 2, 9}); });
+    add("format_n_8_refused", [=] { format_refused({nine, back}, {0, 8, 1}); });
+    add("format_thirty_refused", [=] { format_refused({nine, back}, {0, 0, 30}); });
+    add("format_write_protected", [=] { format_refused({nine, back}, {0, 2, 9}, true); });
+    add("format_not_ready", format_not_ready);
+    add("format_overrun", format_overrun);
+    add("format_motor_off", format_motor_off);
     return run_tests("u765_command_", tests);
 }
