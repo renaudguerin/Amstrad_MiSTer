@@ -141,7 +141,7 @@ def allowed(path):
     if path in TOP | PUBLIC_DOCS | PUBLIC_GITHUB | PUBLIC_SCRIPTS | PUBLIC_SIM_DOCS | PUBLIC_ROMS | PUBLIC_RTL_ASSETS:
         return True
     if path.startswith("rtl/"):
-        return Path(path).suffix in {".v", ".sv", ".vhd", ".qip", ".cpp"} or Path(path).name in {"Makefile", ".gitignore"}
+        return Path(path).suffix in {".v", ".sv", ".vhd", ".qip", ".cpp", ".h"} or Path(path).name in {"Makefile", ".gitignore"}
     if path.startswith("sys/"):
         return Path(path).suffix in {".v", ".sv", ".vhd", ".vh", ".qip", ".tcl", ".sdc"}
     if path.startswith("scripts/ci/"):
