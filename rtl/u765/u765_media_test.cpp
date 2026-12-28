@@ -377,6 +377,7 @@ int main() {
         {"eject_b_during_read_data", [] { change_during_command(0x46, nullptr); }},
         {"replace_b_during_write_data", [] { change_during_command(0x45, &disk_new); }},
         {"eject_b_during_write_data", [] { change_during_command(0x45, nullptr); }},
+        {"replace_b_during_write_deleted_data", [] { change_during_command(0x49, &disk_new); }},
         {"replace_b_during_read_id", [] { change_during_command(0x4a, &disk_new); }},
         {"eject_b_during_read_id", [] { change_during_command(0x4a, nullptr); }},
         {"replace_b_during_format", [] { change_during_command(0x4d, &disk_new); }},

@@ -55,7 +55,7 @@ struct Floppy : Disk {
                 continue;
             }
             const unsigned at = image.size();
-            image.resize(at + 256);
+            image.resize(at + (track.size() > 29 ? 512 : 256));  // room for a longer list
             put(at, "Track-Info\r\n");
             image[at + 0x11] = side;
             image[at + 0x14] = 2;
@@ -140,6 +140,8 @@ void check(const Case& test) {
     unsigned at = 0;
     for (const Field& field : test.fields) {
         const unsigned stored = disk.tracks[field.side][field.index].bytes();
+        if (write)  // a new address mark and CRC
+            std::fill_n(expected.begin() + disk.offsets[field.side][0] - 232 + 8 * field.index + 4, 2, 0);
         for (unsigned i = 0; i < field.bytes; ++i, ++at) {
             if (write) {
                 expected[disk.offsets[field.side][field.index] + i] = Machine::written(at);
@@ -347,6 +349,54 @@ void single_density() {
     if (m.media[1] != disk.image) fail("the disk was written");
 }
 
+void differs(const Bytes& got, const Bytes& expected) {
+    for (unsigned i = 0; i < expected.size(); ++i)
+        if (got.at(i) != expected[i]) {
+            char text[80];
+            std::snprintf(text, sizeof text, "image byte %x is %02x, expected %02x", i, got[i], expected[i]);
+            fail(text);
+        }
+}
+
+// A write also writes the address mark and the CRC of the data field, which the image
+// keeps in ST1 and ST2 of the sector list. The first case is test_write2.
+void write_marks(unsigned opcode, const Track& track, unsigned first, unsigned count, bool standard) {
+    Floppy disk({track, ids(0, 1, 0x41, 9)});
+    if (standard) {
+        disk.put(0, "MV - CPCEMU Disk-File\r\n");
+        disk.image[0x33] = disk.image[0x34];
+        disk.image[0x34] = disk.image[0x35] = 0;
+    }
+    Machine m;
+    insert(m, disk);
+    const unsigned c = track[0].c, r = track[first].r, end = track[first + count - 1].r;
+    const auto send = [&](unsigned op) {
+        for (unsigned v : {op, 1u, c, 0u, r, 2u, end, 0x2au, 0xffu}) m.out(v, "command");
+        return m.finish(20 * Machine::revolution);
+    };
+    expect_status(send(opcode), {0x41, 0x80, 0, c, 0, end, 2});
+    m.settle("write");
+    Bytes expected = disk.image;
+    for (unsigned s = 0; s < count; ++s) {
+        for (unsigned i = 0; i < 512; ++i)
+            expected[disk.offsets[0][first + s] + i] = Machine::written(512 * s + i);
+        if (first + s >= 29) continue;  // the list has no room for it
+        expected[256 + 0x18 + 8 * (first + s) + 4] = 0;
+        expected[256 + 0x18 + 8 * (first + s) + 5] = opcode == 0x49 ? 0x40 : 0;
+    }
+    differs(m.media[1], expected);
+    if (first >= 29) return;
+    // The matching read command then gets all of it.
+    const Result back = send(opcode == 0x49 ? 0x4c : 0x46);
+    expect_status(back, {0x41, 0x80, 0, c, 0, end, 2});
+    for (unsigned i = 0; i < 512 * count; ++i)
+        if (back.data.at(i) != Machine::written(i)) fail("reads back wrong");
+    if (opcode == 0x49) {
+        const Result other = send(0x46);  // READ DATA stops after the first deleted sector
+        expect_status(other, {1, 0, 0x40, c, 0, r, 2});
+    }
+}
+
 // The CPU does not answer, so the command ends in an overrun (read_data_ov,
 // test_write_ov). The motor stops instead: the drive is not ready (read_data_rc;
 // MODEL for the others, where the exerciser records no result).
@@ -496,15 +546,6 @@ Bytes formatted(Bytes image, unsigned at, const Format& f, bool standard = false
     }
     std::fill_n(image.begin() + at + 256, f.count * size, f.filler);
     return image;
-}
-
-void differs(const Bytes& got, const Bytes& expected) {
-    for (unsigned i = 0; i < expected.size(); ++i)
-        if (got.at(i) != expected[i]) {
-            char text[80];
-            std::snprintf(text, sizeof text, "image byte %x is %02x, expected %02x", i, got[i], expected[i]);
-            fail(text);
-        }
 }
 
 // Each new sector then reads as filler, takes a write and returns it.
@@ -670,6 +711,19 @@ int main() {
     tests.push_back({"not_ready", not_ready});
     tests.push_back({"read_id_keeps_the_id", read_id_keeps_the_id});
     tests.push_back({"single_density", single_density});
+    const Track plain = ids(0, 0, 0x41, 9);
+    Track damaged = plain, thirty = ids(0, 0, 1, 30);
+    damaged[3].st1 = damaged[3].st2 = 0x20;
+    const auto marks = [&](const char* name, unsigned opcode, const Track& track, unsigned first,
+                           unsigned count, bool standard = false) {
+        tests.push_back({name, [=] { write_marks(opcode, track, first, count, standard); }});
+    };
+    marks("write_deleted_mark", 0x49, plain, 0, 1);
+    marks("write_deleted_marks", 0x49, plain, 2, 3);
+    marks("write_deleted_mark_in_a_standard_image", 0x49, plain, 8, 1, true);
+    marks("write_removes_deleted_marks", 0x45, deleted_marks(), 0, 4);
+    marks("write_repairs_the_crc", 0x45, damaged, 3, 1);
+    marks("write_sector_30", 0x49, thirty, 29, 1);
     const std::vector<unsigned> read{0x46, 1, 0x0b, 0, 0xc1, 2, 0xc1, 0x2a, 0xff};
     std::vector<unsigned> write = read;
     write[0] = 0x45;

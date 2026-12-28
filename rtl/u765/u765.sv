@@ -22,7 +22,6 @@
 //`define U765_DEBUG 1
 //TODO:
 //GAP, CRC generation
-//WRITE DELETE should write the Deleted Address Mark to the SectorInfo
 //SCAN commands
 
 //for accurate head stepping rate, set CYCLES to cycles/ms
@@ -119,11 +118,12 @@ typedef enum
  COMMAND_RW_LOAD,
  COMMAND_RW_TRANSFER,
  COMMAND_RW_STORED,
+ COMMAND_RW_MARK,
  COMMAND_RW_NEXT,
 
  COMMAND_FORMAT_START,
  COMMAND_FORMAT_END,
- COMMAND_READ_ID_SEARCH, // 16, last state that needs the disk
+ COMMAND_READ_ID_SEARCH, // last state that needs the disk
 
  COMMAND_READ_ID,
  COMMAND_READ_ID1,
@@ -431,6 +431,7 @@ always @(posedge clk_sys) begin : fdc
 	reg [15:0] i_track_offset;
 	reg [19:0] i_timeout;
 	reg i_format, i_rtrack, i_write, i_rw_deleted;
+	reg i_mark; //WRITE: storing the address mark and not the data
 	reg i_data_bad; //the data CRC of the current sector
 	reg [7:0] status[4]; //st0-3
 	state_t state;
@@ -471,6 +472,7 @@ always @(posedge clk_sys) begin : fdc
 	logic [11:0] format_halves;
 	logic [4:0] format_entry;
 	logic format_fits, format_in_list, format_id;
+	logic own_byte; //the controller supplies the next byte to store, not the CPU
 	logic [7:0] format_byte;
 
 	// An extended image lists the length of each track, a standard one has one for all.
@@ -550,6 +552,8 @@ always @(posedge clk_sys) begin : fdc
 		2: format_byte = i_gpl;
 		3: format_byte = i_d;
 	endcase
+
+	own_byte = i_mark || (i_format && !format_id);
 
 	buff_wr <= 0;
 	buff_wait <= 0;
@@ -918,7 +922,7 @@ always @(posedge clk_sys) begin : fdc
 			status[0] <= 8'h48;
 			status[1] <= 0;
 			status[2] <= 0;
-			if (i_format) image_trackinfo_dirty[ds0] <= 1; //the new header may be stored
+			if (i_format | i_mark) image_trackinfo_dirty[ds0] <= 1; //the new header may be stored
 			state <= COMMAND_READ_RESULTS;
 		end else
 		case(state)
@@ -931,6 +935,8 @@ always @(posedge clk_sys) begin : fdc
 					i_mt <= din[7];
 					i_mfm <= din[6];
 					i_sk <= din[5];
+					i_format <= 0;
+					i_mark <= 0;
 
 `ifdef U765_DEBUG
 					dbg_cmd <= din;
@@ -1063,7 +1069,6 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_READ_ID:
 			begin
 				int_state <= '{ 0, 0 };
-				i_format <= 0;
 				state <= COMMAND_READ_ID1;
 			end
 
@@ -1115,35 +1120,35 @@ always @(posedge clk_sys) begin : fdc
 			begin
 				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
-				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b0100;
+				{i_rtrack, i_write, i_rw_deleted} <= 3'b100;
 			end
 
 			COMMAND_WRITE_DATA:
 			begin
 				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
-				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b0010;
+				{i_rtrack, i_write, i_rw_deleted} <= 3'b010;
 			end
 
 			COMMAND_WRITE_DELETED_DATA:
 			begin
 				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
-				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b0011;
+				{i_rtrack, i_write, i_rw_deleted} <= 3'b011;
 			end
 
 			COMMAND_READ_DATA:
 			begin
 				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
-				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b0000;
+				{i_rtrack, i_write, i_rw_deleted} <= 3'b000;
 			end
 
 			COMMAND_READ_DELETED_DATA:
 			begin
 				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
-				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b0001;
+				{i_rtrack, i_write, i_rw_deleted} <= 3'b001;
 			end
 
 			// READ DATA, READ DELETED DATA, WRITE DATA, WRITE DELETED DATA and READ
@@ -1268,7 +1273,7 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_RW_TRANSFER:
 			if (!sd_busy_sector & sd_rd_sector == 2'b00 & sd_wr_sector == 2'b00) begin
 				if (!i_bytes_to_read) begin
-					//end of the current sector or format, with i_seek_pos one past its last byte
+					//end of the current sector, mark or format, with i_seek_pos one past its last byte
 					if (i_data_bad) begin
 						status[1][5] <= 1;
 						status[2][5] <= 1;
@@ -1277,10 +1282,10 @@ always @(posedge clk_sys) begin : fdc
 						i_write_prev <= 0;
 						sd_wr_sector[ds0] <= 1;
 					end
-					state <= i_format ? COMMAND_FORMAT_END : COMMAND_RW_NEXT;
-				end else if (i_format && !format_id) begin
+					state <= i_format ? COMMAND_FORMAT_END : i_write ? COMMAND_RW_MARK : COMMAND_RW_NEXT;
+				end else if (own_byte) begin
 					buff_wr <= 1;
-					buff_data_out <= format_byte;
+					buff_data_out <= !i_mark ? format_byte : i_seek_pos[0] ? {1'b0, i_rw_deleted, 6'd0} : 8'd0;
 					state <= COMMAND_RW_STORED;
 				end else if (!i_timeout) begin
 					status[0] <= 8'h40;
@@ -1348,6 +1353,27 @@ always @(posedge clk_sys) begin : fdc
 				end else begin
 					state <= COMMAND_RW_TRANSFER;
 				end
+			end
+
+			// A write gives the field a new address mark and CRC. The sector list has them
+			// as ST1 and ST2, so the image and the loaded track need a change when they
+			// differ. The list has room for 29 sectors.
+			COMMAND_RW_MARK:
+			if (!sd_busy_sector && sd_rd_sector == 2'b00 && sd_wr_sector == 2'b00) begin
+				state <= COMMAND_RW_NEXT;
+				if (i_mark) begin
+					i_mark <= 0;
+					image_trackinfo_dirty[ds0] <= 1;
+				end else if (i_sector < 29 && {sector_st1[ds0][side], sector_st2[ds0][side]} != {9'd0, i_rw_deleted, 6'd0}) begin
+					i_mark <= 1;
+					i_seek_pos <= {block_offset[ds0][side], i_sector[4:0] + 5'd3, 3'd4};
+					i_sector_size <= 2;
+					i_bytes_to_read <= 2;
+					state <= COMMAND_RW_LOAD;
+				end
+			end else if (sd_busy_sector) begin
+				sd_rd_sector <= 0;
+				sd_wr_sector <= 0;
 			end
 
 			//End of reading/writing sector, what's next?
