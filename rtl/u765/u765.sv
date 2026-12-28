@@ -80,6 +80,8 @@ localparam UPD765_MAIN_EXM = 5;
 localparam UPD765_MAIN_DIO = 6;
 localparam UPD765_MAIN_RQM = 7;
 
+localparam [7:3] ST0_READY           = 5'b11000;
+localparam [7:3] ST0_NOT_READY       = 5'b11001;
 localparam [7:3] ST0_SEEK_END        = 5'b00100;
 localparam [7:3] ST0_SEEK_NOT_READY  = 5'b01101;
 localparam [7:3] ST0_SEEK_NO_TRACK_0 = 5'b01110; // equipment check
@@ -404,6 +406,7 @@ always @(posedge clk_sys) begin : fdc
 	reg       i_seek_start[2];
 	reg       int_state[2]; //an interrupt waits for SENSE INTERRUPT STATUS
 	reg [7:3] int_st0[2];   //its ST0
+	reg [1:0] ready_seen;   //READY of each drive when it was last reported
 	reg [1:0] i_seek_busy;  //counts down after a SEEK or RECALIBRATE command
 
 	// sector search
@@ -470,7 +473,7 @@ always @(posedge clk_sys) begin : fdc
 	logic [1:0] track_ready;
 	logic executing, side, head_moves, id_passed, index_passed;
 	logic id_crc_bad, id_match, no_data_field, wrong_mark, data_bad;
-	logic [1:0] drive_ready, sector_ends, track_ends;
+	logic [1:0] drive_ready, seeking, sector_ends, track_ends;
 	logic [15:0] field_size, lookup_size;
 	logic [7:0] track_pages;
 	logic [15:0] lookup_offset, format_offset;
@@ -514,6 +517,8 @@ always @(posedge clk_sys) begin : fdc
 	// MODEL LIMIT [FDC-ONE-HEAD]: a drive with a one-sided disk has one head and
 	// ignores the side signal. Its tracks have no single-density (FM) marks.
 	drive_ready = motor & ready & {image_ready[1], image_ready[0]};
+	for (int i=0; i<2; i++)
+		seeking[i] = i_seek_start[i] || seek_state[i] == 1 || seek_state[i] == 2;
 	executing = state >= COMMAND_RW_START && state <= COMMAND_READ_ID_SEARCH;
 	side = hds & image_sides[ds0];
 	head_moves = i_byte_clk_en && i_current_drive == ds0 && i_secinfo_valid[ds0][side] &&
@@ -647,6 +652,8 @@ always @(posedge clk_sys) begin : fdc
 		ncn <= '{ 0, 0 };
 		pcn <= '{ 0, 0 };
 		int_state <= '{ 0, 0 };
+		int_st0 <= '{ 0, 0 };
+		ready_seen <= 0;
 		seek_state <= '{ 0, 0 };
 		i_seek_start <= '{ 0, 0 };
 		disk_changed <= '{ 0, 0 };
@@ -909,8 +916,9 @@ always @(posedge clk_sys) begin : fdc
 			end
 		end
 
-		m_status[UPD765_MAIN_D0B] <= i_seek_start[0] | seek_state[0] == 1 | seek_state[0] == 2 | int_state[0];
-		m_status[UPD765_MAIN_D1B] <= i_seek_start[1] | seek_state[1] == 1 | seek_state[1] == 2 | int_state[1];
+		// A drive shows busy until SENSE INTERRUPT STATUS takes the end of its seek.
+		m_status[UPD765_MAIN_D0B] <= seeking[0] | (int_state[0] & int_st0[0][5]);
+		m_status[UPD765_MAIN_D1B] <= seeking[1] | (int_state[1] & int_st0[1][5]);
 		// The controller still shows busy for some 35 us after these two commands
 		// (exerciser recal_nr). It takes the next command all the same.
 		if (i_byte_clk_en && i_seek_busy) i_seek_busy <= i_seek_busy - 1'd1;
@@ -949,6 +957,13 @@ always @(posedge clk_sys) begin : fdc
 					i_format <= 0;
 					i_mark <= 0;
 					i_seek_busy <= 0;
+					// MODEL LIMIT [FDC-READY]: any other command drops the interrupts
+					// that wait. SEEK and RECALIBRATE keep the end of the other seek.
+					if (din != 8'h08) begin
+						ready_seen <= drive_ready;
+						for (int i=0; i<2; i++)
+							if (!int_st0[i][5] || (din != 8'h07 && din != 8'h0F)) int_state[i] <= 0;
+					end
 
 `ifdef U765_DEBUG
 					dbg_cmd <= din;
@@ -974,8 +989,16 @@ always @(posedge clk_sys) begin : fdc
 						8'b000_01111: state <= COMMAND_SEEK;
 						default: state <= COMMAND_INVALID;
 					endcase
-				end else if(~old_rd & rd & a0) begin
-					m_data <= 8'hff;
+				end else begin
+					if (~old_rd & rd & a0) m_data <= 8'hff;
+					// Between commands a drive interrupts when its READY changes, once its
+					// last interrupt has been taken.
+					for (int i=0; i<2; i++)
+						if (!int_state[i] && !seeking[i] && drive_ready[i] != ready_seen[i]) begin
+							ready_seen[i] <= drive_ready[i];
+							int_state[i] <= 1;
+							int_st0[i] <= drive_ready[i] ? ST0_READY : ST0_NOT_READY;
+						end
 				end
 			end
 
@@ -1005,7 +1028,6 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SENSE_DRIVE_STATUS:
 			begin
-				int_state <= '{ 0, 0 };
 				if (~old_wr & wr & a0) begin
 					state <= COMMAND_SENSE_DRIVE_STATUS_RD;
 					m_status[UPD765_MAIN_DIO] <= 1;
@@ -1029,7 +1051,6 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SPECIFY:
 			begin
-				int_state <= '{ 0, 0 };
 				if (~old_wr & wr & a0) begin
 //					i_hut <= din[3:0];
 					i_srt <= din[7:4];
@@ -1086,7 +1107,6 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_READ_ID:
 			begin
-				int_state <= '{ 0, 0 };
 				state <= COMMAND_READ_ID1;
 			end
 
@@ -1136,35 +1156,30 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_READ_TRACK:
 			begin
-				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
 				{i_rtrack, i_write, i_rw_deleted} <= 3'b100;
 			end
 
 			COMMAND_WRITE_DATA:
 			begin
-				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
 				{i_rtrack, i_write, i_rw_deleted} <= 3'b010;
 			end
 
 			COMMAND_WRITE_DELETED_DATA:
 			begin
-				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
 				{i_rtrack, i_write, i_rw_deleted} <= 3'b011;
 			end
 
 			COMMAND_READ_DATA:
 			begin
-				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
 				{i_rtrack, i_write, i_rw_deleted} <= 3'b000;
 			end
 
 			COMMAND_READ_DELETED_DATA:
 			begin
-				int_state <= '{ 0, 0 };
 				state <= COMMAND_SETUP;
 				{i_rtrack, i_write, i_rw_deleted} <= 3'b001;
 			end
@@ -1431,7 +1446,6 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_FORMAT_TRACK:
 			begin
-				int_state <= '{ 0, 0 };
 				state <= COMMAND_FORMAT_SETUP;
 				{i_format, i_rtrack, i_write, i_rw_deleted} <= 4'b1010;
 			end
@@ -1502,7 +1516,6 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SCAN_EQUAL:
 			begin
-				int_state <= '{ 0, 0 };
 				if (~old_wr & wr & a0) begin
 					state <= COMMAND_IDLE;
 				end
@@ -1510,7 +1523,6 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SCAN_HIGH_OR_EQUAL:
 			begin
-				int_state <= '{ 0, 0 };
 				if (~old_wr & wr & a0) begin
 					state <= COMMAND_IDLE;
 				end
@@ -1518,7 +1530,6 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SCAN_LOW_OR_EQUAL:
 			begin
-				int_state <= '{ 0, 0 };
 				if (~old_wr & wr & a0) begin
 					state <= COMMAND_IDLE;
 				end
@@ -1613,7 +1624,6 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_INVALID:
 			begin
-				int_state <= '{ 0, 0 };
 				m_status[UPD765_MAIN_DIO] <= 1;
 				status[0] <= 8'h80;
 				state <= COMMAND_INVALID1;

@@ -402,6 +402,44 @@ void drive_status() {
     if (ready()) fail("ready with the motor off");
 }
 
+// A drive that becomes ready, or stops being ready, interrupts (sense_intr2). NEC: ST0
+// has C0, and NR if the drive is not ready now. SENSE INTERRUPT STATUS takes one event.
+void ready_interrupts() {
+    Machine m;
+    insert(m, data_disk());
+    m.d.motor = 0;
+    sense(m), sense(m);
+    expect_sense(sense(m), {0x80});
+    m.d.motor = 2;
+    m.clocks(1000);
+    if (m.msr() != 0x80) fail("a change of READY looks like a seek");
+    expect_sense(sense(m), {0xc1, 0});
+    expect_sense(sense(m), {0x80});
+    m.d.motor = 0;
+    expect_sense(sense(m), {0xc9, 0});
+    expect_sense(sense(m), {0x80});
+}
+
+// MODEL: a program that starts the motor and seeks finds the end of its seek, without
+// the change of READY before it.
+void ready_interrupt_before_a_command() {
+    Machine m;
+    insert(m, data_disk());
+    m.d.motor = 0;
+    sense(m), sense(m);
+    m.d.motor = 2;
+    m.clocks(1000);
+    for (unsigned v : {0x0fu, 1u, 3u}) m.out(v, "SEEK");
+    m.clocks(64 * 50000);
+    expect_sense(sense(m), {0x21, 3});
+    expect_sense(sense(m), {0x80});
+    m.d.motor = 0;
+    m.clocks(1000);
+    for (unsigned v : {0x04u, 1u}) m.out(v, "SENSE DRIVE STATUS");
+    m.finish(100000);
+    expect_sense(sense(m), {0x80});
+}
+
 // Without the MFM bit a command looks for single-density marks, and these disks have
 // none (read_id_low, read_data_low; MODEL for WRITE DATA).
 void single_density() {
@@ -784,6 +822,8 @@ int main() {
     tests.push_back({"recalibrate_steps", recalibrate_steps});
     tests.push_back({"recalibrate_not_ready", recalibrate_not_ready});
     tests.push_back({"drive_status", drive_status});
+    tests.push_back({"ready_interrupts", ready_interrupts});
+    tests.push_back({"ready_interrupt_before_a_command", ready_interrupt_before_a_command});
     tests.push_back({"single_density", single_density});
     const Track plain = ids(0, 0, 0x41, 9);
     Track damaged = plain, thirty = ids(0, 0, 1, 30);

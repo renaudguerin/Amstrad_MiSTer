@@ -2536,8 +2536,7 @@ to distinguish the two release times.
   redistributed, so the bench rebuilds its layouts.
 - **Open:** We have not run the exerciser on an original machine. A run on a CPC
   with a second drive and a blank disk would settle the values. The three SCAN
-  commands are not implemented, and neither are the interrupts for a change of
-  READY. FORMAT TRACK ignores a clear MFM bit and writes a double-density track,
+  commands are not implemented. FORMAT TRACK ignores a clear MFM bit and writes a double-density track,
   because a DSK file cannot say that a track is single density.
 
 ### FDC-FORMAT
@@ -2582,6 +2581,23 @@ to distinguish the two release times.
   `drive_status`.
 - **Open:** How long CB stays set on a real controller. A loop that reads the status
   register after a RECALIBRATE would show it.
+
+### FDC-READY
+
+- **Rule:** Between commands the controller polls the drives. A drive that becomes
+  ready, or stops being ready, interrupts. SENSE INTERRUPT STATUS then returns
+  ST0 = C0, with NR set if the drive is not ready, and takes one event for each
+  command. These events do not show in the drive-busy bits of the main status.
+- **Basis:** The uPD765A data sheet, and `sense_intr2` of the exerciser that
+  FDC-SECTORS describes.
+- **Inferred:** Any other command drops an event that waits. A program that starts the
+  motor and seeks then finds the end of its seek first. The data sheet does not say
+  what happens to the event. A real motor also takes time to reach READY, and here it
+  is ready at once.
+- **Tested by:** `u765-test`, cases `ready_interrupts` and
+  `ready_interrupt_before_a_command`.
+- **Open:** On a real CPC, start the motor, wait a second, send SEEK, then read SENSE
+  INTERRUPT STATUS until it returns 80. The list of results settles the inferred rule.
 
 ### FDC-ONE-HEAD
 
