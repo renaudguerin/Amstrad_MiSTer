@@ -82,7 +82,9 @@ ROMs. For a Plus image, apply its model and load its cartridge first.
 and asks MiSTer Main to save it. A Main with Amstrad snapshot support
 writes `saves/Amstrad/snapshot_001.sna`, using the first free number, and
 shows the file name. The released Main has no such support yet. It shows
-"Snapshot captured in DDR3" and writes no file. The
+"Snapshot captured in DDR3" and writes no file. An unofficial
+[test build of Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229)
+adds it, for this core only. The
 [host reader](../scripts/hardware-loop/sna_pull.py) copies the image out
 over SSH with either Main.
 The image contains a 256-byte header, 64 or 128 KiB of RAM and, on Plus

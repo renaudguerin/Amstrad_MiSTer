@@ -32,9 +32,9 @@ formats, within the sides and tracks of each image:
 **Developer → New blank disk in A** creates a copy of the first one in the core's
 games folder, as `blank_001.dsk` or the first free number, and puts it in drive A.
 MiSTer Main has to write the file, and the released Main cannot do it yet. It shows
-"MiSTer Main cannot create disks" and changes nothing. The
-[proposed Main change](https://github.com/renaudguerin/Main_MiSTer/tree/amstrad-new-disk)
-adds it.
+"MiSTer Main cannot create disks" and changes nothing. An unofficial
+[test build of Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229)
+adds it, for this core only.
 
 ### Plus cartridges
 
