@@ -685,6 +685,125 @@ void slow_host(unsigned opcode) {
         if (r.data.at(i) != stored_byte(0, i / 512, i % 512)) fail("wrong byte " + std::to_string(i));
 }
 
+// SCAN compares the CPU's bytes with the sectors and ends at the first that meets the
+// condition, with that sector's R (scan_equal). SH and SN follow Table 8 of the data
+// sheet and &FF on either side is a mask (NEC). MODEL: without a hit, EOT ends the
+// command like the others.
+struct Scan {
+    const char* name;
+    std::vector<Track> tracks;
+    std::vector<unsigned> command;
+    Bytes sent;
+    std::vector<unsigned> status;
+    unsigned latency = 200;
+};
+
+// What the CPU sends to match a stored sector, with `delta` added to byte `at`.
+Bytes like(unsigned index, unsigned at = 0, int delta = 0, unsigned side = 0) {
+    Bytes sent;
+    for (unsigned i = 0; i < 512; ++i) sent.push_back(stored_byte(side, index, i));
+    const int value = sent[at] + delta;
+    if (delta && (value < 0 || value > 0xfe || sent[at] == 0xff)) fail("the test needs another byte");
+    sent[at] = value;
+    return sent;
+}
+Bytes join(std::initializer_list<Bytes> parts) {
+    Bytes all;
+    for (const Bytes& part : parts) all.insert(all.end(), part.begin(), part.end());
+    return all;
+}
+
+const std::vector<Scan>& scans() {
+    static const Track data = ids(0x0b, 0, 0xc1, 9), marks = deleted_marks();
+    static const std::vector<Track> two{ids(2, 0, 1, 9), ids(2, 1, 1, 9)};
+    const auto one = [](unsigned opcode, unsigned r = 0xc1) {
+        return std::vector<unsigned>{opcode, 1, 0x0b, 0, r, 2, r, 0x2a, 1};
+    };
+    const std::vector<unsigned> equal{1, 0, 8, 0x0b, 0, 0xc1, 2}, met{1, 0, 0, 0x0b, 0, 0xc1, 2},
+        no{0x41, 0x80, 4, 0x0b, 0, 0xc1, 2};
+    const Bytes more = like(0, 400, 1), less = like(0, 400, -1);
+    Bytes both = more, masked = like(0), any(512, 0xff), disk_ff = like(0);
+    both[3] -= 1;
+    masked[7] = masked[400] = 0xff;
+    unsigned ff = 0;
+    while (disk_ff.at(ff) != 0xff) ++ff;
+    disk_ff[ff] = 0;
+    static const std::vector<Scan> list{
+        {"scan_equal", {data}, {0x51, 1, 0x0b, 0, 0xc1, 2, 0xc1, 0x2a, 0xff}, like(0), equal},
+        {"scan_equal_disk_lower", {data}, one(0x51), more, no},  // scan_equal2
+        {"scan_equal_disk_higher", {data}, one(0x51), less, no},
+        {"scan_low_same", {data}, one(0x59), like(0), equal},
+        {"scan_low_disk_lower", {data}, one(0x59), more, met},
+        {"scan_low_disk_higher", {data}, one(0x59), less, no},
+        {"scan_low_every_byte", {data}, one(0x59), both, no},
+        {"scan_high_same", {data}, one(0x5d), like(0), equal},
+        {"scan_high_disk_lower", {data}, one(0x5d), more, no},
+        {"scan_high_disk_higher", {data}, one(0x5d), less, met},
+        {"scan_high_every_byte", {data}, one(0x5d), both, no},
+        {"scan_cpu_mask", {data}, one(0x51), masked, equal},
+        {"scan_only_masks", {data}, one(0x51), any, equal},  // scan_equal3
+        {"scan_high_cpu_mask", {data}, one(0x5d), masked, equal},
+        {"scan_disk_mask", {data}, one(0x59), disk_ff, equal},
+
+        {"scan_until_equal", {data}, {0x51, 1, 0x0b, 0, 0xc1, 2, 0xc9, 0x2a, 1},
+         join({more, like(1, 0, 1), like(2)}), {1, 0, 8, 0x0b, 0, 0xc3, 2}},
+        {"scan_until_equal_slow_card", {data}, {0x51, 1, 0x0b, 0, 0xc1, 2, 0xc9, 0x2a, 1},
+         join({more, like(1, 0, 1), like(2)}), {1, 0, 8, 0x0b, 0, 0xc3, 2}, 640000},
+        {"scan_to_eot", {data}, {0x51, 1, 0x0b, 0, 0xc1, 2, 0xc2, 0x2a, 1}, join({more, like(2)}),
+         {0x41, 0x80, 4, 0x0b, 0, 0xc2, 2}},
+        {"scan_other_sectors", {data}, {0x51, 1, 0x0b, 0, 0xc1, 2, 0xc5, 0x2a, 2},
+         join({more, like(1), like(4)}), {1, 0, 8, 0x0b, 0, 0xc5, 2}},
+        // STP 2 steps over EOT, so the search ends at the index.
+        {"scan_steps_over_eot", {data}, {0x51, 1, 0x0b, 0, 0xc7, 2, 0xc8, 0x2a, 2},
+         join({more, more}), {0x41, 4, 4, 0x0b, 0, 0xcb, 2}},
+        {"scan_missing_sector", {data}, one(0x51, 0xca), {}, {0x41, 4, 0, 0x0b, 0, 0xca, 2}},
+
+        // A deleted mark makes its sector the last, or is skipped with SK.
+        {"scan_stops_at_deleted", {marks}, {0x51, 1, 0x0a, 0, 1, 2, 9, 0x2a, 1}, join({more, more}),
+         {1, 0, 0x44, 0x0a, 0, 2, 2}},
+        {"scan_equal_deleted", {marks}, {0x51, 1, 0x0a, 0, 1, 2, 9, 0x2a, 1}, join({more, like(1)}),
+         {1, 0, 0x48, 0x0a, 0, 2, 2}},
+        {"scan_skips_deleted", {marks}, {0x71, 1, 0x0a, 0, 1, 2, 9, 0x2a, 1}, join({more, like(2)}),
+         {1, 0, 0x48, 0x0a, 0, 3, 2}},
+        {"scan_skips_only_sector", {marks}, {0x71, 1, 0x0a, 0, 2, 2, 2, 0x2a, 1}, {},
+         {0x41, 0x80, 0x44, 0x0a, 0, 2, 2}},
+        // On side 1 a field crosses into the next SD block at byte 256.
+        {"mt_scan", two, {0xd1, 1, 2, 0, 1, 2, 2, 0x2a, 1},
+         join({more, more, like(0, 400, 1, 1), like(1, 0, 0, 1)}), {5, 0, 8, 2, 1, 2, 2}},
+    };
+    return list;
+}
+
+void scan(const Scan& test) {
+    const Floppy disk(test.tracks);
+    Machine m;
+    m.d.img_wp = 1;  // nothing is written
+    insert(m, disk);
+    m.latency = test.latency;
+    for (unsigned v : test.command) m.out(v, "command");
+    const Result r = m.finish(20 * Machine::revolution, ~0u, test.sent);
+    if (!r.data.empty() || r.sent != test.sent.size())
+        fail("took " + std::to_string(r.sent) + " bytes; " + Machine::text(r));
+    expect_status(r, test.status);
+    m.settle("scan");
+    if (m.media[1] != disk.image) fail("the disk was written");
+    // The next command goes the usual way.
+    for (unsigned v : {0x46u, 1u, test.command[2], 0u, unsigned(disk.tracks[0][0].r), 2u,
+                       unsigned(disk.tracks[0][0].r), 0x2au, 2u})
+        m.out(v, "read");
+    if (m.finish(20 * Machine::revolution).data != like(0)) fail("the next READ DATA is wrong");
+}
+
+void scan_overrun() {
+    Machine m;
+    insert(m, data_disk());
+    for (unsigned v : {0x51u, 1u, 0x0bu, 0u, 0xc1u, 2u, 0xc1u, 0x2au, 1u}) m.out(v, "command");
+    m.clocks(Machine::revolution);
+    const Result r = m.finish(100000);
+    if (!r.finished || r.status.size() != 7 || r.status[0] != 0x41 || r.status[1] != 0x10)
+        fail("got " + Machine::text(r));
+}
+
 // FORMAT TRACK. Everything a track needs is in its block of the image, so the new
 // layout must fit there. The expected bytes follow the EDSK specification. The
 // result comes from format1 and format_nr: H is 4 and R counts the sectors.
@@ -883,6 +1002,8 @@ void format_whole_disk() {
 int main() {
     Tests tests;
     for (const Case& test : cases()) tests.push_back({test.name, [&test] { check(test); }});
+    for (const Scan& test : scans()) tests.push_back({test.name, [&test] { scan(test); }});
+    tests.push_back({"scan_overrun", scan_overrun});
     tests.push_back({"not_ready", not_ready});
     tests.push_back({"read_id_keeps_the_id", read_id_keeps_the_id});
     tests.push_back({"recalibrate_steps", recalibrate_steps});

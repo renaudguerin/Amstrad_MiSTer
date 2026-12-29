@@ -2528,6 +2528,15 @@ to distinguish the two release times.
 - **Where they disagree:** The data sheet forbids MT and SK with READ TRACK and
   makes DTL the length for N = 0. The exerciser records a head change, skipped
   sectors and 80 bytes. The RTL follows the exerciser.
+- **SCAN:** The three SCAN commands use the same sequence. The CPU sends the bytes
+  and the FDC compares them with each sector. SH, SN, STP and the &FF mask follow the data
+  sheet. The exerciser gives the result of a hit: no EN, and R is the sector that
+  matched. The bench checks both.
+- **SCAN, inferred:** Without a hit, EOT ends the command with EN and SN, as in the
+  other commands without TC. The data sheet only gives SN. STP values other than 1
+  and 2 count as 1. After an overrun, SH and SN describe the unfinished sector.
+- **Overrun:** In every command the CPU has 500 us for each byte. The data sheet
+  gives 13 us in MFM, so a program that is a little late gets no error in the core.
 - **Inferred:** When the motor stops during a command, the drive is no longer ready
   and the command ends with ST0 = 48, as it does when its disk is removed. The
   exerciser notes `48 00 00` for READ DATA, but does not check it. A real drive
@@ -2535,9 +2544,9 @@ to distinguish the two release times.
 - **Tested by:** `u765-test`, in `u765_command_test.cpp`. The exerciser cannot be
   redistributed, so the bench rebuilds its layouts.
 - **Open:** We have not run the exerciser on an original machine. A run on a CPC
-  with a second drive and a blank disk would settle the values. The three SCAN
-  commands are not implemented. FORMAT TRACK ignores a clear MFM bit and writes a double-density track,
-  because a DSK file cannot say that a track is single density.
+  with a second drive and a blank disk would settle the values. FORMAT TRACK
+  ignores a clear MFM bit and writes a double-density track, because a DSK file
+  cannot say that a track is single density.
 
 ### FDC-FORMAT
 

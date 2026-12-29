@@ -22,7 +22,6 @@
 //`define U765_DEBUG 1
 //TODO:
 //GAP, CRC generation
-//SCAN commands
 
 //for accurate head stepping rate, set CYCLES to cycles/ms
 //8MHz = 4000 (default)
@@ -135,10 +134,6 @@ typedef enum
 
  COMMAND_FORMAT_TRACK,
  COMMAND_FORMAT_SETUP,
-
- COMMAND_SCAN_EQUAL,
- COMMAND_SCAN_LOW_OR_EQUAL,
- COMMAND_SCAN_HIGH_OR_EQUAL,
 
  COMMAND_RECALIBRATE,
 
@@ -440,6 +435,10 @@ always @(posedge clk_sys) begin : fdc
 	reg [15:0] i_track_offset;
 	reg [19:0] i_timeout;
 	reg i_format, i_rtrack, i_write, i_rw_deleted;
+	// Opcode bits 4-2. SCAN has 100 for equal, 110 for low or equal and 111 for high
+	// or equal. Bit 2 is clear in every other sector command.
+	reg [2:0] i_scan;
+	reg i_alternate; // SCAN with STP = 2 takes every other sector
 	reg i_new_mark; //WRITE: the sector list has another address mark or a bad CRC
 	reg i_mark; //WRITE: storing the address mark and not the data
 	reg i_data_bad; //the data CRC of the current sector
@@ -959,6 +958,7 @@ always @(posedge clk_sys) begin : fdc
 					i_mt <= din[7];
 					i_mfm <= din[6];
 					i_sk <= din[5];
+					i_scan <= din[4:2];
 					i_format <= 0;
 					i_mark <= 0;
 					i_seek_busy <= 0;
@@ -984,9 +984,9 @@ always @(posedge clk_sys) begin : fdc
 						8'b???_00010: state <= COMMAND_READ_TRACK;
 						8'b0?0_01010: state <= COMMAND_READ_ID;
 						8'b0?0_01101: state <= COMMAND_FORMAT_TRACK;
-						8'b???_10001: state <= COMMAND_SCAN_EQUAL;
-						8'b???_11001: state <= COMMAND_SCAN_LOW_OR_EQUAL;
-						8'b???_11101: state <= COMMAND_SCAN_HIGH_OR_EQUAL;
+						8'b???_10001,          // SCAN EQUAL
+						8'b???_11001,          // SCAN LOW OR EQUAL
+						8'b???_11101: state <= COMMAND_READ_DATA; // SCAN HIGH OR EQUAL
 						8'b000_00111: state <= COMMAND_RECALIBRATE;
 						8'b000_01000: state <= COMMAND_SENSE_INTERRUPT_STATUS;
 						8'b000_00011: state <= COMMAND_SPECIFY;
@@ -1200,6 +1200,10 @@ always @(posedge clk_sys) begin : fdc
 			// and only compares their IDs. ST1 and ST2 collect what happens.
 			// MODEL LIMIT [FDC-SECTORS]: at R = EOT a multi-track command with an even
 			// H changes head once, with H+1 and R = 1.
+			// SCAN reads like READ DATA, but the CPU sends the bytes to compare. ST2
+			// holds the verdict on the sector: SH (bit 3) while every byte is equal, SN
+			// (bit 2) once one fails the condition. FF on either side is a mask. The
+			// first sector without SN ends the command.
 			COMMAND_RW_START:
 			if (i_write & image_wp[ds0]) begin
 				status[0] <= 8'h40;
@@ -1208,7 +1212,7 @@ always @(posedge clk_sys) begin : fdc
 			end else begin
 				m_status[UPD765_MAIN_RQM] <= 0;
 				if (!image_trackinfo_dirty[ds0]) begin
-					m_status[UPD765_MAIN_DIO] <= ~i_write;
+					m_status[UPD765_MAIN_DIO] <= ~i_write & ~i_scan[2];
 					if (i_rtrack) i_r <= 1;
 					i_track_pos <= 0;
 					i_index_seen <= 0;
@@ -1263,6 +1267,7 @@ always @(posedge clk_sys) begin : fdc
 					state <= COMMAND_READ_RESULTS;
 				end else begin
 					if (wrong_mark) status[2][6] <= 1;
+					if (i_scan[2]) status[2][3:2] <= wrong_mark && i_sk ? 2'b01 : 2'b10;
 					if (wrong_mark && i_sk) state <= COMMAND_RW_NEXT;
 					else begin
 						i_data_bad <= data_bad;
@@ -1339,7 +1344,11 @@ always @(posedge clk_sys) begin : fdc
 					state <= COMMAND_READ_RESULTS;
 				end else if (~m_status[UPD765_MAIN_RQM]) begin
 					/*if (i_byte_clk_en)*/ m_status[UPD765_MAIN_RQM] <= 1;
-				end else if (~i_write & ~old_rd & rd & a0 & ~buff_wait) begin
+				end else if (~i_write & (i_scan[2] ? ~old_wr & wr : ~old_rd & rd) & a0 & ~buff_wait) begin
+					if (i_scan[2] && din != buff_data_in && !(&din) && !(&buff_data_in)) begin
+						status[2][3] <= 0;
+						if (!i_scan[1] || (i_scan[0] ? buff_data_in < din : buff_data_in > din)) status[2][2] <= 1;
+					end
 					if (&buff_addr && i_sector_size) begin
 						//sector continues on the next LBA
 						state <= COMMAND_RW_LOAD;
@@ -1438,8 +1447,11 @@ always @(posedge clk_sys) begin : fdc
 				end else if (~i_rtrack & ~i_sk & status[2][6]) begin
 					//the other address mark: a normal end after this sector
 					state <= COMMAND_READ_RESULTS;
+				end else if (i_scan[2] & ~status[2][2]) begin
+					//the scan found its sector
+					state <= COMMAND_READ_RESULTS;
 				end else if (i_r != i_eot) begin
-					i_r <= i_r + 1'd1;
+					i_r <= i_r + 1'd1 + i_alternate;
 					i_track_pos <= i_track_pos + 1 >= i_current_track_sectors[ds0][side] ? 8'd0 : i_track_pos + 1'd1;
 				end else if (i_mt & ~i_h[0]) begin
 					hds <= ~hds;
@@ -1527,27 +1539,6 @@ always @(posedge clk_sys) begin : fdc
 				sd_wr_sector <= 0;
 			end
 
-			COMMAND_SCAN_EQUAL:
-			begin
-				if (~old_wr & wr & a0) begin
-					state <= COMMAND_IDLE;
-				end
-			end
-
-			COMMAND_SCAN_HIGH_OR_EQUAL:
-			begin
-				if (~old_wr & wr & a0) begin
-					state <= COMMAND_IDLE;
-				end
-			end
-
-			COMMAND_SCAN_LOW_OR_EQUAL:
-			begin
-				if (~old_wr & wr & a0) begin
-					state <= COMMAND_IDLE;
-				end
-			end
-
 			COMMAND_SETUP:
 			if (!old_wr & wr & a0) begin
 				case (i_substate)
@@ -1581,7 +1572,8 @@ always @(posedge clk_sys) begin : fdc
 							i_substate <= 7;
 						end
 					7: begin
-							//DTL has no effect in MFM
+							//DTL has no effect in MFM. SCAN has STP here
+							i_alternate <= i_scan[2] && din == 2;
 							i_substate <= 0;
 							status[0] <= 0;
 							status[1] <= 0;
