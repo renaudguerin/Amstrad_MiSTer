@@ -922,8 +922,8 @@ always @(posedge clk_sys) begin : fdc
 		// A drive shows busy until SENSE INTERRUPT STATUS takes the end of its seek.
 		m_status[UPD765_MAIN_D0B] <= seeking[0] | (int_state[0] & int_st0[0][5]);
 		m_status[UPD765_MAIN_D1B] <= seeking[1] | (int_state[1] & int_st0[1][5]);
-		// The controller still shows busy some 20 us after these two commands (exerciser
-		// recal_nr), here for 32 to 64 us. It takes the next command all the same.
+		// The controller still shows busy 37 us after these two commands (exerciser
+		// recal_nr), here for 64 to 96 us. It takes the next command all the same.
 		if (i_byte_clk_en && i_current_drive && i_seek_busy) i_seek_busy <= i_seek_busy - 1'd1;
 		if (i_byte_clk_en && i_current_drive && !i_poll_cnt[6]) i_poll_cnt <= i_poll_cnt + 1'd1;
 		m_status[UPD765_MAIN_CB] <= state != COMMAND_IDLE || i_seek_busy;
@@ -1087,7 +1087,7 @@ always @(posedge clk_sys) begin : fdc
 					i_seek_start[din[0]] <= 1;
 					int_st0[din[0]] <= !drive_ready[din[0]] ? ST0_SEEK_NOT_READY :
 					                   pcn[din[0]] > 77 ? ST0_SEEK_NO_TRACK_0 : ST0_SEEK_END;
-					i_seek_busy <= 2;
+					i_seek_busy <= 3;
 					state <= COMMAND_IDLE;
 				end
 			end
@@ -1102,7 +1102,7 @@ always @(posedge clk_sys) begin : fdc
 
 			COMMAND_SEEK_EXEC1:
 			if (~old_wr & wr & a0) begin
-				i_seek_busy <= 2;
+				i_seek_busy <= 3;
 				if (drive_ready[ds0]) begin
 					ncn[ds0] <= din;
 					int_state[ds0] <= 0;

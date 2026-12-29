@@ -2576,12 +2576,12 @@ to distinguish the two release times.
   It gives up after 77 steps, with ST0 = 70. A drive that is not ready ends SEEK and
   RECALIBRATE at once with ST0 = 68. SENSE INTERRUPT STATUS then returns the
   unchanged NCN after SEEK and 0 after RECALIBRATE. The main status register still
-  shows CB some 20 us after either command, and accepts the next command all the
+  shows CB 37 us after either command, and accepts the next command all the
   same. ST3 shows READY only while a disk turns.
 - **Basis:** The exerciser that FDC-SECTORS describes (`recal_test`, `recal_test2`,
   `recal_nr`, `seek_nr`, `drive_status1`), and the uPD765A data sheet for the
-  equipment check. The exerciser asks for busy some 20 us after the command and for
-  the interrupt soon after. The RTL holds CB for 32 to 64 us.
+  equipment check. The exerciser asks for busy 37 us after the command, counted from
+  its instructions, and for the interrupt soon after. The RTL holds CB for 64 to 96 us.
 - **Choice, not hardware:** PCN is also the position of the head. The head reaches
   track 0 when RECALIBRATE runs out of steps or finds the drive not ready, and a real
   one stays short of it. A second RECALIBRATE, which programs send for this reason,

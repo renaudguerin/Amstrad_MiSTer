@@ -367,19 +367,20 @@ void recalibrate_steps() {
 
 // With the motor off a RECALIBRATE ends at once and is not ready. The controller still
 // shows busy for a moment after the command (recal_nr). SEEK is the same (seek_nr).
-void recalibrate_not_ready() {
+void recalibrate_not_ready(unsigned us) {
     const Disk disk(1, 1, 1, 80);
     Machine m;
     m.d.fast = 0;
     insert(m, disk);
+    m.clocks(64 * us);  // the controller has a free-running 32 us step
     for (unsigned v : {0x0fu, 1u, 3u}) m.out(v, "SEEK");
     expect_sense(seek_end(m), {0x21, 3});
     m.d.motor = 0;
     for (unsigned v : {0x07u, 1u}) m.out(v, "RECALIBRATE");
-    m.clocks(64 * 20);  // 20 us, a CALL and two register pairs
+    m.clocks(64 * 36);  // recal_nr reads the status 37 us after the last OUT
     if ((m.msr() & 0xf0) != 0x90) fail("not busy after RECALIBRATE");
     m.clocks(64 * 100);
-    if (m.msr() != 0x82) fail("still busy 120 us after RECALIBRATE");
+    if (m.msr() != 0x82) fail("still busy 137 us after RECALIBRATE");
     expect_sense(sense(m), {0x69, 0});
     if (m.msr() != 0x80) fail("still busy after SENSE INTERRUPT STATUS");
     for (unsigned v : {0x0fu, 1u, 5u}) m.out(v, "SEEK");
@@ -1007,7 +1008,9 @@ int main() {
     tests.push_back({"not_ready", not_ready});
     tests.push_back({"read_id_keeps_the_id", read_id_keeps_the_id});
     tests.push_back({"recalibrate_steps", recalibrate_steps});
-    tests.push_back({"recalibrate_not_ready", recalibrate_not_ready});
+    tests.push_back({"recalibrate_not_ready", [] {
+        for (unsigned us = 0; us < 32; us += 2) recalibrate_not_ready(us);
+    }});
     tests.push_back({"two_seeks", two_seeks});
     tests.push_back({"drive_status", drive_status});
     tests.push_back({"ready_interrupts", ready_interrupts});
