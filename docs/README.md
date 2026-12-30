@@ -1,119 +1,50 @@
 # Documentation
 
-- [Build the core](building.md)
-- [Roadmap](roadmap.md)
+- [ROM setup and expansion slots](../roms/README.md)
 - [Known issues](known-issues.md)
-- [Simulation and tests](../sim/README.md)
+- [Roadmap](roadmap.md)
+- [Hardware evidence](evidence/README.md)
+- [40010 Gate Array timing investigation](ga40010.md)
+- [Building the core](building.md)
+- [Simulation tests](../sim/README.md)
 - [Credits and attribution](../CREDITS.md)
 
-The current code and tests are the source for implementation details.
-CRTC behaviour claims cite Longshot's Amstrad CPC CRTC Compendium.
-Original hardware observations take precedence.
-[CRTC Compendium](https://shaker.logonsystem.eu/)
-
-In RTL and tests, `HARDWARE VERIFIED` names an observed result.
-`MODEL LIMIT` marks an inferred rule and its scope. Each marker's ID
-leads to the [hardware evidence](evidence/README.md) behind it. See also the [40010 circuit and timing investigation](ga40010.md).
+The RTL and simulation suite are the source of truth for implementation details. CRTC timing rules cite Longshot's [Amstrad CPC CRTC Compendium](https://shaker.logonsystem.eu/), with direct observations on original hardware taking precedence. In RTL comments and tests, `HARDWARE VERIFIED` marks a behaviour measured on a real machine, and `MODEL LIMIT` marks an inferred rule. Each marker ID links to its entry in [hardware evidence](evidence/README.md).
 
 ## Sync filter and CRT response
 
-Some CPC demos change the horizontal sync pulses partway down the screen.
-On a real monitor, a vertical line can bend sideways and take several
-scanlines to straighten again. Sending those pulses directly to a modern
-scaler risks losing the picture altogether.
+Classic CPC demos frequently alter horizontal sync pulses mid-screen. On a real Amstrad monitor, the beam bends sideways and takes several scanlines to settle back into alignment. Sending those irregular sync pulses straight to a modern HDMI scaler usually causes the display to lose lock.
 
-The **CTM-644 (exp.)** mode (V1) uses two timing signals in
-parallel. The [sync filter](../rtl/crt_filter.v) supplies regular horizontal
-timing and a capture window for MiSTer. The [monitor model](../rtl/crt_response.sv)
-listens to the Gate Array's original sync pulses and estimates where the
-CTM644 beam would start each line. It shifts the RGB samples inside that
-window. This lets the picture drift and recover while the scaler keeps
-lock. Nothing feeds back into the CPC's timing or interrupts.
+Choose how the core handles video sync under **Audio & Video → Video sync** (**Full** is the default):
 
-Choose a mode under **Audio & Video → Video sync**. **Full** is the default.
-**CTM-644 (exp.)** models the monitor's response to sync pulses. The optional
-HDMI filters for the phosphor pattern and beam shape are separate.
-
-| Mode | Timing sent to the scaler | Picture |
+| Mode | Output timing | What it is for |
 |---|---|---|
-| Full | Filtered | Standard pixel timing corrections |
-| CTM-644 (exp.) | Delayed filtered timing with experimental vertical recovery | Native dot cadence with simulated line displacement |
-| Raw CRT | Gate Array sync and raw blanking | For a physical CRT or diagnostics. HDMI may lose lock |
-| Raw pixels | Same capture window as Full | Native pixel order and Gate Array vertical blanking |
+| **Full** | Filtered, HDMI-safe | Default for normal play and demos. Keeps HDMI locked while shifting finished pixels to follow sync-width changes. |
+| **CTM-644 (exp.)** | Filtered capture window with simulated monitor beam movement | Simulates how an Amstrad CTM-644 CRT bends, drifts and settles in response to unusual sync pulses while keeping HDMI locked. |
+| **Raw CRT** | Unfiltered Gate Array sync and blanking | For a real 15 kHz CRT monitor or sync diagnostics. HDMI displays may lose lock. |
+| **Raw pixels** | Same HDMI-safe capture window as Full, untouched pixels | Shows what the CPC emitted before Full's horizontal adjustments or CTM-644's beam movement, with raw vertical blanking. Useful for side-by-side comparison. |
 
-- **Full:** normal play with clean filtered timing.
-- **CTM-644 (exp.):** simulated monitor reaction to sync tricks.
-- **Raw CRT:** a real 15 kHz CRT, or sync diagnostics.
-- **Raw pixels:** an HDMI-safe, untouched baseline — same filtered capture
-  window as **Full** (so HDMI stays locked), with no **Full** horizontal
-  pixel-shift or extra-byte corrections, no **CTM-644 (exp.)** beam
-  displacement or vertical recovery, and raw Gate Array vertical blanking
-  applied straight to the pixels. Use it to compare against **Full** or
-  **CTM-644 (exp.)** on a flat screen and tell what the CPC itself emitted
-  apart from what the filter or monitor model moved.
+### How CTM-644 (exp.) works
 
-**Saved settings migration:** **Full** and **Raw CRT** keep their saved option
-bits from earlier builds (`Developer → Output`). Saved **Raw pixels** and
-**CTM-644 simulation** choices swap places (`1`↔`3`), so re-select and save if
-you used either mode. **Screen color** replaces **Display** as one shared row
-for classic CPC, Plus and GX4000 (**Color**, **Green (GT-65)**,
-**White (MM-12)**, **Amber**, **Cyan**; **Color (ASIC)** is removed from
-classic CPC). **Color** stays `0`; old classic **Color (ASIC)** value `1`
-becomes **Green (GT-65)**, the former Plus field is ignored, and unused saved
-value `5` falls back to **Color**. Re-select and save any non-**Color** choice
-once.
+The experimental **CTM-644** mode runs two timing paths in parallel. The [sync filter](../rtl/crt_filter.v) generates steady horizontal timing so MiSTer's HDMI output stays locked, while the [monitor model](../rtl/crt_response.sv) tracks the Gate Array's original sync pulses and shifts each scanline inside the capture window where a CTM-644 beam would land. Nothing feeds back into CPC timing or interrupts.
 
-In **CTM-644 (exp.)** and **Raw CRT**, **Border**, **Pixel clock** and
-**Scandoubler Fx** are greyed out and ignored. Your saved choices apply again
-in **Full** or **Raw pixels**. Use the CTM-644 video filter preset for
-scanlines in **CTM-644 (exp.)**.
+In **CTM-644 (exp.)** and **Raw CRT**, **Border**, **Pixel clock** and **Scandoubler Fx** are disabled (your saved settings return when you switch back to **Full** or **Raw pixels**). For scanlines and phosphor texture in CTM-644 mode, use the optional HDMI presets (`Amstrad_CTM644.zip` from Releases). Because the HDMI shadow mask is applied after scaling, switch it off first when comparing **Raw pixels** against **CTM-644 (exp.)**.
 
-For a comparison, switch between **Raw pixels** and **CTM-644 (exp.)** on
-the same scene. Leave scanlines and the HDMI shadow mask off at first.
-The mask is applied after scaling, so when enabled it stays fixed as the
-picture moves across it.
-
-On SHAKER D3, the model reproduces the direction of lock or drift on
-203 of 204 pages. With the narrowest pulses (R3=3), the peak position
-differs from the photographed CTM644 by an average of 7.2 Mode 2 dots
-in the third field. With wide pulses (R3=6) the average is 4.6 dots.
-With two extra narrow pulses on each line of the test band (PAIR 06),
-the model fails to recover before the next field. The top of the ruler
-bends on MiSTer and stays straight on the CTM644. See [monitor measurements](evidence/classic.md#vid-ctm-track).
-
-The horizontal model can shift a line by up to 112 Mode 2 dots in either
-direction. Some sync patterns on
-the real tube exceed that range. [Vertical loss of lock](../rtl/crt_response_vertical.sv)
-is an approximation. Changing **Screen color** to **Green (GT-65)**
-still uses the same receiver.
+**Measured accuracy and limits:** On SHAKER D3, the model matches the direction of horizontal lock or drift on **203 of 204** pages. Average peak-position error against photographs of a real CTM-644 is 4.6 Mode 2 dots on wide pulses (`R3=6`) and 6.2–7.2 dots on the narrowest pulses (`R3=3`). Horizontal displacement is capped at ±112 Mode 2 dots. On closely spaced double-sync stress patterns (PAIR 06), the model recovers too slowly and bends the top of the test ruler where the real monitor stays straight. [Vertical loss of lock](../rtl/crt_response_vertical.sv) is an approximation. See the [monitor measurements](evidence/classic.md#vid-ctm-track) for full details.
 
 ## Snapshots
 
-Use **Load snapshot** to read an SNA file. On a running classic CPC, a v3
-snapshot identifying a Plus computer or GX4000 selects that model. A
-running Plus machine keeps its model. Apply the intended classic CRTC
-and Gate Array before restoring a classic image. The file does not record
-the Gate Array. Supply the same firmware and expansion
-ROMs. For a Plus image, apply its model and load its cartridge first.
+Use **Load snapshot** from the main menu to restore a `.SNA` file:
 
-**Developer → Save snapshot** closes the menu, publishes a v3 image to DDR3
-and asks MiSTer Main to save it. A Main with Amstrad snapshot support
-writes `saves/Amstrad/snapshot_001.sna`, using the first free number, and
-shows the file name. The released Main has no such support yet. It shows
-"Snapshot captured in DDR3" and writes no file. An unofficial
-[test build of Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229)
-adds it, for this core only. The
-[host reader](../scripts/hardware-loop/sna_pull.py) copies the image out
-over SSH with either Main.
-The image contains a 256-byte header, 64 or 128 KiB of RAM and, on Plus
-and GX4000, a `CPC+` chunk. [Restore limits](known-issues.md)
+- On a classic CPC, loading a v3 snapshot created on a Plus or GX4000 automatically switches to that model. On a running Plus machine, the current model stays selected.
+- Snapshots do not include firmware, expansion ROMs or cartridge images, so load the same ROMs and cartridge first.
+- For classic snapshots, select and apply the matching CRTC and Gate Array beforehand (the SNA format does not record the Gate Array).
 
-Saves and restores use only the standard v3 fields: the v1 registers,
-the runtime counters and flags at `A9`–`B4`, and the `CPC+` chunk. The core
-writes no private data, so other emulators read its images and it reads
-theirs the same way. Restore loads each field into its owner on one
-character edge and starts hidden state at reset or idle. The display may
-differ from an uninterrupted run during the first frame only.
+**Developer → Save snapshot** closes the menu, writes a standard SNA v3 image to DDR3, and signals MiSTer Main to save it:
 
-[Header decoder](../rtl/plus/plus_sna_header.v) ·
-[Profile selection](../rtl/Amstrad_motherboard.v)
+- With the optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229) (used for this core only), Main writes `saves/Amstrad/snapshot_001.sna` (using the next free number) and shows the filename.
+- On stock MiSTer Main, the core shows **Snapshot captured in DDR3** without creating an SD file. Copy it off the MiSTer over SSH with [`scripts/hardware-loop/sna_pull.py`](../scripts/hardware-loop/sna_pull.py).
+
+Every snapshot contains a standard 256-byte header, 64 or 128 KiB of RAM, and a standard `CPC+` chunk on Plus and GX4000. The core writes no private extensions, so its snapshots work in other emulators and vice versa. Restore loads all registers together on one character edge; only the first frame can differ while internal video history rebuilds. See [known issues](known-issues.md) for format limits.
+
+Implementation references: [Header decoder](../rtl/plus/plus_sna_header.v) · [Restore contract](../rtl/sna_apply.v) · [Profile selection](../rtl/Amstrad_motherboard.v)

@@ -2,209 +2,119 @@
 
 ![Amstrad CPC, Plus and GX4000 core](docs/images/banner.jpg)
 
-This experimental fork of the [MiSTer Amstrad core](https://github.com/MiSTer-devel/Amstrad_MiSTer) supports classic CPC models and adds an Amstrad Plus/GX4000 path. Classic CRTC types 0, 1, 2 and 4 are available. Their timing work draws on original hardware and the [Amstrad CPC CRTC Compendium](https://shaker.logonsystem.eu/).
+A major rewrite and expansion of the [official June 2026 MiSTer Amstrad core](https://github.com/MiSTer-devel/Amstrad_MiSTer) that runs the entire Amstrad 8-bit family in one core: the classic CPC 464, 664 and 6128, the 464 Plus and 6128 Plus, and the GX4000 console.
 
-The core is in active development. Many games run, but compatibility is incomplete. See [known issues](docs/known-issues.md) before reporting a problem and the [roadmap](docs/roadmap.md) for the broad direction.
+Over **60% of the production RTL is new or rewritten** (over 75% outside the Z80 CPU core). Classic CRTC types 0 and 1, the floppy disc controller, the display pipeline, ROM handling and snapshot support have been largely or completely rewritten alongside a full Amstrad Plus/GX4000 ASIC implementation. For the classic 40010 Gate Array, because upstream's implementation is based on a decapped chip schematic, we deliberately retained the proven shift register and core circuit (~73% of upstream's Gate Array RTL) and changed only the timing where original-hardware tests and die photographs showed a mismatch (see [40010 Gate Array timing](docs/ga40010.md)). Experimental profiles for CRTC types 2 and 4, the early 40007 Gate Array and CTM-644 CRT monitor response are also included.
 
-## Install
+As of December 2026, **there are no known compatibility issues with real software**. All commercial GX4000 games, tested Plus homebrews and demos (including *Sonic GX*, *Eerie Forest*, *CRTC3*, *pHx* and *Fire & Forget II*), and demanding classic CPC demos (*DSC #4*, *Amazing Demo*, *Before the Flood* and others) run accurately. See [known issues](docs/known-issues.md) for current limits on experimental profiles and storage features, and the [roadmap](docs/roadmap.md) for what is planned next.
 
-1. Download the latest `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases).
-2. Copy it to `/media/fat/_Computer/` on the MiSTer SD card.
-3. For classic CPC models, copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. Choose English, French, Spanish or Danish under **Hardware → Firmware language** and apply it with **Reset & apply changes**. An older 160 KiB bundle supplies English only. Plus and GX4000 boot from a cartridge.
-4. Put disk images (`.DSK`), tapes (`.CDT`), cartridges (`.CPR` or `.CRO`) and CRO ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`. For a classic CPC, set **Hardware → Plus model** to **Off**, choose a **Model**, and select **Reset & apply changes**. To run a cartridge on a specific Plus model, select that model before using **Load cart/ROM set**.
+## Accuracy and methodology
 
-For a disk, `CAT` lists files and `RUN"program` starts a BASIC program. `|A` and `|B` select drives. Tape loading supports up to 3.5 MiB of a `.CDT` file with `|TAPE` and `RUN"`. Tape seek and rewind are not supported. **Audio & Video → Tape sound** plays the tape signal, loading and saving, through the audio output; it is off by default.
+This rewrite is the result of roughly five months and ~400 hours of work (over 1,500 commits since the June 2026 official core), built around real-hardware verification rather than guesswork or emulator comparisons:
 
-See [ROM setup and expansion slots](roms/README.md) for firmware overrides, loading a `.rom` or `.eNN` file into a slot, and CRO ROM sets (`.cro`).
-
-### Blank disks
-
-The core cannot create or enlarge a disk image, so formatting on the CPC works
-only within the space that the DSK file already has. Copy one of these to
-`/media/fat/Games/Amstrad/` under a new name. Every track has room for the larger
-formats, within the sides and tracks of each image:
-
-- [`blank-3-inch.dsk`](disks/blank-3-inch.dsk): one side, 42 tracks. It is formatted
-  as DATA (178K), so you can `SAVE` to it at once.
-- [`blank-80-tracks.dsk`](disks/blank-80-tracks.dsk): two sides, 80 tracks,
-  unformatted. It is for formats that need a ROM such as ParaDOS.
-
-**Developer → New blank disk in A** creates a copy of the first one in the core's
-games folder, as `blank_001.dsk` or the first free number, and puts it in drive A.
-MiSTer Main has to write the file, and the released Main cannot do it yet. It shows
-"MiSTer Main cannot create disks" and changes nothing. An unofficial
-[test build of Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229)
-adds it, for this core only.
-
-### Plus cartridges
-
-**Load cart/ROM set** is available on every model. A `.CPR` always
-loads as a Plus cartridge. For a `.CRO`, the core decides at the end of the
-download using the first group. A `GTGT` hint for one machine family selects
-that family. A hint for both families follows the running machine. With no
-known machine bits in the hint, a BANKABLE ROM selects the cartridge path.
-A ROM without `RTYP` counts as BANKABLE. Otherwise the file is a classic ROM set.
-
-A Plus machine runs only from a cartridge: resetting into a Plus model with
-none loaded shows **Plus needs a cartridge** and leaves the previous screen
-(not at core start, so a shortcut can load its cartridge first).
-A cartridge starts on the **Plus model** chosen in the menu, even if you have
-not applied it. If the menu says **Off**, a running Plus model is kept, and a
-classic CPC switches to 6128+.
-A classic ROM set applies to the selected classic model. On a Plus machine,
-a classic set shows **ROM set needs classic CPC** and the previous cartridge
-stays available. A cartridge load preserves any applied classic ROM set. MiSTer
-does not remember files loaded from this menu entry.
-
-A CRO cartridge can hold up to eight 512 KiB groups. It starts with the first
-group, which must contain a BANKABLE ROM. Programs can switch groups using
-the cartridge-read protocol proposed in §5.3 of the CRO emulator integration
-guide. Files with further groups load with **Cartridge loaded (ROMs skipped)**.
-A refused CRO cartridge shows **Cartridge refused** and keeps the previous
-cartridge. See [CRO cartridge rules](roms/README.md#load-a-plus-cartridge-cro)
-for placement and validation.
-
-### GX4000 shortcut
-
-Copy [GX4000.mgl](docs/GX4000.mgl) into `/media/fat/_Console/`. It uses the
-Amstrad bitstream in `_Computer`, shares the Amstrad games directory, and
-has its own saved settings. Open the shortcut, then use **Load cart/ROM set** to
-select a `.CPR` or `.CRO`.
-
-Each release also attaches `GX4000.mgl`. MiSTer resolves its
-`<rbf>_Computer/Amstrad</rbf>` to the alphabetically last file in
-`_Computer` whose name starts with `Amstrad_` or `Amstrad.`. A renamed
-official core such as `Amstrad_official_….rbf` sorts after this fork's dated
-builds and wins, so the shortcut opens a core without Plus support. Keep the
-official core under a name that doesn't start with `Amstrad_` or
-`Amstrad.`, or edit the launcher's `<rbf>` to name this fork's dated build
-without `.rbf`.
-
-Official MiSTer Main builds containing commit `e8e915a60cee` select GX4000 at
-launch through the generic MGL option setter. [Upstream Main change](https://github.com/MiSTer-devel/Main_MiSTer/commit/e8e915a60cee)
-
-For Main builds that predate the change, including `MiSTer_20261010`, open
-the shortcut, select
-**Hardware → Plus model → GX4000**, choose **Reset & apply changes**, and
-save settings once from the MiSTer system menu. Launching Amstrad from
-`_Computer` uses its usual configuration.
-
-### Menu
-
-The main menu has **Load cart/ROM set** and **Load snapshot** on every
-machine. Classic models show both disk drives and the tape loader. The
-6128+ shows the drives, the 464+ shows the tape loader, and the GX4000
-hides both. Those media rows and the ROM page follow the running model.
-
-- **Hardware**: Plus model, Model, Firmware language, CRTC, Gate Array,
-  Distributor, FDC and CPU timings.
-- **Expansions**: Playcity, Multiface 2 (enabled by default except on
-  GX4000), mice, and the Dandanator loader (classic machines only).
-- **Audio & Video**: picture, [Video sync](docs/README.md#sync-filter-and-crt-response),
-  display, stereo and tape sound settings. Select **CTM-644 (exp.)** under
-  **Video sync** to try the experimental monitor timing; **Full** remains the
-  default.
-- **Input**: Joysticks swap, SNAC and keyboard mapping.
-- **ROMs** loads individual ROMs into classic slots or the shared
-  [32-slot Plus board](roms/README.md#plus-upper-roms) on the 6128+ and
-  464+. The GX4000 hides this page.
-- **Developer**: SSM markers, snapshot saving and new blank disks.
-
-Changes to Plus model, Model, Firmware language, CRTC, Gate Array and
-Distributor take effect when the machine resets. **Reset & apply changes** appears on
-the Hardware page when changes are pending. **Reset** on the main menu
-also applies them. Saved settings apply at the next core launch.
-Model, Firmware language, CRTC and Gate Array appear when the requested Plus
-model is **Off**. Distributor is hidden when the requested model is **GX4000**.
-These Hardware rows can change while the current machine keeps running.
-**Reset & detach Dandanator** appears under Expansions while a Dandanator
-ROM is loaded.
-
-### Keyboard shortcuts
-
-On a keyboard without a numeric keypad, use **F1–F9** for CPC **f1–f9**,
-**F10** for **f0**, **Page Down** for **f.** and **End** for the small
-**ENTER** key. Both PC Enter keys send CPC **RETURN**. The **Keypad**
-setting leaves the dedicated navigation keys unchanged.
-
-**Insert** sends CPC **COPY**. With **Keypad → Symbols**, keypad **0** and
-**5** also send COPY. On compact keyboards you can set **Input → Right
-Shift** to **Copy**. The other choices are **Backslash** (default) and
-**Shift**. If you previously saved **Shift**, select it again and save
-your settings. The new three-way option uses a different pair of bits.
-
-With the OSD closed, **F11** requests a Multiface 2 interrupt on CPC
-computers. On the 6128+ and 464+, install [`boot.rom`](roms/boot.rom)
-for the Multiface ROM even if you boot from a cartridge. The Multiface
-replaces the lower cartridge window while paged in. [Compatibility with original Plus hardware and Multiface software
-is unverified](docs/evidence/plus.md#asic-romdis-mf2). The GX4000 has
-no Multiface option and ignores **F11**. **Left Alt + F11** resets the
-machine on every model.
-
-### Classic CRTC selection
-
-**Hardware → CRTC** offers Type 1 (the default), Type 0, experimental
-Type 2 (Motorola MC6845) and experimental Type 4 (cost-reduced 40226 ASIC).
-Type 2 covers progressive timing and parts of interlaced timing.
-Type 4 models the 40226's integrated video and Gate Array. Both have limited
-title coverage. Plus and GX4000 use their built-in Type 3.
-
-All CRTC types support snapshot loading and saving. Type 4 uses classic
-CPC snapshots. For the closest video timing, select and apply the same
-classic CRTC before restoring a snapshot made by the core. See
-[snapshot format and restore behaviour](docs/README.md#snapshots).
-
-### Classic Gate Array selection
-
-**Hardware → Gate Array** offers **40010** (the default) and **40007 (exp.)**,
-based on tests on a CPC 464. They can differ in the first pixels after
-a program changes the screen mode in the middle of a line, or cuts the horizontal
-sync short. Software that does neither looks the same on both. The choice is
-independent of Model and CRTC. Type 4 has its own Gate Array, so it greys this
-row and ignores the choice. Snapshots do not record it.
-
-The **40007 (exp.)** model follows photographs of a single machine whose operator
-reports a 40007; the package marking has not been photographed, and the
-measurements do not yet separate a 40007 from a 40008. See
-[the measurements](docs/evidence/classic.md#ga-early-serializer).
-
-### Screen color
-
-**Audio & Video → Screen color** is one shared setting for classic CPC, Plus
-and GX4000: **Color**, **Green (GT-65)**, **White (MM-12)**, **Amber** and
-**Cyan**. Classic models always use the Gate Array colour levels (the old
-**Color (ASIC)** option is removed); Plus and GX4000 always use the full
-4096-colour ASIC output. **Green (GT-65)** and **White (MM-12)** name the
-Amstrad monitors they model, keeping each machine family's existing 9:3:1
-luminance curve (half level 0.50 on classic, 0.40 on Plus).
-
-### Border
-
-**Audio & Video → Border** chooses how much of the CPC raster a scaled
-output shows. **Full** keeps the whole picture. **Narrow** keeps a 672×216
-window, the standard 640×200 firmware picture with a small margin; 216 lines
-fill a 1080p screen at exactly 5× vertically. **None** crops to the 640×200
-firmware picture itself. On classic Types 0–2 the window stays aligned to
-Modes 0 and 1. Mode 2 starts one dot earlier, so **None** cuts its first
-dot and shows one border dot on the right. Overscan software loses its edges in both Narrow and
-None, so use **Full** for titles that draw in the border or move the picture.
-Both crops take precedence over Vertical crop. Direct Video keeps the full
-raster. **CTM-644 (exp.)** and **Raw CRT** grey out and ignore **Border**,
-**Pixel clock** and **Scandoubler Fx**; saved choices apply again in **Full**
-or **Raw pixels**. **Vertical crop** still works in **CTM-644 (exp.)** when
-the output supports it; **Raw CRT** bypasses it. An unscaled analog output
-blanks the cropped area without enlarging the picture.
+- **Original hardware testing:** Timing and video work draws on **hundreds of custom test programs and over 700 photographs** captured on real CPC 464, 664, 6128, 6128 Plus, GX4000 and CTM-644 CRT hardware (over 360 diagnostic disk and cartridge builds).
+- **Primary documentation:** Classic CRTC timing also draws on Serge Querne's (Longshot / Logon System) [Amstrad CPC CRTC Compendium](https://shaker.logonsystem.eu/). Across roughly 275 documented chip and board rules, the Compendium informs about half, while direct measurements on original hardware decided about a quarter (68 rules) and confirmed nearly half overall (134 rules), including 55 of 86 classic CRTC 0/1 rules.
+- **[SHAKER 2.7 test suite](https://shaker.logonsystem.eu/):** On 830 shared Type 0 and Type 1 test targets, this core matches original CPC reference photographs on **812 (97.8%)** versus **511 (61.6%)** on the official June 2026 core. Across all five CRTC types (0–4), **1,923 of 2,010** directly measured targets match (**95.7%**), including **98.6%** on Plus/GX4000 Type 3.
+- **Floppy disc controller (uPD765A):** Passes **96 of 98 tests** in Kevin Thacker's CPC FDC exerciser on a MiSTer, up from **30 of 97** (drive A) and **11 of 98** (drive B) on the official June 2026 core. Formatting (`FORMAT TRACK`) now writes real tracks to DSK images instead of silently doing nothing, and all three `SCAN` commands work.
+- **Automated verification:** Every measured hardware rule is preserved in a suite of **133 Verilator simulation testbenches** (including full Z80 replays of our hardware probes), with each non-trivial RTL change independently reviewed and checked for Cyclone V timing closure. See the [hardware evidence notes](docs/evidence/README.md) for the measurements behind individual rules.
 
 ## Features
 
-- CPC 464, 664 and 6128 modes, two disk drives, expansion ROMs, joystick and mouse support, Multiface 2, and basic CDT tape input.
-- A USB or PS/2 mouse appears to software as a Kempston, Symbiface II and Multiplay mouse at once (**Expansions → Mouse (Kempston/SF2/MP)**, on by default; MP is Multiplay). **Expansions → AMX Mouse** instead turns mouse movement into joystick 1 signals, as the AMX mouse does through the joystick port, for AMX-era software such as AMX Art.
-- Plus and GX4000 cartridge loading, ASIC palette and sprites, split screen and scrolling, raster interrupts, and three channel audio DMA.
-- Selectable classic CRTC profiles and sync filtering.
-- Classic CPC and CPC+ snapshot loading. **Developer → Save snapshot** captures a classic, Plus or GX4000 machine to DDR3. [Getting the file](docs/README.md#snapshots) needs a MiSTer Main with Amstrad snapshot support or the host tool.
+- **Full Amstrad family in one core:** Classic CPC 464, 664 and 6128; 464 Plus, 6128 Plus and GX4000.
+- **Rewritten classic video & timing:** Separate cycle-accurate CRTC 0 (HD6845S) and CRTC 1 (UM6845R) engines, timing-corrected 40010 Gate Array (retaining upstream's decap-derived circuit; see [40010 notes](docs/ga40010.md)), plus experimental CRTC 2 (MC6845), CRTC 4 (40226) and early 40007 Gate Array profiles.
+- **Complete Plus & GX4000 ASIC:** 4096-colour palette, 16 hardware sprites, split screen and smooth scrolling, programmable raster interrupts, 3-channel audio DMA, and `.CPR`/`.CRO` cartridge support.
+- **Rewritten uPD765A floppy controller:** Accurate sector reads/writes, multi-track reads, `FORMAT TRACK` writes, `SCAN` commands, and reliable dual-drive handling.
+- **Flexible video output:** Clean **Full** sync filtering, **Border** cropping (**Full**, **Narrow**, **None**), shared **Screen color** modes (Color, GT-65 Green, MM-12 White, Amber, Cyan), **Raw CRT** for 15 kHz monitors, **Raw pixels** for comparison, and an experimental **CTM-644** CRT sync-response simulation paired with optional HDMI video filter presets based on real photographs of our own CTM-644 monitor.
+- **Built-in firmware languages & ROM management:** English, French, Spanish and Danish classic firmware built into `boot.rom`, single-slot ROM loading (`.ROM`/`.eNN`), `.CRO` ROM sets, and a 32-slot upper ROM board for the 464 Plus and 6128 Plus.
+- **Expansions & peripherals:** PlayCity, Multiface 2, Dandanator, Kempston / Symbiface II / Multiplay mice (all active together by default), AMX Mouse via joystick 1, SNAC DB9 joysticks, and basic `.CDT` tape loading.
+- **Standard SNA v3 snapshots:** Load and save standard SNA v3 snapshots on all five CRTC types, with no private extensions.
 
-Compatibility and hardware accuracy vary by title and feature. Please include the core release or commit, machine model, media, reproduction steps and a photograph or capture in [bug reports](https://github.com/renaudguerin/Amstrad_MiSTer/issues).
+## Install
 
-## Build and contribute
+1. Download the latest `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases) and copy it to `/media/fat/_Computer/` on your MiSTer SD card.
+2. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. This supplies English, French, Spanish and Danish firmware for classic CPC models, plus the Multiface 2 ROM (also used on the 464+ and 6128+). An older 160 KiB `boot.rom` still works for English only.
+3. Put disk images (`.DSK`), tapes (`.CDT`), cartridges (`.CPR`, `.CRO`) and classic ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`.
+4. **Classic CPC:** Set **Hardware → Plus model** to **Off**, choose your **Model** and **Firmware language**, and select **Reset & apply changes**.
+5. **Plus and GX4000:** These machines have no built-in ROM and always boot from a cartridge. To run a game cartridge, select your **Plus model** (optional; loading a cartridge from a classic CPC defaults to 6128+) and pick a `.CPR` or `.CRO` under **Load cart/ROM set**. To run disks on a 6128+ or tapes on a 464+, you must supply and load a **Plus System cartridge** (`.CPR`) first, then use the machine just like a regular CPC.
+6. **Optional CTM-644 video presets:** Download `Amstrad_CTM644.zip` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases) and extract it to your SD card root (merging `Filters`, `Gamma`, `Shadow_Masks` and `Presets`). Built from real photographs of our own Amstrad CTM-644 monitor, these HDMI presets recreate its phosphor slot pattern and beam shape, and can be used on their own or paired with **Audio & Video → Video sync → CTM-644 (exp.)**.
 
-See [building](docs/building.md), [simulation tests](sim/README.md), [documentation](docs/README.md) and [credits](CREDITS.md). The FPGA project is `Amstrad.qpf` and targets Quartus Prime Lite 17.0.2.
+From BASIC on disk models, `CAT` lists files on the disk, `RUN"program` starts a BASIC or binary program, and some games boot with `|CPM`. Use `|A` and `|B` to switch drives. For tapes (`.CDT` up to 3.5 MiB), type `|TAPE` and `RUN"`. Tape seek and rewind are not supported. **Audio & Video → Tape sound** plays the cassette signal through the audio output (off by default).
+
+See [ROM setup and expansion slots](roms/README.md) for firmware overrides, loading individual `.ROM`/`.eNN` files into classic or Plus slots, and `.CRO` details.
+
+### GX4000 shortcut
+
+Copy [GX4000.mgl](docs/GX4000.mgl) (also attached to each release) into `/media/fat/_Console/`. It launches the same Amstrad core from `_Computer`, shares `/media/fat/Games/Amstrad/`, and keeps its own saved settings. Open the shortcut and use **Load cart/ROM set** to pick a `.CPR` or `.CRO` cartridge.
+
+Recent versions of MiSTer Main automatically select the GX4000 model when launching this shortcut. On older Main builds, open the shortcut once, set **Hardware → Plus model → GX4000**, select **Reset & apply changes**, and save settings from the MiSTer menu.
+
+If you keep another Amstrad core in `_Computer/`, note that MiSTer resolves `<rbf>_Computer/Amstrad</rbf>` to the alphabetically last file starting with `Amstrad_` or `Amstrad.`. A renamed backup like `Amstrad_official.rbf` will sort after dated builds (`Amstrad_20261230.rbf`) and be launched instead. Either rename backups so they do not start with `Amstrad_` or `Amstrad.`, or point the `.mgl` file directly at the build you want.
+
+### Blank disks
+
+MiSTer cannot enlarge an existing `.DSK` file, so formatting from the CPC only works within the tracks and capacity the image already has. Two ready-to-use blank disks are included in `disks/`. Copy either to `/media/fat/Games/Amstrad/` under a new name:
+
+- [`blank-3-inch.dsk`](disks/blank-3-inch.dsk): single-sided, 42 tracks, pre-formatted as DATA (178K) so you can `SAVE` right away, with space for larger formats.
+- [`blank-80-tracks.dsk`](disks/blank-80-tracks.dsk): double-sided, 80 tracks, unformatted, for extended formats such as ParaDOS.
+
+**Developer → New blank disk in A** creates a copy of the 3-inch blank disk (`blank_001.dsk`, etc.) directly in your games folder and mounts it in drive A. Because MiSTer Main has to create the file on the SD card, this requires an optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229) (used for the Amstrad core only); on stock Main the option shows a notice and changes nothing.
+
+### Cartridges and `.CRO` files
+
+**Load cart/ROM set** works on every machine:
+
+- A `.CPR` file always loads as a Plus/GX4000 cartridge.
+- A `.CRO` file automatically loads as either a Plus cartridge or a classic CPC ROM set based on its header and contents (see [ROM setup and CRO rules](roms/README.md#load-a-rom-set-cro) for the exact routing rules).
+- Loading a cartridge immediately boots it on the **Plus model** selected in the Hardware menu (even before you hit Reset). If **Plus model** is **Off**, a running Plus machine keeps its current model, and a classic CPC switches to **6128+**.
+- Resetting into a Plus model with no cartridge loaded shows **Plus needs a cartridge** and leaves the current machine running.
+- Multi-group `.CRO` cartridges support up to eight 512 KiB groups with runtime group switching. Files with extra unsupported ROMs or groups load with **Cartridge loaded (ROMs skipped)**; invalid files show **Cartridge refused** and keep the previous cartridge intact.
+
+## Using the core
+
+### Menu overview
+
+The main menu shows **Load cart/ROM set** and **Load snapshot** on every model. Disk drives and tape loading appear only on machines that have them (drives on classic CPC and 6128+, tape on classic CPC and 464+, neither on GX4000).
+
+- **Hardware:** Plus model, Model, Firmware language, CRTC, Gate Array, Distributor, FDC speed and CPU timings. Changes to the hardware configuration take effect when you choose **Reset & apply changes** (or **Reset** on the main menu).
+- **Expansions:** PlayCity, Multiface 2 (enabled by default on CPC and Plus computers, hidden on GX4000), Mice (Kempston/Symbiface II/Multiplay and AMX Mouse), and Dandanator (classic models only).
+- **Audio & Video:** Aspect ratio, scaling, [Video sync](docs/README.md#sync-filter-and-crt-response), Border, Vertical crop, Scandoubler Fx, Pixel clock, Screen color, Tape progressbar, Stereo mix and Tape sound.
+- **Input:** Joysticks swap, SNAC, Right Shift mapping and Keypad mode.
+- **ROMs:** Load individual ROMs into classic slots or the 32-slot Plus expansion board (hidden on GX4000).
+- **Developer:** SSM markers (for automated testing), Save snapshot and New blank disk in A.
+
+### Keyboard shortcuts
+
+- **No numpad:** Use **F1–F9** for CPC **f1–f9**, **F10** for **f0**, **Page Down** for **f.**, and **End** for the small **ENTER** key. Both PC Enter keys send CPC **RETURN**.
+- **COPY key:** **Insert** sends CPC **COPY** (as do keypad **0** and **5** when **Keypad → Symbols** is set). On compact keyboards, you can also set **Input → Right Shift** to **Copy** (alongside **Backslash** and **Shift**).
+- **Multiface 2 & Reset:** With the OSD closed, **F11** triggers the Multiface 2 on classic CPCs and on the 464+/6128+ (requires `boot.rom` on Plus; disabled on GX4000). **Left Alt + F11** resets any model.
+
+### Classic CRTC and Gate Array profiles
+
+- **Hardware → CRTC** offers **Type 1** (default, UM6845R), **Type 0** (HD6845S), and experimental **Type 2** (Motorola MC6845) and **Type 4** (cost-reduced 40226 ASIC). Types 0 and 1 are backed by extensive original-hardware testing; Types 2 and 4 have not yet been measured on physical machines and have limited title coverage. Plus and GX4000 always use their built-in Type 3.
+- **Hardware → Gate Array** offers **40010** (default) and **40007 (exp.)**. The experimental 40007 model is based on our own tests and photographs of an early CPC 464 unit. They only differ in the first few pixels after a mid-line mode change or a shortened horizontal sync pulse; most software looks identical on both. Type 4 uses its own integrated Gate Array and ignores this setting.
+
+### Screen color and Border
+
+- **Audio & Video → Screen color** is shared across all models: **Color**, **Green (GT-65)**, **White (MM-12)**, **Amber** and **Cyan**. Classic CPCs use the Gate Array's 27-colour levels; Plus and GX4000 use the full 4096-colour ASIC output. Green and White model the Amstrad GT-65 and MM-12 monochrome monitors.
+- **Audio & Video → Border** controls how much of the raster is shown on scaled output:
+  - **Full** shows the entire overscan area (recommended for demos and games that draw in the border).
+  - **Narrow** crops to 672×216 (the standard 640×200 screen with a small margin that scales at an exact 5× vertically on 1080p displays).
+  - **None** crops tightly to the standard 640×200 firmware area.
+  - Direct Video always outputs the full raster. In **CTM-644 (exp.)** and **Raw CRT** sync modes, **Border**, **Pixel clock** and **Scandoubler Fx** are disabled (your saved choices return when you switch back to **Full** or **Raw pixels**).
+
+### Snapshots
+
+All five CRTC types support loading and saving standard **SNA v3** snapshots with no private fields (classic models including CRTC 4 use the classic SNA format; Plus and GX4000 snapshots include the standard `CPC+` chunk). Select and apply the matching classic CRTC type before restoring a classic snapshot for the closest video timing.
+
+**Developer → Save snapshot** captures the machine into DDR3. Stock MiSTer Main cannot write the file to the SD card yet, so either retrieve it over SSH with the included [host script](scripts/hardware-loop/sna_pull.py), or use the optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229) to save directly to `saves/Amstrad/`. See [Snapshot details](docs/README.md#snapshots).
+
+## Bug reports, building and credits
+
+If you find a problem in any game, demo or utility, please open an [issue](https://github.com/renaudguerin/Amstrad_MiSTer/issues) with the release or commit, machine model, media, steps to reproduce, and a screenshot or photo if helpful.
+
+- [Documentation (Video sync, CTM-644 simulation and Snapshots)](docs/README.md)
+- [ROM setup and expansion slots](roms/README.md)
+- [Known issues](docs/known-issues.md) and [Roadmap](docs/roadmap.md)
+- [Hardware evidence](docs/evidence/README.md) and [40010 Gate Array notes](docs/ga40010.md)
+- [Building the core](docs/building.md) and [Simulation tests](sim/README.md) (`Amstrad.qpf`, Quartus Prime Lite 17.0.2)
+- [Credits and attribution](CREDITS.md)

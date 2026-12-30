@@ -1,16 +1,11 @@
 # Hardware evidence
 
-Each timing rule in the RTL that was settled on an original machine, or that
-is still inferred, carries a short marker with an ID. The ID is a heading in
-one of these pages:
+Timing rules in the RTL that were verified on an original machine, or that remain inferred, carry a marker with an ID. Each ID matches a heading in one of these pages:
 
-- [Classic CPC](classic.md): CRTC types 0, 1, 2 and 4, the 40010 and
-  early Gate Arrays, the floppy disc controller, and the board around them.
-- [Plus and GX4000](plus.md): the 40489 ASIC.
+- [Classic CPC](classic.md): CRTC types 0, 1, 2 and 4, the 40010 and 40007 Gate Arrays, the floppy disc controller, the CTM-644 monitor model and shared motherboard logic.
+- [Plus and GX4000](plus.md): the 40489 ASIC, sprites, interrupts, DMA and cartridge bus.
 
-An entry records what was measured, on which machine, with which test program,
-and which simulation test replays it. It also states what the measurement
-leaves open.
+Each entry records what was measured, which machine ran it, which diagnostic program produced it, which simulation bench replays it, and what remains open.
 
 ## Markers
 
@@ -19,18 +14,11 @@ leaves open.
 // MODEL LIMIT [C0-EXAMPLE]: what is inferred, in one sentence.
 ```
 
-`HARDWARE VERIFIED` means that an original machine showed this result.
-`MODEL LIMIT` means that the observations allow more than one mechanism and the
-RTL implements the simplest one that fits them. ACCC section and page numbers
-refer to the French edition of Longshot's *Amstrad CPC CRTC Compendium*, v1.11.
+- `HARDWARE VERIFIED` means the behaviour was directly observed on an original machine.
+- `MODEL LIMIT` means more than one mechanism fits the available data and the RTL implements the simplest one.
+
+ACCC section and page numbers refer to the French edition of Longshot's *Amstrad CPC CRTC Compendium* (v1.11).
 
 ## Sources
 
-Evidence is a photograph or video of an original machine, or a reference
-photograph published with the [SHAKER tests](https://shaker.logonsystem.eu/).
-File names such as `IMG_4551.HEIC` and paths under `local/captures/` identify
-originals in the maintainer's private archive. They are not in this repository.
-Ask the maintainer for a copy if you need one. The probe programs that produced
-them are in `scripts/diagnostics/`. Each entry lists its simulation tests:
-"Replayed by" runs the same program or register sequence, and "Tested by"
-checks the rule only.
+Evidence consists of photographs and videos captured on original machines, plus the reference photographs published with Logon System's [SHAKER test suite](https://shaker.logonsystem.eu/). Filenames such as `IMG_4551.HEIC` and paths under `local/captures/` identify originals kept in the maintainer's private archive (contact the maintainer if you need copies). Diagnostic probe programs live in `scripts/diagnostics/`. Under each entry, **Replayed by** runs the exact probe program or register sequence in simulation, while **Tested by** checks the rule directly.

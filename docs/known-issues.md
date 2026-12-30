@@ -1,14 +1,20 @@
 # Known issues
 
-The core remains experimental. The [latest release](https://github.com/renaudguerin/Amstrad_MiSTer/releases) is the recommended starting point; unreleased commits can behave differently.
+The [latest release](https://github.com/renaudguerin/Amstrad_MiSTer/releases) is the recommended build for everyday use.
 
-- Classic CPC: some CRTC timing tricks and SHAKER cases still differ from original hardware. Passing simulation is not a claim of complete hardware accuracy.
-- Plus/GX4000: most tested commercial games are playable, but advanced demos and some timing-sensitive effects still have visual or behavioural faults.
-- Snapshot loading uses the first 128 KiB of a standard memory dump. A classic 464 or 664 image that requests the 128 KiB bank after writing RAM to another bank cannot be restored in one pass. The loader rejects that order. It rejects short memory dumps and incomplete v3 chunks, including partial chunk headers. It ignores private data after a v1 or v2 memory dump. A reset during loading discards the rest of the transfer. Rejection and reset cannot undo RAM or ASIC writes already issued. Reload a complete snapshot to recover.
-- Snapshot saves go to DDR3. [Getting the file](README.md#snapshots) needs a Main with Amstrad snapshot support or the host tool. Snapshots leave out ROM and cartridge images, so use the same firmware, expansion ROMs and cartridge when restoring.
-- Snapshots use standard SNA v3 fields. The first frame can differ while the video address history rebuilds. Interlace field phase and the CRTC 3 sixteen-frame status bit restart at their power-on phase and can stay offset.
-- For raster-sensitive programs, save and reload at **Original** speed. In **Fast**, the CPU can resume up to three T-states (0.75 µs) later relative to the picture because SNA v3 omits the CPU position within a character. A save retried during Plus sound DMA can add further delay.
-- A CPC program can format a track only if the new layout fits in the space that the DSK file already gives that track, because MiSTer cannot enlarge the file. A 40-track image with nine 512-byte sectors per track takes the DATA, SYSTEM and IBM formats. Ten sectors per track, or tracks beyond the last one, need an image with room for them, such as the [blank disks](../README.md#blank-disks). A refused format reports a write-protected disk.
-- CDT tape support is basic and has no seek or rewind.
+There are **no known compatibility issues with real commercial games, homebrews or demos** on classic CPC (CRTC 0 and 1), Amstrad Plus or GX4000.
 
-For a reproducible issue, report the exact release or commit, machine model, disk or cartridge, settings, expected and observed result, and a photograph or capture where useful.
+> **Note on *No Exit* and *Pro Tennis Tour* (GX4000):** Corrupted early `.CPR` dumps of these two games circulate online with overwritten startup bytes. Some emulators patch around them, but clean dumps (such as those from C4CPC archives) boot and run without issue.
+
+## Current limits
+
+- **Experimental hardware profiles:** Classic **CRTC Type 2** (MC6845) and **CRTC Type 4** (40226) are built from documentation and SHAKER reference photographs rather than measurements on physical machines, and have limited title coverage. **Gate Array 40007 (exp.)** is based on tests on one early CPC 464 and has a couple of minor edge-case differences under `OUTI` sync cuts.
+- **Experimental CTM-644 CRT simulation:** Reproduces the direction of horizontal lock or drift on 203 of 204 SHAKER D3 tests, but beam deflection amplitude is approximate and closely spaced double-sync patterns (such as PAIR 06) recover too slowly. Vertical loss of lock is an approximation.
+- **Synthetic test-suite edge cases:** A small number of SHAKER 2.7 edge cases still differ from reference photographs, mostly CRT beam-geometry tests and two Type 1 interrupt-timing phase tables (`CP (HL)` and `ADD HL,DE`, where real CPC 6128 units also vary slightly from one another).
+- **Snapshot saving:** **Developer → Save snapshot** writes a standard SNA v3 image to DDR3. Saving directly to the SD card requires an optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229); on stock Main, copy the snapshot out over SSH with the [host script](../scripts/hardware-loop/sna_pull.py).
+- **Snapshot format limits:** Snapshots use only standard SNA v3 fields and do not include ROM or cartridge images, so load the same firmware, expansion ROMs and cartridge before restoring. The first frame after restore can differ while video state rebuilds. Interlace field parity and the CRTC 3 sixteen-frame status phase are not stored in SNA v3 and restart at their power-on phase. For raster-sensitive software, save and restore with **Hardware → CPU timings** set to **Original** (in **Fast**, CPU timing can shift by up to 0.75 µs relative to the raster).
+- **Snapshot loading edge cases:** The loader handles up to 128 KiB of RAM and rejects truncated dumps or incomplete v3 chunks. Because writes apply as the file streams in, an interrupted or rejected transfer leaves partial state in RAM; reload a complete snapshot to recover.
+- **Disk formatting capacity:** Formatting a disk from the CPC works and writes to the `.DSK` image, but MiSTer cannot grow a file. A new format must fit within the tracks and capacity the image already has (standard 40-track images accept DATA, SYSTEM and IBM formats; larger formats need one of the included [blank disks](../README.md#blank-disks)). A track that does not fit reports as write-protected.
+- **Tape loading:** `.CDT` support handles standard loading up to 3.5 MiB without seek or rewind.
+
+If you encounter a reproducible bug, please open an [issue](https://github.com/renaudguerin/Amstrad_MiSTer/issues) with the release or commit, machine model, disk or cartridge, settings, steps to reproduce, and a screenshot or photo where useful.

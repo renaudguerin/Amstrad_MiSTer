@@ -1,41 +1,36 @@
-# Building the MiSTer core
+# Building the core
 
-The project targets the DE10-Nano with Quartus Prime Lite 17.0.2 and Cyclone V device support. Use `Amstrad.qpf` as the project file.
+The project targets the DE10-Nano (Cyclone V) using Quartus Prime Lite 17.0.2. The project file is `Amstrad.qpf`.
 
-## GitHub Actions
+For everyday use, download a pre-built `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases).
 
-The [build workflow](../.github/workflows/build.yml) runs simulation checks and produces a downloadable RBF, fitter summary and timing report when synthesis is selected. Pull requests run the build checks. A release's attached RBF is the easiest installation path.
+## Local FPGA build
 
-Different branches can synthesize in parallel. A new Quartus job cancels an
-active compile for the same Git ref, even across hosted and local runners.
-Each pull request has its own merge ref and always builds on GitHub.
-
-Synthesis defaults to GitHub-hosted runners. In the owning repository, a
-single build can use the idle Quartus VM if the hosted routing job waited at
-least three minutes to start. For a manual build, select **Keep synthesis on
-GitHub-hosted runners** or pass `-f hosted_only=true` to
-`gh workflow run build.yml` to disable overflow.
-
-## Local build
-
-On a machine with Quartus 17.0.2 and Cyclone V support:
+On a machine with Quartus Prime Lite 17.0.2 and Cyclone V device support installed:
 
 ```sh
 quartus_sh --flow compile Amstrad.qpf
 scripts/ci/check-quartus-timing.sh --multicorner output_files/Amstrad.sta.summary
 ```
 
-The timing check requires all four Cyclone V corners and checks the machine
-PLL alongside the other reported clocks. The RBF appears at
-`output_files/Amstrad.rbf`. See the [installation instructions](../README.md#install).
+The timing check verifies all four Cyclone V corners across every reported clock. The compiled bitstream is written to `output_files/Amstrad.rbf`. See the [installation instructions](../README.md#install) to deploy it to your MiSTer.
 
-On a host with Verilator 5+, GNU Make and a C++17 compiler, run `python3 sim/select_tests.py --run` for benches selected by a change, or `make -C sim` for all fast benches. See the [test guide](../sim/README.md).
+## Simulation tests
 
-## Starting a development build
+On a host with Verilator 5+, GNU Make and a C++17 compiler:
 
-MiSTer Main asserts status bit 0 while applying the saved options and
-loading firmware. The CPU stays in reset until that first assertion and
-release, so it cannot execute residual SDRAM contents during configuration.
-If you program the FPGA over JTAG with Main stopped, restart Main to
-initialize the core. A standalone test host must send the same reset
-sequence before starting a snapshot, tape or cartridge transfer.
+```sh
+python3 sim/select_tests.py --run    # run benches affected by your changes
+make -C sim                          # run all fast benches
+make -C sim lint                     # lint RTL and core top wiring
+```
+
+See [sim/README.md](../sim/README.md) for the full test suite, including the production Z80 (T80) replays and GHDL/sjasmplus setup.
+
+## GitHub Actions
+
+The [build workflow](../.github/workflows/build.yml) runs simulation and lint checks on pull requests and produces a downloadable `.rbf`, fitter summary and timing report when synthesis runs. Pushing a new commit to the same branch cancels any in-progress synthesis job for that ref.
+
+## Running a development build over JTAG
+
+At startup, MiSTer Main asserts status bit 0 while applying saved options and loading firmware. The core holds the CPU in reset until that first assertion and release so it cannot execute stale SDRAM contents. If you program the FPGA directly over JTAG while Main is stopped, restart Main to initialize the core. Standalone test hosts must issue the same initial reset pulse before starting a snapshot, tape or cartridge transfer.
