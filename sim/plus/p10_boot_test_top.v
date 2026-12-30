@@ -907,14 +907,14 @@ module p10_boot_test_top #(
 `ifdef B6_RESPONSE_HANDOFF
         .CLK_VIDEO(clk), .ce_16(ce_16), .native_cadence(view_native), .raw_crt(view_raw),
         .pixel_vblank(view_tag), .plus_mode(view_plus), .mode(view_mode),
-        .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0), .plus_display(3'd0),
+        .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0),
         .r4(view_rgb[11:8]), .g4(view_rgb[7:4]), .b4(view_rgb[3:0]),
         .hs(view_hs), .vs(view_vs), .hbl(view_hbl), .vbl(view_vbl), .field_in(view_field),
 `else
         .CLK_VIDEO(clk), .ce_16(ce_16), .native_cadence(b6_native_cadence), .raw_crt(b6_raw_crt),
         .pixel_vblank(b6_pixel_vblank),
         .plus_mode(plus_mode), .mode(mb_mode),
-        .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0), .plus_display(3'd0),
+        .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0),
         .r4(mb_red), .g4(mb_green), .b4(mb_blue),
         .hs(mb_hsync), .vs(mb_vsync), .hbl(mb_hblank), .vbl(mb_vblank),
 `endif

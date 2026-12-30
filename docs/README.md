@@ -41,14 +41,32 @@ HDMI filters for the phosphor pattern and beam shape are separate.
 | Raw CRT | Gate Array sync and raw blanking | For a physical CRT or diagnostics. HDMI may lose lock |
 | Raw pixels | Same capture window as Full | Native pixel order and Gate Array vertical blanking |
 
+- **Full:** normal play with clean filtered timing.
+- **CTM-644 (exp.):** simulated monitor reaction to sync tricks.
+- **Raw CRT:** a real 15 kHz CRT, or sync diagnostics.
+- **Raw pixels:** an HDMI-safe, untouched baseline — same filtered capture
+  window as **Full** (so HDMI stays locked), with no **Full** horizontal
+  pixel-shift or extra-byte corrections, no **CTM-644 (exp.)** beam
+  displacement or vertical recovery, and raw Gate Array vertical blanking
+  applied straight to the pixels. Use it to compare against **Full** or
+  **CTM-644 (exp.)** on a flat screen and tell what the CPC itself emitted
+  apart from what the filter or monitor model moved.
+
 **Saved settings migration:** **Full** and **Raw CRT** keep their saved option
 bits from earlier builds (`Developer → Output`). Saved **Raw pixels** and
 **CTM-644 simulation** choices swap places (`1`↔`3`), so re-select and save if
-you used either mode.
+you used either mode. **Screen color** replaces **Display** as one shared row
+for classic CPC, Plus and GX4000 (**Color**, **Green (GT-65)**,
+**White (MM-12)**, **Amber**, **Cyan**; **Color (ASIC)** is removed from
+classic CPC). **Color** stays `0`; old classic **Color (ASIC)** value `1`
+becomes **Green (GT-65)**, the former Plus field is ignored, and unused saved
+value `5` falls back to **Color**. Re-select and save any non-**Color** choice
+once.
 
-In **CTM-644 (exp.)**, **Border** and **Pixel clock** are greyed out.
-**HQ2x (unavailable)** keeps the saved HQ2x choice for other Video sync modes.
-The two scanline settings still work.
+In **CTM-644 (exp.)** and **Raw CRT**, **Border**, **Pixel clock** and
+**Scandoubler Fx** are greyed out and ignored. Your saved choices apply again
+in **Full** or **Raw pixels**. Use the CTM-644 video filter preset for
+scanlines in **CTM-644 (exp.)**.
 
 For a comparison, switch between **Raw pixels** and **CTM-644 (exp.)** on
 the same scene. Leave scanlines and the HDMI shadow mask off at first.
@@ -66,7 +84,7 @@ bends on MiSTer and stays straight on the CTM644. See [monitor measurements](evi
 The horizontal model can shift a line by up to 112 Mode 2 dots in either
 direction. Some sync patterns on
 the real tube exceed that range. [Vertical loss of lock](../rtl/crt_response_vertical.sv)
-is an approximation. Changing the **Display** palette to **Green (GT-65)**
+is an approximation. Changing **Screen color** to **Green (GT-65)**
 still uses the same receiver.
 
 ## Snapshots

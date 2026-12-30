@@ -143,7 +143,7 @@ module emu_cdc_test;
                 status[36:35] = m[1:0];
                 #1;
                 check(dut.motherboard.sync_filter == EXPECTED_SYNC[m] &&
-                      dut.status_menumask[6] == (m == 1),
+                      dut.status_menumask[6] == (m == 1 || m == 2),
                       $sformatf("video sync menu %0d -> internal %0d, mask6=%0b",
                                 m, dut.motherboard.sync_filter, dut.status_menumask[6]));
             end

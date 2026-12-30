@@ -100,12 +100,12 @@ wire [7:0]  y_plus  = px_plus[15:8];
 reg [7:0] R_plus, G_plus, B_plus;
 always @(*) begin
 	case (mix)
-		3'd0, 3'd1: {R_plus, G_plus, B_plus} = {R_plus_raw, G_plus_raw, B_plus_raw}; // color
-		3'd2:       {R_plus, G_plus, B_plus} = {8'd0, y_plus, 8'd0};                 // green
-		3'd3:       {R_plus, G_plus, B_plus} = {y_plus, y_plus - px_plus[15:10], 8'd0}; // amber
-		3'd4:       {R_plus, G_plus, B_plus} = {8'd0, y_plus, y_plus};               // cyan
-		3'd5:       {R_plus, G_plus, B_plus} = {y_plus, y_plus, y_plus};             // gray
-		default:    {R_plus, G_plus, B_plus} = {R_plus_raw, G_plus_raw, B_plus_raw};
+		3'd0:    {R_plus, G_plus, B_plus} = {R_plus_raw, G_plus_raw, B_plus_raw}; // color
+		3'd1:    {R_plus, G_plus, B_plus} = {8'd0, y_plus, 8'd0};                 // green
+		3'd2:    {R_plus, G_plus, B_plus} = {y_plus, y_plus, y_plus};             // white
+		3'd3:    {R_plus, G_plus, B_plus} = {y_plus, y_plus - px_plus[15:10], 8'd0}; // amber
+		3'd4:    {R_plus, G_plus, B_plus} = {8'd0, y_plus, y_plus};               // cyan
+		default: {R_plus, G_plus, B_plus} = {R_plus_raw, G_plus_raw, B_plus_raw};
 	endcase
 end
 

@@ -32,7 +32,7 @@ gamma_corr gamma_dut(.clk_sys(clk),.clk_vid(clk),.ce_pix(ce),
     .HBlank(converted_meta[1]),.VBlank(converted_meta[0]),.RGB_out(out_rgb),
     .HSync_out(out_meta[3]),.VSync_out(out_meta[2]),.HBlank_out(out_meta[1]),.VBlank_out(out_meta[0]));
 
-// Sorgelig's GA and ASIC RGB values from upstream 6c2c39b6:rtl/color_mix.sv,
+// Sorgelig's GA RGB values from upstream 6c2c39b6:rtl/color_mix.sv,
 // indexed by firmware ink. Each row holds green and red fixed as blue varies.
 localparam logic [23:0] GA_RGB [0:26] = '{
     24'h000201, 24'h00026B, 24'h0C02F4,
@@ -45,37 +45,26 @@ localparam logic [23:0] GA_RGB [0:26] = '{
     24'h71F504, 24'h71F36B, 24'h71F3F4,
     24'hF3F30D, 24'hF3F36D, 24'hFFF3F9
 };
-localparam logic [23:0] ASIC_RGB [0:26] = '{
-    24'h020702, 24'h050663, 24'h0507F1,
-    24'h670600, 24'h680764, 24'h6807F1,
-    24'hFD0704, 24'hFF0764, 24'hFD07F2,
-    24'h046703, 24'h046764, 24'h0567F1,
-    24'h686704, 24'h686764, 24'h6867F1,
-    24'hFD6704, 24'hFD6763, 24'hFD67F1,
-    24'h04F502, 24'h04F562, 24'h04F5F1,
-    24'h68F500, 24'h68F564, 24'h68F5F1,
-    24'hFEF504, 24'hFDF563, 24'hFDF5F0
-};
 
 // Classic inputs are {level, OE_N}. Either high-impedance pair is half level.
 function automatic integer dac_level(input [1:0] pair);
     dac_level = pair[0] ? 1 : (pair[1] ? 2 : 0);
 endfunction
 
-// README Display and 7fceeb6b: ink n maps to round(255*n/26).
-// Amber keeps three quarters of that intensity, rounded up, in green.
+// Shared Screen color mapping: 0 Color, 1 Green (GT-65), 2 White (MM-12),
+// 3 Amber, 4 Cyan; unused 5..7 fall back to Color. Classic uses the 40010 GA
+// table and ink n -> round(255*n/26). Amber keeps three quarters of that
+// intensity, rounded up, in green.
 function automatic [23:0] classic_pixel(input integer ink, input [2:0] option_n);
     reg [7:0] y;
     begin
         y=8'((255*ink+13)/26);
         case(option_n)
-            0: classic_pixel=GA_RGB[ink];
-            1: classic_pixel=ASIC_RGB[ink];
-            2: classic_pixel={8'd0,y,8'd0};
+            1: classic_pixel={8'd0,y,8'd0};
+            2: classic_pixel={y,y,y};
             3: classic_pixel={y,8'((3*int'(y)+3)/4),8'd0};
             4: classic_pixel={8'd0,y,y};
-            5: classic_pixel={y,y,y};
-            default: classic_pixel=24'd0; // unused options 6 and 7
+            default: classic_pixel=GA_RGB[ink];
         endcase
     end
 endfunction
@@ -89,10 +78,10 @@ function automatic [23:0] native_pixel(input integer rr,gg,bb,option_n);
         red=rr*17; green=gg*17; blue=bb*17;
         sum=59*red+177*green+20*blue; y=sum/256;
         case(option_n)
-            2: begin red=0; green=y; blue=0; end
+            1: begin red=0; green=y; blue=0; end
+            2: begin red=y; green=y; blue=y; end
             3: begin red=y; green=y-sum/1024; blue=0; end
             4: begin red=0; green=y; blue=y; end
-            5: begin red=y; green=y; blue=y; end
             default: begin end
         endcase
         native_pixel={8'(red),8'(green),8'(blue)};

@@ -121,9 +121,9 @@ std::vector<Row> option_rows(const std::string& menu, char page, std::uint16_t m
     return rows;
 }
 
-// Settings that CTM-644 (exp.) ignores are grey in that mode only. The
-// scanline choices share a field with HQ2x and still work, so that row stays
-// live. It must keep one position and one encoding in both forms.
+// Settings that CTM-644 (exp.) and Raw CRT ignore (native_cadence) are grey
+// in both modes. One Scandoubler Fx row is used in every mode and keeps the
+// saved value for Full and Raw pixels.
 bool check_output_menu(Vb6_menu_mask_test_top& dut) {
     bool passed = true;
     auto expect = [&](const std::string& what, const std::string& actual, const std::string& expected) {
@@ -139,19 +139,20 @@ bool check_output_menu(Vb6_menu_mask_test_top& dut) {
     // so Full stays 0 and Raw CRT stays 2 while internal sync_filter keeps
     // 0 Full, 1 Raw pixels, 2 Raw CRT, 3 CRT response.
     constexpr unsigned kInternalMode[4] = {0, 3, 2, 1};
-    const char* const normal[] = {
+    const char* const fx[] = {
         " Scandoubler Fx:        None", " Scandoubler Fx:        HQ2x",
         " Scandoubler Fx:     CRT 25%", " Scandoubler Fx:     CRT 50%"};
-    const char* const simulated[] = {
-        " Effects:               None", " Effects: HQ2x (unavailable)",
-        " Effects:            CRT 25%", " Effects:            CRT 50%"};
+    const char* const screen_colors[] = {
+        " Screen color:         Color", " Screen color: Green (GT-65)",
+        " Screen color: White (MM-12)", " Screen color:         Amber",
+        " Screen color:          Cyan"};
 
     for (unsigned model = 0; model < 4; ++model)
     for (unsigned output = 0; output < 4; ++output) {
         dut.plus_model = model;
-        dut.sync_filter_requested = kInternalMode[output];
+        dut.native_cadence_requested = (kInternalMode[output] >> 1) & 1u;
         dut.eval();
-        const bool simulation = output == 1;
+        const bool native_mode = output == 1 || output == 2;
         const std::string where = "model " + std::to_string(model) + ", video sync " + std::to_string(output);
 
         std::string dev_choice;
@@ -166,24 +167,28 @@ bool check_output_menu(Vb6_menu_mask_test_top& dut) {
 
         // Fields in screen order, without repeats for each value.
         std::string order, grey;
-        std::vector<std::string> effects;
+        std::vector<std::string> effects, colors;
         for (const Row& row : option_rows(menu, '3', dut.status_menumask)) {
             if (row.value == 0) {
                 order += row.bits + " ";
                 if (row.disabled) grey += row.bits + " ";
             }
             if (row.bits == "9A") effects.push_back(row.text);
+            if (row.bits == "BD") colors.push_back(row.text);
         }
         expect(where + " effect count", std::to_string(effects.size()), "4");
         if (effects.size() == 4)
             for (unsigned i = 0; i < 4; ++i)
-                expect(where + " effects", effects[i], (simulation ? simulated : normal)[i]);
-        const std::string display = model ? "[58:56] " : "BD ";
+                expect(where + " effects", effects[i], fx[i]);
+        expect(where + " screen color count", std::to_string(colors.size()), "5");
+        if (colors.size() == 5)
+            for (unsigned i = 0; i < 5; ++i)
+                expect(where + " screen color", colors[i], screen_colors[i]);
         const std::string tape = (model == 0 || model == 3) ? "K " : "";
-        expect(where + " rows", order, "PQ ST [36:35] [50:49] 9A U " + display + "V 78 " + tape);
-        expect(where + " grey rows", grey, simulation ? "[50:49] U " : "");
+        expect(where + " rows", order, "PQ ST [36:35] [50:49] 9A U BD V 78 " + tape);
+        expect(where + " grey rows", grey, native_mode ? "[50:49] 9A U " : "");
     }
-    dut.sync_filter_requested = 0;
+    dut.native_cadence_requested = 0;
     return passed;
 }
 

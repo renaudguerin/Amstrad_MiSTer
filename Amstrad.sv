@@ -93,12 +93,9 @@ localparam CONF_STR = {
 	"P3O[36:35],Video sync,Full,CTM-644 (exp.),Raw CRT,Raw pixels;",
 	"D6P3O[50:49],Border,Full,Narrow,None;",
 	"h1P3OR,Vertical crop,No,Yes;",
-	// One setting, two forms: CTM-644 (exp.) has no HQ2x.
-	"H6P3O9A,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%;",
-	"h6P3O9A,Effects,None,HQ2x (unavailable),CRT 25%,CRT 50%;",
+	"D6P3O9A,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%;",
 	"D6P3OU,Pixel clock,16MHz,Adaptive;",
-	"H2P3OBD,Display,Color (GA),Color (ASIC),Green (GT-65),Amber,Cyan,White;",
-	"H3P3O[58:56],Display,Color,Green,Amber,Cyan,White (MM-12);",
+	"P3OBD,Screen color,Color,Green (GT-65),White (MM-12),Amber,Cyan;",
 	"P3OV,Tape progressbar,Off,On;",
 	"P3-;",
 	"P3O78,Stereo mix,none,25%,50%,100%;",
@@ -1388,7 +1385,7 @@ plus_menu_capability_mask menu_capability_mask
 	.classic_requested(plus_model_requested == 2'd0),
 	.gx4000_requested(plus_model_requested == 2'd1),
 	.type4_requested(status[3:2] == 2'd3),
-	.sync_filter_requested(sync_filter_requested),
+	.native_cadence_requested(sync_filter_requested[1]),
 	.status_menumask(status_menumask)
 );
 
@@ -1873,7 +1870,7 @@ amstrad_video_output video_output (
     .CLK_VIDEO(CLK_VIDEO), .ce_16(ce_16),
     .raw_crt(view_raw_crt), .native_cadence(view_native_cadence), .pixel_vblank(view_pixel_vblank), .plus_mode(view_plus_mode),
     .mode(view_mode), .scale(status[10:9]), .ar(status[26:25]),
-    .integer_scale(status[29:28]), .mix(status[13:11]), .plus_display(status[58:56]),
+    .integer_scale(status[29:28]), .mix(status[13:11]),
     .r4(view_r4), .g4(view_g4), .b4(view_b4), .hs(view_hs), .vs(view_vs), .hbl(view_hbl), .vbl(view_vbl),
     .pixel_rate_select(status[30]), .forced_scandoubler(forced_scandoubler),
     .field_in(view_field), .vcrop_en(status[27]), .border_crop(status[50:49]),

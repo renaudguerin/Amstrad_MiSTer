@@ -9,10 +9,9 @@
 module amstrad_video_output (
     input CLK_VIDEO, ce_16, raw_crt, native_cadence, pixel_vblank, plus_mode,
     input [1:0] mode, scale, ar, integer_scale,
-    // Display has one OSD field per machine family. mix is the classic
-    // field in color_mix encoding; plus_display is the Plus field's index
-    // (Color, Green, Amber, Cyan, White), which has no GA/ASIC palette pair.
-    input [2:0] mix, plus_display,
+    // Screen color is one shared OSD field across classic and Plus:
+    // 0 Color, 1 Green (GT-65), 2 White (MM-12), 3 Amber, 4 Cyan.
+    input [2:0] mix,
     input [3:0] r4, g4, b4,
     input hs, vs, hbl, vbl,
     input pixel_rate_select, forced_scandoubler, field_in, vcrop_en,
@@ -49,22 +48,18 @@ wire [7:0] B, G, R;
 wire HSync, VSync, HBlank, VBlank;
 
 // native_cadence is high for Raw CRT and for CRT response: one sample per
-// native dot (no adaptive pixel rate, no HQ2x) and no border crop. Raw CRT
-// also bypasses the scandoubler, the scanline effect and the vertical crop.
-// The OSD settings themselves are untouched and apply again when another
-// mode is selected.
-wire [1:0] effective_scale = (raw_crt || (native_cadence && (scale == 2'd1))) ? 2'd0 : scale;
+// native dot (no adaptive pixel rate), no border crop, and no Scandoubler Fx
+// (HQ2x or CRT scanlines). Raw CRT also bypasses forced_scandoubler and
+// vertical crop. The OSD settings themselves are untouched and apply again
+// when another mode is selected.
+wire [1:0] effective_scale = native_cadence ? 2'd0 : scale;
 wire       hq2x = (effective_scale == 2'd1);
-
-// The converter's Plus/classic selection also chooses which Display field
-// applies, so the colour path and the capture tap always agree on it.
-wire [2:0] display_mix = plus_mode ? ((plus_display == 3'd0) ? 3'd0 : plus_display + 3'd1) : mix;
 
 amstrad_video_color video_color (
     .CLK_VIDEO(CLK_VIDEO), .ce_16(ce_16),
     .hq2x(hq2x), .pixel_rate_select(pixel_rate_select & ~native_cadence),
     .pixel_vblank(pixel_vblank), .plus_mode(plus_mode),
-    .mode(mode), .mix(display_mix), .r4(r4), .g4(g4), .b4(b4),
+    .mode(mode), .mix(mix), .r4(r4), .g4(g4), .b4(b4),
     .hs(hs), .vs(vs), .hbl(hbl), .vbl(vbl), .ce_pix(ce_pix),
     .R_out(R), .G_out(G), .B_out(B),
     .HSync(HSync), .VSync(VSync), .HBlank(HBlank), .VBlank(VBlank)
@@ -89,7 +84,7 @@ always @(posedge CLK_VIDEO) begin
 end
 assign obs_field  = obs_field_r;
 assign obs_native_cadence = ~raw_crt & (native_cadence | ~(pixel_rate_select | (scale == 2'd1)));
-assign obs_applied_config = {plus_mode, display_mix, hq2x, pixel_rate_select, raw_crt, obs_native_cadence};
+assign obs_applied_config = {plus_mode, mix, hq2x, pixel_rate_select, raw_crt, obs_native_cadence};
 
 // The normal filtered raster is 768 dots by about 273 lines, counted in
 // native dots from horizontal blanking end and lines from vertical blanking

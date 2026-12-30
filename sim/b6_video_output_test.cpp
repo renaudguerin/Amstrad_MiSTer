@@ -20,7 +20,7 @@ struct Bench {
     bool prev_vga_hs=false;
     Bench() {
         d.ce_16=0; d.native_cadence=0; d.raw_crt=0; d.pixel_vblank=0; d.plus_mode=1;
-        d.mode=0; d.scale=0; d.ar=0; d.integer_scale=0; d.mix=0; d.plus_display=0;
+        d.mode=0; d.scale=0; d.ar=0; d.integer_scale=0; d.mix=0;
         d.r4=13; d.g4=7; d.b4=2; d.hs=0; d.vs=0; d.hbl=1; d.vbl=1;
         d.pixel_rate_select=0; d.forced_scandoubler=0; d.field_in=0;
         d.vcrop_en=1; d.border_crop=0; d.HDMI_WIDTH=1920; d.HDMI_HEIGHT=1080;
@@ -159,38 +159,59 @@ int main(int argc,char**argv) {
         b.d.CLK_VIDEO=0; b.d.eval(); b.d.CLK_VIDEO=1; b.d.eval();
         b.require(b.d.obs_field==1,"obs_field did not register on ce_pix");
 
-        // Display has one OSD field per machine family. The converter's
-        // Plus/classic selection must also choose which field reaches the
-        // colour path and the capture tap; the other field must not leak.
+        // Screen color is one shared OSD field across classic and Plus:
+        // 0 Color, 1 Green (GT-65), 2 White (MM-12), 3 Amber, 4 Cyan; unused
+        // 5..7 fall back to Color so an older saved config cannot black out.
         {
             Bench disp;
             auto settle = [&]() { for (unsigned y = 100; y < 102; ++y) disp.line(y); };
             auto applied_mix = [&]() { return unsigned(disp.d.obs_applied_config >> 4) & 7u; };
-            disp.d.mix = 2;           // classic Green
-            disp.d.plus_display = 0;  // Plus Color
+            disp.d.plus_mode = 1;
+            disp.d.mix = 0;  // Color
             settle();
-            disp.require(applied_mix() == 0, "Plus applied the classic Display field");
+            disp.require(applied_mix() == 0, "Plus Color did not select mix 0");
             disp.require(disp.d.obs_r == 0xdd && disp.d.obs_g == 0x77 && disp.d.obs_b == 0x22,
-                         "classic Display field changed the Plus colour picture");
-            disp.d.mix = 0;           // classic Color (GA)
-            disp.d.plus_display = 1;  // Plus Green
+                         "Plus Color did not pass ASIC RGB");
+            disp.d.mix = 1;  // Green (GT-65)
             settle();
-            disp.require(applied_mix() == 2, "Plus Green did not select the green monitor");
+            disp.require(applied_mix() == 1, "Plus Green did not select mix 1");
             disp.require(disp.d.obs_r == 0 && disp.d.obs_g == 0x87 && disp.d.obs_b == 0,
                          "Plus Green did not reach the converter");
-            disp.d.plus_display = 4;  // Plus White (MM-12)
-            disp.d.eval();
-            disp.require(applied_mix() == 5, "Plus White did not select the grey monitor");
-            disp.d.plus_mode = 0;     // classic machine, Plus field still Green
+            disp.d.mix = 2;  // White (MM-12)
+            settle();
+            disp.require(applied_mix() == 2 && disp.d.obs_r == 0x87 &&
+                         disp.d.obs_g == 0x87 && disp.d.obs_b == 0x87,
+                         "Plus White (MM-12) did not select neutral grey");
+            disp.d.mix = 3;  // Amber
+            settle();
+            disp.require(disp.d.obs_r == 0x87 && disp.d.obs_g == 0x66 && disp.d.obs_b == 0,
+                         "Plus Amber mismatch");
+            disp.d.mix = 4;  // Cyan
+            settle();
+            disp.require(disp.d.obs_r == 0 && disp.d.obs_g == 0x87 && disp.d.obs_b == 0x87,
+                         "Plus Cyan mismatch");
+            disp.d.mix = 5;  // Unused old White encoding falls back to Color
+            settle();
+            disp.require(disp.d.obs_r == 0xdd && disp.d.obs_g == 0x77 && disp.d.obs_b == 0x22,
+                         "Plus unused Screen color 5 did not fall back to Color");
+
+            disp.d.plus_mode = 0;
             disp.d.mix = 0;
             settle();
-            disp.require(applied_mix() == 0, "classic applied the Plus Display field");
-            disp.require(!(disp.d.obs_r == 0 && disp.d.obs_b == 0),
-                         "Plus Display field turned the classic picture monochrome");
-            disp.d.mix = 2;
+            disp.require(applied_mix() == 0 && !(disp.d.obs_r == 0 && disp.d.obs_b == 0),
+                         "classic Color mismatch");
+            disp.d.mix = 1;  // Green (GT-65)
             settle();
-            disp.require(applied_mix() == 2 && disp.d.obs_r == 0 && disp.d.obs_b == 0 &&
-                         disp.d.obs_g != 0, "classic Green lost its own Display field");
+            disp.require(applied_mix() == 1 && disp.d.obs_r == 0 && disp.d.obs_b == 0 &&
+                         disp.d.obs_g != 0, "classic Green mismatch");
+            disp.d.mix = 2;  // White (MM-12)
+            settle();
+            disp.require(disp.d.obs_r == disp.d.obs_g && disp.d.obs_g == disp.d.obs_b &&
+                         disp.d.obs_r != 0, "classic White (MM-12) mismatch");
+            disp.d.mix = 5;  // Unused old White encoding falls back to Color
+            settle();
+            disp.require(!(disp.d.obs_r == 0 && disp.d.obs_b == 0) &&
+                         disp.d.obs_r != disp.d.obs_g, "classic unused Screen color 5 did not fall back to Color");
         }
 
         Bench full;
@@ -276,47 +297,49 @@ int main(int argc,char**argv) {
         scanlines.require(doubled_pixels == 2 * 672 * 216,
                           "Narrow must crop before scan doubling");
 
-        // CTM-644 simulation (native_cadence=1, raw_crt=0) suppresses HQ2x
-        // (scale=1) at every output consumer: no silent scandoubling, native
-        // dot cadence, and en270p/vertical crop stay available just like None.
-        // Scanline modes (scale=2, 3), forced_scandoubler, and leaving back to
+        // CTM-644 simulation (native_cadence=1, raw_crt=0) suppresses all
+        // Scandoubler Fx choices (scale=1 HQ2x, scale=2/3 CRT scanlines): no
+        // silent scandoubling, native dot cadence, and en270p/vertical crop stay
+        // available just like None. forced_scandoubler and leaving back to
         // Full/Raw pixels must preserve their existing scandoubling behavior.
         {
             Bench ctm;
             ctm.progressive = true;
             ctm.d.native_cadence = 1;
             ctm.d.raw_crt = 0;
-            ctm.d.scale = 1; // saved HQ2x ("HQ2x (unavailable)" in OSD)
             ctm.d.vcrop_en = 0;
             ctm.d.forced_scandoubler = 0;
-            for (unsigned f = 0; f < 4; ++f) ctm.frame();
-            ctm.hs_rises = 0;
-            unsigned pixels = 0;
-            for (unsigned y = 0; y < 320; ++y) {
-                pixels += ctm.line(y);
+            for (unsigned sc : {1u, 2u, 3u}) {
+                ctm.d.scale = sc;
+                for (unsigned f = 0; f < 4; ++f) ctm.frame();
+                ctm.hs_rises = 0;
+                unsigned pixels = 0;
+                for (unsigned y = 0; y < 320; ++y) pixels += ctm.line(y);
+                ctm.require(ctm.hs_rises == 320,
+                            "CTM-644 with saved Scandoubler Fx silently scan-doubled HSYNC");
+                ctm.require(pixels == 300 * 768,
+                            "CTM-644 with saved Scandoubler Fx silently doubled active pixels");
+                ctm.require(ctm.d.VGA_SL == 0,
+                            "CTM-644 with saved Scandoubler Fx emitted scanlines");
+                ctm.require(ctm.d.en270p == 1,
+                            "CTM-644 with saved Scandoubler Fx must keep en270p enabled");
+                ctm.require(ctm.d.obs_native_cadence == 1,
+                            "CTM-644 with saved Scandoubler Fx must keep native cadence");
             }
-            ctm.require(ctm.hs_rises == 320,
-                        "CTM-644 with saved HQ2x (scale=1) silently scan-doubled HSYNC");
-            ctm.require(pixels == 300 * 768,
-                        "CTM-644 with saved HQ2x (scale=1) silently doubled active pixels");
-            ctm.require(ctm.d.VGA_SL == 0,
-                        "CTM-644 with saved HQ2x (scale=1) emitted scanlines");
-            ctm.require(ctm.d.en270p == 1,
-                        "CTM-644 with saved HQ2x (scale=1) must keep en270p enabled");
-            ctm.require(ctm.d.obs_native_cadence == 1,
-                        "CTM-644 with saved HQ2x (scale=1) must keep native cadence");
 
             // Vertical crop must actually take effect when vcrop_en=1 under
-            // CTM-644 with saved HQ2x (scale=1).
+            // CTM-644 with saved Scandoubler Fx (scale=2).
+            ctm.d.scale = 2;
             ctm.d.vcrop_en = 1;
             for (unsigned f = 0; f < 3; ++f) ctm.frame();
             ctm.hs_rises = 0;
-            pixels = 0;
+            unsigned pixels = 0;
             for (unsigned y = 0; y < 320; ++y) pixels += ctm.line(y);
             ctm.require(ctm.hs_rises == 320 && pixels == 270 * 768,
-                        "CTM-644 with saved HQ2x (scale=1) did not apply 270p vertical crop");
+                        "CTM-644 with saved Scandoubler Fx did not apply 270p vertical crop");
 
             // forced_scandoubler must still double in CTM-644 even with scale=1.
+            ctm.d.scale = 1;
             ctm.d.forced_scandoubler = 1;
             for (unsigned f = 0; f < 3; ++f) ctm.frame();
             ctm.hs_rises = 0;
@@ -328,7 +351,9 @@ int main(int argc,char**argv) {
                         "CTM-644 forced_scandoubler wrong VGA_SL or en270p");
             ctm.d.forced_scandoubler = 0;
 
-            // Scanline modes (scale=2, 3) still scan-double and disable en270p in CTM-644.
+            // Leaving CTM-644 back to Full/Raw pixels restores scanlines (scale=2, 3).
+            ctm.d.native_cadence = 0;
+            ctm.d.vcrop_en = 0;
             for (unsigned sc : {2u, 3u}) {
                 ctm.d.scale = sc;
                 for (unsigned f = 0; f < 3; ++f) ctm.frame();
@@ -336,14 +361,13 @@ int main(int argc,char**argv) {
                 pixels = 0;
                 for (unsigned y = 0; y < 320; ++y) pixels += ctm.line(y);
                 ctm.require(ctm.hs_rises == 640 && pixels == 2 * 300 * 768,
-                            "CTM-644 scanlines lost scan-doubling");
+                            "leaving CTM-644 did not restore scanline scan-doubling");
                 ctm.require(ctm.d.VGA_SL == sc && ctm.d.en270p == 0,
-                            "CTM-644 scanlines wrong VGA_SL or en270p");
+                            "leaving CTM-644 scanlines wrong VGA_SL or en270p");
             }
 
             // Leaving CTM-644 back to Full/Raw pixels restores HQ2x (scale=1).
             ctm.d.scale = 1;
-            ctm.d.native_cadence = 0;
             ctm.d.mode = 1; // 8 MHz adaptive input -> 384 dots/line; HQ2x outputs 4x
             for (unsigned f = 0; f < 4; ++f) ctm.frame();
             ctm.hs_rises = 0;

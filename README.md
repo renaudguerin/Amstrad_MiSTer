@@ -168,17 +168,15 @@ reports a 40007; the package marking has not been photographed, and the
 measurements do not yet separate a 40007 from a 40008. See
 [the measurements](docs/evidence/classic.md#ga-early-serializer).
 
-### Display
+### Screen color
 
-**Audio & Video → Display** shows one list per machine family. Classic
-models offer **Color (GA)**, **Color (ASIC)**, **Green (GT-65)**, **Amber**,
-**Cyan** and **White**. **Color (ASIC)** shows a classic machine with the Plus
-ASIC's palette levels; it affects classic models only, because Plus models
-always use the ASIC palette. Plus models offer **Color**, **Green**,
-**Amber**, **Cyan** and **White (MM-12)**, saved separately from the classic
-choice. **Green (GT-65)** and **White (MM-12)** name the Amstrad monitors they
-model. Classic monochrome shades follow firmware ink order, as on a green
-screen.
+**Audio & Video → Screen color** is one shared setting for classic CPC, Plus
+and GX4000: **Color**, **Green (GT-65)**, **White (MM-12)**, **Amber** and
+**Cyan**. Classic models always use the Gate Array colour levels (the old
+**Color (ASIC)** option is removed); Plus and GX4000 always use the full
+4096-colour ASIC output. **Green (GT-65)** and **White (MM-12)** name the
+Amstrad monitors they model, keeping each machine family's existing 9:3:1
+luminance curve (half level 0.50 on classic, 0.40 on Plus).
 
 ### Border
 
@@ -190,11 +188,12 @@ firmware picture itself. On classic Types 0–2 the window stays aligned to
 Modes 0 and 1. Mode 2 starts one dot earlier, so **None** cuts its first
 dot and shows one border dot on the right. Overscan software loses its edges in both Narrow and
 None, so use **Full** for titles that draw in the border or move the picture.
-Both crops take precedence over Vertical crop. Direct Video and Raw CRT keep
-the full raster. **CTM-644 (exp.)** greys out **Border** and **Pixel
-clock** and disables HQ2x. **Vertical crop** still works when the output
-supports it. An unscaled analog output blanks the cropped area
-without enlarging the picture.
+Both crops take precedence over Vertical crop. Direct Video keeps the full
+raster. **CTM-644 (exp.)** and **Raw CRT** grey out and ignore **Border**,
+**Pixel clock** and **Scandoubler Fx**; saved choices apply again in **Full**
+or **Raw pixels**. **Vertical crop** still works in **CTM-644 (exp.)** when
+the output supports it; **Raw CRT** bypasses it. An unscaled analog output
+blanks the cropped area without enlarging the picture.
 
 ## Features
 

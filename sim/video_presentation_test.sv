@@ -39,7 +39,7 @@ module video_presentation_test;
             .CLK_VIDEO(clk), .ce_16(ce16), .raw_crt((lane == 1) ? out_raw : raw),
             .native_cadence((lane == 1) ? out_native : raw), .pixel_vblank((lane == 1) ? out_tag : ref_tag),
             .plus_mode((lane == 1) ? out_plus : plus), .mode((lane == 1) ? out_mode : mode),
-            .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0), .plus_display(3'd0),
+            .scale(2'd0), .ar(2'd0), .integer_scale(2'd0), .mix(3'd0),
             .r4(lane_rgb[11:8]), .g4(lane_rgb[7:4]), .b4(lane_rgb[3:0]),
             .hs((lane == 1) ? out_hs : hs), .vs((lane == 1) ? out_vs : vs),
             .hbl((lane == 1) ? out_hb : hb), .vbl((lane == 1) ? out_vb : vb), .field_in((lane == 1) ? out_field : field),

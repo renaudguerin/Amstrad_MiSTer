@@ -36,7 +36,7 @@ module full_phase_blank_test;
     amstrad_video_output video (
         .CLK_VIDEO(clk), .ce_16(ce16), .raw_crt(1'b0), .native_cadence(1'b0), .pixel_vblank(mask),
         .plus_mode(1'b1), .mode(2'd2), .scale(2'd0), .ar(2'd0), .integer_scale(2'd0),
-        .mix(3'd0), .plus_display(3'd0), .r4(view[11:8]), .g4(view[7:4]), .b4(view[3:0]),
+        .mix(3'd0), .r4(view[11:8]), .g4(view[7:4]), .b4(view[3:0]),
         .hs(ph), .vs(pv), .hbl(bh), .vbl(bv), .field_in(1'b0), .pixel_rate_select(1'b0),
         .forced_scandoubler(1'b0), .vcrop_en(1'b0), .border_crop(2'd0), .HDMI_WIDTH(12'd1920),
         .HDMI_HEIGHT(12'd1080), .HDMI_FREEZE(1'b0), .progress_pix(1'b0), .gamma_bus(gamma_bus),

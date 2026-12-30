@@ -56,63 +56,35 @@ wire [7:0] amber_green = entry[7:0];
 
 // https://www.grimware.org/doku.php/documentations/devices/gatearray
 always @(*) begin
-	casex ({ mix[0], R_in, G_in, B_in })
+	casex ({ R_in, G_in, B_in })
 	// GA palette
-	7'b0_00_00_00: entry = monitor_entry(24'h000201, 0, 0, 0);
-	7'b0_00_00_01: entry = monitor_entry(24'h00026B, 0, 0, 1);
-	7'b0_00_00_10: entry = monitor_entry(24'h0C02F4, 0, 0, 2);
-	7'b0_X1_00_00: entry = monitor_entry(24'h6C0201, 1, 0, 0);
-	7'b0_X1_00_X1: entry = monitor_entry(24'h690268, 1, 0, 1);
-	7'b0_X1_00_10: entry = monitor_entry(24'h6C02F2, 1, 0, 2);
-	7'b0_10_00_00: entry = monitor_entry(24'hF30506, 2, 0, 0);
-	7'b0_10_00_X1: entry = monitor_entry(24'hF00268, 2, 0, 1);
-	7'b0_10_00_10: entry = monitor_entry(24'hF302F4, 2, 0, 2);
-	7'b0_00_X1_00: entry = monitor_entry(24'h027801, 0, 1, 0);
-	7'b0_00_X1_X1: entry = monitor_entry(24'h007868, 0, 1, 1);
-	7'b0_00_X1_10: entry = monitor_entry(24'h0C7BF4, 0, 1, 2);
-	7'b0_X1_X1_00: entry = monitor_entry(24'h6E7B01, 1, 1, 0);
-	7'b0_X1_X1_X1: entry = monitor_entry(24'h6E7D6B, 1, 1, 1);
-	7'b0_X1_X1_10: entry = monitor_entry(24'h6E7BF6, 1, 1, 2);
-	7'b0_10_X1_00: entry = monitor_entry(24'hF37D0D, 2, 1, 0);
-	7'b0_10_X1_X1: entry = monitor_entry(24'hF37D6B, 2, 1, 1);
-	7'b0_10_X1_10: entry = monitor_entry(24'hFA80F9, 2, 1, 2);
-	7'b0_00_10_00: entry = monitor_entry(24'h02F001, 0, 2, 0);
-	7'b0_00_10_X1: entry = monitor_entry(24'h00F36B, 0, 2, 1);
-	7'b0_00_10_10: entry = monitor_entry(24'h0FF3F2, 0, 2, 2);
-	7'b0_X1_10_00: entry = monitor_entry(24'h71F504, 1, 2, 0);
-	7'b0_X1_10_X1: entry = monitor_entry(24'h71F36B, 1, 2, 1);
-	7'b0_X1_10_10: entry = monitor_entry(24'h71F3F4, 1, 2, 2);
-	7'b0_10_10_00: entry = monitor_entry(24'hF3F30D, 2, 2, 0);
-	7'b0_10_10_X1: entry = monitor_entry(24'hF3F36D, 2, 2, 1);
-	7'b0_10_10_10: entry = monitor_entry(24'hFFF3F9, 2, 2, 2);
-	// ASIC palette
-	7'b1_00_00_00: entry = monitor_entry(24'h020702, 0, 0, 0);
-	7'b1_00_00_01: entry = monitor_entry(24'h050663, 0, 0, 1);
-	7'b1_00_00_10: entry = monitor_entry(24'h0507f1, 0, 0, 2);
-	7'b1_X1_00_00: entry = monitor_entry(24'h670600, 1, 0, 0);
-	7'b1_X1_00_X1: entry = monitor_entry(24'h680764, 1, 0, 1);
-	7'b1_X1_00_10: entry = monitor_entry(24'h6807F1, 1, 0, 2);
-	7'b1_10_00_00: entry = monitor_entry(24'hFD0704, 2, 0, 0);
-	7'b1_10_00_X1: entry = monitor_entry(24'hFF0764, 2, 0, 1);
-	7'b1_10_00_10: entry = monitor_entry(24'hFD07F2, 2, 0, 2);
-	7'b1_00_X1_00: entry = monitor_entry(24'h046703, 0, 1, 0);
-	7'b1_00_X1_X1: entry = monitor_entry(24'h046764, 0, 1, 1);
-	7'b1_00_X1_10: entry = monitor_entry(24'h0567F1, 0, 1, 2);
-	7'b1_X1_X1_00: entry = monitor_entry(24'h686704, 1, 1, 0);
-	7'b1_X1_X1_X1: entry = monitor_entry(24'h686764, 1, 1, 1);
-	7'b1_X1_X1_10: entry = monitor_entry(24'h6867F1, 1, 1, 2);
-	7'b1_10_X1_00: entry = monitor_entry(24'hFD6704, 2, 1, 0);
-	7'b1_10_X1_X1: entry = monitor_entry(24'hFD6763, 2, 1, 1);
-	7'b1_10_X1_10: entry = monitor_entry(24'hFD67F1, 2, 1, 2);
-	7'b1_00_10_00: entry = monitor_entry(24'h04F502, 0, 2, 0);
-	7'b1_00_10_X1: entry = monitor_entry(24'h04F562, 0, 2, 1);
-	7'b1_00_10_10: entry = monitor_entry(24'h04F5F1, 0, 2, 2);
-	7'b1_X1_10_00: entry = monitor_entry(24'h68F500, 1, 2, 0);
-	7'b1_X1_10_X1: entry = monitor_entry(24'h68F564, 1, 2, 1);
-	7'b1_X1_10_10: entry = monitor_entry(24'h68F5F1, 1, 2, 2);
-	7'b1_10_10_00: entry = monitor_entry(24'hFEF504, 2, 2, 0);
-	7'b1_10_10_X1: entry = monitor_entry(24'hFDF563, 2, 2, 1);
-	7'b1_10_10_10: entry = monitor_entry(24'hFDF5F0, 2, 2, 2);
+	6'b00_00_00: entry = monitor_entry(24'h000201, 0, 0, 0);
+	6'b00_00_01: entry = monitor_entry(24'h00026B, 0, 0, 1);
+	6'b00_00_10: entry = monitor_entry(24'h0C02F4, 0, 0, 2);
+	6'bX1_00_00: entry = monitor_entry(24'h6C0201, 1, 0, 0);
+	6'bX1_00_X1: entry = monitor_entry(24'h690268, 1, 0, 1);
+	6'bX1_00_10: entry = monitor_entry(24'h6C02F2, 1, 0, 2);
+	6'b10_00_00: entry = monitor_entry(24'hF30506, 2, 0, 0);
+	6'b10_00_X1: entry = monitor_entry(24'hF00268, 2, 0, 1);
+	6'b10_00_10: entry = monitor_entry(24'hF302F4, 2, 0, 2);
+	6'b00_X1_00: entry = monitor_entry(24'h027801, 0, 1, 0);
+	6'b00_X1_X1: entry = monitor_entry(24'h007868, 0, 1, 1);
+	6'b00_X1_10: entry = monitor_entry(24'h0C7BF4, 0, 1, 2);
+	6'bX1_X1_00: entry = monitor_entry(24'h6E7B01, 1, 1, 0);
+	6'bX1_X1_X1: entry = monitor_entry(24'h6E7D6B, 1, 1, 1);
+	6'bX1_X1_10: entry = monitor_entry(24'h6E7BF6, 1, 1, 2);
+	6'b10_X1_00: entry = monitor_entry(24'hF37D0D, 2, 1, 0);
+	6'b10_X1_X1: entry = monitor_entry(24'hF37D6B, 2, 1, 1);
+	6'b10_X1_10: entry = monitor_entry(24'hFA80F9, 2, 1, 2);
+	6'b00_10_00: entry = monitor_entry(24'h02F001, 0, 2, 0);
+	6'b00_10_X1: entry = monitor_entry(24'h00F36B, 0, 2, 1);
+	6'b00_10_10: entry = monitor_entry(24'h0FF3F2, 0, 2, 2);
+	6'bX1_10_00: entry = monitor_entry(24'h71F504, 1, 2, 0);
+	6'bX1_10_X1: entry = monitor_entry(24'h71F36B, 1, 2, 1);
+	6'bX1_10_10: entry = monitor_entry(24'h71F3F4, 1, 2, 2);
+	6'b10_10_00: entry = monitor_entry(24'hF3F30D, 2, 2, 0);
+	6'b10_10_X1: entry = monitor_entry(24'hF3F36D, 2, 2, 1);
+	6'b10_10_10: entry = monitor_entry(24'hFFF3F9, 2, 2, 2);
 
 	default: entry = 40'd0; //invalid
 	endcase
@@ -123,12 +95,12 @@ always @(posedge clk_vid) begin
 		{R_out, G_out, B_out} <= 0;
 
 		case(mix)
-			0,
-			1: {R_out, G_out, B_out} <= rgb;                              // color
-			2: {       G_out       } <= {          intensity            }; // green
-			3: {R_out, G_out       } <= {intensity, amber_green}; // amber
-			4: {       G_out, B_out} <= {          intensity, intensity  }; // cyan
-			5: {R_out, G_out, B_out} <= {intensity, intensity, intensity  }; // gray
+			0: {R_out, G_out, B_out} <= rgb;                               // color
+			1: {       G_out       } <= {          intensity            }; // green
+			2: {R_out, G_out, B_out} <= {intensity, intensity, intensity}; // white
+			3: {R_out, G_out       } <= {intensity, amber_green         }; // amber
+			4: {       G_out, B_out} <= {          intensity, intensity }; // cyan
+			default: {R_out, G_out, B_out} <= rgb;
 		endcase
 
 		HSync_out  <= HSync_in;
