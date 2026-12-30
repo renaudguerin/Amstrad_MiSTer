@@ -93,6 +93,17 @@ The main menu shows **Load cart/ROM set** and **Load snapshot** on every model. 
 - **Hardware → CRTC** offers **Type 1** (default, UM6845R), **Type 0** (HD6845S), and experimental **Type 2** (Motorola MC6845) and **Type 4** (cost-reduced 40226 ASIC). Types 0 and 1 are backed by extensive original-hardware testing; Types 2 and 4 have not yet been measured on physical machines and have limited title coverage. Plus and GX4000 always use their built-in Type 3.
 - **Hardware → Gate Array** offers **40010** (default) and **40007 (exp.)**. The experimental 40007 model is based on our own tests and photographs of an early CPC 464 unit. They only differ in the first few pixels after a mid-line mode change or a shortened horizontal sync pulse; most software looks identical on both. Type 4 uses its own integrated Gate Array and ignores this setting.
 
+### Video sync and recreating the CTM-644
+
+Classic CPC demos often manipulate horizontal sync mid-screen, bending the picture on a real CRT while causing modern HDMI scalers to lose lock. Choose how the core handles sync under **Audio & Video → Video sync**:
+
+- **Full (default):** HDMI-safe filtered sync that keeps a steady picture through sync tricks while shifting lines to match sync-width changes.
+- **CTM-644 (exp.):** Simulates how an Amstrad CTM-644 monitor bends, drifts and settles in response to raw sync pulses while keeping HDMI locked (CPC timing and interrupts are untouched).
+- **Raw CRT:** Unfiltered Gate Array sync and blanking for a real 15 kHz CRT monitor (HDMI may lose lock).
+- **Raw pixels:** Untouched CPC pixels inside Full's HDMI-safe capture window, with raw vertical blanking, for side-by-side comparison.
+
+The core models **where each scanline lands**; the optional HDMI presets in `Amstrad_CTM644.zip` (built from real photographs of our own CTM-644) model **how the phosphor dots and scanlines look**. Use either independently or combine both. Try **Amstrad CTM644 (no mask)** first at any resolution, or **Amstrad CTM644** at 1080p/1440p for the phosphor slot mask. See [Video sync, CTM-644 measurements and preset setup](docs/README.md#sync-filter-and-crt-response) for full details and limits.
+
 ### Screen color and Border
 
 - **Audio & Video → Screen color** is shared across all models: **Color**, **Green (GT-65)**, **White (MM-12)**, **Amber** and **Cyan**. Classic CPCs use the Gate Array's 27-colour levels; Plus and GX4000 use the full 4096-colour ASIC output. Green and White model the Amstrad GT-65 and MM-12 monochrome monitors.

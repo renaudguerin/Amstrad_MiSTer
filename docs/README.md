@@ -28,7 +28,16 @@ Choose how the core handles video sync under **Audio & Video → Video sync** (*
 
 The experimental **CTM-644** mode runs two timing paths in parallel. The [sync filter](../rtl/crt_filter.v) generates steady horizontal timing so MiSTer's HDMI output stays locked, while the [monitor model](../rtl/crt_response.sv) tracks the Gate Array's original sync pulses and shifts each scanline inside the capture window where a CTM-644 beam would land. Nothing feeds back into CPC timing or interrupts.
 
-In **CTM-644 (exp.)** and **Raw CRT**, **Border**, **Pixel clock** and **Scandoubler Fx** are disabled (your saved settings return when you switch back to **Full** or **Raw pixels**). For scanlines and phosphor texture in CTM-644 mode, use the optional HDMI presets (`Amstrad_CTM644.zip` from Releases). Because the HDMI shadow mask is applied after scaling, switch it off first when comparing **Raw pixels** against **CTM-644 (exp.)**.
+In **CTM-644 (exp.)** and **Raw CRT**, **Border**, **Pixel clock** and **Scandoubler Fx** are disabled (your saved settings return when you switch back to **Full** or **Raw pixels**).
+
+### Optional CTM-644 HDMI presets
+
+The core models **where each scanline lands**, while the optional HDMI presets (`Amstrad_CTM644.zip` on [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases)) model **how the phosphor dots and scanlines look**, calibrated from real photographs of our own CTM-644 monitor. Extract the zip to your SD card root (merging `Filters`, `Gamma`, `Shadow_Masks` and `Presets`).
+
+- Start with **Amstrad CTM644 (no mask)** in MiSTer's video processing menu; it reproduces the beam shape at any resolution.
+- Try **Amstrad CTM644** at fixed 1080p or 1440p to add the phosphor slot pattern. It darkens the image and automatically disables the mask below 1080 lines; switch back to the no-mask preset if you see moiré.
+- Recommended settings: **Aspect ratio → Original**, **Screen color → Color**, **Pixel clock → 16MHz** and **Scandoubler Fx → None** (where selectable), with your display set to 1:1 pixels and sharpening/overscan off.
+- Note that loading a MiSTer video preset saves MiSTer's video settings immediately (separately from the core's own settings). Because the shadow mask is applied after scaling, switch it off first when comparing **Raw pixels** against **CTM-644 (exp.)**.
 
 **Measured accuracy and limits:** On SHAKER D3, the model matches the direction of horizontal lock or drift on **203 of 204** pages. Average peak-position error against photographs of a real CTM-644 is 4.6 Mode 2 dots on wide pulses (`R3=6`) and 6.2–7.2 dots on the narrowest pulses (`R3=3`). Horizontal displacement is capped at ±112 Mode 2 dots. On closely spaced double-sync stress patterns (PAIR 06), the model recovers too slowly and bends the top of the test ruler where the real monitor stays straight. [Vertical loss of lock](../rtl/crt_response_vertical.sv) is an approximation. See the [monitor measurements](evidence/classic.md#vid-ctm-track) for full details.
 
