@@ -26,7 +26,7 @@ This rewrite is the result of roughly five months and ~400 hours of work (over 1
 - **Rewritten uPD765A floppy controller:** Accurate sector reads/writes, multi-track reads, `FORMAT TRACK` writes, `SCAN` commands, and reliable dual-drive handling.
 - **Flexible video output:** Clean **Full** sync filtering, **Border** cropping (**Full**, **Narrow**, **None**), shared **Screen color** modes (Color, GT-65 Green, MM-12 White, Amber, Cyan), **Raw CRT** for 15 kHz monitors, **Raw pixels** for comparison, and an experimental **CTM-644** CRT sync-response simulation paired with optional HDMI video filter presets based on real photographs of our own CTM-644 monitor.
 - **Built-in firmware languages & ROM management:** English, French, Spanish and Danish classic firmware built into `boot.rom`, single-slot ROM loading (`.ROM`/`.eNN`), `.CRO` ROM sets, and a 32-slot upper ROM board for the 464 Plus and 6128 Plus.
-- **Expansions & peripherals:** PlayCity, Multiface 2, Dandanator, Kempston / Symbiface II / Multiplay mice (all active together by default), AMX Mouse via joystick 1, SNAC DB9 joysticks, and basic `.CDT` tape loading.
+- **Expansions & peripherals:** Up to 1 MB of banked RAM, PlayCity, Multiface 2, Dandanator, Kempston / Symbiface II / Multiplay mice (all active together by default), AMX Mouse via joystick 1, SNAC DB9 joysticks, and basic `.CDT` tape loading.
 - **Standard SNA v3 snapshots:** Load and save standard SNA v3 snapshots on all five CRTC types, with no private extensions.
 
 ## Install
@@ -76,7 +76,7 @@ MiSTer cannot enlarge an existing `.DSK` file, so formatting from the CPC only w
 The main menu shows **Load cart/ROM set** and **Load snapshot** on every model. Disk drives and tape loading appear only on machines that have them (drives on classic CPC and 6128+, tape on classic CPC and 464+, neither on GX4000).
 
 - **Hardware:** Plus model, Model, Firmware language, CRTC, Gate Array, Distributor, FDC speed and CPU timings. Changes to the hardware configuration take effect when you choose **Reset & apply changes** (or **Reset** on the main menu).
-- **Expansions:** PlayCity, Multiface 2 (enabled by default on CPC and Plus computers, hidden on GX4000), Mice (Kempston/Symbiface II/Multiplay and AMX Mouse), and Dandanator (classic models only).
+- **Expansions:** [RAM expansion](docs/README.md#ram-expansion), PlayCity, Multiface 2 (enabled by default on CPC and Plus computers, hidden on GX4000), Mice (Kempston/Symbiface II/Multiplay and AMX Mouse), and Dandanator (classic models only).
 - **Audio & Video:** Aspect ratio, scaling, [Video sync](docs/README.md#sync-filter-and-crt-response), Border, Vertical crop, Scandoubler Fx, Pixel clock, Screen color, Tape progressbar, Stereo mix and Tape sound.
 - **Input:** Joysticks swap, SNAC, Right Shift mapping and Keypad mode.
 - **ROMs:** Load individual ROMs into classic slots or the 32-slot Plus expansion board (hidden on GX4000).
@@ -112,6 +112,10 @@ The core models **where each scanline lands**; the optional HDMI presets in `Ams
   - **Narrow** crops to 672×216 (the standard 640×200 screen with a small margin that scales at an exact 5× vertically on 1080p displays).
   - **None** crops tightly to the standard 640×200 firmware area.
   - Direct Video always outputs the full raster. In **CTM-644 (exp.)** and **Raw CRT** sync modes, **Border**, **Pixel clock** and **Scandoubler Fx** are disabled (your saved choices return when you switch back to **Full** or **Raw pixels**).
+
+### RAM expansion
+
+The CPC 6128 and 6128 Plus now start with **128 KB** by default. If you relied on the previous hidden 1 MB expansion, choose **Expansions → RAM expansion → 1MB**, then **Reset & apply changes**. The setting stays selected when you switch computers. The GX4000 always has 64 KB.
 
 ### Snapshots
 

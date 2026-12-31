@@ -221,7 +221,7 @@ module p10_dma_mobo_test_top (
 		.vram_addr(vram_addr),
 
 		.rom_lookup(), .rom_slot(), .rom_present(1'b0),
-		.ram64k(1'b0),
+		.banked_ram(2'd1),
 		.mem_addr(mem_addr),
 		.mem_rd(mem_rd),
 		.mem_wr(mem_wr),

@@ -160,7 +160,7 @@ module p1_mobo_bench_top (
 		.vram_addr(),
 
 		.rom_lookup(), .rom_slot(), .rom_present(1'b0),
-		.ram64k(1'b0),
+		.banked_ram(2'd1),
 		.mem_addr(),
 		.mem_rd(),
 		.mem_wr(),

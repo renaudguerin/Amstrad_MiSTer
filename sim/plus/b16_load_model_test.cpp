@@ -173,7 +173,7 @@ int main(int argc,char**argv) {
  struct Field { uint64_t bits; const char* name; };
  for (Field f : {Field{2ULL<<33,"Plus model"}, Field{1ULL<<2,"CRTC"},
                  Field{2ULL<<4,"Model"}, Field{5ULL<<42,"Distributor"},
-                 Field{1ULL<<39,"Firmware language"}, Field{1ULL<<59,"Gate Array"}}) {
+                 Field{2ULL<<56,"RAM expansion"}, Field{1ULL<<39,"Firmware language"}, Field{1ULL<<59,"Gate Array"}}) {
   Bench b; b.reset();
   check(b.reset_menu(),"no change offers plain Reset");
   check(b.d.plus_model==0 && b.d.crtc_type==1 && b.d.model==0 && b.d.distributor==0 && !b.d.early_ga,"applied defaults");
@@ -226,6 +226,12 @@ int main(int argc,char**argv) {
    b.d.fn_toggle=1; b.tick(); b.d.fn_toggle=0; b.ticks();
    check(b.requests.size()==1 && (b.requests.back()>>33 & 3)==3 && (b.requests.back()>>20 & 1),"F1 keeps the pending Plus choice");
    check(b.d.plus_model==0 && b.pending_menu(),"F1 does not apply the Plus choice"); }
+ // The expansion is a saved accessory even when a console hides it.
+ { Bench b; b.d.status=1ULL<<33; b.reset();
+   b.d.status|=3ULL<<56; b.ticks();
+   check(b.reset_menu(),"hidden RAM choice is inert on GX4000");
+   b.d.fn_toggle=1; b.ticks();
+   check(b.requests.size()==1 && (b.requests.back()>>56 & 3)==3,"F1 preserves the RAM choice"); }
  // Detach is offered only while a Dandanator ROM is attached.
  { Bench b; b.reset(); check(!(b.d.status_menumask>>9 & 1),"no Dandanator, no detach entry");
    b.d.dan_download=1; b.ticks(2); b.d.dan_download=0; b.ticks(2);

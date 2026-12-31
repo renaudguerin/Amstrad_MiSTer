@@ -68,6 +68,7 @@ module b16_load_model_test_top (
  always @(posedge clk) if (reset_apply) language_applied <= status[40:39];
  hardware_apply_pending hardware_apply (
   .clk(clk), .reset_apply(reset_apply),
+  .ram_expansion_requested(status[57:56]), .ram_expansion(),
   .model_requested(status[5:4]), .distributor_requested(status[44:42]),
   .model(model), .distributor(distributor),
   .early_ga_requested(status[59]), .early_ga(early_ga),

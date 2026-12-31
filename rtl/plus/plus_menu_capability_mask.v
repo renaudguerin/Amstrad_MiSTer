@@ -7,8 +7,8 @@
 // running model. Bit 12 follows the requested model so Model, Firmware
 // language, CRTC and Gate Array appear as soon as Plus model is set to Off.
 // Bit 13 greys Gate Array while CRTC asks for a Type 4, whose 40226 has its own.
-// Bit 8 follows the requested model too. It hides Distributor for the
-// GX4000, which has no firmware to read the jumpers.
+// Bit 8 follows the requested model too. It hides Distributor and RAM
+// expansion for the GX4000.
 // Bit 6 is set while Video sync asks for Raw CRT or CTM-644 (exp.) (internal
 // encodings 2 and 3 after Amstrad.sv decodes status[36:35]), which ignore
 // Border, Pixel clock and Scandoubler Fx (native_cadence in

@@ -482,7 +482,7 @@ sna_cpu_header sna_cpu_header
         .vram_addr(video_addr),
         .vram_ready(1'b1),
         .rom_lookup(), .rom_slot(), .rom_present(1'b0),
-        .ram64k(!save_ram128),
+        .banked_ram({1'b0, save_ram128}),
         .mem_addr(mem_addr),
         .mem_rd(mb_mem_rd),
         .mem_wr(mb_mem_wr),

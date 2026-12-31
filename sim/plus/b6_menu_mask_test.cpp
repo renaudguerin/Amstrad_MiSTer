@@ -217,14 +217,27 @@ bool check_gate_array_row(Vb6_menu_mask_test_top& dut) {
     return passed;
 }
 
-// The GX4000 has no expansion port, so its Expansions page has no Multiface row.
-// Computers keep the row and its three saved values.
-bool check_multiface_row(Vb6_menu_mask_test_top& dut) {
+// The GX4000 has no expansion port. Computers keep the RAM and Multiface rows.
+bool check_expansion_rows(Vb6_menu_mask_test_top& dut) {
     bool passed = true;
     const std::string menu = read_menu();
+    if (menu.find("h7P2R0,Reset & apply changes;") == std::string::npos) {
+        std::cerr << "FAIL: no pending reset on Expansions page\n";
+        passed = false;
+    }
     for (unsigned model = 0; model < 4; ++model) {
         dut.plus_model = model;
         dut.eval();
+        std::string ram;
+        for (const Row& row : option_rows(menu, '2', dut.status_menumask))
+            if (row.bits == "[57:56]" && !row.disabled) ram += row.text;
+        const std::string options = model == 1 ? "" :
+            " RAM expansion:         None RAM expansion:         64KB"
+            " RAM expansion:        512KB RAM expansion:          1MB";
+        if (ram != options) {
+            std::cerr << "FAIL: RAM expansion, model " << model << ": '" << ram << "'\n";
+            passed = false;
+        }
         std::string shown;
         for (const Row& row : option_rows(menu, '2', dut.status_menumask))
             if (row.bits == "EF") shown += row.text;
@@ -307,7 +320,7 @@ int main(int argc, char** argv) {
     dut.en270p = 0;
     passed &= check_output_menu(dut);
     passed &= check_gate_array_row(dut);
-    passed &= check_multiface_row(dut);
+    passed &= check_expansion_rows(dut);
     passed &= check_input_menu(dut);
 
     auto tick = [&] {

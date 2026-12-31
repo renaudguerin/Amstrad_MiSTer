@@ -119,7 +119,7 @@ module ssm_provider_top #(parameter CRTC_KIND=0) (
  .vram_addr(),
  .vram_ready(1'b1),
  .rom_lookup(), .rom_slot(), .rom_present(1'b0),
- .ram64k('0),
+ .banked_ram(2'd1),
  .mem_addr(mem_addr),
  .mem_rd(mem_rd),
  .mem_wr(mem_wr),

@@ -18,7 +18,7 @@ rom_presence_map presence (
 );
 
 Amstrad_MMU mmu (
-    .CLK(clk), .reset(reset), .ram64k(1'b0), .romen_n(1'b0),
+    .CLK(clk), .reset(reset), .banked_ram(2'd1), .romen_n(1'b0),
     .rom_lookup(rom_lookup), .rom_slot(rom_slot), .rom_present(present),
     .io_WR(io_write), .D(select_slot), .A(16'hC000), .sna_load(sna_load),
     .sna_ram_config(8'd0), .sna_rom_select(sna_slot), .ram_A(mem_addr),

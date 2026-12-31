@@ -78,6 +78,8 @@ localparam CONF_STR = {
 
 	"P2,Expansions;",
 	"P2-;",
+	"H8P2O[57:56],RAM expansion,None,64KB,512KB,1MB;",
+	"h7P2R0,Reset & apply changes;",
 	"P2OO,Playcity,Disabled,Enabled;",
 	"hAP2OEF,Multiface 2,Enabled,Hidden,Disabled;",
 	"P2OJ,Mouse (Kempston/SF2/MP),On,Off;",
@@ -814,8 +816,7 @@ wire       plus_has_tape;
 
 // RAM bank for the running machine (HF-3). In Plus mode all Plus models
 // (6128+, GX4000, 464+) use bank 0 where Plus RAM and SNA snapshot data
-// reside; .ram64k on the motherboard instance configures whether the 128K
-// banking expansion is active. In classic mode the bank follows `model` with
+// reside. In classic mode the bank follows `model` with
 // the `sna_load` bridge on the snapshot restore edge, ahead of the restored
 // opcode fetch.
 wire [1:0] classic_bank = sna_load ? sna_model : model;
@@ -835,6 +836,7 @@ rom_presence_map rom_presence (
 	.present(rom_present)
 );
 
+// MODEL LIMIT [ASIC-RAM-WRITE]: ASIC page writes never reach external RAM.
 sdram sdram
 (
 	.*,
@@ -914,12 +916,15 @@ wire cart_reset_hold = cart_download | cart_finish_pending |
                        (old_cart_download_reset & ~cart_download) | (cart_apply_cnt != 3'd0);
 wire [1:0] classic_crtc_applied;
 wire apply_pending;
+wire [1:0] ram_expansion;
 
 hardware_apply_pending hardware_apply
 (
 	.clk(clk_sys),
 	.reset_apply(reset_apply),
 	.model_requested(status[5:4]),
+	.ram_expansion_requested(status[57:56]),
+	.ram_expansion(ram_expansion),
 	.distributor_requested(status[44:42]),
 	.model(applied_model),
 	.distributor(applied_distributor),
@@ -959,6 +964,13 @@ always @(posedge clk_sys) begin
 	old_cart_download_reset <= cart_download;
 	reset <= reset_base | cart_reset_hold;
 end
+
+// Banked RAM above the base 64K: 0 none, 1 64K, 2 512K, 3 1M.
+// A card replaces the second 64K in a 6128. Use the incoming model on
+// the restore edge, when the MMU samples the saved configuration.
+wire internal_128k = plus_mode ? plus_ram_128k : (classic_bank == 2'd0);
+wire [1:0] banked_ram = plus_gx4000 ? 2'd0 :
+                        (|ram_expansion ? ram_expansion : {1'b0, internal_128k});
 
 ////////////////////// CDT playback ///////////////////////////////
 
@@ -1710,7 +1722,7 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.rom_lookup(rom_lookup),
 	.rom_slot(rom_slot),
 	.rom_present(rom_present),
-	.ram64k(plus_mode ? !plus_ram_128k : (model != 2'd0)),
+	.banked_ram(banked_ram),
 	.mem_rd(mem_rd),
 	.mem_wr(mem_wr),
 	.mem_addr(ram_a),

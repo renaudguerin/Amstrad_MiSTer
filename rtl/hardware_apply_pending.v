@@ -2,8 +2,8 @@
 // browsing the OSD never switches hardware live. This module owns the
 // applied copy of the simple fields and reports whether any hardware field
 // shown in the menu differs from what the machine is running. The OSD then
-// adds "Reset & apply changes" on the Hardware page. The main Reset action
-// also applies the pending fields.
+// adds "Reset & apply changes" on the Hardware and Expansions pages.
+// The main Reset action also applies the pending fields.
 //
 // Fields with extra apply rules are latched by their owners and only compared
 // here: CRTC (classic_crtc_select, deferred during a snapshot restore) and
@@ -20,6 +20,8 @@ module hardware_apply_pending
 
 	// Latched here at reset_apply.
 	input      [1:0] model_requested,        // status[5:4]
+	input      [1:0] ram_expansion_requested, // status[57:56]
+	output reg [1:0] ram_expansion = 2'd0,
 	input      [2:0] distributor_requested,  // status[44:42]
 	output reg [1:0] model = 2'd0,
 	output reg [2:0] distributor = 3'd0,
@@ -39,9 +41,10 @@ module hardware_apply_pending
 
 always @(posedge clk) begin
 	if (reset_apply) begin
-		model       <= model_requested;
-		distributor <= distributor_requested;
-		early_ga    <= early_ga_requested;
+		model         <= model_requested;
+		ram_expansion <= ram_expansion_requested;
+		distributor   <= distributor_requested;
+		early_ga      <= early_ga_requested;
 	end
 end
 
@@ -52,7 +55,10 @@ end
 wire classic_requested = plus_model_requested == 2'd0;
 // A Type 4 has its own Gate Array and ignores the choice, whose row is grey.
 wire type4_requested = crtc_requested == 2'd3;
-assign apply_pending = (distributor != distributor_requested) ||
+// The GX4000 hides the card, but changing models keeps the selection.
+wire gx4000_requested = plus_model_requested == 2'd1;
+assign apply_pending = (!gx4000_requested && ram_expansion != ram_expansion_requested) ||
+                       (distributor != distributor_requested) ||
                        (plus_model_applied != plus_model_requested) ||
                        (classic_requested &&
                         ((model != model_requested) ||

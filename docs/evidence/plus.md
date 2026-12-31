@@ -794,3 +794,16 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
   the uninterrupted run shows its pending pens.
 - **Open:** this is a limit of the format, not a hardware question.
   `make -C sim sna-round-trip-test` runs with SSCR=0 and does not cover it.
+
+## External RAM
+
+### ASIC-RAM-WRITE
+
+- **Model limit.** While the ASIC register page is mapped at &4000–&7FFF,
+  the core blocks SDRAM writes there, even with a RAM card selected.
+  The [CPC RAM expansion design notes](https://github.com/revaldinho/cpc_ram_expansion/wiki)
+  advise disabling the expansion before mapping the ASIC page. Software
+  that depends on a simultaneous write to external RAM may differ.
+- **Open measurement.** Select C4 on a Plus with a card, write a marker to
+  the mapped ASIC page, unmap it and read the same address through C4.
+  Repeat with the internal second 64 KB alone on a 6128 Plus.

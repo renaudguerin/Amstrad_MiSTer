@@ -67,6 +67,87 @@ module sna_mem_drain_test;
                   "restore started before expected RAM writes retired");
     end
 
+    // Drive the idle CPU stub's bus and check the address presented by the
+    // motherboard. Rows list the four 16K blocks, low address first. Blocks
+    // 0..3 are base RAM, 4..7 the selected 64K page.
+    bit [15:0] cpu_a;
+    bit [7:0] cpu_d;
+    bit io_write;
+    localparam bit [15:0] MAPS [8] = '{
+        'h3210, 'h7210, 'h7654, 'h7230, 'h3240, 'h3250, 'h3260, 'h3270
+    };
+
+    task automatic apply_menu;
+        status[0] = 1;
+        repeat (4) @(negedge clk_sys);
+        status[0] = 0;
+        repeat (4) @(negedge clk_sys);
+        check(!dut.status_menumask[7], "reset clears pending hardware changes");
+    endtask
+
+    task automatic check_mapping(input int pages);
+        for (int p = 0; p < 16; p++) begin
+            int page;
+            page = pages != 0 ? p % pages : 0;
+            for (int m = 7; m >= 0; m--) begin
+                cpu_a = p < 8 ? 'h7f00 : 'h7e00;
+                cpu_d = {2'b11, p[2:0], m[2:0]};
+                io_write = 1;
+                @(negedge clk_sys);
+                io_write = 0;
+                for (int w = 0; w < 4; w++) begin
+                    int block;
+                    block = int'(MAPS[pages != 0 ? m : 0][w*4 +: 4]);
+                    if (block >= 4) block += page * 4;
+                    cpu_a = {w[1:0], 14'h3fff};
+                    @(negedge clk_sys);
+                    if (dut.ram_a != 23'h020000 + 23'(block * 16384 + 16383)) begin
+                        check(0, $sformatf("%0d pages, port page %0d C%0d window %0d expected block %0d got %h",
+                                           pages, p, m, w, block, dut.ram_a));
+                        return;
+                    end
+                end
+            end
+        end
+        $display("PASS RAM maps model=%0d Plus=%0d card=%0d pages=%0d",
+                 status[5:4], status[34:33], status[57:56], pages);
+    endtask
+
+    task automatic expansion_cases;
+        force dut.motherboard.A = cpu_a;
+        force dut.motherboard.D = cpu_d;
+        force dut.motherboard.io_wr = io_write;
+        force dut.motherboard.romen_n = 1;
+        for (int model = 2; model >= 0; model -= 2) begin
+            status[5:4] = model[1:0];
+            for (int card = 0; card < 4; card++) begin
+                status[57:56] = card[1:0];
+                apply_menu();
+                case (card)
+                    0: check_mapping(model == 2 ? 0 : 1);
+                    1: check_mapping(1);
+                    2: check_mapping(8);
+                    3: check_mapping(16);
+                endcase
+            end
+        end
+        status[57:56] = 2;
+        repeat (4) @(negedge clk_sys);
+        check(dut.status_menumask[7], "pending RAM change offers reset");
+        check_mapping(16);
+        apply_menu();
+        status[34:33] = 1;
+        apply_menu();
+        check_mapping(0);
+        status[34:33] = 3;
+        apply_menu();
+        check_mapping(8);
+        status[34:33] = 0;
+        status[5:4] = 2;
+        status[57:56] = 0;
+        apply_menu();
+    endtask
+
     task automatic upload_begin(input bit [7:0] version = 3, machine = 0,
                                 input bit [15:0] size_kb = 0, input int header_bytes = 256);
         writes.delete();
@@ -391,6 +472,7 @@ module sna_mem_drain_test;
         RESET = 0;
         status[0] = 0;
         repeat (17000) @(negedge clk_sys);
+        expansion_cases();
         valid_final_run();
         fixed_boundaries();
         truncated_chunks();

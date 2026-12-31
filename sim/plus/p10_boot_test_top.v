@@ -633,7 +633,7 @@ module p10_boot_test_top #(
 		.vram_ready(vram_ready),
 		.vram_addr(vram_addr),
 		.rom_lookup(), .rom_slot(), .rom_present(1'b0),
-		.ram64k(!plus_ram_128k),
+		.banked_ram({1'b0, plus_ram_128k}),
 		.mem_rd(mem_rd),
 		.mem_wr(mem_wr),
 		.mem_addr(ram_a),

@@ -3087,3 +3087,21 @@ on a CTM644 before attributing them to hardware.
 - **Source:** `IMG_4417.HEIC` in
   `local/captures/plus-probe-20261207-hardware/`, and `IMG_4435.HEIC` in
   `local/captures/plus-openitems-20261208-hardware/`.
+
+## RAM expansion
+
+### RAM-CARD
+
+- **Model limit.** The CPC 464, 664 and both Plus computers use the 6128
+  C0–C7 mappings with banked RAM fitted. A 64 KB bank ignores D5–D3 and
+  A8. A 512 KB card uses D5–D3, and a 1 MB card also uses A8 (low for
+  the second half). Ignoring unused bits makes out-of-range pages alias.
+- **Basis.** The [CPC RAM expansion design notes](https://github.com/revaldinho/cpc_ram_expansion/wiki)
+  describe the 512 KB card replacing the second 64 KB of a 6128, the
+  &7Fxx and &7Exx ports on a 1 MB card and how dk'tronics cards provided
+  6128 banking on a 464 or 664. The core assumes the same mappings across
+  cards. We have no measurement of out-of-range selections.
+- **Tested by** `sna-mem-drain-test` at the motherboard RAM address pins.
+  To check a particular card, write distinct markers to each page via C2
+  on both ports, then read them back through C4–C7 and check C0–C3
+  against the same markers and untouched base RAM.

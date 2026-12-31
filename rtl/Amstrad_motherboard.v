@@ -174,7 +174,7 @@ module Amstrad_motherboard #(
 	output        rom_lookup,
 	output  [7:0] rom_slot,
 	input         rom_present,
-	input         ram64k,
+	input   [1:0] banked_ram,
 	output [22:0] mem_addr,
 	output        mem_rd,
 	output        mem_wr,
@@ -1395,7 +1395,7 @@ Amstrad_MMU MMU
 (
 	.CLK(clk),
 	.reset(reset),
-	.ram64k(ram64k),
+	.banked_ram(banked_ram),
 	// plus_mmu overlays the Plus cartridge windows. Any other address in Plus
 	// mode is base RAM, so the classic Gate Array ROM decoder must not select
 	// an onboard ROM behind it.

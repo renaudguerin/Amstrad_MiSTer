@@ -27,7 +27,7 @@ module Amstrad_MMU
 	input        CLK,
 	input        reset,
 
-	input        ram64k,
+	input  [1:0] banked_ram, // none, 64K, 512K, 1M
 	input        romen_n,
 	output       rom_lookup,
 	output [7:0] rom_slot,
@@ -53,6 +53,14 @@ reg [7:0] rom_select_shadow;
 reg old_wr;
 wire io_write_start = !old_wr && io_WR;
 
+// MODEL LIMIT [RAM-CARD]: a page aliases when the card ignores a select bit.
+// The 6128 PAL sees only page 0. A 512K card decodes D5..3, a 1M card
+// also selects the upper half at &7Exx. SNA has no port address.
+wire [3:0] page_mask = {&banked_ram, {3{banked_ram[1]}}};
+wire [5:0] ram_config = sna_load ? sna_ram_config[5:0] : D[5:0];
+wire [3:0] page = {!sna_load && !A[8], ram_config[5:3]};
+wire bank_write = io_write_start && !A[15] && D[7:6] == 2'b11;
+
 // The map samples presence on the same edge as the raw selection. Keep
 // the snapshot shadow even for an absent ROM, which maps to BASIC.
 assign rom_lookup = !reset && (sna_load || (io_write_start && !A[13]));
@@ -68,15 +76,11 @@ always @(posedge CLK) begin
 		RAMpage <= 3;
 		old_wr  <= 1'b0;
 	end
-	else if (sna_load) begin
-		RAMmap  <= sna_ram_config[2:0];
-		RAMpage <= {1'b0, 1'b0, sna_ram_config[5:3]} + 5'd3;
-	end
 	else begin
 		old_wr <= io_WR;
-		if (io_write_start && ~A[15] && D[7:6] == 'b11 && ~ram64k) begin //7Fxx PAL MMR
-			RAMpage <= {1'b0, ~A[8], D[5:3]} + 5'd3;
-			RAMmap  <= D[2:0];
+		if (|banked_ram && (sna_load || bank_write)) begin
+			RAMpage <= {1'b0, page & page_mask} + 5'd3;
+			RAMmap  <= ram_config[2:0];
 		end
 	end
 end
@@ -85,6 +89,7 @@ assign snap_rammap = RAMmap;
 assign snap_rampage = RAMpage;
 assign snap_rom_select_shadow = rom_select_shadow;
 
+// MODEL LIMIT [RAM-CARD]: all computers use the 6128 C0-C7 mappings.
 always @(*) begin
 	casex({romen_n, RAMmap, A[15:14]})
 		'b0_xxx_xx: ram_A[22:14] = {9{A[15]}} & {1'b1, ROMbank};  // lower/upper rom
