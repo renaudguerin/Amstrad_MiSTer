@@ -370,10 +370,10 @@ wire  [7:0] sna_ppi_control;
 wire  [3:0] sna_psg_addr;
 wire [127:0] sna_psg_regs;
 wire  [15:0] sna_mem_size;
-// MEM1 adds banked RAM to the machine named by the header. A CPC+
+// MEM chunks add banked RAM to the machine named by the header. A CPC+
 // chunk selects bank 0 before any following memory chunks.
 wire  [1:0] sna_hdr_model;
-wire        sna_has_mem1;
+wire  [1:0] sna_chunk_ram;
 wire        plus_sna_active;
 wire  [1:0] sna_model = plus_sna_active ? 2'd0 : sna_hdr_model;
 // B16 retains an applied Plus model even for classic snapshots. Write its
@@ -493,12 +493,12 @@ wire  [7:0] plus_sna_pause_presc2;
 wire  [4:0] plus_sna_seq_state;
 
 // SNA offsets 6B-6C give the full dump length in KiB. Only the first
-// 128 KiB are loaded. Consume the rest before dispatching any chunks.
+// 576 KiB are loaded. Consume the rest before dispatching any chunks.
 reg         sna_fixed_done = 0;
 wire        sna_mem_wr = sna_byte_wr && !sna_fixed_done &&
-                         (ioctl_addr >= 27'h100) && (ioctl_addr < 27'h20100);
+                         (ioctl_addr >= 27'h100) && (ioctl_addr < 27'h90100);
 wire        sna_chunk_wr;
-wire [16:0] sna_chunk_addr;
+wire [19:0] sna_chunk_addr;
 wire  [7:0] sna_chunk_data;
 wire        sna_rle_pending;
 wire        sna_mem_abort;
@@ -640,7 +640,7 @@ sna_chunks sna_chunks
 	.mem_data(sna_chunk_data),
 	.repeat_pending(sna_rle_pending),
 	.abort_load(sna_mem_abort),
-	.has_mem1(sna_has_mem1),
+	.ram_required(sna_chunk_ram),
 	.cpc_plus_start(sna_cpc_plus_start),
 	.cpc_plus_wr(sna_cpc_plus_wr),
 	.cpc_plus_data(sna_cpc_plus_data)
@@ -658,11 +658,11 @@ always @(posedge clk_sys) begin
 	if (sna_begin) sna_can_promote <= 1;
 	else if ((sna_chunk_wr || sna_mem_wr) && sna_ram_bank != 0) sna_can_promote <= 0;
 
-	// Both forms of snapshot RAM start at page 8 in the selected bank.
+	// Both forms cover 020000..0AFFFF within the selected SDRAM bank.
 	if ((sna_chunk_wr && !sna_parser_reset) || sna_mem_wr) begin
 		romdl_wait <= 1;
 		boot_bank <= sna_ram_bank;
-		boot_a <= {6'd1, sna_chunk_wr ? sna_chunk_addr : sna_mem_addr[16:0]};
+		boot_a <= 23'h020000 + {3'b0, sna_chunk_wr ? sna_chunk_addr : sna_mem_addr[19:0]};
 		boot_dout <= sna_chunk_wr ? sna_chunk_data : ioctl_dout;
 	end
 	else if ((rom_download && ioctl_wr) || board_write || dan_write_accepted) begin
@@ -964,18 +964,19 @@ wire sna_parser_reset = reset_apply | rom_download | board_hold | dan_download |
 
 wire plus_asic_reset = sna_parser_reset | (sna_download & ~old_sna_download_reset);
 
-// An imported 464 or 664 can require banked RAM even with no card
-// selected. Keep that minimum for this run without changing the menu.
-wire sna_banked = (sna_mem_size > 16'd64) || sna_has_mem1;
-reg restored_banked = 1'b0;
+// A dump or a MEM chunk can require more RAM than the selected machine.
+// Keep the minimum capacity for this run without changing the menu.
+wire [1:0] sna_required = (sna_mem_size > 128 || sna_chunk_ram == 2) ? 2'd2 :
+                          (sna_mem_size > 64 || sna_chunk_ram == 1) ? 2'd1 : 2'd0;
+reg [1:0] restored_ram = 0;
 always @(posedge clk_sys) begin
 	if (sna_load) begin
 		model <= sna_model;
-		restored_banked <= sna_banked;
+		restored_ram <= sna_required;
 	end
 	else if (reset) begin
 		model <= menu_model;
-		restored_banked <= 1'b0;
+		restored_ram <= 0;
 	end
 	old_sna_download_reset <= sna_download;
 	old_cart_download_reset <= cart_download;
@@ -986,9 +987,10 @@ end
 // A card replaces the second 64K in a 6128. Use the incoming model on
 // the restore edge, when the MMU samples the saved configuration.
 wire internal_128k = plus_mode ? plus_ram_128k : (classic_bank == 2'd0);
-wire needs_bank = internal_128k || (sna_load ? sna_banked : restored_banked);
+wire [1:0] fitted_ram = |ram_expansion ? ram_expansion : {1'b0, internal_128k};
+wire [1:0] required_ram = sna_load ? sna_required : restored_ram;
 wire [1:0] banked_ram = plus_gx4000 ? 2'd0 :
-                        (|ram_expansion ? ram_expansion : {1'b0, needs_bank});
+                        (required_ram > fitted_ram ? required_ram : fitted_ram);
 
 ////////////////////// CDT playback ///////////////////////////////
 

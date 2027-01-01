@@ -226,19 +226,49 @@ module sna_mem_drain_test;
         cpu_a = 'h4000;
         bank = size_kb == 128 ? 2 : 0; // A 128K 464 must keep its own firmware.
         upload_begin(3, bank == 2 ? 0 : 2, size_kb, 256, 'h3c);
-        // Only the first 128 KiB are loaded. Any larger standard dump
-        // still occupies its declared length before the first chunk.
         for (int i = 0; i < bytes; i++) begin
-            send(i[7:0]);
-            if (i < 131072)
-                expected.push_back({bank, 23'h020000 + 23'(i), i[7:0]});
+            bit [7:0] value;
+            value = i[7:0] ^ i[23:16];
+            send(value);
+            if (i < 576*1024)
+                expected.push_back({bank, 23'h020000 + 23'(i), value});
         end
         expect_idle($sformatf("standard %0d KiB, %0d bytes sent", size_kb, bytes), apply);
+        if (apply && size_kb > 128) begin
+            check(dut.ram_a == 'h0a0000, "expanded dump restores C4 page 7");
+            check_mapping(8);
+        end
         if (apply && size_kb == 128) begin
             check(start_bank == 2 && dut.mem_bank == 2, "128K 464 resumes in bank 2");
             check(dut.ram_a == 'h030000, "restored C4 ignores page bits on a 64K card");
             check_mapping(1);
         end
+    endtask
+
+    task automatic expanded_chunks;
+        // A zero-length dump with nine compressed chunks in reverse order.
+        // MEM9 must be skipped, and MEM1 must not shrink an earlier MEM8.
+        for (int model = 2; model >= 0; model -= 2) begin
+            status[5:4] = model[1:0];
+            apply_menu();
+            cpu_a = 'h4000;
+            upload_begin(3, 8'(2-model), 0, 256, 'h3c);
+            for (int page = 9; page >= 0; page--) begin
+                mem_header("0" + page[7:0], 3);
+                send('he5); send(4); send(8'h80 + page[7:0]);
+                if (page < 9)
+                    for (int i = 0; i < 4; i++)
+                        expected.push_back({model[1:0], 23'h020000 + 23'(page*65536+i),
+                                            8'h80 + page[7:0]});
+            end
+            expect_idle("MEM9..0", 1);
+            check(dut.ram_a == 'h0a0000, "MEM8 restores C4 page 7");
+            check_mapping(8);
+            apply_menu();
+            check_mapping(model == 2 ? 0 : 1);
+        end
+        status[5:4] = 2;
+        apply_menu();
     endtask
 
     task automatic restored_expansion;
@@ -285,7 +315,9 @@ module sna_mem_drain_test;
         fixed_payload(64, 65535, 0);
         fixed_payload(128, 131072, 1);
         fixed_payload(256, 131072, 0);
-        fixed_payload(256, 262144, 1);
+        fixed_payload(320, 320*1024, 1);
+        fixed_payload(576, 576*1024, 1);
+        fixed_payload(577, 577*1024, 1); // discard bytes after page 8
     endtask
 
     task automatic truncated_chunks;
@@ -312,7 +344,7 @@ module sna_mem_drain_test;
         check(plus_bytes == 8 && !dut.plus_sna_busy, "partial CPC+ drained its FIFO");
 
         upload_begin();
-        mem_header("2", 2);
+        mem_header("9", 2);
         send(0);
         expect_idle("physical EOF in an unknown chunk", 0);
 
@@ -321,7 +353,7 @@ module sna_mem_drain_test;
         expect_idle("physical EOF in a chunk header", 0);
 
         upload_begin();
-        mem_header("2", 1);
+        mem_header("9", 1);
         send('he5);
         repeat (8) send(0);
         expect_idle("complete unknown and empty chunks", 1);
@@ -547,10 +579,11 @@ module sna_mem_drain_test;
         status[0] = 0;
         repeat (17000) @(negedge clk_sys);
         expansion_cases();
+        expanded_chunks();
         restored_expansion();
-        if (failures != 0) $fatal(1, "RAM expansion checks failed");
         valid_final_run();
         fixed_boundaries();
+        if (failures != 0) $fatal(1, "RAM expansion checks failed");
         truncated_chunks();
 
         upload_begin();

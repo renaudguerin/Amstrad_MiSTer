@@ -11,11 +11,11 @@ module sna_chunks (
 	input             mem_ready,
 
 	output            mem_wr,
-	output     [16:0] mem_addr,
+	output     [19:0] mem_addr,
 	output      [7:0] mem_data,
 	output            repeat_pending,
 	output            abort_load,
-	output reg        has_mem1 = 0,
+	output reg  [1:0] ram_required = 0,
 
 	output reg        cpc_plus_start = 0,
 	output reg        cpc_plus_wr = 0,
@@ -23,9 +23,10 @@ module sna_chunks (
 );
 
 	typedef enum logic [2:0] {HEADER, SKIP, PLUS, RAW, RLE, COUNT, VALUE, REJECT} state_t;
-	typedef enum logic [1:0] {OTHER, MEM0, MEM1, CPC_PLUS} kind_t;
+	// Kinds 0..8 are the actual 64K page numbers in MEM0..MEM8.
+	localparam [3:0] OTHER = 4'd14, CPC_PLUS = 4'd15;
 	state_t state = HEADER;
-	kind_t kind = OTHER;
+	reg [3:0] kind = OTHER;
 	reg [2:0] header_pos = 0;
 	reg [31:0] remaining = 0;
 	reg [15:0] offset = 0;
@@ -42,7 +43,7 @@ module sna_chunks (
 	assign repeat_pending = state != VALUE && |copies;
 	wire accept = download && wr && mem_ready && !repeat_pending;
 	assign mem_wr = (mem_ready && repeat_pending) || (accept && emit_byte);
-	assign mem_addr = {kind == MEM1, offset};
+	assign mem_addr = {kind, offset};
 	assign mem_data = repeat_pending ? value : state == COUNT ? 8'he5 : data;
 
 	// SNA v3 has no terminator. EOF is valid between complete chunks,
@@ -63,7 +64,7 @@ module sna_chunks (
 			state <= HEADER;
 			header_pos <= 0;
 			copies <= 0;
-			has_mem1 <= 0;
+			ram_required <= 0;
 			cpc_plus_data <= 0;
 		end else begin
 			// A run may finish its chunk on VALUE. Returning to HEADER
@@ -78,26 +79,22 @@ module sna_chunks (
 				header_pos <= header_pos + 1'b1;
 				remaining <= header_pos[2] ? length : name;
 				if (header_pos == 3) begin
-					case (name)
-						"MEM0": kind <= MEM0;
-						"MEM1": kind <= MEM1;
-						"CPC+": kind <= CPC_PLUS;
-						default: kind <= OTHER;
-					endcase
+					if (name[31:8] == "MEM" && name[7:0] >= "0" && name[7:0] <= "8")
+						kind <= name[3:0];
+					else kind <= name == "CPC+" ? CPC_PLUS : OTHER;
 				end
 				if (header_pos == 7) begin
 					// Reject before dispatch, including the CPC+ start pulse.
 					if (kind == CPC_PLUS && !can_promote) state <= REJECT;
 					else begin
 						offset <= 0;
-						if (kind == MEM1) has_mem1 <= 1;
+						// Chunks may arrive in any order. Keep the largest card required.
+						if (kind >= 2 && kind <= 8) ram_required <= 2'd2;
+						else if (kind == 1 && ram_required == 0) ram_required <= 2'd1;
 						cpc_plus_start <= kind == CPC_PLUS;
 						if (length != 0) begin
-							case (kind)
-								MEM0, MEM1: state <= length == 65536 ? RAW : RLE;
-								CPC_PLUS:   state <= PLUS;
-								default:    state <= SKIP;
-							endcase
+							if (kind <= 8) state <= length == 65536 ? RAW : RLE;
+							else state <= kind == CPC_PLUS ? PLUS : SKIP;
 						end
 					end
 				end
