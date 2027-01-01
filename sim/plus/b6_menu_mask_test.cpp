@@ -174,7 +174,7 @@ bool check_output_menu(Vb6_menu_mask_test_top& dut) {
                 if (row.disabled) grey += row.bits + " ";
             }
             if (row.bits == "9A") effects.push_back(row.text);
-            if (row.bits == "[69:68]") indicators.push_back(row.text);
+            if (row.bits == "[71:70]") indicators.push_back(row.text);
             if (row.bits == "BD") colors.push_back(row.text);
         }
         expect(where + " effect count", std::to_string(effects.size()), "4");
@@ -192,7 +192,7 @@ bool check_output_menu(Vb6_menu_mask_test_top& dut) {
             expect(where + " drive lamp", indicators[1], " Drive indicator:        LED");
             expect(where + " drive tracks", indicators[2], " Drive indicator:LED + Track");
         }
-        const std::string disk = has_disk ? "[69:68] " : "";
+        const std::string disk = has_disk ? "[71:70] " : "";
         const std::string tape = (model == 0 || model == 3) ? "K " : "";
         expect(where + " rows", order, "PQ ST [36:35] [50:49] 9A U BD " + disk + "V 78 " + tape);
         expect(where + " grey rows", grey, native_mode ? "[50:49] 9A U " : "");
