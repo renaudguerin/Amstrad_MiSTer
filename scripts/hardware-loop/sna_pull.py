@@ -187,7 +187,8 @@ def validate_sna_payload(payload: bytes, len_words: int) -> None:
         )
 
     if len_words in PLUS_LEN_WORDS:
-        models = (4,) if expected_kb == 128 else (5, 6)
+        # A 464 Plus can have a RAM card. The GX4000 is always 64 KB.
+        models = (4, 5) if expected_kb == 128 else (5, 6)
         if payload[0x6D] not in models or payload[0xA4] != 3:
             raise NoSnapshotError("no snapshot: invalid Plus model or CRTC type")
         chunk = 0x100 + expected_kb * 1024

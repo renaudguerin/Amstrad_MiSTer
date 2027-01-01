@@ -18,8 +18,6 @@ module b18_save_admission_test;
     reg save_req = 1'b0;
     reg m1 = 1'b1, char_edge = 1'b1;
     reg [4:0] snap_mmu_rampage = 5'd3;
-    reg [2:0] snap_mmu_rammap = 3'd0;
-    reg save_ram128 = 1'b0;
     reg release_req = 1'b0;
     reg insn_start = 1'b0;
     reg halt_n = 1'b1;
@@ -246,20 +244,17 @@ module b18_save_admission_test;
         #1;
         check_control("Plus Multiface");
         mf2_en = 1'b0;
-        // Foreign snapshots can seed RAMmap directly even on a Plus 64K
-        // model. Page 3 alone doesn't imply that a 64K dump covers the map.
-        snap_mmu_rammap = 3'd4;
+        // The MMU exposes the physical 64K page. Only page 3 is dumped.
+        snap_mmu_rampage = 5'd4;
         request_save();
-        check(refused && !busy, "64K Plus cannot save an imported expansion map");
+        check(refused && !busy, "Plus cannot save a higher expansion page");
         instruction_boundary();
         release_save();
-        save_ram128 = 1'b1;
+        snap_mmu_rampage = 5'd3;
         request_save();
         instruction_boundary();
-        check(captured && save_hold, "128K Plus may save the same base expansion map");
+        check(captured && save_hold, "Plus may save the first expansion page");
         release_save();
-        save_ram128 = 1'b0;
-        snap_mmu_rammap = 3'd0;
 
         cart_mem_req = 1'b0;
         plus_mode = 1'b0;

@@ -366,11 +366,12 @@ wire  [7:0] sna_ppi_control;
 wire  [3:0] sna_psg_addr;
 wire [127:0] sna_psg_regs;
 wire  [15:0] sna_mem_size;
-// A completed MEM1/CPC+ header promotes the remaining transfer to the
-// classic 128K map. The header model is stable throughout the chunk phase.
+// MEM1 adds banked RAM to the machine named by the header. A CPC+
+// chunk selects bank 0 before any following memory chunks.
 wire  [1:0] sna_hdr_model;
-wire        sna_chunk_force_128k;
-wire  [1:0] sna_model = sna_chunk_force_128k ? 2'd0 : sna_hdr_model;
+wire        sna_has_mem1;
+wire        plus_sna_active;
+wire  [1:0] sna_model = plus_sna_active ? 2'd0 : sna_hdr_model;
 // B16 retains an applied Plus model even for classic snapshots. Write its
 // RAM in bank 0 to match mem_bank at resume. When Plus is Off, a header
 // that will select Plus at prepare already decodes to classic bank 0.
@@ -458,6 +459,7 @@ sna_cpu_header sna_cpu_header
 	.addr(ioctl_addr[7:0]),
 	.data(ioctl_dout),
 	.menu_model(menu_model),
+	.v1(sna_version == 8'd1),
 
 	.cpu_dir(sna_cpu_dir),
 	.ram_config(sna_ram_config),
@@ -487,7 +489,7 @@ wire  [7:0] plus_sna_pause_presc2;
 wire  [4:0] plus_sna_seq_state;
 
 // SNA offsets 6B-6C give the full dump length in KiB. Only the first
-// 128 KiB fit in RAM. Consume the rest before dispatching any chunks.
+// 128 KiB are loaded. Consume the rest before dispatching any chunks.
 reg         sna_fixed_done = 0;
 wire        sna_mem_wr = sna_byte_wr && !sna_fixed_done &&
                          (ioctl_addr >= 27'h100) && (ioctl_addr < 27'h20100);
@@ -503,7 +505,6 @@ wire  [7:0] sna_cpc_plus_data;
 wire        plus_sna_wr;
 wire [13:0] plus_sna_addr;
 wire  [7:0] plus_sna_data;
-wire        plus_sna_active;
 wire  [7:0] plus_sna_rmr2;
 wire        plus_sna_unlock;
 wire        plus_sna_last_raster;
@@ -615,7 +616,7 @@ classic_rom_loader classic_rom_loader
 reg         romdl_wait = 0;
 reg         old_download = 0;
 wire        sna_begin = !old_download && sna_download;
-// A later MEM1 or CPC+ header can select bank 0 only if all prior RAM
+// A later CPC+ header can select bank 0 only if all prior RAM
 // writes went there. The streaming loader cannot relocate earlier writes.
 reg         sna_can_promote = 1;
 
@@ -635,7 +636,7 @@ sna_chunks sna_chunks
 	.mem_data(sna_chunk_data),
 	.repeat_pending(sna_rle_pending),
 	.abort_load(sna_mem_abort),
-	.force_128k(sna_chunk_force_128k),
+	.has_mem1(sna_has_mem1),
 	.cpc_plus_start(sna_cpc_plus_start),
 	.cpc_plus_wr(sna_cpc_plus_wr),
 	.cpc_plus_data(sna_cpc_plus_data)
@@ -957,9 +958,19 @@ wire sna_parser_reset = reset_apply | rom_download | board_hold | dan_download |
 
 wire plus_asic_reset = sna_parser_reset | (sna_download & ~old_sna_download_reset);
 
+// An imported 464 or 664 can require banked RAM even with no card
+// selected. Keep that minimum for this run without changing the menu.
+wire sna_banked = (sna_mem_size > 16'd64) || sna_has_mem1;
+reg restored_banked = 1'b0;
 always @(posedge clk_sys) begin
-	if(sna_load) model <= sna_model;
-	else if(reset) model <= menu_model;
+	if (sna_load) begin
+		model <= sna_model;
+		restored_banked <= sna_banked;
+	end
+	else if (reset) begin
+		model <= menu_model;
+		restored_banked <= 1'b0;
+	end
 	old_sna_download_reset <= sna_download;
 	old_cart_download_reset <= cart_download;
 	reset <= reset_base | cart_reset_hold;
@@ -969,8 +980,9 @@ end
 // A card replaces the second 64K in a 6128. Use the incoming model on
 // the restore edge, when the MMU samples the saved configuration.
 wire internal_128k = plus_mode ? plus_ram_128k : (classic_bank == 2'd0);
+wire needs_bank = internal_128k || (sna_load ? sna_banked : restored_banked);
 wire [1:0] banked_ram = plus_gx4000 ? 2'd0 :
-                        (|ram_expansion ? ram_expansion : {1'b0, internal_128k});
+                        (|ram_expansion ? ram_expansion : {1'b0, needs_bank});
 
 ////////////////////// CDT playback ///////////////////////////////
 
@@ -1964,12 +1976,11 @@ wire save_admit = !reset && !ioctl_download && !sna_hold &&
 // Abort before a load or reset can change memory being dumped. Plus ASIC
 // reset can precede CPU reset or occur during a ROM/Dandanator download.
 wire save_abort = reset | sna_download | (plus_mode && plus_asic_reset);
-wire save_ram128 = plus_mode ? plus_ram_128k : (model == 2'd0);
+// Standard dumps cover the base 64K and at most the first banked page.
+// The MMU ignores both writes and restored maps without banked RAM.
+wire save_ram128 = |banked_ram;
 wire save_has_fdc = !plus_mode || plus_has_fdc;
-// Imported snapshots can seed RAMmap even on a 64K model. The 64K Plus
-// header describes the base map and the dump cannot cover expansion pages.
-wire save_rampage_ok = (snap_mmu_rampage == 5'd3) &&
-                        (!plus_mode || save_ram128 || (snap_mmu_rammap == 3'd0));
+wire save_rampage_ok = snap_mmu_rampage == 5'd3;
 
 wire [8*135-1:0] save_hw_hdr;
 wire [2047:0]    save_header;

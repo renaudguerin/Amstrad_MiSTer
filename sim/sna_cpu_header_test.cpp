@@ -51,6 +51,7 @@ public:
         dut_->addr = 0;
         dut_->data = 0;
         dut_->menu_model = 0;
+        dut_->v1 = 0;
         dut_->eval();
         tick(4);
     }
@@ -269,14 +270,14 @@ void test_model_decision() {
         h.put(0x6d, 0x07);  // reserved: leaves the model unchanged
         expect_eq(h->model, 1u, "type 7 leaves model unchanged");
         h.put(0x6d, 0x04);  // 6128 Plus
-        expect_eq(h->model, 0u, "type 4 -> 128K map (model 0)");
+        expect_eq(h->model, 0u, "type 4 -> bank 0");
         h.put(0x6d, 0x05);  // 464 Plus
-        expect_eq(h->model, 0u, "type 5 -> 128K map (model 0)");
+        expect_eq(h->model, 0u, "type 5 -> bank 0");
         h.put(0x6d, 0x06);  // GX4000
-        expect_eq(h->model, 0u, "type 6 -> 128K map (model 0)");
+        expect_eq(h->model, 0u, "type 6 -> bank 0");
         h.end_download();
     }
-    // 128K file: the size gate forces model 0 at 6C and holds it at 6D.
+    // 128K file: the v1 size fallback yields to a v2/v3 machine type.
     {
         Harness h;
         h.start_download(1);
@@ -286,17 +287,22 @@ void test_model_decision() {
         h.put(0x6c, 0x00);  // size 128 > 64: model 0 despite PC == 0x38
         expect_eq(h->mem_size, 128u, "128K size");
         expect_eq(h->model, 0u, ">64K forces model 0 at 6C");
-        h.put(0x6d, 0x00);  // would select 464 at 64K: still gated
-        expect_eq(h->model, 0u, ">64K forces model 0 at 6D");
+        h.put(0x6d, 0x00);
+        expect_eq(h->model, 2u, "128K type 0 keeps 464 firmware");
+        h.put(0x6d, 0x01);
+        expect_eq(h->model, 1u, "128K type 1 keeps 664 firmware");
         h.end_download();
     }
     // Size boundary: exactly 65K is already "> 64".
     {
         Harness h;
         h.start_download(2);
+        h->v1 = 1;
         h.put(0x6b, 0x41);
         h.put(0x6c, 0x00);  // size 65 > 64
         expect_eq(h->model, 0u, "65K forces model 0 at 6C");
+        h.put(0x6d, 0x00);
+        expect_eq(h->model, 0u, "v1 reserved byte cannot switch to 464");
         h.end_download();
     }
     // 64K v1 file (no type byte) with PC == 0x0038: the 6C heuristic
@@ -309,6 +315,20 @@ void test_model_decision() {
         h.put(0x6b, 0x40);
         h.put(0x6c, 0x00);  // size 64 with PC == 0x38 -> model 2
         expect_eq(h->model, 2u, "64K PC==0x38 selects 464 at 6C");
+        h.end_download();
+    }
+    // Legacy v1 replay against 8c500507: the full 256-byte header includes
+    // a reserved 6D byte, which this loader has always decoded for 64K.
+    for (unsigned kb : {64u, 128u}) {
+        Harness h;
+        h->v1 = 1;
+        h.start_download(0);
+        h.put(0x23, 0);
+        h.put(0x24, 0x80);
+        h.put(0x6b, kb);
+        h.put(0x6c, 0);
+        h.put(0x6d, 0);
+        expect_eq(h->model, kb == 64 ? 2u : 0u, "v1 legacy firmware selection");
         h.end_download();
     }
     std::cout << "PASS: model decision\n";

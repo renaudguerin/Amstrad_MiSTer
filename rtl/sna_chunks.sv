@@ -15,7 +15,7 @@ module sna_chunks (
 	output      [7:0] mem_data,
 	output            repeat_pending,
 	output            abort_load,
-	output reg        force_128k = 0,
+	output reg        has_mem1 = 0,
 
 	output reg        cpc_plus_start = 0,
 	output reg        cpc_plus_wr = 0,
@@ -55,7 +55,6 @@ module sna_chunks (
 	wire [31:0] name = {remaining[23:0], data};
 	wire [31:0] length = {data, remaining[31:8]};
 	wire last_byte = remaining == 1;
-	wire promotes = kind == MEM1 || kind == CPC_PLUS;
 
 	always @(posedge clk) begin
 		cpc_plus_start <= 0;
@@ -64,7 +63,7 @@ module sna_chunks (
 			state <= HEADER;
 			header_pos <= 0;
 			copies <= 0;
-			force_128k <= 0;
+			has_mem1 <= 0;
 			cpc_plus_data <= 0;
 		end else begin
 			// A run may finish its chunk on VALUE. Returning to HEADER
@@ -88,10 +87,10 @@ module sna_chunks (
 				end
 				if (header_pos == 7) begin
 					// Reject before dispatch, including the CPC+ start pulse.
-					if (promotes && !can_promote) state <= REJECT;
+					if (kind == CPC_PLUS && !can_promote) state <= REJECT;
 					else begin
 						offset <= 0;
-						if (promotes) force_128k <= 1;
+						if (kind == MEM1) has_mem1 <= 1;
 						cpc_plus_start <= kind == CPC_PLUS;
 						if (length != 0) begin
 							case (kind)

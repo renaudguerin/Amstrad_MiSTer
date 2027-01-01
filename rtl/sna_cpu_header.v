@@ -49,19 +49,16 @@
 //  interrupt mode.
 //
 //  Model decision:
-//    * at 6c (size high byte): size > 64K forces model 0 (6128 map); a 64K
-//      file whose PC is 0x0038 selects model 2 (464). The 0x0038 test is the
-//      old v1 heuristic: a v1 file carries no CPC-type byte, and a 64K v1
-//      snapshot of a machine sitting in the firmware ROM looks like PC=0x38.
-//    * at 6d (CPC type): size > 64K forces model 0; otherwise type 0 -> 2
-//      (464), 1 -> 1 (664), 2/4/5/6 -> 0 (6128 map, incl. Plus/GX4000
-//      snapshots); any other type value leaves the model unchanged.
+//    * Byte 6c establishes the fallback. More than 64K selects the
+//      6128, otherwise PC=0038 selects the 464. Other PCs keep menu_model.
+//    * v2/v3 byte 6d supersedes that fallback. A 464 or 664 with a RAM
+//      expansion still needs its own firmware. Plus and GX4000 use bank 0.
+//      Unknown machine types retain the fallback.
+//    * v1 has no type field. Preserve the legacy loader's treatment of
+//      the reserved byte at 6d: decode it for dumps up to 64K, otherwise
+//      keep the 6128 selected at 6c.
 //  plus_model names the machine for the Plus selection (plus_load_model):
 //  type 4 -> 2 (6128+), 5 -> 3 (464+), 6 -> 1 (GX4000), any other -> 0.
-//
-//  Amstrad.sv ORs a registered "chunk forces 128K" flag over `model`: a MEM1
-//  or CPC+ chunk header completing later in the file forces the 128K map.
-//  The flag is registered in sna_chunks.
 //
 //  Reset behaviour:
 //  cpu_dir, psg_regs, mem_size (=64), model (=menu_model), plus_model and
@@ -84,6 +81,7 @@ module sna_cpu_header
 
 	// OSD model menu selection, sampled at download start.
 	input    [1:0] menu_model,
+	input          v1, // plus_sna_header byte 10: no machine type in v1
 
 	output [211:0] cpu_dir,
 	output   [7:0] ram_config,
@@ -180,22 +178,19 @@ module sna_cpu_header
 					if ({data, mem_size_r[7:0]} > 16'd64) model_r <= 2'd0;
 					else if (cpu_dir_r[79:64] == 16'h0038) model_r <= 2'd2;
 				end
-				8'h6d: begin
+				8'h6d: if (!v1 || mem_size_r <= 16'd64) begin
 					case (data)
 						8'd4: plus_model_r <= 2'd2;    // 6128+
 						8'd5: plus_model_r <= 2'd3;    // 464+
 						8'd6: plus_model_r <= 2'd1;    // GX4000
 						default: plus_model_r <= 2'd0;
 					endcase
-					if (mem_size_r > 16'd64) model_r <= 2'd0;
-					else begin
-						case (data)
-							8'd0: model_r <= 2'd2; // CPC464
-							8'd1: model_r <= 2'd1; // CPC664
-							8'd2, 8'd4, 8'd5, 8'd6: model_r <= 2'd0; // 6128/464+/6128+/GX snapshots need the 128K map.
-							default: ; // any other type value leaves the model unchanged
-						endcase
-					end
+					case (data)
+						8'd0: model_r <= 2'd2; // CPC464
+						8'd1: model_r <= 2'd1; // CPC664
+						8'd2, 8'd4, 8'd5, 8'd6: model_r <= 2'd0; // 6128 or Plus bank
+						default: ;
+					endcase
 				end
 				default: ;
 			endcase

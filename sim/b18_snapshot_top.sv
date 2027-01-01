@@ -13,6 +13,7 @@ module b18_snapshot_top #(
     input pause,
     input [1:0] filter_request,
     input [1:0] model,
+    input expansion64,
     input [1:0] crtc_type,
     input early_ga,
     input save_req, sna_download, load_wr,
@@ -77,6 +78,7 @@ module b18_snapshot_top #(
 
     wire owner_reset_hold;
     wire sna_v3;
+    wire [7:0] sna_version;
     wire [1:0] sna_hdr_model;
     wire [1:0] active_crtc;
 
@@ -99,7 +101,7 @@ module b18_snapshot_top #(
         .plus_model(PLUS_SAVE ? model : 2'd0),
         .plus_mode(), .ram_128k(plus_ram128), .has_fdc(), .has_tape(plus_has_tape)
     );
-    wire save_ram128 = PLUS_SAVE ? plus_ram128 : (active_model == 2'd0);
+    wire save_ram128 = PLUS_SAVE ? plus_ram128 : (expansion64 || mem_bank == 2'd0);
     wire spr_rd;
     wire [10:0] spr_addr;
     wire [7:0] spr_rdata;
@@ -205,7 +207,7 @@ plus_sna_header sna_header
 	.addr(load_addr[7:0]),
 	.data(load_data),
 
-	.version(),
+	.version(sna_version),
 	.v3(sna_v3),
 
 	.ga_inksel(sna_ga_inksel),
@@ -237,6 +239,7 @@ sna_cpu_header sna_cpu_header
 	.addr(load_addr[7:0]),
 	.data(load_data),
 	.menu_model(model),
+	.v1(sna_version == 8'd1),
 
 	.cpu_dir(sna_cpu_dir),
 	.ram_config(sna_ram_config),
@@ -656,8 +659,7 @@ sna_hw_header save_hw_header
         .snapshot_ready(!PLUS_SAVE || snap_dma_idle),
         .plus_mode(PLUS_SAVE), .plus_live({snap_asic, snap_plus_mapping}),
         .plus_state(saved_plus_state),
-        .rampage_ok((snap_mmu_rampage == 5'd3) &&
-                    (!PLUS_SAVE || save_ram128 || (snap_mmu_rammap == 3'd0))),
+        .rampage_ok(snap_mmu_rampage == 5'd3),
         .release_req(save_done),
         .insn_start(cpu_insn_start), .halt_n(cpu_halt_n),
         .cpu_reg(cpu_reg), .hw_hdr(hw_header), .hold(save_hold),

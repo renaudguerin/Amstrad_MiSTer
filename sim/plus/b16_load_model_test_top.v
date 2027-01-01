@@ -41,7 +41,7 @@ module b16_load_model_test_top (
  );
  sna_cpu_header cpu_header (
   .clk(clk), .sna_download(sna_download), .wr(sna_header_wr),
-  .addr(sna_addr), .data(sna_data), .menu_model(2'd0),
+  .addr(sna_addr), .data(sna_data), .menu_model(2'd0), .v1(sna_version == 8'd1),
   .plus_model(sna_plus_model)
  );
  plus_load_model selection (

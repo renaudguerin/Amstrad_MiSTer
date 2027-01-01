@@ -149,7 +149,8 @@ module sna_mem_drain_test;
     endtask
 
     task automatic upload_begin(input bit [7:0] version = 3, machine = 0,
-                                input bit [15:0] size_kb = 0, input int header_bytes = 256);
+                                input bit [15:0] size_kb = 0, input int header_bytes = 256,
+                                input bit [7:0] ram_config = 0);
         writes.delete();
         expected.delete();
         loads = 0;
@@ -162,6 +163,7 @@ module sna_mem_drain_test;
             case (i)
                 'h10: send(version);
                 'h24: send('h80); // PC in RAM
+                'h41: send(ram_config);
                 'h6b: send(size_kb[7:0]);
                 'h6c: send(size_kb[15:8]);
                 'h6d: send(machine);
@@ -205,15 +207,56 @@ module sna_mem_drain_test;
     endtask
 
     task automatic fixed_payload(input bit [15:0] size_kb, input int bytes, input bit apply);
-        upload_begin(3, 2, size_kb);
-        // Only the first 128 KiB are addressable. Any larger standard dump
+        bit [1:0] bank;
+        cpu_a = 'h4000;
+        bank = size_kb == 128 ? 2 : 0; // A 128K 464 must keep its own firmware.
+        upload_begin(3, bank == 2 ? 0 : 2, size_kb, 256, 'h3c);
+        // Only the first 128 KiB are loaded. Any larger standard dump
         // still occupies its declared length before the first chunk.
         for (int i = 0; i < bytes; i++) begin
             send(i[7:0]);
             if (i < 131072)
-                expected.push_back({2'd0, 23'h020000 + 23'(i), i[7:0]});
+                expected.push_back({bank, 23'h020000 + 23'(i), i[7:0]});
         end
         expect_idle($sformatf("standard %0d KiB, %0d bytes sent", size_kb, bytes), apply);
+        if (apply && size_kb == 128) begin
+            check(start_bank == 2 && dut.mem_bank == 2, "128K 464 resumes in bank 2");
+            check(dut.ram_a == 'h030000, "restored C4 ignores page bits on a 64K card");
+            check_mapping(1);
+        end
+    endtask
+
+    task automatic restored_expansion;
+        // Byte 41 selects C4 and page 7. A 464 with no card ignores it,
+        // MEM1 on a 664 supplies one page, and a 512K card keeps all eight.
+        cpu_a = 'h4000;
+        upload_begin(3, 0, 0, 256, 'h3c);
+        expect_idle("unexpanded 464 with RAM config", 1);
+        check(dut.ram_a == 'h024000, "64K machine keeps base RAM");
+        upload_begin(3, 1, 0, 256, 'h3c);
+        mem_header("1", 1);
+        send('h47);
+        expected.push_back({2'd1, 23'h030000, 8'h47});
+        expect_idle("664 with MEM1", 1);
+        check(start_bank == 1 && dut.mem_bank == 1 && dut.ram_a == 'h030000,
+              "664 keeps firmware and gains one banked page");
+        check_mapping(1);
+        status[57:56] = 2;
+        apply_menu();
+        check(dut.save_hw_hdr[('h6b-'h2e)*8 +: 8] == 128 &&
+              dut.save_hw_hdr[('h6d-'h2e)*8 +: 8] == 0, "expanded 464 saves 128K and type 0");
+        cpu_a = 'h4000;
+        upload_begin(3, 0, 64, 256, 'h3c);
+        for (int i = 0; i < 65536; i++) begin
+            send(i[7:0]);
+            expected.push_back({2'd2, 23'h020000 + 23'(i), i[7:0]});
+        end
+        expect_idle("64K 464 with a 512K card", 1);
+        check(dut.ram_a == 'h0a0000 && !dut.save_rampage_ok,
+              "page 7 survives restore and precludes saving");
+        check_mapping(8);
+        status[57:56] = 0;
+        apply_menu();
     endtask
 
     task automatic fixed_boundaries;
@@ -243,7 +286,7 @@ module sna_mem_drain_test;
         mem_header("1", 4);
         send('he5); send(3); send('h57);
         for (int i = 0; i < 3; i++)
-            expected.push_back({2'd0, 23'h030000 + 23'(i), 8'h57});
+            expected.push_back({2'd2, 23'h030000 + 23'(i), 8'h57});
         expect_idle("physical EOF between compressed MEM1 tokens", 0);
 
         upload_begin();
@@ -277,9 +320,9 @@ module sna_mem_drain_test;
         send('he5);
         send(4);
         send('h51);
-        expected.push_back({2'd0, 23'h030000, 8'he5});
+        expected.push_back({2'd2, 23'h030000, 8'he5});
         for (int i = 1; i <= 4; i++)
-            expected.push_back({2'd0, 23'h030000 + 23'(i), 8'h51});
+            expected.push_back({2'd2, 23'h030000 + 23'(i), 8'h51});
         check(dut.ioctl_wait && writes.size() == 1, "EOF arrives during the final MEM1 drain");
         expect_idle("complete MEM1 final run", 1);
     endtask
@@ -357,20 +400,24 @@ module sna_mem_drain_test;
     endtask
 
     task automatic split_bank_cases;
-        // A 464 MEM0 in bank 2 cannot be followed by a MEM1 in bank 0.
-        // Even a complete, unrelated chunk after the conflict must be ignored.
-        upload_begin();
+        // MEM1 adds capacity without moving MEM0 or changing firmware.
+        cpu_a = 'h4000;
+        upload_begin(3, 0, 0, 256, 'h3c);
         mem_header("0", 3);
         send('he5); send(2); send('h7d);
         for (int i = 0; i < 2; i++)
             expected.push_back({2'd2, 23'h020000 + 23'(i), 8'h7d});
         mem_header("1", 1);
         send('ha1);
-        mem_header("0", 1);
-        send('ha2);
-        expect_idle("464 MEM0 then MEM1", 0);
+        expected.push_back({2'd2, 23'h030000, 8'ha1});
+        expect_idle("464 MEM0 then MEM1", 1);
+        check(start_bank == 2 && dut.mem_bank == 2 && dut.ram_a == 'h030000,
+              "MEM1 enables C4 at restore on the original 464");
+        check_mapping(1);
+        apply_menu();
+        check_mapping(0);
 
-        // The same conflict can follow a 664 standard dump. Never start the
+        // A late CPC+ would split a 664 dump across banks. Never start the
         // CPC+ parser, which would immediately begin changing ASIC state.
         upload_begin(3, 1, 64);
         for (int i = 0; i < 65536; i++) begin
@@ -383,9 +430,21 @@ module sna_mem_drain_test;
         expect_idle("664 standard dump then CPC+", 0);
         check(plus_bytes == 0 && !dut.plus_sna_active, "rejected CPC+ reached the ASIC");
 
-        // MEM1 first chooses bank 0 before either write. A 6128 header or
-        // an already active Plus machine also places both chunks in bank 0.
+        // With no prior RAM writes a CPC+ chunk can still select bank 0.
+        upload_begin();
+        send("C"); send("P"); send("C"); send("+");
+        send(1); send(0); send(0); send(0);
+        send(0);
+        mem_header("0", 1);
+        send('hab);
+        expected.push_back({2'd0, 23'h020000, 8'hab});
+        expect_idle("CPC+ before MEM0", 1);
+        check(start_bank == 0 && dut.mem_bank == 0, "CPC+ retains bank 0 at resume");
+
+        // MEM1 first keeps bank 2 on the 464. A 6128 or running Plus uses bank 0.
         for (int i = 0; i < 3; i++) begin
+            bit [1:0] bank;
+            bank = i == 0 ? 2 : 0;
             status[34:33] = i == 2 ? 2 : 0;
             RESET = 1;
             repeat (2) @(negedge clk_sys);
@@ -396,10 +455,10 @@ module sna_mem_drain_test;
                 upper = (i == 0) ^ j[0];
                 mem_header(upper ? "1" : "0", 1);
                 send(j[7:0]);
-                expected.push_back({2'd0, 6'd1, upper, 16'd0, j[7:0]});
+                expected.push_back({bank, 6'd1, upper, 16'd0, j[7:0]});
             end
             expect_idle($sformatf("single-bank MEM pair case %0d", i), 1);
-            check(start_bank == 0 && dut.mem_bank == 0, "bank 0 retained at resume");
+            check(start_bank == bank && dut.mem_bank == bank, "MEM bank retained at resume");
         end
     endtask
 
@@ -473,6 +532,8 @@ module sna_mem_drain_test;
         status[0] = 0;
         repeat (17000) @(negedge clk_sys);
         expansion_cases();
+        restored_expansion();
+        if (failures != 0) $fatal(1, "RAM expansion checks failed");
         valid_final_run();
         fixed_boundaries();
         truncated_chunks();
@@ -510,8 +571,8 @@ module sna_mem_drain_test;
         valid_final_run();
 
         // A final run must drain before the next chunk's first name byte.
-        // The following sprite payload fills the CPC+ FIFO under host load.
-        upload_begin();
+        // Use a 6128 so the following CPC+ data shares its RAM bank.
+        upload_begin(3, 2);
         mem_header("1", 3);
         send('he5);
         send(3);

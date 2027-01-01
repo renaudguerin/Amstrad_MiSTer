@@ -197,7 +197,8 @@ class TestSlotParsingAndValidation(unittest.TestCase):
 
 class TestSnapshotPull(unittest.TestCase):
     def test_plus_slot_requires_matching_model_crtc_and_chunk(self):
-        for length, kb, model in ((0x4280, 64, 5), (0x4280, 64, 6), (0x8280, 128, 4)):
+        for length, kb, model in ((0x4280, 64, 5), (0x4280, 64, 6),
+                                  (0x8280, 128, 4), (0x8280, 128, 5)):
             image = bytearray(make_slot_image(len_words=length, mem_size_kb=kb))
             chunk = 16 + 0x100 + kb * 1024
             image[16 + 0x6D] = model
@@ -206,7 +207,7 @@ class TestSnapshotPull(unittest.TestCase):
             with self.subTest(length=length, model=model):
                 _, payload = pull_snapshot(FakeTransport(slot_image=bytes(image)), retry_delay=0)
                 self.assertEqual(payload, image[16:])
-                corrupt_fields = {16 + 0x6D: 5 if kb == 128 else 4, 16 + 0xA4: 1,
+                corrupt_fields = {16 + 0x6D: 6 if kb == 128 else 4, 16 + 0xA4: 1,
                                   chunk: ord("X"), chunk + 4: 0}
                 for offset, value in corrupt_fields.items():
                     with self.subTest(bad_offset=offset):
