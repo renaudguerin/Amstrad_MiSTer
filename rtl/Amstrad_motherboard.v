@@ -47,8 +47,6 @@ module Amstrad_motherboard #(
 
 	input   [6:0] joy1,
 	input   [6:0] joy2,
-	input         legacy_keyboard,
-	input         right_shift_mod,
 	input         keypad_mod,
 	input  [10:0] ps2_key,
 	output        joy1_sel,
@@ -1546,8 +1544,6 @@ hid HID
 	.reset(reset),
 	.clk(clk),
 	
-	.legacy_keyboard(legacy_keyboard),
-	.right_shift_mod(right_shift_mod),
 	.keypad_mod(keypad_mod),
 
 	.ps2_key(ps2_key),

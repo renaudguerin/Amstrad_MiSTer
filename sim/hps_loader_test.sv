@@ -241,11 +241,11 @@ module hps_loader_test;
 
     // Core-initiated status publications (F1 tape-sound toggle, CPR/SNA model
     // selection) write all 128 status bits back to Main via UIO_GET_STATUS.
-    // Options above bit 63 (Legacy keyboard and Right Shift) must survive them.
+    // Options above bit 63 (RAM expansion) must survive them.
     task automatic status_upper_preserved;
         bit [15:0] hdr;
         bit [127:0] published;
-        status128(128'h11 << 64);
+        status128(128'd2 << 66);
         ps2_bytes(8'h11);          // Left Alt down
         ps2_bytes(8'h05);          // F1 down -> toggles status[20]
         ps2_bytes(8'hf0, 1, 8'h05);
@@ -263,8 +263,8 @@ module hps_loader_test;
             $fatal(1, "F1 did not publish status_req (hdr=%h)", hdr);
         if (!published[20])
             $fatal(1, "F1 did not toggle tape sound bit 20 (%h)", published[63:0]);
-        if (!published[64] || !published[68])
-            $fatal(1, "status publication cleared keyboard options");
+        if (published[67:66] != 2'd2)
+            $fatal(1, "status publication changed RAM expansion");
     endtask
 
     task automatic notice(input int expected);

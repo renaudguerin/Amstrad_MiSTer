@@ -43,8 +43,7 @@ assign HDMI_BOB_DEINT = 0;
 // 01234567890123456789012345678901 23456789012345678901234567890123 4567
 // 0123456789ABCDEFGHIJKLMNOPQRSTUV 0123456789ABCDEFGHIJKLMNOPQRSTUV
 // X XXXXXXXXXXXXXXXXXXXX XXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXX   XXXX  XXXX
-// Legacy Right Shift uses bit 64. Leave bits 22 and 65 retired so a saved
-// Copy (2 in [65:64]) selects Backslash without changing another option.
+// Retired keyboard settings occupied bits 22, 65:64 and 68. Leave them unused.
 // Bits 58:56 held Display in two December 2026 releases. Do not reuse them:
 // a saved colour would select a new option after an upgrade.
 
@@ -111,8 +110,6 @@ localparam CONF_STR = {
 	"P4-;",
 	"P4OI,Joysticks swap,No,Yes;",
 	"P4O[62:61],SNAC,Off,Player 1,Player 2;",
-	"P4O[68],Legacy keyboard,Off,On;",
-	"hFP4O[64],Right Shift,Backslash,Shift;",
 	"P4ON,Keypad,Numbers,Symbols;",
 
 	"hAP5,ROMs;",
@@ -144,8 +141,6 @@ localparam CONF_STR = {
 wire clk_sys;
 wire locked;
 wire [15:0] status_menumask;
-wire        legacy_keyboard = status[68];
-wire        st_right_shift_mod = status[64];
 wire st_keypad_mod = status[23];
 wire st_progressbar = status[31];
 
@@ -1420,7 +1415,6 @@ plus_menu_capability_mask menu_capability_mask
 	.gx4000_requested(plus_model_requested == 2'd1),
 	.ram128_requested(ram128_requested),
 	.type4_requested(status[3:2] == 2'd3),
-	.legacy_keyboard(legacy_keyboard),
 	.native_cadence_requested(sync_filter_requested[1]),
 	.status_menumask(status_menumask)
 );
@@ -1629,8 +1623,6 @@ Amstrad_motherboard #(.ENABLE_CRT_RESPONSE(ENABLE_CRT_RESPONSE)) motherboard
 	.plus_vec_byte(plus_vec_byte),
 	.plus_vec_valid(plus_vec_valid),
 
-	.legacy_keyboard(legacy_keyboard),
-	.right_shift_mod(st_right_shift_mod),
 	.keypad_mod(st_keypad_mod),
 	.ps2_key(ps2_key),
 	.joy1_sel(joy1_sel),

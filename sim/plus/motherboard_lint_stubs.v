@@ -171,8 +171,6 @@ module hid (
 	input  wire        reset,
 	input  wire        clk,
 	input  wire [10:0] ps2_key,
-	input  wire        legacy_keyboard,
-	input  wire        right_shift_mod,
 	input  wire        keypad_mod,
 	input  wire [6:0]  joystick1,
 	input  wire [6:0]  joystick2,
@@ -189,6 +187,6 @@ module hid (
 	end
 	assign X = 8'hFF;
 	wire unused = &{1'b0, reset, clk, ps2_key,
-			legacy_keyboard, right_shift_mod, keypad_mod, joystick1, joystick2, Y, 1'b0};
+			keypad_mod, joystick1, joystick2, Y, 1'b0};
 endmodule
 `endif

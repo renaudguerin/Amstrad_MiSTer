@@ -125,8 +125,6 @@ module p10_dma_mobo_test_top (
 
 		.joy1(7'd0),
 		.joy2(7'd0),
-		.legacy_keyboard(1'b0),
-		.right_shift_mod(1'b0),
 		.keypad_mod(1'b0),
 		.ps2_key(ps2_key_i),
 		.joy1_sel(joy1_sel),

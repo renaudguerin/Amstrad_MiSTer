@@ -94,7 +94,6 @@ module b16_load_model_test_top (
   .gx4000_requested(plus_model_requested == 2'd1),
   .ram128_requested(ram128_requested),
   .type4_requested(status[3:2] == 2'd3),
-  .legacy_keyboard(1'b0),
   .native_cadence_requested(1'b0), // Full. Video options are outside the model-load test.
   .status_menumask(status_menumask)
  );

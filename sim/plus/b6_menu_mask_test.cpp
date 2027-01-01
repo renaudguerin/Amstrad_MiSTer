@@ -263,33 +263,18 @@ bool check_input_menu(Vb6_menu_mask_test_top& dut) {
         passed = false;
     };
     const std::string menu = read_menu();
-    const char* const rshift[] = {
-        " Right Shift:      Backslash",
-        " Right Shift:          Shift"};
     const char* const keypad[] = {
         " Keypad:             Numbers",
         " Keypad:             Symbols"};
     dut.plus_model = 0;
     dut.eval();
     std::string order;
-    std::vector<std::string> rshift_rows, keypad_rows;
-    for (const Row& row : option_rows(menu, '4', 0)) {
+    std::vector<std::string> keypad_rows;
+    for (const Row& row : option_rows(menu, '4', dut.status_menumask)) {
         if (row.value == 0) order += row.bits + " ";
-        if (row.bits == "[68]")
-            expect("Legacy keyboard", row.text, row.value ? " Legacy keyboard:         On" : " Legacy keyboard:        Off");
-    }
-    expect("Default input rows", order, "I [62:61] [68] N ");
-    order.clear();
-    for (const Row& row : option_rows(menu, '4', 0x8000)) {
-        if (row.value == 0) order += row.bits + " ";
-        if (row.bits == "[64]") rshift_rows.push_back(row.text);
         if (row.bits == "N") keypad_rows.push_back(row.text);
     }
-    expect("Input rows", order, "I [62:61] [68] [64] N ");
-    expect("Right Shift count", std::to_string(rshift_rows.size()), "2");
-    if (rshift_rows.size() == 2)
-        for (unsigned i = 0; i < 2; ++i)
-            expect("Right Shift " + std::to_string(i), rshift_rows[i], rshift[i]);
+    expect("Input rows", order, "I [62:61] N ");
     expect("Keypad count", std::to_string(keypad_rows.size()), "2");
     if (keypad_rows.size() == 2)
         for (unsigned i = 0; i < 2; ++i)

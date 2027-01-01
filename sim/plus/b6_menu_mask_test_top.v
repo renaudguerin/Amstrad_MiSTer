@@ -75,7 +75,6 @@ plus_menu_capability_mask menu_decode
 	.gx4000_requested(plus_model == 2'd1),
 	.ram128_requested(ram128_requested),
 	.type4_requested(crtc_request == 2'd3),
-	.legacy_keyboard(1'b0),
 	.native_cadence_requested(native_cadence_requested),
 	.status_menumask(status_menumask)
 );

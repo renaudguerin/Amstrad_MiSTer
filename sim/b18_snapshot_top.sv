@@ -383,8 +383,6 @@ sna_cpu_header sna_cpu_header
         .plus_vec_valid(plus_vec_valid),
         .joy1(7'b0000001),
         .joy2('0),
-        .legacy_keyboard(1'b0),
-        .right_shift_mod('0),
         .keypad_mod('0),
         .ps2_key('0),
         .joy1_sel(),

@@ -24,8 +24,6 @@ module hid
 	input        clk,
 
 	input [10:0] ps2_key,
-	input        legacy_keyboard,
-	input        right_shift_mod,
 	input        keypad_mod,
 
 	input  [6:0] joystick1,
@@ -42,22 +40,19 @@ wire row9 = (Y == 9);
 wire row6 = (Y == 6);
 
 // Each physical key owns its held bit. Merge aliases at readout so releasing
-// one source or switching layouts never strands or releases another key.
+// one source or switching keypad modes never strands or releases another key.
 reg lwin = 0, rshift = 0, rctrl = 0, grave = 0, altgr = 0;
 reg [9:0] kp = 0;
 reg kp_enter = 0, kp_dot = 0, kp_plus = 0, kp_minus = 0, kp_star = 0, kp_slash = 0;
 wire symbols = keypad_mod;
-wire backslash = legacy_keyboard && !right_shift_mod;
-wire enter_key = !legacy_keyboard && (altgr || kp_enter);
-wire function_dot = !legacy_keyboard && !symbols && kp_dot;
 
 reg [7:0] aliases;
 always_comb begin
 	aliases = 0;
 	case (Y)
 		0: begin
-			aliases[7] = function_dot || (symbols && kp[3]);
-			aliases[6] = enter_key || (symbols && kp[1]);
+			aliases[7] = (!symbols && kp_dot) || (symbols && kp[3]);
+			aliases[6] = altgr || kp_enter || (symbols && kp[1]);
 			aliases[5:3] = {kp[3] && !symbols, kp[6] && !symbols, kp[9]};
 			if (symbols) aliases[2:0] = {kp[2], kp[6], kp[8]};
 		end
@@ -69,14 +64,12 @@ always_comb begin
 		end
 		2: begin
 			aliases[7] = rctrl;
-			aliases[6] = (grave && !legacy_keyboard) || (rshift && backslash);
-			aliases[5] = (rshift && !backslash) || kp_plus || kp_star;
+			aliases[6] = grave;
+			aliases[5] = rshift || kp_plus || kp_star;
 			aliases[4] = !symbols && kp[4];
-			aliases[2] = legacy_keyboard && kp_enter;
 			aliases[0] = symbols && kp_dot;
 		end
 		3: begin
-			aliases[7] = legacy_keyboard && !symbols && kp_dot;
 			aliases[6:4] = {kp_slash, kp_star, kp_plus};
 			aliases[1] = kp_minus;
 		end

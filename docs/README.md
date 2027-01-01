@@ -1,5 +1,6 @@
 # Documentation
 
+- [Keyboard mapping and shortcuts](keyboard.md)
 - [ROM setup and expansion slots](../roms/README.md)
 - [Known issues](known-issues.md)
 - [Roadmap](roadmap.md)

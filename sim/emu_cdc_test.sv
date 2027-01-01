@@ -170,24 +170,10 @@ module emu_cdc_test;
             #1;
         end
 
-        // Legacy layout retains the installed build's Right Shift setting.
         begin
+            // Old saved keyboard options must no longer change the matrix.
             status[68] = 1;
-            // Retired bit 22 must not select Shift.
-            status[22] = 1'b1;
-            status[65:64] = 2'd0;
-            send_key(0, 1, 8'h59);
-            check_rows(8'hff, 8'hbf, "Right Shift Backslash ignores retired bit 22");
-            // Overlap with ISO backslash (0x61).
-            send_key(0, 1, 8'h61);
-            send_key(0, 0, 8'h59);
-            check_rows(8'hff, 8'hbf, "ISO backslash stays held after Right Shift release");
-            send_key(0, 0, 8'h61);
-            check_rows(8'hff, 8'hff, "Backslash clears when both release");
-            status[22] = 1'b0;
-
-            // Right Shift as Shift + Left Shift overlap in both release orders.
-            status[65:64] = 2'd1;
+            status[65:64] = 2'd2;
             send_key(0, 1, 8'h59);
             check_rows(8'hff, 8'hdf, "Right Shift as Shift");
             send_key(0, 1, 8'h12);
@@ -221,22 +207,10 @@ module emu_cdc_test;
             send_key(0, 0, 8'h12);
             check_rows(8'hff, 8'hff, "Chord releases cleanly");
 
-            // Switching modes while Right Shift is held must not strand keys.
-            status[65:64] = 2'd1;
-            send_key(0, 1, 8'h59);
-            check_rows(8'hff, 8'hdf, "Held Right Shift starts as Shift");
-            status[65:64] = 2'd2;
-            check_rows(8'hff, 8'hbf, "Saved Copy setting now selects Backslash");
-            status[65:64] = 2'd0;
-            check_rows(8'hff, 8'hbf, "Held Right Shift switches cleanly to Backslash");
-            send_key(0, 0, 8'h59);
-            check_rows(8'hff, 8'hff, "Held Right Shift releases after mode switches");
-
             // Reset clears both held keys.
-            status[65:64] = 2'd2;
             send_key(0, 1, 8'h59);
             send_key(1, 1, 8'h1f);
-            check_rows(8'hfd, 8'hbf, "Left Windows and Right Shift held before reset");
+            check_rows(8'hfd, 8'hdf, "Left Windows and Right Shift held before reset");
             reset_pin = 1;
             repeat (6) @(negedge clk);
             reset_pin = 0;
@@ -279,7 +253,6 @@ module emu_cdc_test;
             localparam int numbers [10] = '{15,13,14,5,20,12,4,10,11,3};
             localparam int symbols [10] = '{9,6,2,7,8,9,1,10,0,3};
             status[68] = 0;
-            #1 check(!dut.status_menumask[15], "default hides Right Shift");
             pins = '1;
             repeat (16) @(negedge clk);
             for (int k = 0; k < 72; k++) tap(keys[k], 80'd1 << k);
@@ -300,13 +273,7 @@ module emu_cdc_test;
             send_key(1, 1, 'h5a);
             send_key(1, 0, 'h11);
             matrix('h40, "keypad Enter survives AltGr release");
-            status[68] = 1;
-            matrix('h40000, "legacy keypad Enter becomes Return");
             send_key(1, 0, 'h5a);
-            tap('h111, 0);
-            tap('h0e, 0);
-            tap('h71, 80'd1 << 31);
-            status[68] = 0;
             send_key(0, 1, 'h71);
             status[23] = 1;
             matrix('h10000, "Symbols keypad decimal becomes CLR");
@@ -339,8 +306,6 @@ module emu_cdc_test;
             reset_pin = 0;
             repeat (12) @(negedge clk);
             matrix(0, "reset releases aliases");
-            status[68] = 1;
-            #1 check(dut.status_menumask[15], "legacy shows Right Shift");
         end
         if (failures != 0) $fatal(1, "%0d input isolation failures", failures);
         $display("PASS emu reset, DB9 input and PLL lock recovery");

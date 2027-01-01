@@ -78,17 +78,18 @@ The main menu shows **Load cart/ROM set** and **Load snapshot** on every model. 
 - **Hardware:** Plus model, Model, Firmware language, CRTC, Gate Array, Distributor, FDC speed and CPU timings. Changes to the hardware configuration take effect when you choose **Reset & apply changes** (or **Reset** on the main menu).
 - **Expansions:** [RAM expansion](docs/README.md#ram-expansion), PlayCity, Multiface 2 (enabled by default on CPC and Plus computers, hidden on GX4000), Mice (Kempston/Symbiface II/Multiplay and AMX Mouse), and Dandanator (classic models only).
 - **Audio & Video:** Aspect ratio, scaling, [Video sync](docs/README.md#sync-filter-and-crt-response), Border, Vertical crop, Scandoubler Fx, Pixel clock, Screen color, Tape progressbar, Stereo mix and Tape sound.
-- **Input:** Joysticks swap, SNAC, Legacy keyboard and Keypad mode.
+- **Input:** Joysticks swap, SNAC and Keypad mode.
 - **ROMs:** Load individual ROMs into classic slots or the 32-slot Plus expansion board (hidden on GX4000).
 - **Developer:** SSM markers (for automated testing), Save snapshot and New blank disk in A.
 
 ### Keyboard shortcuts
 
+See the [keyboard mapping guide](docs/keyboard.md) for compact and Apple keyboards, punctuation by position, both keypad modes and BASIC key numbers. Saved Right Shift settings are ignored.
+
 - **ENTER and RETURN:** Main Enter sends CPC **RETURN**. **AltGr** (Right Alt or Right Option), **keypad Enter** and **End** send CPC **ENTER**. Press **Ctrl + AltGr** for the firmware's `RUN"` shortcut.
 - **Function keys:** F1–F9 send **f1–f9** and F10 sends **f0**. **Page Down** sends **f.** On the Logitech K400 Plus use **Fn + ↓** for Page Down and **Fn + →** for End. In **Keypad → Numbers**, keypad decimal sends **f.** In **Symbols** it sends **CLR**.
 - **Backslash and French BASIC:** Use the key left of **1** or the extra ISO key next to **Left Shift**. Both send the CPC key beside Right Shift. English firmware types `\`, French types `$` (Shift gives `@`). Both Shift keys work as Shift.
 - **COPY:** Press **Left Windows** (Left Command) or **Insert**. Keypad **0** and **5** also send **COPY** in **Symbols** mode.
-- **Input → Legacy keyboard** defaults to **Off**. Turn it on to use your saved **Right Shift → Backslash / Shift** choice, keypad Enter as RETURN and keypad decimal as ordinary punctuation in Numbers mode. AltGr and the key left of 1 then send no CPC key. The ISO key, Left Windows and navigation shortcuts still work.
 - **Multiface 2 & Reset:** With the OSD closed, **F11** triggers the Multiface 2 on classic CPCs and on the 464+/6128+ (requires `boot.rom` on Plus; disabled on GX4000). **Left Alt + F11** resets any model.
 
 ### Classic CRTC and Gate Array profiles

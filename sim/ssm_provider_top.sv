@@ -37,8 +37,6 @@ module ssm_provider_top #(parameter CRTC_KIND=0) (
  .plus_vec_valid(),
  .joy1('0),
  .joy2('0),
- .legacy_keyboard(1'b0),
- .right_shift_mod('0),
  .keypad_mod('0),
  .ps2_key('0),
  .joy1_sel(),
