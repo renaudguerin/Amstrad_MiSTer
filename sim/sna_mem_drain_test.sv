@@ -111,7 +111,7 @@ module sna_mem_drain_test;
             end
         end
         $display("PASS RAM maps model=%0d Plus=%0d card=%0d pages=%0d",
-                 status[5:4], status[34:33], status[57:56], pages);
+                 status[5:4], status[34:33], status[67:66], pages);
     endtask
 
     task automatic expansion_cases;
@@ -122,7 +122,7 @@ module sna_mem_drain_test;
         for (int model = 2; model >= 0; model -= 2) begin
             status[5:4] = model[1:0];
             for (int card = 0; card < 4; card++) begin
-                status[57:56] = card[1:0];
+                status[67:66] = card[1:0];
                 apply_menu();
                 case (card)
                     0: check_mapping(model == 2 ? 0 : 1);
@@ -137,9 +137,9 @@ module sna_mem_drain_test;
         status[5:4] = 2;
         apply_menu();
         check_mapping(1);
-        status[57:56] = 1;
+        status[67:66] = 1;
         apply_menu();
-        status[57:56] = 2;
+        status[67:66] = 2;
         repeat (4) @(negedge clk_sys);
         check(dut.status_menumask[7], "pending RAM change offers reset");
         check_mapping(16);
@@ -152,7 +152,14 @@ module sna_mem_drain_test;
         check_mapping(8);
         status[34:33] = 0;
         status[5:4] = 2;
-        status[57:56] = 0;
+        status[67:66] = 0;
+        // v2026.12.06 and v2026.12.09 saved Display here on Plus models.
+        for (int display = 1; display < 5; display++) begin
+            status[58:56] = display[2:0];
+            apply_menu();
+            check_mapping(0);
+        end
+        status[58:56] = 0;
         apply_menu();
     endtask
 
@@ -249,7 +256,7 @@ module sna_mem_drain_test;
         check(start_bank == 1 && dut.mem_bank == 1 && dut.ram_a == 'h030000,
               "664 keeps firmware and gains one banked page");
         check_mapping(1);
-        status[57:56] = 2;
+        status[67:66] = 2;
         apply_menu();
         check(dut.save_hw_hdr[('h6b-'h2e)*8 +: 8] == 128 &&
               dut.save_hw_hdr[('h6d-'h2e)*8 +: 8] == 0, "expanded 464 saves 128K and type 0");
@@ -263,7 +270,7 @@ module sna_mem_drain_test;
         check(dut.ram_a == 'h0a0000 && !dut.save_rampage_ok,
               "page 7 survives restore and precludes saving");
         check_mapping(8);
-        status[57:56] = 0;
+        status[67:66] = 0;
         apply_menu();
     endtask
 

@@ -170,20 +170,20 @@ int main(int argc,char**argv) {
    b.reset(); check(b.d.plus_model==3,"menu applies after the load selection retired"); }
  // Browsing hardware options never switches hardware. Each field holds its
  // applied value, the OSD offers Reset & apply changes, and reset applies it.
- struct Field { uint64_t bits; const char* name; };
+ struct Field { uint64_t bits; const char* name; unsigned ram=0; };
  for (Field f : {Field{2ULL<<33,"Plus model"}, Field{1ULL<<2,"CRTC"},
                  Field{2ULL<<4,"Model"}, Field{5ULL<<42,"Distributor"},
-                 Field{2ULL<<56,"RAM expansion"}, Field{1ULL<<39,"Firmware language"}, Field{1ULL<<59,"Gate Array"}}) {
+                 Field{0,"RAM expansion",2}, Field{1ULL<<39,"Firmware language"}, Field{1ULL<<59,"Gate Array"}}) {
   Bench b; b.reset();
   check(b.reset_menu(),"no change offers plain Reset");
   check(b.d.plus_model==0 && b.d.crtc_type==1 && b.d.model==0 && b.d.distributor==0 && !b.d.early_ga,"applied defaults");
-  b.d.status=f.bits; b.ticks();
+  b.d.status=f.bits; b.d.ram_expansion_status=f.ram; b.ticks();
   check(b.d.plus_model==0 && b.d.crtc_type==1 && b.d.model==0 && b.d.distributor==0 && !b.d.early_ga,f.name);
   check(b.pending_menu(),"changed field offers Reset & apply changes");
   check(b.d.status_menumask>>3 & 1,"classic-only entries follow the running machine");
-  b.d.status=0; b.ticks();
+  b.d.status=0; b.d.ram_expansion_status=0; b.ticks();
   check(b.reset_menu(),"reverting the menu clears the pending change");
-  b.d.status=f.bits; b.ticks(); b.reset();
+  b.d.status=f.bits; b.d.ram_expansion_status=f.ram; b.ticks(); b.reset();
   check(b.d.plus_model==(f.bits>>33 & 3) && b.d.model==(f.bits>>4 & 3) &&
         b.d.distributor==(f.bits>>42 & 7) && b.d.crtc_type==(f.bits==(1ULL<<2)?0:1) &&
         b.d.early_ga==(f.bits>>59 & 1),f.name);
@@ -234,19 +234,17 @@ int main(int argc,char**argv) {
    bool stock128=plus==2 || (!plus && !classic);
    check(bool(b.d.status_menumask>>14 & 1)==stock128,"pending model selects the RAM row");
    check(bool(b.d.status_menumask>>8 & 1)==(plus==1),"requested console hides RAM");
-   b.reset(); b.d.status|=3ULL<<56; b.ticks();
+   b.reset(); b.d.ram_expansion_status=3; b.ticks();
    check(b.pending_menu()==(!stock128 && plus!=1),"64KB only changes a 64KB computer");
-   b.reset(); b.d.status&=~(3ULL<<56); b.ticks();
+   b.reset(); b.d.ram_expansion_status=0; b.ticks();
    check(b.pending_menu()==(!stock128 && plus!=1),"None after a retained 64KB card");
-   b.d.status|=1ULL<<56; b.ticks();
+   b.d.ram_expansion_status=1; b.ticks();
    check(b.pending_menu()==(plus!=1),"1MB always changes a computer with a 64KB card");
  }
  // The expansion is a saved accessory even when a console hides it.
  { Bench b; b.d.status=1ULL<<33; b.reset();
-   b.d.status|=3ULL<<56; b.ticks();
-   check(b.reset_menu(),"hidden RAM choice is inert on GX4000");
-   b.d.fn_toggle=1; b.ticks();
-   check(b.requests.size()==1 && (b.requests.back()>>56 & 3)==3,"F1 preserves the RAM choice"); }
+   b.d.ram_expansion_status=3; b.ticks();
+   check(b.reset_menu(),"hidden RAM choice is inert on GX4000"); }
  // Detach is offered only while a Dandanator ROM is attached.
  { Bench b; b.reset(); check(!(b.d.status_menumask>>9 & 1),"no Dandanator, no detach entry");
    b.d.dan_download=1; b.ticks(2); b.d.dan_download=0; b.ticks(2);

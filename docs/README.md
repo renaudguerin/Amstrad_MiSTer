@@ -45,7 +45,7 @@ The core models **where each scanline lands**, while the optional HDMI presets (
 
 Choose **Expansions → RAM expansion**, then **Reset & apply changes** on the same page. The choice stays with the core when you change models. The GX4000 hides the option and always has 64 KB.
 
-The menu shows the size of the card. It uses the same banks as the second 64 KB inside a 6128 or 6128 Plus. Those machines hide **64KB** because it would add no memory. If you selected **64KB** on a 464, the 6128 shows **None** and the 464 shows **64KB** again when you switch back.
+The menu shows the size of the card. It uses the same banks as the second 64 KB inside a 6128 or 6128 Plus. Those machines hide **64KB** because it would add no memory. If you selected **64KB** on a 464, the 6128 shows **None** and the 464 shows **64KB** again when you switch back, unless you changed the setting on the 6128.
 
 | RAM expansion | 464, 664 or 464 Plus total | 6128 or 6128 Plus total |
 | --- | ---: | ---: |

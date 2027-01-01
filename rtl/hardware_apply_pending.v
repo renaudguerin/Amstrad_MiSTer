@@ -20,7 +20,7 @@ module hardware_apply_pending
 
 	// Latched here at reset_apply.
 	input      [1:0] model_requested,        // status[5:4]
-	input      [1:0] ram_expansion_requested, // status[57:56]
+	input      [1:0] ram_expansion_requested, // status[67:66]
 	output reg [1:0] ram_expansion = 2'd0,
 	output           ram128_requested,
 	input      [2:0] distributor_requested,  // status[44:42]

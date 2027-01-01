@@ -40,11 +40,13 @@ assign HDMI_BOB_DEINT = 0;
 
 // Status Bit Map:
 // 0         1         2         3          4         5         6
-// 01234567890123456789012345678901 23456789012345678901234567890123 45
+// 01234567890123456789012345678901 23456789012345678901234567890123 4567
 // 0123456789ABCDEFGHIJKLMNOPQRSTUV 0123456789ABCDEFGHIJKLMNOPQRSTUV
-// X XXXXXXXXXXXXXXXXXXXX XXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXXXXXX XX  XX
+// X XXXXXXXXXXXXXXXXXXXX XXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXX   XXXX  XXXX
 // Bit 22 (former OM, Right Shift) is retired; Right Shift uses [65:64] so
 // Keypad (N, bit 23) and AMX Mouse (L, bit 21) keep their saved bits.
+// Bits 58:56 held Display in two December 2026 releases. Do not reuse them:
+// a saved colour would select a new option after an upgrade.
 
 `include "build_id.v"
 localparam ENABLE_CRT_RESPONSE = 1;
@@ -79,8 +81,8 @@ localparam CONF_STR = {
 	"P2,Expansions;",
 	"P2-;",
 	// Main displays a retained 64KB selection as None on the shorter row.
-	"H8HEP2O[57:56],RAM expansion,None,1MB,512KB,64KB;",
-	"H8hEP2O[57:56],RAM expansion,None,1MB,512KB;",
+	"H8HEP2O[67:66],RAM expansion,None,1MB,512KB,64KB;",
+	"H8hEP2O[67:66],RAM expansion,None,1MB,512KB;",
 	"h7P2R0,Reset & apply changes;",
 	"P2OO,Playcity,Disabled,Enabled;",
 	"hAP2OEF,Multiface 2,Enabled,Hidden,Disabled;",
@@ -927,7 +929,7 @@ hardware_apply_pending hardware_apply
 	.clk(clk_sys),
 	.reset_apply(reset_apply),
 	.model_requested(status[5:4]),
-	.ram_expansion_requested(status[57:56]),
+	.ram_expansion_requested(status[67:66]),
 	.ram_expansion(ram_expansion),
 	.ram128_requested(ram128_requested),
 	.distributor_requested(status[44:42]),

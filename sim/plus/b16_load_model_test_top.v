@@ -4,6 +4,7 @@
 module b16_load_model_test_top (
  input clk,
  input [63:0] status,
+ input [1:0] ram_expansion_status, // status[67:66]
  input reset_apply,
  output no_cartridge,
  input cpr_image_valid,
@@ -68,7 +69,7 @@ module b16_load_model_test_top (
  always @(posedge clk) if (reset_apply) language_applied <= status[40:39];
  hardware_apply_pending hardware_apply (
   .clk(clk), .reset_apply(reset_apply),
-  .ram_expansion_requested(status[57:56]), .ram_expansion(),
+  .ram_expansion_requested(ram_expansion_status), .ram_expansion(),
   .ram128_requested(ram128_requested),
   .model_requested(status[5:4]), .distributor_requested(status[44:42]),
   .model(model), .distributor(distributor),
