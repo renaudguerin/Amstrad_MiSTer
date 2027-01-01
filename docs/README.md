@@ -68,8 +68,8 @@ Use **Load snapshot** from the main menu to restore a `.SNA` file:
 
 **Developer → Save snapshot** closes the menu, writes a standard SNA v3 image to DDR3, and signals MiSTer Main to save it:
 
-- The optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229) saves 64 KB and 128 KB snapshots to `saves/Amstrad/snapshot_001.sna`, using the next free number. Saving larger snapshots directly to SD requires a newer test build than `amstrad-test-20261229`.
-- For larger snapshots on that release, or any snapshot on stock Main, copy the image from DDR3 over SSH with [`sna_pull.py`](../scripts/hardware-loop/sna_pull.py) before taking another snapshot.
+- The optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20270101) saves the snapshot to `saves/Amstrad/snapshot_001.sna`, using the next free number. The earlier `amstrad-test-20261229` build refuses snapshots above 128 KB.
+- On stock Main, copy the image from DDR3 over SSH with [`sna_pull.py`](../scripts/hardware-loop/sna_pull.py) before taking another snapshot.
 
 A snapshot saves 64 KB or 128 KB on a stock machine or one with a 64 KB card. With a 512 KB or 1 MB card it saves **576 KB**. The upper 512 KB of a 1 MB card is never saved. The core refuses to save while a page in that half is selected.
 

@@ -57,7 +57,7 @@ MiSTer cannot enlarge an existing `.DSK` file, so formatting from the CPC only w
 - [`blank-3-inch.dsk`](disks/blank-3-inch.dsk): single-sided, 42 tracks, pre-formatted as DATA (178K) so you can `SAVE` right away, with space for larger formats.
 - [`blank-80-tracks.dsk`](disks/blank-80-tracks.dsk): double-sided, 80 tracks, unformatted, for extended formats such as ParaDOS.
 
-**Developer → New blank disk in A** creates a copy of the 3-inch blank disk (`blank_001.dsk`, etc.) directly in your games folder and mounts it in drive A. Because MiSTer Main has to create the file on the SD card, this requires an optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229) (used for the Amstrad core only); on stock Main the option shows a notice and changes nothing.
+**Developer → New blank disk in A** creates a copy of the 3-inch blank disk (`blank_001.dsk`, etc.) directly in your games folder and mounts it in drive A. Because MiSTer Main has to create the file on the SD card, this requires an optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20270101) (used for the Amstrad core only); on stock Main the option shows a notice and changes nothing.
 
 ### Cartridges and `.CRO` files
 
@@ -125,7 +125,7 @@ The core saves **64, 128 or 576 KB** of RAM in one continuous block. It also loa
 
 Saving 576 KB freezes the machine for about a quarter of a second. Avoid saving during disk or tape activity.
 
-**Developer → Save snapshot** captures the machine into DDR3. The optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229) can save snapshots with 64 or 128 KB of RAM directly to `saves/Amstrad/`. Saving more RAM to SD requires a newer test build than `amstrad-test-20261229`. Use [`sna_pull.py`](scripts/hardware-loop/sna_pull.py) over SSH for larger snapshots on the linked release, or for any snapshot on stock Main. See [Snapshot details](docs/README.md#snapshots).
+**Developer → Save snapshot** captures the machine into DDR3. The optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20270101) then saves the file directly to `saves/Amstrad/`. The earlier `amstrad-test-20261229` build refuses snapshots above 128 KB, so replace it if you use a 512 KB or 1 MB card. On stock Main, copy the snapshot over SSH with [`sna_pull.py`](scripts/hardware-loop/sna_pull.py). See [Snapshot details](docs/README.md#snapshots).
 
 ## Bug reports, building and credits
 
