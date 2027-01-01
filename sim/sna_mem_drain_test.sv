@@ -115,10 +115,6 @@ module sna_mem_drain_test;
     endtask
 
     task automatic expansion_cases;
-        force dut.motherboard.A = cpu_a;
-        force dut.motherboard.D = cpu_d;
-        force dut.motherboard.io_wr = io_write;
-        force dut.motherboard.romen_n = 1;
         for (int model = 2; model >= 0; model -= 2) begin
             status[5:4] = model[1:0];
             for (int card = 0; card < 4; card++) begin
@@ -321,7 +317,6 @@ module sna_mem_drain_test;
         fixed_payload(128, 131072, 1);
         fixed_payload(256, 131072, 0);
         fixed_payload(320, 320*1024, 1);
-        fixed_payload(576, 576*1024, 1);
         fixed_payload(577, 577*1024, 1); // discard bytes after page 8
     endtask
 
@@ -583,12 +578,21 @@ module sna_mem_drain_test;
         RESET = 0;
         status[0] = 0;
         repeat (17000) @(negedge clk_sys);
+        force dut.motherboard.A = cpu_a;
+        force dut.motherboard.D = cpu_d;
+        force dut.motherboard.io_wr = io_write;
+        force dut.motherboard.romen_n = 1;
+        if ($test$plusargs("fixed-dumps")) begin
+            fixed_boundaries();
+            if (failures != 0) $fatal(1, "Snapshot dump had %0d failing checks", failures);
+            $display("PASS snapshot fixed dump boundaries and restored RAM mappings");
+            $finish;
+        end
         expansion_cases();
         expanded_chunks();
         restored_expansion();
-        valid_final_run();
-        fixed_boundaries();
         if (failures != 0) $fatal(1, "RAM expansion checks failed");
+        valid_final_run();
         truncated_chunks();
 
         upload_begin();

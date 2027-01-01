@@ -56,9 +56,10 @@ crt-filter-blank-test: $(CRTF_TEST_BIN)
 # inside a makefile; JOBS=1 gives serial, readable output.
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 PARALLEL := -j$(JOBS) $(if $(filter 3.%,$(MAKE_VERSION)),,-Otarget)
+SNA_DRAIN_TESTS := sna-mem-drain-test sna-fixed-dump-test
 SIM_TESTS := crtc-test crtc-type2-test crtc-type4-blank-test \
 	crt-filter-blank-test full-phase-test crtc-cpu-phase-test video-color-test \
-	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test sna-mem-drain-test emu-cdc-test hps-loader-test \
+	video-output-test video-presentation-test ssm-marker-test sna-cpu-header-test $(SNA_DRAIN_TESTS) emu-cdc-test hps-loader-test \
 	ga40010-test u765-test b18-save-admission-test hardware-loop-host-test crt-response-test crt-vertical-test
 
 .PHONY: full test-run full-run list-tests crtc-test plus-test plus-full ga40010-test u765-test
@@ -190,9 +191,13 @@ EMU_CDC_BIN := $(OBJ_DIR)/emu_cdc/Vemu_cdc_test
 HPS_LOADER_BIN := $(OBJ_DIR)/hps_loader/Vhps_loader_test
 EMU_TEST_BINS := $(SNA_MEM_BIN) $(EMU_CDC_BIN) $(HPS_LOADER_BIN)
 
-.PHONY: sna-mem-drain-test emu-cdc-test hps-loader-test
+# One Verilator build, two independent runs of the HPS-to-SDRAM path.
+.PHONY: $(SNA_DRAIN_TESTS) emu-cdc-test hps-loader-test
 sna-mem-drain-test: $(SNA_MEM_BIN)
 	$(SNA_MEM_BIN)
+
+sna-fixed-dump-test: $(SNA_MEM_BIN)
+	$(SNA_MEM_BIN) +fixed-dumps
 
 emu-cdc-test: $(EMU_CDC_BIN)
 	$(EMU_CDC_BIN)
