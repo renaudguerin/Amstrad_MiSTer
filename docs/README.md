@@ -84,23 +84,23 @@ Implementation references: [Header decoder](../rtl/plus/plus_sna_header.v) · [R
 
 **To type a BASIC line, press the main Enter key. To use the firmware's `RUN"` shortcut, press Ctrl + AltGr.** These use two different Amstrad keys, RETURN and ENTER. The core sends the actual key presses, so games and programs that read the keyboard directly see the same distinction.
 
-### Compact keyboards
+### Keyboard shortcuts
 
-| Amstrad key | PC keyboard | Logitech K400 Plus | BASIC key number |
-| --- | --- | --- | ---: |
-| RETURN | Main Enter | Enter | 18 |
-| ENTER | Right Alt (AltGr), End or keypad Enter | AltGr or Fn + → | 6 |
-| COPY | Left Windows or Insert | Left Windows | 9 |
-| f. | Page Down | Fn + ↓ | 7 |
-| f1–f9 | F1–F9 | F1–F9 | See below |
-| f0 | F10 | F10 | 15 |
-| Backslash on English CPC, dollar on French CPC | Key left of 1 or ISO key beside Left Shift | Either position if present | 22 |
-| DEL | Backspace | Backspace | 79 |
-| CLR | Delete | Delete | 16 |
-| SHIFT | Either Shift | Either Shift | 21 |
-| CTRL | Either Ctrl | Either Ctrl | 23 |
+| Amstrad key | PC keyboard | BASIC key number |
+| --- | --- | ---: |
+| RETURN | Main Enter | 18 |
+| ENTER | Right Alt (AltGr), End or keypad Enter | 6 |
+| COPY | Left Windows or Insert | 9 |
+| f. | Page Down | 7 |
+| f1–f9 | F1–F9 | See below |
+| f0 | F10 | 15 |
+| Backslash on English CPC, dollar on French CPC | Key left of 1 or ISO key beside Left Shift | 22 |
+| DEL | Backspace | 79 |
+| CLR | Delete | 16 |
+| SHIFT | Either Shift | 21 |
+| CTRL | Either Ctrl | 23 |
 
-Use Fn with the top row if your keyboard sends media controls by default. The [K400 Plus setup guide](https://m.media-amazon.com/images/I/91J5IIJRM%2BS.pdf#page=5) shows the navigation combinations. MiSTer receives the resulting key, so Fn itself has no mapping in the core.
+On **compact keyboards** without dedicated navigation keys, try **Fn + ↓** for Page Down (f.) and **Fn + →** for End (ENTER). Check the markings on the arrow keys, as combinations vary by keyboard. If the top row controls media, hold Fn to send F1–F10. MiSTer receives the resulting key, so Fn itself has no mapping in the core.
 
 On **Apple keyboards**, use Left Command for COPY, Right Option for ENTER, Return for RETURN and the backward Delete key for DEL. On compact models, try Fn + Delete for CLR, Fn + ↓ for f. and Fn + → for ENTER. These combinations depend on the keyboard and MiSTer's Linux driver sending the corresponding PC navigation keys.
 
