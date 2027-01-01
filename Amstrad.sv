@@ -43,8 +43,8 @@ assign HDMI_BOB_DEINT = 0;
 // 01234567890123456789012345678901 23456789012345678901234567890123 4567
 // 0123456789ABCDEFGHIJKLMNOPQRSTUV 0123456789ABCDEFGHIJKLMNOPQRSTUV
 // X XXXXXXXXXXXXXXXXXXXX XXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXX   XXXX  XXXX
-// Bit 22 (former OM, Right Shift) is retired; Right Shift uses [65:64] so
-// Keypad (N, bit 23) and AMX Mouse (L, bit 21) keep their saved bits.
+// Right Shift uses bit 64. Leave bits 22 and 65 retired so a saved
+// Copy (2 in [65:64]) selects Backslash without changing another option.
 // Bits 58:56 held Display in two December 2026 releases. Do not reuse them:
 // a saved colour would select a new option after an upgrade.
 
@@ -111,7 +111,7 @@ localparam CONF_STR = {
 	"P4-;",
 	"P4OI,Joysticks swap,No,Yes;",
 	"P4O[62:61],SNAC,Off,Player 1,Player 2;",
-	"P4O[65:64],Right Shift,Backslash,Shift,Copy;",
+	"P4O[64],Right Shift,Backslash,Shift;",
 	"P4ON,Keypad,Numbers,Symbols;",
 
 	"hAP5,ROMs;",
@@ -143,7 +143,7 @@ localparam CONF_STR = {
 wire clk_sys;
 wire locked;
 wire [15:0] status_menumask;
-wire  [1:0] st_right_shift_mod = status[65:64];
+wire        st_right_shift_mod = status[64];
 wire st_keypad_mod = status[23];
 wire st_progressbar = status[31];
 

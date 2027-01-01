@@ -241,11 +241,11 @@ module hps_loader_test;
 
     // Core-initiated status publications (F1 tape-sound toggle, CPR/SNA model
     // selection) write all 128 status bits back to Main via UIO_GET_STATUS.
-    // Options above bit 63 (Right Shift in status[65:64]) must survive them.
+    // Options above bit 63 (Right Shift in status[64]) must survive them.
     task automatic status_upper_preserved;
         bit [15:0] hdr;
         bit [127:0] published;
-        status128(128'd2 << 64);
+        status128(128'd1 << 64);
         ps2_bytes(8'h11);          // Left Alt down
         ps2_bytes(8'h05);          // F1 down -> toggles status[20]
         ps2_bytes(8'hf0, 1, 8'h05);
@@ -263,8 +263,8 @@ module hps_loader_test;
             $fatal(1, "F1 did not publish status_req (hdr=%h)", hdr);
         if (!published[20])
             $fatal(1, "F1 did not toggle tape sound bit 20 (%h)", published[63:0]);
-        if (published[65:64] != 2'd2)
-            $fatal(1, "status publication cleared Right Shift bits [65:64]: got %0d", published[65:64]);
+        if (!published[64])
+            $fatal(1, "status publication cleared Right Shift bit 64");
     endtask
 
     task automatic notice(input int expected);

@@ -151,8 +151,7 @@ module emu_cdc_test;
             #1;
         end
 
-        // Right Shift mapping (status[65:64]: 0 Backslash, 1 Shift, 2 Copy,
-        // 3 falls back to Backslash) through emu -> motherboard -> hid.
+        // Left Windows and Right Shift (bit 64) through emu -> motherboard -> hid.
         // Matrix bits are active-low: row 1 bit 1 = Copy (0xfd),
         // row 2 bit 5 = Shift (0xdf), bit 6 = Backslash (0xbf), bit 7 = Ctrl (0x7f).
         begin
@@ -182,53 +181,49 @@ module emu_cdc_test;
             send_key(0, 0, 8'h59);
             check_rows(8'hff, 8'hff, "Shift clears when both release");
 
-            // Right Shift as Copy + Insert overlap + Shift+Ctrl+Copy chord.
-            status[65:64] = 2'd2;
-            send_key(0, 1, 8'h59);
-            check_rows(8'hfd, 8'hff, "Right Shift as Copy");
+            // Left Windows + Insert overlap + Shift+Ctrl+Copy chord.
+            send_key(1, 1, 8'h1f);
+            check_rows(8'hfd, 8'hff, "Left Windows sends Copy");
             send_key(1, 1, 8'h70); // Insert (extended 0x70)
-            send_key(0, 0, 8'h59);
-            check_rows(8'hfd, 8'hff, "Insert Copy stays held after Right Shift release");
+            send_key(1, 0, 8'h1f);
+            check_rows(8'hfd, 8'hff, "Insert Copy stays held after Left Windows release");
+            send_key(1, 1, 8'h1f);
             send_key(1, 0, 8'h70);
+            check_rows(8'hfd, 8'hff, "Left Windows stays held after Insert release");
+            send_key(1, 0, 8'h1f);
             check_rows(8'hff, 8'hff, "Copy clears when both release");
 
             send_key(0, 1, 8'h12); // Left Shift
             send_key(0, 1, 8'h14); // Left Ctrl
-            send_key(0, 1, 8'h59); // Right Shift -> Copy
-            check_rows(8'hfd, 8'h5f, "Left Shift + Ctrl + Right Shift Copy chord");
-            send_key(0, 0, 8'h59);
+            send_key(1, 1, 8'h1f); // Left Windows -> Copy
+            check_rows(8'hfd, 8'h5f, "Left Shift + Ctrl + Left Windows Copy chord");
+            send_key(1, 0, 8'h1f);
             check_rows(8'hff, 8'h5f, "Releasing Copy preserves Left Shift + Ctrl");
             send_key(0, 0, 8'h14);
             send_key(0, 0, 8'h12);
             check_rows(8'hff, 8'hff, "Chord releases cleanly");
-
-            // Out-of-range encoding 3 falls back to Backslash, matching Main.
-            status[65:64] = 2'd3;
-            send_key(0, 1, 8'h59);
-            check_rows(8'hff, 8'hbf, "Right Shift encoding 3 falls back to Backslash");
-            send_key(0, 0, 8'h59);
-            check_rows(8'hff, 8'hff, "Encoding 3 release");
 
             // Switching modes while Right Shift is held must not strand keys.
             status[65:64] = 2'd1;
             send_key(0, 1, 8'h59);
             check_rows(8'hff, 8'hdf, "Held Right Shift starts as Shift");
             status[65:64] = 2'd2;
-            check_rows(8'hfd, 8'hff, "Held Right Shift switches cleanly to Copy");
+            check_rows(8'hff, 8'hbf, "Saved Copy setting now selects Backslash");
             status[65:64] = 2'd0;
             check_rows(8'hff, 8'hbf, "Held Right Shift switches cleanly to Backslash");
             send_key(0, 0, 8'h59);
             check_rows(8'hff, 8'hff, "Held Right Shift releases after mode switches");
 
-            // Reset while Right Shift is held clears it.
+            // Reset clears both held keys.
             status[65:64] = 2'd2;
             send_key(0, 1, 8'h59);
-            check_rows(8'hfd, 8'hff, "Right Shift Copy held before reset");
+            send_key(1, 1, 8'h1f);
+            check_rows(8'hfd, 8'hbf, "Left Windows and Right Shift held before reset");
             reset_pin = 1;
             repeat (6) @(negedge clk);
             reset_pin = 0;
             repeat (12) @(negedge clk);
-            check_rows(8'hff, 8'hff, "Reset clears held Right Shift");
+            check_rows(8'hff, 8'hff, "Reset clears Left Windows and Right Shift");
             status[65:64] = 2'd0;
         end
 

@@ -85,7 +85,7 @@ The main menu shows **Load cart/ROM set** and **Load snapshot** on every model. 
 ### Keyboard shortcuts
 
 - **No numpad:** Use **F1–F9** for CPC **f1–f9**, **F10** for **f0**, **Page Down** for **f.**, and **End** for the small **ENTER** key. Both PC Enter keys send CPC **RETURN**.
-- **COPY key:** **Insert** sends CPC **COPY** (as do keypad **0** and **5** when **Keypad → Symbols** is set). On compact keyboards, you can also set **Input → Right Shift** to **Copy** (alongside **Backslash** and **Shift**).
+- **COPY key:** Press **Left Windows** or **Insert**. Keypad **0** and **5** also send **COPY** when **Keypad → Symbols** is set. **Input → Right Shift** offers **Backslash** and **Shift**. A saved **Copy** setting now selects **Backslash**.
 - **Multiface 2 & Reset:** With the OSD closed, **F11** triggers the Multiface 2 on classic CPCs and on the 464+/6128+ (requires `boot.rom` on Plus; disabled on GX4000). **Left Alt + F11** resets any model.
 
 ### Classic CRTC and Gate Array profiles
