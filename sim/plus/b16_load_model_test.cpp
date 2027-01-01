@@ -238,7 +238,7 @@ int main(int argc,char**argv) {
    check(b.pending_menu()==(!stock128 && plus!=1),"64KB only changes a 64KB computer");
    b.reset(); b.d.ram_expansion_status=0; b.ticks();
    check(b.pending_menu()==(!stock128 && plus!=1),"None after a retained 64KB card");
-   b.d.ram_expansion_status=1; b.ticks();
+   b.d.ram_expansion_status=2; b.ticks();
    check(b.pending_menu()==(plus!=1),"1MB always changes a computer with a 64KB card");
  }
  // The expansion is a saved accessory even when a console hides it.

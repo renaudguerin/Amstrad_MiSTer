@@ -46,8 +46,8 @@ module hardware_apply_pending
 reg [1:0] requested_size;
 always @(*) begin
 	case (ram_expansion_requested)
-		2'd1: requested_size = 2'd3; // 1M
-		2'd2: requested_size = 2'd2; // 512K
+		2'd1: requested_size = 2'd2; // 512K
+		2'd2: requested_size = 2'd3; // 1M
 		2'd3: requested_size = 2'd1; // 64K
 		default: requested_size = 2'd0;
 	endcase

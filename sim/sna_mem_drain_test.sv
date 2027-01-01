@@ -122,12 +122,12 @@ module sna_mem_drain_test;
                 apply_menu();
                 case (card)
                     0: check_mapping(model == 2 ? 0 : 1);
-                    1: begin
+                    1: check_mapping(8);
+                    2: begin
                         check_mapping(16);
                         check(dut.save_hw_hdr[('h6b-'h2e)*8 +: 16] == 576,
                               "1M card saves the lower 512K plus base RAM");
                     end
-                    2: check_mapping(8);
                     3: check_mapping(1);
                 endcase
             end
@@ -137,9 +137,9 @@ module sna_mem_drain_test;
         status[5:4] = 2;
         apply_menu();
         check_mapping(1);
-        status[67:66] = 1;
-        apply_menu();
         status[67:66] = 2;
+        apply_menu();
+        status[67:66] = 1;
         repeat (4) @(negedge clk_sys);
         check(dut.status_menumask[7], "pending RAM change offers reset");
         check_mapping(16);
@@ -286,7 +286,7 @@ module sna_mem_drain_test;
         check(start_bank == 1 && dut.mem_bank == 1 && dut.ram_a == 'h030000,
               "664 keeps firmware and gains one banked page");
         check_mapping(1);
-        status[67:66] = 2;
+        status[67:66] = 1;
         apply_menu();
         check(dut.save_hw_hdr[('h6b-'h2e)*8 +: 16] == 576 &&
               dut.save_hw_hdr[('h6d-'h2e)*8 +: 8] == 0, "expanded 464 saves 576K and type 0");

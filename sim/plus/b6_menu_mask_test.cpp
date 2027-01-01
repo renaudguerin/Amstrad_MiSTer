@@ -236,7 +236,7 @@ bool check_expansion_rows(Vb6_menu_mask_test_top& dut) {
         for (const Row& row : option_rows(menu, '2', dut.status_menumask))
             if (row.bits == "[67:66]" && !row.disabled) ram += row.text;
         std::string options = model == 1 ? "" :
-            " RAM expansion:         None RAM expansion:          1MB RAM expansion:        512KB";
+            " RAM expansion:         None RAM expansion:        512KB RAM expansion:          1MB";
         if (choice == 3 || choice == 4) options += " RAM expansion:         64KB";
         if (ram != options) {
             std::cerr << "FAIL: RAM expansion, choice " << choice << ": '" << ram << "'\n";

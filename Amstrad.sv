@@ -81,8 +81,8 @@ localparam CONF_STR = {
 	"P2,Expansions;",
 	"P2-;",
 	// Main displays a retained 64KB selection as None on the shorter row.
-	"H8HEP2O[67:66],RAM expansion,None,1MB,512KB,64KB;",
-	"H8hEP2O[67:66],RAM expansion,None,1MB,512KB;",
+	"H8HEP2O[67:66],RAM expansion,None,512KB,1MB,64KB;",
+	"H8hEP2O[67:66],RAM expansion,None,512KB,1MB;",
 	"h7P2R0,Reset & apply changes;",
 	"P2OO,Playcity,Disabled,Enabled;",
 	"hAP2OEF,Multiface 2,Enabled,Hidden,Disabled;",
