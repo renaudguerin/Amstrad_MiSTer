@@ -54,7 +54,7 @@ The menu shows the size of the card. It uses the same banks as the second 64 KB 
 | 512KB | 576 KB | 576 KB |
 | 64KB | 128 KB | Hidden |
 
-The 6128 and 6128 Plus now default to **128 KB**. Select **1MB** if your software used the hidden expansion in earlier versions. BASIC still reports free space in its current memory map. Software has to switch banks to use the extra RAM.
+The 6128 and 6128 Plus now default to **128 KB**. The official core and earlier builds of this one always had the expansion fitted, so select **512KB** or **1MB** if your software used it. BASIC still reports free space in its current memory map. Software has to switch banks to use the extra RAM.
 
 ## Snapshots
 

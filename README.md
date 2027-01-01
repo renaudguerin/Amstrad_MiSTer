@@ -115,7 +115,7 @@ The core models **where each scanline lands**; the optional HDMI presets in `Ams
 
 ### RAM expansion
 
-The CPC 6128 and 6128 Plus now start with **128 KB** by default. If you relied on the previous hidden 1 MB expansion, choose **Expansions → RAM expansion → 1MB**, then **Reset & apply changes**. The setting stays selected when you switch computers. The GX4000 always has 64 KB.
+The CPC 6128 and 6128 Plus now start with **128 KB** by default. The official core and earlier builds of this one always fitted the 6128 with a RAM expansion: the official README describes 512 KB, and both decoded 1 MB. If your software needs more than 128 KB, choose **512KB** or **1MB** under **Expansions → RAM expansion**, then **Reset & apply changes**. The setting stays selected when you switch computers. The GX4000 always has 64 KB.
 
 ### Snapshots
 
