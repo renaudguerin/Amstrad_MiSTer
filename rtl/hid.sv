@@ -24,6 +24,7 @@ module hid
 	input        clk,
 
 	input [10:0] ps2_key,
+	input        legacy_keyboard,
 	input        right_shift_mod,
 	input        keypad_mod,
 
@@ -37,17 +38,51 @@ module hid
 	output reg [9:0] Fn = 10'd0
 );
 
-wire row1 = (Y == 1);
-wire row2 = (Y == 2);
 wire row9 = (Y == 9);
 wire row6 = (Y == 6);
-// Keep physical keys separate until readout so releasing either alias
-// preserves the other and a held Right Shift follows the current setting.
-reg lwin = 1'b0;
-reg rshift = 1'b0;
-wire [7:0] aliases = (row1 && lwin)   ? 8'h02 :
-                     (row2 && rshift) ? (right_shift_mod ? 8'h20 : 8'h40) :
-                                        8'd0;
+
+// Each physical key owns its held bit. Merge aliases at readout so releasing
+// one source or switching layouts never strands or releases another key.
+reg lwin = 0, rshift = 0, rctrl = 0, grave = 0, altgr = 0;
+reg [9:0] kp = 0;
+reg kp_enter = 0, kp_dot = 0, kp_plus = 0, kp_minus = 0, kp_star = 0, kp_slash = 0;
+wire symbols = keypad_mod;
+wire backslash = legacy_keyboard && !right_shift_mod;
+wire enter_key = !legacy_keyboard && (altgr || kp_enter);
+wire function_dot = !legacy_keyboard && !symbols && kp_dot;
+
+reg [7:0] aliases;
+always_comb begin
+	aliases = 0;
+	case (Y)
+		0: begin
+			aliases[7] = function_dot || (symbols && kp[3]);
+			aliases[6] = enter_key || (symbols && kp[1]);
+			aliases[5:3] = {kp[3] && !symbols, kp[6] && !symbols, kp[9]};
+			if (symbols) aliases[2:0] = {kp[2], kp[6], kp[8]};
+		end
+		1: begin
+			aliases[2] = kp[7];
+			aliases[1] = lwin || (symbols && (kp[0] || kp[5]));
+			if (symbols) aliases[0] = kp[4];
+			else aliases[7:3] = {kp[0], kp[2], kp[1], kp[5], kp[8]};
+		end
+		2: begin
+			aliases[7] = rctrl;
+			aliases[6] = (grave && !legacy_keyboard) || (rshift && backslash);
+			aliases[5] = (rshift && !backslash) || kp_plus || kp_star;
+			aliases[4] = !symbols && kp[4];
+			aliases[2] = legacy_keyboard && kp_enter;
+			aliases[0] = symbols && kp_dot;
+		end
+		3: begin
+			aliases[7] = legacy_keyboard && !symbols && kp_dot;
+			aliases[6:4] = {kp_slash, kp_star, kp_plus};
+			aliases[1] = kp_minus;
+		end
+		default: ;
+	endcase
+end
 assign X = ~(key[Y] | aliases | {1'b0, joy1} | {1'b0, joy2});
 
 //================================= Joysticks ===========================================
@@ -71,8 +106,9 @@ always @(posedge clk) begin
 	if(old_reset & ~reset) begin
 		key    <= '{default:0};
 		Fn     <= 0;
-		lwin   <= 1'b0;
-		rshift <= 1'b0;
+		{lwin, rshift, rctrl, grave, altgr} <= '0;
+		kp <= '0;
+		{kp_enter, kp_dot, kp_plus, kp_minus, kp_star, kp_slash} <= '0;
 	end
 
 	if(old_flg ^ ps2_key[10]) begin
@@ -90,74 +126,43 @@ always @(posedge clk) begin
 			8'h70: key[1][1] <= press; // copy (Insert)
 			
 			8'h71: key[2][0] <= press; // CLR (DEL)
-			8'h5A: key[2][2] <= press; // Enter
-			8'h14: key[2][7] <= press; // Ctrl (right)
+			8'h5A: kp_enter <= press;
+			8'h11: altgr <= press;
+			8'h14: rctrl <= press;
 
-			8'h4A: key[3][6] <= press; // KP /
+			8'h4A: kp_slash <= press;
 		endcase
 		else
 		case(ps2_key[7:0])
 			8'h11: alt       <= press; // alt
 
-			8'h75: // KP UP/8
-				if (keypad_mod)
-					key[0][0] <= press; // up
-				else
-					key[1][3] <= press; // F8
-			8'h74: // KP RIGHT/6
-				if (keypad_mod)
-					key[0][1] <= press; // right
-				else
-					key[0][4] <= press; // F6
-			8'h72: // KP DOWN/2
-				if (keypad_mod)
-					key[0][2] <= press; // down
-				else
-					key[1][6] <= press; // F2
-			8'h7d: key[0][3] <= press; // KP9 - F9
+			8'h70: kp[0] <= press;
+			8'h69: kp[1] <= press;
+			8'h72: kp[2] <= press;
+			8'h7A: kp[3] <= press;
+			8'h6B: kp[4] <= press;
+			8'h73: kp[5] <= press;
+			8'h74: kp[6] <= press;
+			8'h6C: kp[7] <= press;
+			8'h75: kp[8] <= press;
+			8'h7D: kp[9] <= press;
+			8'h71: kp_dot <= press;
+			8'h79: kp_plus <= press;
+			8'h7B: kp_minus <= press;
+			8'h7C: kp_star <= press;
+			8'h0E: grave <= press;
+
 			8'h01: key[0][3] <= press & ~alt; // F9
 			8'h0B: key[0][4] <= press & ~alt; // F6
 			8'h04: key[0][5] <= press & ~alt; // F3
-			8'h69: // KP END/1
-				if (keypad_mod)
-					key[0][6] <= press; // Enter (End)
-				else
-					key[1][5] <= press; // F1
-			8'h7A: // KP PgDn/3
-				if (keypad_mod)
-					key[0][7] <= press; // . (PgDn)
-				else
-					key[0][5] <= press; // F3
-			8'h6B: // KP LEFT/4
-				if (keypad_mod)
-					key[1][0] <= press; // left
-				else
-					key[2][4] <= press; // F4
-			8'h70: // KP INS/0
-				if (keypad_mod)
-					key[1][1] <= press; // copy (Insert)
-				else
-					key[1][7] <= press; // F0
-			8'h73: // KP 5
-				if (keypad_mod)
-					key[1][1] <= press; // copy
-				else
-					key[1][4] <= press; // F5
-			8'h6C: key[1][2] <= press; // KP7 - F7
 			8'h83: key[1][2] <= press & ~alt; // F7
 			8'h0A: key[1][3] <= press & ~alt; // F8
 			8'h03: key[1][4] <= press & ~alt; // F5
 			8'h05: key[1][5] <= press & ~alt; // F1
 			8'h06: key[1][6] <= press & ~alt; // F2
 			8'h09: key[1][7] <= press & ~alt; // F0
-
-			8'h71: // KP ./0
-				if (keypad_mod)
-					key[2][0] <= press; // CLR (DEL)
-				else
-				   key[3][7] <= press; // .
 			8'h5B: key[2][1] <= press; // [ (])
-			8'h5A: key[2][2] <= press; // Enter
+			8'h5A: key[2][2] <= press; // Return
 			8'h5D: key[2][3] <= press; // ] (\)
 			8'h0C: key[2][4] <= press & ~alt; // F4
 			8'h12: key[2][5] <= press; // LShift
@@ -168,21 +173,10 @@ always @(posedge clk) begin
 			8'h14: key[2][7] <= press; // Ctrl
 
 			8'h55: key[3][0] <= press; // arrow (+)
-			8'h7B: key[3][1] <= press; // KP -
 			8'h4E: key[3][1] <= press; // -
 			8'h54: key[3][2] <= press; // @ ([)
 			8'h4D: key[3][3] <= press; // P
-			8'h79: // KP +
-				begin
-					key[3][4] <= press;
-					key[2][5] <= press;
-				end
 			8'h52: key[3][4] <= press; // ; (:)
-			8'h7C: // KP *
-				begin
-					key[3][5] <= press;
-					key[2][5] <= press;
-				end
 			8'h4C: key[3][5] <= press; // : (')
 			8'h4A: key[3][6] <= press; // /
 			8'h49: key[3][7] <= press; // .

@@ -72,6 +72,7 @@ module b8_field_bench_top (
 
 		.joy1(7'd0),
 		.joy2(7'd0),
+		.legacy_keyboard(1'b0),
 		.right_shift_mod(1'b0),
 		.keypad_mod(1'b0),
 		.ps2_key(11'd0),

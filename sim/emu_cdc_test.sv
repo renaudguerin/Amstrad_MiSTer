@@ -80,6 +80,25 @@ module emu_cdc_test;
               $sformatf("%s: row1=%h (exp %h), row2=%h (exp %h)", what, r1, exp_row1, r2, exp_row2));
     endtask
 
+    // CPC firmware INKEY numbers, in matrix order. Check every row so a
+    // numeric dot that also triggers punctuation cannot pass.
+    task automatic matrix(input logic [79:0] held, input string label);
+        for (int row = 0; row < 10; row++) begin
+            port_c = row[7:0];
+            #1;
+            check(dut.motherboard.kbd_out == ~held[row*8+:8],
+                  $sformatf("%s row %0d got %h expected %h", label, row,
+                            dut.motherboard.kbd_out, ~held[row*8+:8]));
+        end
+    endtask
+
+    task automatic tap(input bit [8:0] scan, input logic [79:0] held);
+        send_key(scan[8], 1, scan[7:0]);
+        matrix(held, $sformatf("press %h", scan));
+        send_key(scan[8], 0, scan[7:0]);
+        matrix(0, $sformatf("release %h", scan));
+    endtask
+
     always @(posedge clk) if (dut.reset_apply) applies++;
     // Observe registered commands on the SDRAM sampling edge.
     always @(negedge clk) begin
@@ -151,10 +170,9 @@ module emu_cdc_test;
             #1;
         end
 
-        // Left Windows and Right Shift (bit 64) through emu -> motherboard -> hid.
-        // Matrix bits are active-low: row 1 bit 1 = Copy (0xfd),
-        // row 2 bit 5 = Shift (0xdf), bit 6 = Backslash (0xbf), bit 7 = Ctrl (0x7f).
+        // Legacy layout retains the installed build's Right Shift setting.
         begin
+            status[68] = 1;
             // Retired bit 22 must not select Shift.
             status[22] = 1'b1;
             status[65:64] = 2'd0;
@@ -243,6 +261,87 @@ module emu_cdc_test;
         // The CPU must not restart against ASIC state from before the loss.
         check(applies > old_apply && !dut.reset && dut.motherboard.asic_page.pri_r == 0,
               "lock loss resets the CPU and the Plus ASIC together");
+        // One compact ANSI route per CPC key, using Main's Set 2 codes.
+        // INKEY 72..78 belong to joystick 0. Bit 8 denotes an E0 prefix.
+        begin
+            localparam bit [8:0] keys [72] = '{
+                'h175,'h174,'h172,'h01,'h0b,'h04,'h111,'h17a,
+                'h16b,'h11f,'h83,'h0a,'h03,'h05,'h06,'h09,
+                'h171,'h5b,'h5a,'h5d,'h0c,'h59,'h0e,'h14,
+                'h55,'h4e,'h54,'h4d,'h52,'h4c,'h4a,'h49,
+                'h45,'h46,'h44,'h43,'h4b,'h42,'h3a,'h41,
+                'h3e,'h3d,'h3c,'h35,'h33,'h3b,'h31,'h29,
+                'h36,'h2e,'h2d,'h2c,'h34,'h2b,'h32,'h2a,
+                'h25,'h26,'h24,'h1d,'h1b,'h23,'h21,'h22,
+                'h16,'h1e,'h76,'h15,'h0d,'h1c,'h58,'h1a};
+            localparam bit [7:0] digits [10] = '{
+                'h70,'h69,'h72,'h7a,'h6b,'h73,'h74,'h6c,'h75,'h7d};
+            localparam int numbers [10] = '{15,13,14,5,20,12,4,10,11,3};
+            localparam int symbols [10] = '{9,6,2,7,8,9,1,10,0,3};
+            status[68] = 0;
+            #1 check(!dut.status_menumask[15], "default hides Right Shift");
+            pins = '1;
+            repeat (16) @(negedge clk);
+            for (int k = 0; k < 72; k++) tap(keys[k], 80'd1 << k);
+            tap('h66, 80'd1 << 79);
+            for (int k = 0; k < 10; k++) tap({1'b0,digits[k]}, 80'd1 << numbers[k]);
+            tap('h79, (80'd1 << 21) | (80'd1 << 28));
+            tap('h7c, (80'd1 << 21) | (80'd1 << 29));
+            tap('h7b, 80'd1 << 25);
+            tap('h14a, 80'd1 << 30);
+            tap('h169, 'h40);
+            tap('h15a, 'h40);
+            tap('h71, 'h80);
+            tap('h61, 80'd1 << 22);
+            send_key(0, 1, 'h14);
+            send_key(1, 1, 'h11);
+            matrix('h800040, "Ctrl + AltGr");
+            send_key(0, 0, 'h14);
+            send_key(1, 1, 'h5a);
+            send_key(1, 0, 'h11);
+            matrix('h40, "keypad Enter survives AltGr release");
+            status[68] = 1;
+            matrix('h40000, "legacy keypad Enter becomes Return");
+            send_key(1, 0, 'h5a);
+            tap('h111, 0);
+            tap('h0e, 0);
+            tap('h71, 80'd1 << 31);
+            status[68] = 0;
+            send_key(0, 1, 'h71);
+            status[23] = 1;
+            matrix('h10000, "Symbols keypad decimal becomes CLR");
+            send_key(0, 0, 'h71);
+            for (int k = 0; k < 10; k++) tap({1'b0,digits[k]}, 80'd1 << symbols[k]);
+            tap('h15a, 'h40);
+            status[23] = 0;
+            send_key(0, 1, 'h61);
+            send_key(0, 1, 'h0e);
+            send_key(0, 0, 'h61);
+            matrix('h400000, "grave survives ISO key release");
+            send_key(0, 0, 'h0e);
+            send_key(0, 1, 'h59);
+            matrix('h200000, "default Right Shift");
+            send_key(0, 1, 'h12);
+            send_key(0, 0, 'h59);
+            matrix('h200000, "Left Shift survives Right Shift release");
+            send_key(0, 0, 'h12);
+            send_key(1, 1, 'h14);
+            send_key(0, 1, 'h14);
+            send_key(0, 0, 'h14);
+            matrix('h800000, "Right Ctrl survives Left Ctrl release");
+            send_key(1, 1, 'h11);
+            send_key(0, 1, 'h0e);
+            send_key(0, 1, 'h71);
+            send_key(0, 1, 'h70);
+            matrix('hc080c0, "held aliases before reset");
+            reset_pin = 1;
+            repeat (6) @(negedge clk);
+            reset_pin = 0;
+            repeat (12) @(negedge clk);
+            matrix(0, "reset releases aliases");
+            status[68] = 1;
+            #1 check(dut.status_menumask[15], "legacy shows Right Shift");
+        end
         if (failures != 0) $fatal(1, "%0d input isolation failures", failures);
         $display("PASS emu reset, DB9 input and PLL lock recovery");
         $finish;

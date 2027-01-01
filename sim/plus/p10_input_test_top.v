@@ -297,6 +297,7 @@ module p10_input_motherboard (
 	(
 		.reset(reset),
 		.clk(clk),
+		.legacy_keyboard(1'b0),
 		.right_shift_mod(1'b0),
 		.keypad_mod(1'b0),
 		.ps2_key(ps2_key),
