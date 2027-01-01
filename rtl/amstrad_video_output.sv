@@ -17,6 +17,9 @@ module amstrad_video_output (
     input pixel_rate_select, forced_scandoubler, field_in, vcrop_en,
     input [1:0] border_crop, // 0 Full, 1 Narrow, 2 None
     input [11:0] HDMI_WIDTH, HDMI_HEIGHT,
+    input [1:0] drive_indicator, drive_mounted,
+    input drive_motor,
+    input [7:0] track_a, track_b,
     input HDMI_FREEZE, progress_pix,
     inout [21:0] gamma_bus,
     output CE_PIXEL,
@@ -158,12 +161,80 @@ video_interlace interlace_hist
 	.scandoubler(scandoubler_en)
 );
 
+// The CPC switches both motors together. Show each mounted drive's
+// cylinder rather than guessing which drive is busy from SD traffic.
+// Four native dots by two lines per font pixel survives Mode 0 adaptive
+// sampling. Keep the panel inside the smallest crop, below the tap.
+function automatic [14:0] glyph(input [3:0] code);
+    case (code)
+        0: glyph = 15'b111_101_101_101_111;
+        1: glyph = 15'b010_110_010_010_111;
+        2: glyph = 15'b111_001_111_100_111;
+        3: glyph = 15'b111_001_111_001_111;
+        4: glyph = 15'b101_101_111_001_001;
+        5: glyph = 15'b111_100_111_001_111;
+        6: glyph = 15'b111_100_111_101_111;
+        7: glyph = 15'b111_001_010_010_010;
+        8: glyph = 15'b111_101_111_101_111;
+        9: glyph = 15'b111_101_111_001_111;
+       10: glyph = 15'b010_101_111_101_101; // A
+       11: glyph = 15'b110_101_110_101_110; // B
+       12: glyph = 15'b000_010_000_010_000; // :
+       default: glyph = 15'b000_000_111_000_000; // outside two digits
+    endcase
+endfunction
+
+function automatic [7:0] decimal_track(input [7:0] track);
+    decimal_track = track > 99 ? 8'hff : {4'(track / 10), 4'(track % 10)};
+endfunction
+
+reg [7:0] digits_a, digits_b;
+reg [1:0] labels = 0;
+reg lamp = 0;
+always @(posedge CLK_VIDEO) begin
+    if (vbl) begin
+        lamp <= drive_motor && drive_indicator != 0;
+        labels <= drive_indicator == 2 ? drive_mounted : 2'b00;
+        digits_a <= decimal_track(track_a);
+        digits_b <= decimal_track(track_b);
+    end
+end
+
+// Right-align one or two 64-dot labels immediately before the lamp.
+// In Full, use the lower border so the panel clears the last BASIC row.
+// Move in by the crop margins in Narrow and None.
+wire [9:0] panel_x = border_dot - (!crop_active ? 10'd612 : crop_none ? 10'd548 : 10'd564);
+wire [8:0] panel_y = border_line - (!crop_active ? 9'd248 : crop_none ? 9'd224 : 9'd232);
+wire [9:0] padded_x = panel_x + 10'd4;
+wire [8:0] padded_y = panel_y + 9'd2;
+wire [7:0] digits = (panel_x[6] && labels[1]) ? digits_b : digits_a;
+reg [3:0] symbol;
+always @* begin
+    case (panel_x[5:4])
+        0: symbol = (panel_x[6] && labels[1]) ? 4'd11 : 4'd10;
+        1: symbol = 4'd12;
+        2: symbol = digits[7:4];
+        3: symbol = digits[3:0];
+    endcase
+end
+wire [14:0] bitmap = glyph(symbol);
+wire [3:0] bit_index = 4'd14 - panel_y[3:1] * 4'd3 - {2'b00,panel_x[3:2]};
+reg panel = 0, lettering = 0, light = 0;
+always @(posedge CLK_VIDEO) begin
+    if (ce_pix) begin
+        panel <= lamp && padded_y < 14 &&
+                 padded_x >= ((&labels) ? 0 : (|labels) ? 64 : 132) && padded_x < 152;
+        lettering <= panel_x < 128 && panel_y < 10 && panel_x[3:2] != 3 && bitmap[bit_index];
+        light <= panel_x >= 132 && panel_x < 144 && panel_y < 10;
+    end
+end
+
 video_mixer #(.LINE_LENGTH(800), .GAMMA(1)) video_mixer
 (
 	.*,
-	.R(R | {8{progress_pix}}),
-	.G(G | {8{progress_pix}}),
-	.B(B | {8{progress_pix}}),
+	.R(panel ? {8{lettering | light}} : R | {8{progress_pix}}),
+	.G(panel ? {8{lettering}} : G | {8{progress_pix}}),
+	.B(panel ? {8{lettering}} : B | {8{progress_pix}}),
 	.HBlank(mixer_hblank),
 	.VBlank(mixer_vblank),
 	.VGA_DE(vga_de),

@@ -931,7 +931,9 @@ module p10_boot_test_top #(
 `endif
         .pixel_rate_select(1'b0), .forced_scandoubler(1'b0),
         .vcrop_en(1'b0), .border_crop(2'd0), .HDMI_WIDTH(12'd1920), .HDMI_HEIGHT(12'd1080),
-        .HDMI_FREEZE(1'b0), .progress_pix(1'b0), .gamma_bus(b6_gamma),
+        .HDMI_FREEZE(1'b0), .drive_indicator(2'd0), .drive_mounted(2'd0),
+        .drive_motor(1'b0), .track_a(8'd0), .track_b(8'd0),
+        .progress_pix(1'b0), .gamma_bus(b6_gamma),
         .CE_PIXEL(b6_mixer_ce), .VGA_R(b6_mixer_rgb[23:16]),
         .VGA_G(b6_mixer_rgb[15:8]), .VGA_B(b6_mixer_rgb[7:0]),
         .VGA_HS(b6_mixer_hs), .VGA_VS(b6_mixer_vs), .VGA_DE(b6_mixer_de), .VGA_SL(),

@@ -57,6 +57,8 @@ MiSTer cannot enlarge an existing `.DSK` file, so formatting from the CPC only w
 - [`blank-3-inch.dsk`](disks/blank-3-inch.dsk): single-sided, 42 tracks, pre-formatted as DATA (178K) so you can `SAVE` right away, with space for larger formats.
 - [`blank-80-tracks.dsk`](disks/blank-80-tracks.dsk): double-sided, 80 tracks, unformatted, for extended formats such as ParaDOS.
 
+**Audio & Video → Drive indicator** is off by default. **LED** shows a red light near the bottom right while the disc motor runs. **LED + Track** adds the current track of each mounted disc, for example `A:03 B:21`. Both drives share the motor signal, so both numbers can appear while only one head moves. The physical MiSTer disk LED keeps its usual storage activity.
+
 **Developer → New blank disk in A** creates a copy of the 3-inch blank disk (`blank_001.dsk`, etc.) directly in your games folder and mounts it in drive A. Because MiSTer Main has to create the file on the SD card, this requires an optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20270101) (used for the Amstrad core only); on stock Main the option shows a notice and changes nothing.
 
 ### Cartridges and `.CRO` files
@@ -77,7 +79,7 @@ The main menu shows **Load cart/ROM set** and **Load snapshot** on every model. 
 
 - **Hardware:** Plus model, Model, Firmware language, CRTC, Gate Array, Distributor, FDC speed and CPU timings. Changes to the hardware configuration take effect when you choose **Reset & apply changes** (or **Reset** on the main menu).
 - **Expansions:** [RAM expansion](docs/README.md#ram-expansion), PlayCity, Multiface 2 (enabled by default on CPC and Plus computers, hidden on GX4000), Mice (Kempston/Symbiface II/Multiplay and AMX Mouse), and Dandanator (classic models only).
-- **Audio & Video:** Aspect ratio, scaling, [Video sync](docs/README.md#sync-filter-and-crt-response), Border, Vertical crop, Scandoubler Fx, Pixel clock, Screen color, Tape progressbar, Stereo mix and Tape sound.
+- **Audio & Video:** Aspect ratio, scaling, [Video sync](docs/README.md#sync-filter-and-crt-response), Border, Vertical crop, Scandoubler Fx, Pixel clock, Screen color, Drive indicator, Tape progressbar, Stereo mix and Tape sound.
 - **Input:** Joysticks swap, SNAC and Keypad mode.
 - **ROMs:** Load individual ROMs into classic slots or the 32-slot Plus expansion board (hidden on GX4000).
 - **Developer:** SSM markers (for automated testing), Save snapshot and New blank disk in A.

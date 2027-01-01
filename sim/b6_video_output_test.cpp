@@ -18,7 +18,11 @@ struct Bench {
     unsigned first_active_dot=0;
     unsigned hs_rises=0;
     bool prev_vga_hs=false;
+    std::string label[5];
+    unsigned red=0, white=0, black=0, lamp_line=0;
     Bench() {
+        d.drive_indicator=0; d.drive_motor=0; d.drive_mounted=0;
+        d.track_a=0; d.track_b=0;
         d.ce_16=0; d.native_cadence=0; d.raw_crt=0; d.pixel_vblank=0; d.plus_mode=1;
         d.mode=0; d.scale=0; d.ar=0; d.integer_scale=0; d.mix=0;
         d.r4=13; d.g4=7; d.b4=2; d.hs=0; d.vs=0; d.hbl=1; d.vbl=1;
@@ -66,6 +70,17 @@ struct Bench {
             }
             if(d.CE_PIXEL&&d.VGA_DE) {
                 if (!acquired) first_active_dot = dot;
+                // Sample the centre of each 4x2 stroke in the 640-dot crop.
+                if (d.drive_indicator==2 && y>=224 && y<234 && !(y&1)) {
+                    unsigned col=d.pixel_rate_select ? acquired*4 : acquired;
+                    auto &row=label[(y-224)/2];
+                    if (!acquired) row.clear();
+                    if (col>=484 && col<612 && (d.pixel_rate_select || col%4==2))
+                        row += d.VGA_G==255 ? '#' : '.';
+                }
+                if (d.VGA_R==255 && !d.VGA_G && !d.VGA_B) { ++red; lamp_line=y; }
+                if (d.VGA_R==255 && d.VGA_G==255 && d.VGA_B==255) ++white;
+                if (!d.VGA_R && !d.VGA_G && !d.VGA_B) ++black;
                 ++acquired;
             }
         }
@@ -93,6 +108,64 @@ struct Bench {
 int main(int argc,char**argv) {
     Verilated::commandArgs(argc,argv);
     try {
+        // A uniform coloured picture makes the lamp, lettering and backing
+        // distinguishable at the actual VGA pins, after crop and mixing.
+        Bench drive;
+        drive.progressive=true;
+        drive.d.border_crop=2;
+        drive.d.drive_mounted=1;
+        drive.d.drive_motor=1;
+        drive.d.track_a=38;
+        drive.d.track_b=11;
+        auto picture = [&] {
+            drive.frame();
+            drive.red=drive.white=drive.black=0;
+            drive.expect_window(640,40,200);
+        };
+        picture();
+        drive.require(!drive.red && !drive.white && !drive.black,"indicator visible by default");
+        drive.d.drive_indicator=1;
+        picture();
+        drive.require(drive.red && drive.black && !drive.white,"missing LED or unwanted text");
+        drive.d.drive_indicator=2;
+        picture();
+        drive.require(drive.red && drive.white,"track display missing");
+        // Read the displayed A:38 and B:11, including drive order and
+        // leading spacing when only drive B is mounted.
+        const std::string a38[] = {".#......###.###.", "#.#..#....#.#.#.",
+                                   "###.....###.###.", "#.#..#....#.#.#.", "#.#.....###.###."};
+        const std::string b11[] = {"##.......#...#..", "#.#..#..##..##..",
+                                   "##.......#...#..", "#.#..#...#...#..", "##......###.###."};
+        auto labels = [&](bool both) {
+            for (unsigned i=0;i<5;++i) {
+                auto expected=(both ? a38[i] : std::string(16,'.'))+b11[i];
+                if (drive.label[i]!=expected)
+                    throw std::runtime_error("drive label expected "+expected+" got "+drive.label[i]);
+            }
+        };
+        drive.d.drive_mounted=2;
+        picture();
+        labels(false);
+        drive.d.drive_mounted=3;
+        picture();
+        labels(true);
+        drive.d.pixel_rate_select=1;
+        drive.frame();
+        drive.frame();
+        labels(true);
+        drive.d.pixel_rate_select=0;
+        drive.d.drive_motor=0;
+        picture();
+        drive.require(!drive.red && !drive.white && !drive.black,"indicator stuck after motor stop");
+
+        drive.d.border_crop=0;
+        drive.d.vcrop_en=0;
+        drive.d.drive_motor=1;
+        drive.frame();
+        drive.lamp_line=0;
+        drive.frame();
+        drive.require(drive.lamp_line>=240,"Full border lamp obscures BASIC text");
+
         Bench b;
         for(unsigned f=0;f<4;++f) b.frame();
         // The capture profile's settings: native dot rate, no HQ2x, and no

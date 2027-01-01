@@ -45,6 +45,8 @@ module video_presentation_test;
             .hbl((lane == 1) ? out_hb : hb), .vbl((lane == 1) ? out_vb : vb), .field_in((lane == 1) ? out_field : field),
             .pixel_rate_select(1'b1), .forced_scandoubler(1'b0), .vcrop_en(1'b0), .border_crop(2'd0),
             .HDMI_WIDTH(12'd0), .HDMI_HEIGHT(12'd0), .HDMI_FREEZE(1'b0),
+            .drive_indicator(2'd0), .drive_mounted(2'd0),
+            .drive_motor(1'b0), .track_a(8'd0), .track_b(8'd0),
             .progress_pix((lane == 1) ? out_progress : progress_pixel), .gamma_bus(gamma_bus),
             .CE_PIXEL(path_output[lane].vga_ce), .VGA_HS(path_output[lane].vga_hs),
             .VGA_VS(path_output[lane].vga_vs), .VGA_DE(path_output[lane].vga_de),

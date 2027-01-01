@@ -34,7 +34,9 @@ module video_field_test_top (
         .pixel_rate_select(1'b0), .forced_scandoubler(1'b0),
         .field_in(raw_field), .vcrop_en(1'b0), .border_crop(2'd0),
         .HDMI_WIDTH(12'd1920), .HDMI_HEIGHT(12'd1080),
-        .HDMI_FREEZE(1'b0), .progress_pix(1'b0), .gamma_bus(gamma_bus),
+        .HDMI_FREEZE(1'b0), .drive_indicator(2'd0), .drive_mounted(2'd0),
+        .drive_motor(1'b0), .track_a(8'd0), .track_b(8'd0),
+        .progress_pix(1'b0), .gamma_bus(gamma_bus),
         .CE_PIXEL(ce), .VGA_R(), .VGA_G(), .VGA_B(),
         .VGA_HS(hs), .VGA_VS(vs), .VGA_DE(de),
         .VGA_SL(), .VIDEO_ARX(), .VIDEO_ARY(), .en270p()
