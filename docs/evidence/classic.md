@@ -2820,6 +2820,24 @@ from 21 December](#machine-identification).
 
 ### VID-CTM-TRACK
 
+- **Calibration decision, 1 January 2027.** The experimental receiver
+  follows the December CTM644. On [SHAKER D3 A5, CRTC 1](https://shaker.logonsystem.eu/tests?crtc=1&test=D3&cpc_CPC=1)
+  (R2=2E/0B, R3=06), the published CPC picture settles about 19 Mode 2
+  dots left. The December picture keeps moving and reaches about 72 dots
+  left after 64 lines. On A6 both settle about 10 dots left.
+  The monitor and adjustment used for the published pictures are unknown.
+  See [VID-CTM-GAP](#vid-ctm-gap) for a separate difference without HS.
+- **Why retain the December fit.** We matched 44 D3 photo pairs by both
+  register values and tried fitting halfway between the measured positions
+  on each line, including 40 lines of recovery. The resulting coefficients
+  reduced the mean absolute error against that midpoint during the band
+  from 8.8 to 3.8 dots. On the other 72 December ramps, mean absolute peak
+  error rose from 3.4 to 20.6 dots. HOLD 15 RMS error rose from 0.73 to
+  30.43 dots. The amount of rightward return across COAST 01–04 increased
+  with burst length where the photographs show a decrease. We retained
+  the measured calibration and the original test limits. The midpoint
+  describes a hypothetical display.
+
 - **Measured on 21 December 2026.** SHAKER 2.6 D3 sweeps the positions of
   two pulses of equal width over 204 pages (IMG_4610–4813). The picture
   ramps or locks to one side. D4 and D4CTRL (IMG_4597–4598) show a dip of
@@ -2980,6 +2998,12 @@ from 21 December](#machine-identification).
 
 ### VID-CTM-GAP
 
+- **Comparison, 1 January 2027.** At the end of the 64 missing lines on
+  [D8 A6, CRTC 1](https://shaker.logonsystem.eu/tests?crtc=1&test=D8&cpc_CPC=1)
+  the published CPC ruler has moved about 14 dots left, against 64 on
+  the December setup. This measures relative drift of the source and
+  receiver together. The photographs do not establish either monitor's
+  horizontal hold setting or whether the same setup produced D3 and D8.
 - **Measured on 21 December 2026.** SHAKER D8 (IMG_4599–4604) removes HS
   for six intervals from 8 through 64 lines. The ruler moves left by 0.88
   dots per missing line over 8 lines and 1.0 over 64, then returns.
