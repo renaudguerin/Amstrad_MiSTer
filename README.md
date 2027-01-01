@@ -84,7 +84,7 @@ The main menu shows **Load cart/ROM set** and **Load snapshot** on every model. 
 
 ### Keyboard shortcuts
 
-See the [keyboard mapping guide](docs/keyboard.md) for compact and Apple keyboards, punctuation by position, both keypad modes and BASIC key numbers. Saved Right Shift settings are ignored.
+See the [keyboard mapping guide](docs/README.md#amstrad-keyboard-mapping) for compact and Apple keyboards, punctuation by position, both keypad modes and BASIC key numbers. Saved Right Shift settings are ignored.
 
 - **ENTER and RETURN:** Main Enter sends CPC **RETURN**. **AltGr** (Right Alt or Right Option), **keypad Enter** and **End** send CPC **ENTER**. Press **Ctrl + AltGr** for the firmware's `RUN"` shortcut.
 - **Function keys:** F1–F9 send **f1–f9** and F10 sends **f0**. **Page Down** sends **f.** On the Logitech K400 Plus use **Fn + ↓** for Page Down and **Fn + →** for End. In **Keypad → Numbers**, keypad decimal sends **f.** In **Symbols** it sends **CLR**.
