@@ -3101,6 +3101,12 @@ on a CTM644 before attributing them to hardware.
   &7Fxx and &7Exx ports on a 1 MB card and how dk'tronics cards provided
   6128 banking on a 464 or 664. The core assumes the same mappings across
   cards. We have no measurement of out-of-range selections.
+- **Software comparison, 31 December 2026.** CPCSyntaxError v0.30.0
+  (`setRamConfig`) and CPCEC (`gate_ram` and `ram_extra`) also fold
+  missing pages onto fitted RAM up to 576 KB. For example, on a stock
+  6128, &CC and &C4 at port &7F00 both select the first banked block.
+  With 1 MB fitted they disagree about ports below &7Exx. We follow
+  CPCEC in using only A8 to select the half.
 - **Tested by** `sna-mem-drain-test` at the motherboard RAM address pins.
   To check a particular card, write distinct markers to each page via C2
   on both ports, then read them back through C4–C7 and check C0–C3

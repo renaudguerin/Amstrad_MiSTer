@@ -22,7 +22,7 @@ module b16_load_model_test_top (
  output apply_pending,
  output [15:0] status_menumask
 );
- wire sna_prepare;
+ wire sna_prepare, ram128_requested;
  wire [1:0] plus_model_requested;
  sna_apply apply_sequence (
   .clk(clk), .sna_download(sna_download), .romdl_wait(drain_busy),
@@ -69,6 +69,7 @@ module b16_load_model_test_top (
  hardware_apply_pending hardware_apply (
   .clk(clk), .reset_apply(reset_apply),
   .ram_expansion_requested(status[57:56]), .ram_expansion(),
+  .ram128_requested(ram128_requested),
   .model_requested(status[5:4]), .distributor_requested(status[44:42]),
   .model(model), .distributor(distributor),
   .early_ga_requested(status[59]), .early_ga(early_ga),
@@ -90,6 +91,7 @@ module b16_load_model_test_top (
   .classic_requested(plus_model_requested == 2'd0),
   .plus_computer(plus_model[1]),
   .gx4000_requested(plus_model_requested == 2'd1),
+  .ram128_requested(ram128_requested),
   .type4_requested(status[3:2] == 2'd3),
   .native_cadence_requested(1'b0), // Full. Video options are outside the model-load test.
   .status_menumask(status_menumask)

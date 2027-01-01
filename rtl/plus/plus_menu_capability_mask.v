@@ -7,6 +7,7 @@
 // running model. Bit 12 follows the requested model so Model, Firmware
 // language, CRTC and Gate Array appear as soon as Plus model is set to Off.
 // Bit 13 greys Gate Array while CRTC asks for a Type 4, whose 40226 has its own.
+// Bit 14 selects the shorter RAM expansion list for a requested 6128 or 6128+.
 // Bit 8 follows the requested model too. It hides Distributor and RAM
 // expansion for the GX4000.
 // Bit 6 is set while Video sync asks for Raw CRT or CTM-644 (exp.) (internal
@@ -27,12 +28,14 @@ module plus_menu_capability_mask
 	input  dandanator_attached,
 	input  classic_requested,
 	input  gx4000_requested,
+	input  ram128_requested,
 	input  type4_requested,
 	input  native_cadence_requested,
 	output [15:0] status_menumask
 );
 
-assign status_menumask = {2'b0,
+assign status_menumask = {1'b0,
+	ram128_requested,
 	type4_requested,
 	classic_requested,
 	plus_computer,

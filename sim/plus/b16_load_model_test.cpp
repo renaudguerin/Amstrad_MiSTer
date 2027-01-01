@@ -226,6 +226,21 @@ int main(int argc,char**argv) {
    b.d.fn_toggle=1; b.tick(); b.d.fn_toggle=0; b.ticks();
    check(b.requests.size()==1 && (b.requests.back()>>33 & 3)==3 && (b.requests.back()>>20 & 1),"F1 keeps the pending Plus choice");
    check(b.d.plus_model==0 && b.pending_menu(),"F1 does not apply the Plus choice"); }
+ // Requested hardware picks the row immediately. The hidden 64KB
+ // selection and None are interchangeable only on a 128KB computer.
+ for (int plus=0;plus<4;plus++) for (int classic=0;classic<3;classic++) {
+   Bench b; b.reset();
+   b.d.status=(uint64_t(plus)<<33)|(uint64_t(classic)<<4); b.ticks();
+   bool stock128=plus==2 || (!plus && !classic);
+   check(bool(b.d.status_menumask>>14 & 1)==stock128,"pending model selects the RAM row");
+   check(bool(b.d.status_menumask>>8 & 1)==(plus==1),"requested console hides RAM");
+   b.reset(); b.d.status|=3ULL<<56; b.ticks();
+   check(b.pending_menu()==(!stock128 && plus!=1),"64KB only changes a 64KB computer");
+   b.reset(); b.d.status&=~(3ULL<<56); b.ticks();
+   check(b.pending_menu()==(!stock128 && plus!=1),"None after a retained 64KB card");
+   b.d.status|=1ULL<<56; b.ticks();
+   check(b.pending_menu()==(plus!=1),"1MB always changes a computer with a 64KB card");
+ }
  // The expansion is a saved accessory even when a console hides it.
  { Bench b; b.d.status=1ULL<<33; b.reset();
    b.d.status|=3ULL<<56; b.ticks();

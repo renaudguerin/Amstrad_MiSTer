@@ -22,6 +22,7 @@ module hardware_apply_pending
 	input      [1:0] model_requested,        // status[5:4]
 	input      [1:0] ram_expansion_requested, // status[57:56]
 	output reg [1:0] ram_expansion = 2'd0,
+	output           ram128_requested,
 	input      [2:0] distributor_requested,  // status[44:42]
 	output reg [1:0] model = 2'd0,
 	output reg [2:0] distributor = 3'd0,
@@ -39,10 +40,23 @@ module hardware_apply_pending
 	output           apply_pending
 );
 
+// The two OSD rows share a prefix. Keep 64K last so its saved index
+// displays as None on a 6128. Latch the card capacity independently of
+// the model so a snapshot or cartridge can switch machines without losing it.
+reg [1:0] requested_size;
+always @(*) begin
+	case (ram_expansion_requested)
+		2'd1: requested_size = 2'd3; // 1M
+		2'd2: requested_size = 2'd2; // 512K
+		2'd3: requested_size = 2'd1; // 64K
+		default: requested_size = 2'd0;
+	endcase
+end
+
 always @(posedge clk) begin
 	if (reset_apply) begin
 		model         <= model_requested;
-		ram_expansion <= ram_expansion_requested;
+		ram_expansion <= requested_size;
 		distributor   <= distributor_requested;
 		early_ga      <= early_ga_requested;
 	end
@@ -57,7 +71,11 @@ wire classic_requested = plus_model_requested == 2'd0;
 wire type4_requested = crtc_requested == 2'd3;
 // The GX4000 hides the card, but changing models keeps the selection.
 wire gx4000_requested = plus_model_requested == 2'd1;
-assign apply_pending = (!gx4000_requested && ram_expansion != ram_expansion_requested) ||
+assign ram128_requested = (plus_model_requested == 2'd2) ||
+                          (classic_requested && model_requested == 2'd0);
+// On a 6128 both None and the smallest card leave one banked page.
+wire same_64k = ram128_requested && requested_size <= 2'd1 && ram_expansion <= 2'd1;
+assign apply_pending = (!gx4000_requested && !same_64k && ram_expansion != requested_size) ||
                        (distributor != distributor_requested) ||
                        (plus_model_applied != plus_model_requested) ||
                        (classic_requested &&

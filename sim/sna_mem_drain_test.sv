@@ -86,6 +86,7 @@ module sna_mem_drain_test;
     endtask
 
     task automatic check_mapping(input int pages);
+        // In particular &7FCC and &7FC4 both select block 4 on a stock 6128.
         for (int p = 0; p < 16; p++) begin
             int page;
             page = pages != 0 ? p % pages : 0;
@@ -125,12 +126,19 @@ module sna_mem_drain_test;
                 apply_menu();
                 case (card)
                     0: check_mapping(model == 2 ? 0 : 1);
-                    1: check_mapping(1);
+                    1: check_mapping(16);
                     2: check_mapping(8);
-                    3: check_mapping(16);
+                    3: check_mapping(1);
                 endcase
             end
         end
+        // The 64K card reads as None on the 6128. Switch back to a
+        // 464 without changing the saved choice and it must still work.
+        status[5:4] = 2;
+        apply_menu();
+        check_mapping(1);
+        status[57:56] = 1;
+        apply_menu();
         status[57:56] = 2;
         repeat (4) @(negedge clk_sys);
         check(dut.status_menumask[7], "pending RAM change offers reset");

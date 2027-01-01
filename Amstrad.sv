@@ -78,7 +78,9 @@ localparam CONF_STR = {
 
 	"P2,Expansions;",
 	"P2-;",
-	"H8P2O[57:56],RAM expansion,None,64KB,512KB,1MB;",
+	// Main displays a retained 64KB selection as None on the shorter row.
+	"H8HEP2O[57:56],RAM expansion,None,1MB,512KB,64KB;",
+	"H8hEP2O[57:56],RAM expansion,None,1MB,512KB;",
 	"h7P2R0,Reset & apply changes;",
 	"P2OO,Playcity,Disabled,Enabled;",
 	"hAP2OEF,Multiface 2,Enabled,Hidden,Disabled;",
@@ -918,6 +920,7 @@ wire cart_reset_hold = cart_download | cart_finish_pending |
 wire [1:0] classic_crtc_applied;
 wire apply_pending;
 wire [1:0] ram_expansion;
+wire ram128_requested;
 
 hardware_apply_pending hardware_apply
 (
@@ -926,6 +929,7 @@ hardware_apply_pending hardware_apply
 	.model_requested(status[5:4]),
 	.ram_expansion_requested(status[57:56]),
 	.ram_expansion(ram_expansion),
+	.ram128_requested(ram128_requested),
 	.distributor_requested(status[44:42]),
 	.model(applied_model),
 	.distributor(applied_distributor),
@@ -1396,7 +1400,7 @@ plus_model_select plus_model_decoder
 wire [1:0] sync_filter_requested = {status[36] ^ status[35], status[35]};
 
 // Media controls and ROM loaders follow the running model. The classic
-// Hardware rows and Distributor follow the requested model.
+// Hardware rows, Distributor and RAM expansion follow the requested model.
 plus_menu_capability_mask menu_capability_mask
 (
 	.en270p(en270p),
@@ -1408,6 +1412,7 @@ plus_menu_capability_mask menu_capability_mask
 	.dandanator_attached(dan_eeprom_loaded),
 	.classic_requested(plus_model_requested == 2'd0),
 	.gx4000_requested(plus_model_requested == 2'd1),
+	.ram128_requested(ram128_requested),
 	.type4_requested(status[3:2] == 2'd3),
 	.native_cadence_requested(sync_filter_requested[1]),
 	.status_menumask(status_menumask)

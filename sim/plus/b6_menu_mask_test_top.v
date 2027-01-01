@@ -2,6 +2,7 @@ module b6_menu_mask_test_top
 (
 	input  [1:0]  plus_model,
 	input         en270p,
+	input         ram128_requested,
 	input         native_cadence_requested,
 	input         clk, reset_apply,
 	input  [1:0]  crtc_request,
@@ -72,6 +73,7 @@ plus_menu_capability_mask menu_decode
 	.classic_requested(plus_model == 2'd0),
 	.plus_computer(plus_model[1]),
 	.gx4000_requested(plus_model == 2'd1),
+	.ram128_requested(ram128_requested),
 	.type4_requested(crtc_request == 2'd3),
 	.native_cadence_requested(native_cadence_requested),
 	.status_menumask(status_menumask)

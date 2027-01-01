@@ -225,17 +225,21 @@ bool check_expansion_rows(Vb6_menu_mask_test_top& dut) {
         std::cerr << "FAIL: no pending reset on Expansions page\n";
         passed = false;
     }
-    for (unsigned model = 0; model < 4; ++model) {
+    // B16 checks the requested model decode before reset. Here render
+    // both classic sizes, both Plus computers and the console.
+    for (unsigned choice = 0; choice < 5; ++choice) {
+        const unsigned model = choice == 4 ? 0 : choice;
         dut.plus_model = model;
+        dut.ram128_requested = choice == 0 || choice == 2;
         dut.eval();
         std::string ram;
         for (const Row& row : option_rows(menu, '2', dut.status_menumask))
             if (row.bits == "[57:56]" && !row.disabled) ram += row.text;
-        const std::string options = model == 1 ? "" :
-            " RAM expansion:         None RAM expansion:         64KB"
-            " RAM expansion:        512KB RAM expansion:          1MB";
+        std::string options = model == 1 ? "" :
+            " RAM expansion:         None RAM expansion:          1MB RAM expansion:        512KB";
+        if (choice == 3 || choice == 4) options += " RAM expansion:         64KB";
         if (ram != options) {
-            std::cerr << "FAIL: RAM expansion, model " << model << ": '" << ram << "'\n";
+            std::cerr << "FAIL: RAM expansion, choice " << choice << ": '" << ram << "'\n";
             passed = false;
         }
         std::string shown;
