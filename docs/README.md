@@ -61,15 +61,20 @@ The 6128 and 6128 Plus now default to **128 KB**. The official core and earlier 
 Use **Load snapshot** from the main menu to restore a `.SNA` file:
 
 - On a classic CPC, loading a v3 snapshot created on a Plus or GX4000 automatically switches to that model. On a running Plus machine, the current model stays selected.
-- Classic v2 and v3 files select the computer by machine type. A 128 KB dump or a `MEM1` chunk gives a 64 KB computer the extra 64 KB until reset. Loading a smaller file leaves your selected card in place.
+- Classic v2 and v3 files select the computer by machine type. Loading a smaller file leaves your selected card in place.
+- A dump above 64 KB or a `MEM1` chunk gives a computer at least 128 KB of RAM until reset. A dump above 128 KB or any chunk from `MEM2` to `MEM8` gives it at least 576 KB. The GX4000 stays at 64 KB. The loader accepts raw and compressed memory chunks and ignores RAM beyond 576 KB.
 - Snapshots do not include firmware, expansion ROMs or cartridge images, so load the same ROMs and cartridge first.
 - For classic snapshots, select and apply the matching CRTC and Gate Array beforehand (the SNA format does not record the Gate Array).
 
 **Developer → Save snapshot** closes the menu, writes a standard SNA v3 image to DDR3, and signals MiSTer Main to save it:
 
-- With the optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229) (used for this core only), Main writes `saves/Amstrad/snapshot_001.sna` (using the next free number) and shows the filename.
-- On stock MiSTer Main, the core shows **Snapshot captured in DDR3** without creating an SD file. Copy it off the MiSTer over SSH with [`scripts/hardware-loop/sna_pull.py`](../scripts/hardware-loop/sna_pull.py).
+- The optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229) saves 64 KB and 128 KB snapshots to `saves/Amstrad/snapshot_001.sna`, using the next free number. Saving larger snapshots directly to SD requires a newer test build than `amstrad-test-20261229`.
+- For larger snapshots on that release, or any snapshot on stock Main, copy the image from DDR3 over SSH with [`sna_pull.py`](../scripts/hardware-loop/sna_pull.py) before taking another snapshot.
 
-The core saves 64 KB on an unexpanded 64 KB machine and 128 KB whenever banked RAM is fitted. It omits memory above 128 KB and refuses a save while a higher page is selected. The file contains a standard 256-byte header, the RAM dump and a standard `CPC+` chunk on Plus and GX4000. The core writes no private extensions, so its snapshots work in other emulators and vice versa. Restore loads all registers together on one character edge; only the first frame can differ while internal video history rebuilds. See [known issues](known-issues.md) for format limits.
+A snapshot saves 64 KB or 128 KB on a stock machine or one with a 64 KB card. With a 512 KB or 1 MB card it saves **576 KB**. The upper 512 KB of a 1 MB card is never saved. The core refuses to save while a page in that half is selected.
+
+Saving 576 KB freezes the machine for about a quarter of a second. Avoid saving during disk or tape activity.
+
+The standard 256-byte header gives the size of the RAM dump. All saved RAM follows in one continuous block. Plus and GX4000 snapshots end with a `CPC+` chunk. Older builds of this core restore only the first 128 KB of a 576 KB snapshot. See [known issues](known-issues.md) for format limits.
 
 Implementation references: [Header decoder](../rtl/plus/plus_sna_header.v) · [Restore contract](../rtl/sna_apply.v) · [Profile selection](../rtl/Amstrad_motherboard.v)

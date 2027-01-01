@@ -126,7 +126,11 @@ module sna_mem_drain_test;
                 apply_menu();
                 case (card)
                     0: check_mapping(model == 2 ? 0 : 1);
-                    1: check_mapping(16);
+                    1: begin
+                        check_mapping(16);
+                        check(dut.save_hw_hdr[('h6b-'h2e)*8 +: 16] == 576,
+                              "1M card saves the lower 512K plus base RAM");
+                    end
                     2: check_mapping(8);
                     3: check_mapping(1);
                 endcase
@@ -288,8 +292,8 @@ module sna_mem_drain_test;
         check_mapping(1);
         status[67:66] = 2;
         apply_menu();
-        check(dut.save_hw_hdr[('h6b-'h2e)*8 +: 8] == 128 &&
-              dut.save_hw_hdr[('h6d-'h2e)*8 +: 8] == 0, "expanded 464 saves 128K and type 0");
+        check(dut.save_hw_hdr[('h6b-'h2e)*8 +: 16] == 576 &&
+              dut.save_hw_hdr[('h6d-'h2e)*8 +: 8] == 0, "expanded 464 saves 576K and type 0");
         cpu_a = 'h4000;
         upload_begin(3, 0, 64, 256, 'h3c);
         for (int i = 0; i < 65536; i++) begin
@@ -297,8 +301,9 @@ module sna_mem_drain_test;
             expected.push_back({2'd2, 23'h020000 + 23'(i), i[7:0]});
         end
         expect_idle("64K 464 with a 512K card", 1);
-        check(dut.ram_a == 'h0a0000 && !dut.save_rampage_ok,
-              "page 7 survives restore and precludes saving");
+        check(dut.ram_a == 'h0a0000 && dut.save_rampage_ok &&
+              dut.save_hw_hdr[('h41-'h2e)*8 +: 8] == 'h3c,
+              "page 7 survives restore and can be saved");
         check_mapping(8);
         status[67:66] = 0;
         apply_menu();

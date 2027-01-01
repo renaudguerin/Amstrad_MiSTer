@@ -10,8 +10,8 @@
 //
 //  Publication order:
 //  1. word 0 = 64'hFFFF_FFFF_FFFF_FFFF (invalid generation)
-//  2. payload words from word 2: 256 header bytes (32 words) + RAM pages
-//     8 onwards, little-endian, followed by a CPC+ chunk in Plus mode
+//  2. payload words from word 2: 256 header bytes, a flat 64K, 128K or
+//     576K dump and a final CPC+ chunk in Plus mode
 //  3. word 1 = {32'd0, file_bytes / 4} (length in 32-bit words)
 //  4. word 0 = {32'd0, generation} (generation counter 1.., never all ones)
 //
@@ -23,7 +23,6 @@ module sna_save_stream
 	input                 clk,
 	input                 reset,
 	input                 start,          // one-clock pulse: sna_save_capture.captured
-	input                 ram128,         // 1: dump 128K (8 pages), 0: 64K (4 pages)
 	input          [1:0]  bank,           // SDRAM bank of the running model
 	input       [2047:0]  header,         // sna_save_capture.header, byte o at [o*8 +: 8]
 	input                 plus_mode,
@@ -90,18 +89,17 @@ module sna_save_stream
 	// Latched parameters for the current save operation. The header is not
 	// copied: sna_save_capture holds it stable until this stream's `done`
 	// releases the freeze.
-	reg          saved_ram128;
 	reg          saved_plus_mode;
 	reg   [1:0]  saved_bank;
 
 	assign cart_bank = saved_bank;
 
-	// Progress counters
-	reg  [4:0] hdr_word_idx;       // 0..31 (32 words = 256 header bytes)
-	reg  [2:0] ram_page;           // 0..(saved_ram128 ? 7 : 3)
-	reg [13:0] ram_offset;         // 0..0x3FF8 step 8
-	reg  [2:0] byte_idx;           // 0..7 within current 64-bit RAM word
-	reg [14:0] payload_word_idx;   // word offset from BASE_WORD + 2
+	// Walk SDRAM with the request address itself. The captured header
+	// holds the dump size in KiB at 6B..6C, stable until publication.
+	localparam [22:0] RAM_BASE = 23'h020000;
+	wire [22:0] ram_end = RAM_BASE + {3'd0, header[8'h6B*8 +: 10], 10'd0};
+	reg [16:0] payload_words;     // accepted 64-bit words, excluding slot metadata
+	wire [28:0] payload_addr = BASE_WORD + 29'd2 + {12'd0, payload_words};
 	reg [63:0] word_buf;           // collects 8 RAM or sprite bytes for DDR write
 
 	// 32-bit generation counter (starts at 1, increments per completed save,
@@ -170,7 +168,6 @@ module sna_save_stream
 					ddram_we <= 1'b0;
 					cart_req <= 1'b0;
 					if (start) begin
-						saved_ram128 <= ram128;
 						saved_plus_mode <= plus_mode;
 						saved_bank   <= bank;
 						ddr_request  <= 1'b1;
@@ -191,14 +188,14 @@ module sna_save_stream
 				S_WAIT_INVALID_GEN: begin
 					if (!ddram_busy) begin
 						ddram_we     <= 1'b0;
-						hdr_word_idx <= 5'd0;
+						payload_words <= 0;
 						state        <= S_WRITE_HDR_WORD;
 					end
 				end
 
 				S_WRITE_HDR_WORD: begin
-					ddram_addr <= BASE_WORD + 29'd2 + {24'd0, hdr_word_idx};
-					ddram_din  <= header[hdr_word_idx*64 +: 64];
+					ddram_addr <= payload_addr;
+					ddram_din  <= header[payload_words[4:0]*64 +: 64];
 					ddram_we   <= 1'b1;
 					state      <= S_WAIT_HDR_WORD;
 				end
@@ -206,24 +203,17 @@ module sna_save_stream
 				S_WAIT_HDR_WORD: begin
 					if (!ddram_busy) begin
 						ddram_we <= 1'b0;
-						if (hdr_word_idx == 5'd31) begin
-							// Header publication complete, begin SDRAM RAM dump
-							ram_page         <= 3'd0;
-							ram_offset       <= 14'd0;
-							byte_idx         <= 3'd0;
-							payload_word_idx <= 15'd32;
-							state            <= S_RAM_REQ;
-						end else begin
-							hdr_word_idx <= hdr_word_idx + 5'd1;
-							state        <= S_WRITE_HDR_WORD;
-						end
+						payload_words <= payload_words + 1'b1;
+						if (payload_words == 31) begin
+							cart_addr <= RAM_BASE;
+							state      <= S_RAM_REQ;
+						end else state <= S_WRITE_HDR_WORD;
 					end
 				end
 
 				S_RAM_REQ: begin
 					// Raise request only when fairness yield condition is met
 					if (yield_state == Y_IDLE) begin
-						cart_addr <= {9'd8 + {6'd0, ram_page}, ram_offset[13:3], byte_idx};
 						cart_req  <= 1'b1;
 						state     <= S_RAM_WAIT_ACK;
 					end
@@ -231,20 +221,16 @@ module sna_save_stream
 
 				S_RAM_WAIT_ACK: begin
 					if (cart_ack) begin
-						word_buf[byte_idx*8 +: 8] <= cart_dout;
-						cart_req                  <= 1'b0;
-						yield_state               <= Y_WAIT_REF;
-						if (byte_idx == 3'd7) begin
-							state <= S_WRITE_RAM_WORD;
-						end else begin
-							byte_idx <= byte_idx + 3'd1;
-							state    <= S_RAM_REQ;
-						end
+						word_buf[cart_addr[2:0]*8 +: 8] <= cart_dout;
+						cart_req    <= 1'b0;
+						yield_state <= Y_WAIT_REF;
+						cart_addr   <= cart_addr + 1'b1;
+						state       <= &cart_addr[2:0] ? S_WRITE_RAM_WORD : S_RAM_REQ;
 					end
 				end
 
 				S_WRITE_RAM_WORD: begin
-					ddram_addr <= BASE_WORD + 29'd2 + {14'd0, payload_word_idx};
+					ddram_addr <= payload_addr;
 					ddram_din  <= word_buf;
 					ddram_we   <= 1'b1;
 					state      <= S_WAIT_RAM_WORD;
@@ -252,27 +238,15 @@ module sna_save_stream
 
 				S_WAIT_RAM_WORD: begin
 					if (!ddram_busy) begin
-						ddram_we         <= 1'b0;
-						payload_word_idx <= payload_word_idx + 15'd1;
-						byte_idx         <= 3'd0;
-						if (ram_offset == 14'h3FF8) begin
-							ram_offset <= 14'd0;
-							if (ram_page == (saved_ram128 ? 3'd7 : 3'd3)) begin
-								// All RAM pages published
-								state <= saved_plus_mode ? S_WRITE_CHUNK_HDR : S_WRITE_LEN;
-							end else begin
-								ram_page <= ram_page + 3'd1;
-								state    <= S_RAM_REQ;
-							end
-						end else begin
-							ram_offset <= ram_offset + 14'd8;
-							state      <= S_RAM_REQ;
-						end
+						ddram_we <= 1'b0;
+						payload_words <= payload_words + 1'b1;
+						if (cart_addr != ram_end) state <= S_RAM_REQ;
+						else state <= saved_plus_mode ? S_WRITE_CHUNK_HDR : S_WRITE_LEN;
 					end
 				end
 
 				S_WRITE_CHUNK_HDR: begin
-					ddram_addr <= BASE_WORD + 29'd2 + {14'd0, payload_word_idx};
+					ddram_addr <= payload_addr;
 					ddram_din  <= 64'h0000_08F8_2B43_5043; // "CPC+", LE32 payload size
 					ddram_we   <= 1'b1;
 					state      <= S_WAIT_CHUNK_HDR;
@@ -280,11 +254,11 @@ module sna_save_stream
 
 				S_WAIT_CHUNK_HDR: begin
 					if (!ddram_busy) begin
-						ddram_we         <= 1'b0;
-						payload_word_idx <= payload_word_idx + 15'd1;
-						spr_rd           <= 1'b1;
-						spr_addr         <= 11'd0;
-						state            <= S_SPR_WAIT_RAM;
+						ddram_we <= 1'b0;
+						payload_words <= payload_words + 1'b1;
+						spr_rd   <= 1'b1;
+						spr_addr <= 11'd0;
+						state    <= S_SPR_WAIT_RAM;
 					end
 				end
 
@@ -304,7 +278,7 @@ module sna_save_stream
 				end
 
 				S_WRITE_SPR_WORD: begin
-					ddram_addr <= BASE_WORD + 29'd2 + {14'd0, payload_word_idx};
+					ddram_addr <= payload_addr;
 					ddram_din  <= word_buf;
 					ddram_we   <= 1'b1;
 					state      <= S_WAIT_SPR_WORD;
@@ -313,7 +287,7 @@ module sna_save_stream
 				S_WAIT_SPR_WORD: begin
 					if (!ddram_busy) begin
 						ddram_we         <= 1'b0;
-						payload_word_idx <= payload_word_idx + 15'd1;
+						payload_words <= payload_words + 1'b1;
 						if (&spr_addr) begin
 							asic_word_index <= 5'd0;
 							state           <= S_WRITE_ASIC_WORD;
@@ -325,7 +299,7 @@ module sna_save_stream
 				end
 
 				S_WRITE_ASIC_WORD: begin
-					ddram_addr <= BASE_WORD + 29'd2 + {14'd0, payload_word_idx};
+					ddram_addr <= payload_addr;
 					ddram_din  <= asic_word_data;
 					ddram_we   <= 1'b1;
 					state      <= S_WAIT_ASIC_WORD;
@@ -334,10 +308,10 @@ module sna_save_stream
 				S_WAIT_ASIC_WORD: begin
 					if (!ddram_busy) begin
 						ddram_we <= 1'b0;
+						payload_words <= payload_words + 1'b1;
 						if (asic_word_index == 5'd30) begin
 							state <= S_WRITE_LEN;
 						end else begin
-							payload_word_idx <= payload_word_idx + 15'd1;
 							asic_word_index  <= asic_word_index + 5'd1;
 							state            <= S_WRITE_ASIC_WORD;
 						end
@@ -345,10 +319,8 @@ module sna_save_stream
 				end
 
 				S_WRITE_LEN: begin
-					// The low fields are header-only (0x40) or header + chunk (0x280).
 					ddram_addr <= BASE_WORD + 29'd1;
-					ddram_din  <= {48'd0, saved_ram128, !saved_ram128, 4'd0,
-					               (saved_plus_mode ? 10'h280 : 10'h040)};
+					ddram_din  <= {46'd0, payload_words, 1'b0}; // host counts 32-bit words
 					ddram_we   <= 1'b1;
 					state      <= S_WAIT_LEN;
 				end
@@ -396,17 +368,12 @@ module sna_save_stream
 		ddram_we         = 1'b0;
 		done             = 1'b0;
 		generation       = 32'd1;
-		saved_ram128     = 1'b0;
 		saved_plus_mode  = 1'b0;
 		spr_rd           = 1'b0;
 		spr_addr         = 11'd0;
 		asic_word_index  = 5'd0;
 		saved_bank       = 2'd0;
-		hdr_word_idx     = 5'd0;
-		ram_page         = 3'd0;
-		ram_offset       = 14'd0;
-		byte_idx         = 3'd0;
-		payload_word_idx = 15'd0;
+		payload_words    = 0;
 		word_buf         = 64'd0;
 		yield_state      = Y_IDLE;
 		clkref_d         = 1'b0;

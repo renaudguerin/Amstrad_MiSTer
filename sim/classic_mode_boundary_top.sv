@@ -84,7 +84,7 @@ module classic_mode_boundary_top (
         .reset_btn(reset_btn),
         .pause(pause),
         .filter_request(filter_request),
-        .model(2'd0), .expansion64(1'b0),
+        .model(2'd0), .expansion(2'd0),
         .crtc_type({1'b0, crtc_type}),
         .early_ga(early_ga),
         .save_req(save_req),

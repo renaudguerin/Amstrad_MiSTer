@@ -68,8 +68,8 @@ struct Program {
     }
     unsigned pc() const { return cart_code + code.size(); }
 
-    explicit Program(unsigned model) : model(model), ram_size(model == 2 ? 0x20000 : 0x10000),
-                                      ram(ram_size) {
+    Program(unsigned model, bool expanded) : model(model),
+        ram_size(expanded ? 0x90000 : model == 2 ? 0x20000 : 0x10000), ram(ram_size) {
         std::copy_n("MV - SNA", 8, header.begin());
         header[0x10] = 3;
         for (unsigned i = 0; i < ram_size; ++i) ram[i] = ram_pattern(i);
@@ -184,7 +184,7 @@ struct Program {
         chunk[0x8f6] = model != 3;
         chunk[0x8f7] = model == 1 ? 5 : model == 2 ? 15 : 1;
 
-        out(0x7f00, 0xc4); // Base RAM page 12 at 4000 on 6128+, masked by the ASIC window.
+        out(0x7f00, expanded ? 0xfc : 0xc4); // C4 behind the ASIC window, page 7 with a card.
         store(0xa120, 0x6c);
         ram[0xa120] = 0x6c;
         out(0xf700, 0x82);
@@ -242,7 +242,7 @@ struct Program {
         le16(header, 0x2a, 0x5678);
         le16(header, 0x2c, 0x9abc);
         header[0x40] = 0x82;
-        header[0x41] = model == 2 ? 4 : 0;
+        header[0x41] = expanded ? 0x3c : model == 2 ? 4 : 0;
         header[0x55] = 0x85;
         header[0x56] = 0xf7;
         header[0x57] = 0xf4;
@@ -251,7 +251,7 @@ struct Program {
         header[0x5a] = 14;
         header[0x5d] = 0x5a;
         header[0x62] = 0x3f;
-        header[0x6b] = ram_size / 1024;
+        le16(header, 0x6b, ram_size / 1024);
         header[0x6d] = model == 1 ? 6 : model == 2 ? 4 : 5;
         header[0xa4] = 3;
         header[0xae] = 4;
@@ -262,7 +262,7 @@ struct Program {
 class Bench {
 public:
     Vb18_snapshot_top dut;
-    std::vector<uint8_t> ram = std::vector<uint8_t>(0x20000, 0xcc);
+    std::vector<uint8_t> ram;
     std::vector<uint8_t> cartridge = std::vector<uint8_t>(0x80000, 0xff);
     std::vector<uint8_t> slot;
     unsigned cycles = 0, accepted = 0, stalls = 0;
@@ -272,8 +272,9 @@ public:
     unsigned latency = 0;
 
     explicit Bench(unsigned model, unsigned ram_size)
-        : slot(16 + ram_size + header_size + 8 + chunk_size, 0xa7) {
+        : ram(ram_size, 0xcc), slot(16 + ram_size + header_size + 8 + chunk_size, 0xa7) {
         dut.model = model;
+        dut.expansion = ram_size > 0x20000 ? 2 : 0;
         dut.reset_btn = 1;
         dut.filter_request = 1;
         dut.fast = 0; dut.pause = 0;
@@ -343,6 +344,7 @@ public:
         }
         if (dut.ddram_we && !dut.ddram_busy) {
             const unsigned offset = (dut.ddram_addr - ddr_base) * 8;
+            require(offset + 8 <= slot.size(), "DDR write exceeds flat snapshot length");
             for (unsigned i = 0; i < 8; ++i) slot.at(offset + i) = dut.ddram_din >> (8 * i);
             ++accepted;
         }
@@ -450,7 +452,7 @@ void save(Program& program, const std::filesystem::path& file) {
     program.header[0xa9] = 20 + clocks_from_hs;
     program.header[0xb3] = count_falls;
 
-    b.until([&] { return d.save_done; }, 3000000, "publish Plus snapshot");
+    b.until([&] { return d.save_done; }, program.ram_size * 32, "publish Plus snapshot");
     require(b.word(0) == 1 && b.word(8) == (b.slot.size() - 16) / 4 && b.stalls > 0,
             "published generation, Plus length and DDR backpressure");
     require(b.accepted == b.slot.size() / 8 + 1, "exactly one write per payload word and publication step");
@@ -468,7 +470,7 @@ void save(Program& program, const std::filesystem::path& file) {
     std::ofstream output(file, std::ios::binary);
     output.write(reinterpret_cast<const char*>(b.slot.data()), b.slot.size());
     require(bool(output), "write DDR slot fixture");
-    std::cout << "PASS Plus model " << program.model << " save, DMA idle and held cartridge fetch\n";
+    std::cout << "PASS Plus model " << program.model << " RAM=" << program.ram_size << " save, DMA idle and held cartridge fetch\n";
 }
 
 void load_image(Bench& b, const std::vector<uint8_t>& image, unsigned tail_delay = 0) {
@@ -507,7 +509,7 @@ void reload(const Program& program, const std::filesystem::path& file) {
         b.until([&] { return d.captured; }, 1024, "recapture restored ASIC");
     };
     load();
-    if (program.model == 3) {
+    if (program.model == 3 && program.ram_size == 0x10000) {
         // Abort while a pixel word is stalled at the DDR port. Reset must
         // drain just that transaction without publishing the rest of the slot.
         const unsigned target = ddr_base + (16 + header_size + program.ram_size + 8) / 8;
@@ -524,7 +526,7 @@ void reload(const Program& program, const std::filesystem::path& file) {
                 b.word(0) == UINT64_MAX, "aborted sprite write must leave a poisoned slot");
         load();
     }
-    b.until([&] { return d.save_done; }, 3000000, "publish restored ASIC");
+    b.until([&] { return d.save_done; }, program.ram_size * 32, "publish restored ASIC");
     const auto offset = 16 + header_size + program.ram_size + 8;
     compare(b.slot.data() + offset, program.chunk.data(), chunk_size, "restored CPC+ payload");
     // CPU header may advance through a few NOPs before the second capture,
@@ -542,7 +544,7 @@ void reload(const Program& program, const std::filesystem::path& file) {
     compare(restored + 0x58, payload.data() + 0x58, 0x13, "restored PPI and PSG registers");
     b.until([&] { return !d.cpu_halt_n; }, 100000, "resume from upper cartridge ROM");
     equal_byte(b.ram[0xa121], 0x6c, "reloaded continuation", 0xa121);
-    std::cout << "PASS Plus model " << program.model << " host-file reload and continuation\n";
+    std::cout << "PASS Plus model " << program.model << " RAM=" << program.ram_size << " host-file reload and continuation\n";
 }
 
 unsigned r0_write_position(Bench& b) {
@@ -613,10 +615,10 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    if (argc != 4) return 2;
+    if (argc != 4 && argc != 5) return 2;
     const unsigned model = std::stoul(argv[2]);
     try {
-        Program program(model);
+        Program program(model, argc == 5 && std::string(argv[4]) == "512k");
         if (std::string(argv[1]) == "save") save(program, argv[3]);
         else if (std::string(argv[1]) == "reload") reload(program, argv[3]);
         else return 2;

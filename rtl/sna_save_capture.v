@@ -26,7 +26,7 @@ module sna_save_capture
 	input          snapshot_ready, // Plus DMA is between scanline transactions
 	input          plus_mode,
 	input [1035:0] plus_live,      // raw ASIC and MMU FFs, excluding sprite pixel RAM
-	input          rampage_ok,     // MMU RAMpage == 3 (no expansion page mapped)
+	input          rampage_ok,     // selected page fits in the snapshot
 	input          release_req,    // one-clock pulse from the stream (4b) or the test
 	input          insn_start,     // T80pa INSN_START
 	input          halt_n,         // T80pa halt_n
@@ -204,8 +204,8 @@ module sna_save_capture
 						hold      <= 1'b0;
 						state     <= S_IDLE;
 					end else if (insn_start_rising && !rampage_ok) begin
-						// The program paged in expansion RAM between request and
-						// boundary; the 128K dump would no longer match the header.
+						// The program selected a page outside the dump
+						// after the request and before this boundary.
 						refused <= 1'b1;
 						state   <= S_IDLE;
 					end else if (state == S_ALIGN || insn_start_rising) begin

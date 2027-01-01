@@ -244,16 +244,16 @@ module b18_save_admission_test;
         #1;
         check_control("Plus Multiface");
         mf2_en = 1'b0;
-        // The MMU exposes the physical 64K page. Only page 3 is dumped.
-        snap_mmu_rampage = 5'd4;
+        // The MMU exposes the physical 64K page. The dump includes pages 3 through 10.
+        snap_mmu_rampage = 5'd11;
         request_save();
-        check(refused && !busy, "Plus cannot save a higher expansion page");
+        check(refused && !busy, "Plus cannot save page 8 on a 1M card");
         instruction_boundary();
         release_save();
-        snap_mmu_rampage = 5'd3;
+        snap_mmu_rampage = 5'd10;
         request_save();
         instruction_boundary();
-        check(captured && save_hold, "Plus may save the first expansion page");
+        check(captured && save_hold, "Plus may save expansion page 7");
         release_save();
 
         cart_mem_req = 1'b0;

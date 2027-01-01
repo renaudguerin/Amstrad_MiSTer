@@ -72,7 +72,7 @@ class Harness {
         dut.mux_reset = 0;
         dut.init = 1;
         dut.start = 0;
-        dut.ram128 = 1;
+        dut.plus_mode = 0;
         dut.bank = 0;
         for (int i = 0; i < 64; ++i) dut.header[i] = 0;
 
@@ -105,6 +105,11 @@ class Harness {
         const int byte_idx = offset % 4;
         const uint32_t mask = ~(0xFFU << (byte_idx * 8));
         dut.header[word_idx] = (dut.header[word_idx] & mask) | (static_cast<uint32_t>(val) << (byte_idx * 8));
+    }
+
+    void set_ram_kb(unsigned kb) {
+        set_header_byte(0x6b, kb & 255);
+        set_header_byte(0x6c, kb >> 8);
     }
 
     uint8_t get_header_byte(uint8_t offset) const {
@@ -228,7 +233,7 @@ class Harness {
 // Case 1: 128K publication.
 // Paper-derived expectations:
 // - SDRAM bank 1, pages 8-15 preload: byte = (page * 37 + offset * 11 + 5) & 0xFF.
-// - Header byte o = o ^ 0x5A (256 bytes = 32 64-bit words).
+// - Header byte o = o ^ 0x5A except the 128K dump size in 6B..6C.
 // - Publication order:
 //     1. First DDR write: word 0 = 64'hFFFF_FFFF_FFFF_FFFF (invalid generation).
 //     2. Exactly 0x4020 payload words (words 2 .. 0x4021), each written once.
@@ -254,7 +259,7 @@ void test_case_1_128k(Harness &h, TestState &test) {
         h.set_header_byte(o, static_cast<uint8_t>(o ^ 0x5AU));
     }
 
-    h.dut.ram128 = 1;
+    h.set_ram_kb(128);
     h.dut.bank   = 1;
 
     // Start save
@@ -308,7 +313,7 @@ void test_case_1_128k(Harness &h, TestState &test) {
     for (uint32_t o = 0; o < 256; ++o) {
         const uint32_t word_addr = BASE_WORD + 2 + (o / 8);
         const uint8_t byte_val = static_cast<uint8_t>((h.ddr3_memory[word_addr] >> ((o % 8) * 8)) & 0xFFU);
-        if (byte_val != (o ^ 0x5A)) {
+        if (byte_val != h.get_header_byte(o)) {
             content_ok = false;
             break;
         }
@@ -337,7 +342,7 @@ void test_case_1_128k(Harness &h, TestState &test) {
 // ============================================================================
 // Case 2: 64K publication.
 // Paper-derived expectations:
-// - ram128 = 0 on bank 0.
+// - 64K on bank 0.
 // - Word 1 = {32'd0, 32'h4040} (file size in 32-bit words: 0x10100 / 4).
 // - Exactly 0x2020 payload words (32 header words + 8192 RAM words for pages 8-11).
 // - No SDRAM ACTIVE command to pages 12-15 of bank 0 during the save.
@@ -362,7 +367,7 @@ void test_case_2_64k(Harness &h, TestState &test) {
         }
     }
 
-    h.dut.ram128 = 0;
+    h.set_ram_kb(64);
     h.dut.bank   = 0;
 
     h.dut.start = 1;
@@ -434,7 +439,7 @@ void test_case_3_ddr_stalls(Harness &h, TestState &test) {
         h.set_header_byte(o, static_cast<uint8_t>(o ^ 0x5AU));
     }
 
-    h.dut.ram128 = 1;
+    h.set_ram_kb(128);
     h.dut.bank   = 1;
 
     std::mt19937 rng(42);
@@ -520,7 +525,7 @@ void test_case_4_fairness_refresh(Harness &h, TestState &test) {
     h.sdram_commands.clear();
     h.ddr_writes.clear();
 
-    h.dut.ram128 = 1;
+    h.set_ram_kb(128);
     h.dut.bank   = 1;
 
     h.dut.start = 1;
@@ -662,7 +667,7 @@ void test_case_5_mux_second_master(Harness &h, TestState &test) {
     for (int i = 0; i < 4; ++i) h.tick();
 
     // While write 4 is stalled, trigger save
-    h.dut.ram128 = 0; // 64K for quicker test
+    h.set_ram_kb(64); // 64K for quicker test
     h.dut.bank   = 0;
     h.dut.start  = 1;
     h.tick();
@@ -745,7 +750,9 @@ void test_case_6_start_active_and_reset_quiesce(Harness &h, TestState &test) {
     std::cout << "[Case 6] Start while active ignored & reset quiesce\n";
 
     // Part A: Start while active ignored
-    h.dut.ram128 = 0;
+    h.sdram_store(0, 0x20000, 0x71);
+    h.sdram_store(1, 0x20000, 0x83);
+    h.set_ram_kb(64);
     h.dut.bank   = 0;
     h.dut.start  = 1;
     h.tick();
@@ -753,8 +760,7 @@ void test_case_6_start_active_and_reset_quiesce(Harness &h, TestState &test) {
 
     test.check(h.dut.active, "Case 6: save is active");
 
-    // Issue second start with conflicting parameters
-    h.dut.ram128 = 1;
+    // The captured header stays stable. Change the requested SDRAM bank.
     h.dut.bank   = 1;
     h.dut.start  = 1;
     h.tick();
@@ -766,9 +772,9 @@ void test_case_6_start_active_and_reset_quiesce(Harness &h, TestState &test) {
         h.tick();
     }
     test.check(timeout > 0, "Case 6A: did not time out");
-    // Should have saved 64K (not 128K) because second start was ignored
-    test.check(h.ddr3_memory[BASE_WORD + 1] == 0x0000000000004040ULL,
-               "Case 6A: second start while active was ignored (length is 64K)");
+    // The writer must keep reading the original bank.
+    test.check((h.ddr3_memory[BASE_WORD + 2 + 32] & 255) == 0x71,
+               "Case 6A: second start while active was ignored (still bank 0)");
 
     // Part B: Reset during stalled DDR write
     // Start a new save
@@ -821,7 +827,7 @@ void test_case_6_start_active_and_reset_quiesce(Harness &h, TestState &test) {
     // case 1 (1), case 2 (2), case 3 (3), case 4 (4), case 5 (5), case 6A (6);
     // the save aborted by the reset in 6B never publishes a generation. The
     // next completed save must therefore publish 7.
-    h.dut.ram128 = 0;
+    h.set_ram_kb(64);
     h.dut.bank   = 0;
     h.dut.start  = 1;
     h.tick();
@@ -934,7 +940,7 @@ void test_case_7_cart_port_handover(Harness &h, TestState &test) {
     h.sdram_store(1, 0x020000, 0x3C);
 
     auto start_stream = [&]() {
-        h.dut.ram128 = 1;
+        h.set_ram_kb(128);
         h.dut.bank   = 1;
         h.dut.start  = 1;
         h.tick();
@@ -1026,6 +1032,70 @@ void test_case_7_cart_port_handover(Harness &h, TestState &test) {
     for (int i = 0; i < 32; ++i) h.tick();
 }
 
+// SNA v3: nine contiguous RAM pages and optionally CPC+.
+// The fixture marks the sprite and ASIC regions with separate byte values.
+void expanded_save(TestState &test, bool plus, bool interrupt) {
+    Harness h;
+    h.initialize(test);
+    h.dut.bank = plus ? 0 : 2;
+    h.dut.plus_mode = plus;
+    h.set_header_byte(0x41, 0x3c);
+    h.set_ram_kb(576);
+    std::vector<uint8_t> expected(256);
+    expected[0x41] = 0x3c;
+    expected[0x6b] = 0x40;
+    expected[0x6c] = 0x02;
+    for (unsigned page = 0; page <= 8; ++page) {
+        for (unsigned i = 0; i < 65536; ++i) {
+            uint8_t value = page * 37 + (i >> 8) * 13 + i;
+            h.sdram_store(h.dut.bank, 0x20000 + page*65536 + i, value);
+            expected.push_back(value);
+        }
+    }
+    if (plus) {
+        expected.insert(expected.end(), {'C','P','C','+',0xf8,8,0,0});
+        expected.insert(expected.end(), 2048, 0x5a);
+        expected.insert(expected.end(), 0x8f8-2048, 0x69);
+    }
+
+    auto start = h.cycles;
+    h.dut.start = 1;
+    h.tick();
+    h.dut.start = 0;
+    while (h.dut.active && h.cycles - start < 30000000) {
+        if (interrupt && h.dut.ddram_we && h.dut.ddram_addr > BASE_WORD + 0x5000) {
+            h.dut.ddram_busy = 1;
+            h.tick();
+            h.dut.stream_reset = 1;
+            h.tick();
+            h.dut.ddram_busy = 0;
+            h.tick();
+            h.dut.stream_reset = 0;
+            for (int i = 0; i < 32; ++i) h.tick();
+            test.check(!h.dut.active && !h.dut.done && h.ddr3_memory.at(BASE_WORD) == UINT64_MAX &&
+                       !h.ddr3_memory.count(BASE_WORD+1), "reset during expanded RAM leaves an invalid slot");
+            return;
+        }
+        h.dut.ddram_busy = plus && h.cycles % 29 < 9;
+        h.tick();
+    }
+    test.check(!interrupt, "writer reached expanded RAM reset point");
+    test.check(h.dut.done && h.ddr_writes.size() == expected.size()/8 + 3 &&
+               h.ddr3_memory[BASE_WORD+1] == expected.size()/4 &&
+               h.ddr_writes.back().addr == BASE_WORD && h.ddr_writes.back().data == 1,
+               plus ? "576K Plus publication length and generation" : "576K classic publication length and generation");
+    if (h.ddr_writes.size() != expected.size()/8 + 3) return;
+    for (unsigned i = 0; i < expected.size(); ++i) {
+        const auto &w = h.ddr_writes[1 + i/8];
+        if (w.addr != BASE_WORD + 2 + i/8 || uint8_t(w.data >> (i%8*8)) != expected[i]) {
+            test.check(false, "576K publication mismatch at byte " + std::to_string(i));
+            break;
+        }
+    }
+    std::cout << "576K " << (plus ? "Plus with DDR stalls" : "classic")
+              << " bytes=" << expected.size() << " clocks=" << h.cycles - start << '\n';
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1044,6 +1114,9 @@ int main(int argc, char **argv) {
         return test.failures == 0 ? 0 : 1;
     }
 
+    expanded_save(test, false, false);
+    expanded_save(test, true, false);
+    expanded_save(test, false, true);
     test_case_1_128k(h, test);
     test_case_2_64k(h, test);
     test_case_3_ddr_stalls(h, test);

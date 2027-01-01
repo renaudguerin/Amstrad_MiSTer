@@ -13,7 +13,7 @@ module b18_snapshot_top #(
     input pause,
     input [1:0] filter_request,
     input [1:0] model,
-    input expansion64,
+    input [1:0] expansion,
     input [1:0] crtc_type,
     input early_ga,
     input save_req, sna_download, load_wr,
@@ -101,7 +101,7 @@ module b18_snapshot_top #(
         .plus_model(PLUS_SAVE ? model : 2'd0),
         .plus_mode(), .ram_128k(plus_ram128), .has_fdc(), .has_tape(plus_has_tape)
     );
-    wire save_ram128 = PLUS_SAVE ? plus_ram128 : (expansion64 || mem_bank == 2'd0);
+    wire [1:0] banked_ram = |expansion ? expansion : {1'b0, PLUS_SAVE ? plus_ram128 : mem_bank == 0};
     wire spr_rd;
     wire [10:0] spr_addr;
     wire [7:0] spr_rdata;
@@ -134,12 +134,11 @@ module b18_snapshot_top #(
     // The C++ RAM retires each accepted byte on this edge, so no physical
     // SDRAM queue/drain remains outstanding beyond load_mem_wr.
     wire [15:0] sna_mem_size;
-    wire [15:0] std_mem_size = sna_mem_size > 16'd128 ? 16'd128 : sna_mem_size;
     wire [24:0] payload_addr = load_addr - 25'h100;
-    wire [24:0] chunk_start = 25'h100 + {std_mem_size[14:0], 10'd0};
+    wire [24:0] chunk_start = 25'h100 + {sna_mem_size[14:0], 10'd0};
     assign load_mem_wr = sna_download && load_wr && load_addr >= 25'h100 &&
-                         load_addr < chunk_start && {9'd0, payload_addr[16:10]} < std_mem_size;
-    assign load_mem_addr = {9'd8 + {6'd0, payload_addr[16:14]}, payload_addr[13:0]};
+                         load_addr < chunk_start && load_addr < 25'h90100;
+    assign load_mem_addr = 23'h020000 + {3'b0, payload_addr[19:0]};
     assign load_mem_bank = sna_hdr_model;
     wire header_wr = sna_download && load_wr && load_addr < 25'h100;
     wire [211:0] sna_cpu_dir;
@@ -266,28 +265,16 @@ sna_cpu_header sna_cpu_header
     wire plus_asic_reset = PLUS_SAVE && (reset_btn || (sna_download && !sna_download_d));
 
     if (PLUS_SAVE) begin : plus_io
-        // Test transport exposes only the uncompressed CPC+ path. Deliver
-        // accepted bytes through the same one-clock staging as Amstrad.sv.
-        reg [31:0] tag, chunk_size;
-        reg chunk_start_pulse = 1'b0, chunk_wr = 1'b0;
-        reg [7:0] chunk_data;
-        wire [24:0] chunk_offset = load_addr - chunk_start;
-        always @(posedge clk) begin
-            chunk_start_pulse <= 1'b0;
-            chunk_wr <= 1'b0;
-            if (sna_download && load_wr && load_addr >= chunk_start) begin
-                if (chunk_offset < 25'd4)
-                    tag <= {tag[23:0], load_data};
-                else if (chunk_offset < 25'd8) begin
-                    chunk_size <= {load_data, chunk_size[31:8]};
-                    if (chunk_offset == 25'd7 && tag == "CPC+")
-                        chunk_start_pulse <= 1'b1;
-                end else if (tag == "CPC+" && {7'd0, chunk_offset} - 32'd8 < chunk_size) begin
-                    chunk_wr <= 1'b1;
-                    chunk_data <= load_data;
-                end
-            end
-        end
+        // The writer appends CPC+ immediately after the declared dump.
+        wire chunk_start_pulse, chunk_wr;
+        wire [7:0] chunk_data;
+        sna_chunks chunks (
+            .clk(clk), .start(sna_download && !sna_download_d), .can_promote(1'b1),
+            .download(sna_download), .wr(load_wr && sna_v3 && load_addr >= chunk_start),
+            .data(load_data), .mem_ready(1'b1), .mem_wr(), .mem_addr(), .mem_data(),
+            .repeat_pending(), .abort_load(), .ram_required(),
+            .cpc_plus_start(chunk_start_pulse), .cpc_plus_wr(chunk_wr), .cpc_plus_data(chunk_data)
+        );
 
         plus_sna_parser parser (
             .clk(clk), .reset(reset_btn), .sna_download(sna_download),
@@ -485,7 +472,7 @@ sna_cpu_header sna_cpu_header
         .vram_addr(video_addr),
         .vram_ready(1'b1),
         .rom_lookup(), .rom_slot(), .rom_present(1'b0),
-        .banked_ram({1'b0, save_ram128}),
+        .banked_ram(banked_ram),
         .mem_addr(mem_addr),
         .mem_rd(mb_mem_rd),
         .mem_wr(mb_mem_wr),
@@ -554,7 +541,7 @@ sna_hw_header save_hw_header
 	.ga_hcnt(snap_ga_hcnt),
 	.ga_int_n(snap_ga_int_n),
 
-	.mmu_rammap(snap_mmu_rammap),
+	.mmu_ram_config({snap_mmu_rampage[2:0] - 3'd3, snap_mmu_rammap}),
 	.mmu_rom_select_shadow(PLUS_SAVE ? snap_plus_romsel : snap_mmu_rom_select_shadow),
 
 	.crtc_addr(snap_crtc_addr),
@@ -580,7 +567,7 @@ sna_hw_header save_hw_header
 	.printer_data(snap_printer_data),
 	.model(active_model),
 	.plus_model(PLUS_SAVE ? model : 2'd0),
-	.ram128(save_ram128),
+	.banked_ram(banked_ram),
 	.crtc_type(active_crtc),
 	.fdc_motor(1'b0),
 	.fdc_pcn_a(8'd0),
@@ -659,7 +646,7 @@ sna_hw_header save_hw_header
         .snapshot_ready(!PLUS_SAVE || snap_dma_idle),
         .plus_mode(PLUS_SAVE), .plus_live({snap_asic, snap_plus_mapping}),
         .plus_state(saved_plus_state),
-        .rampage_ok(snap_mmu_rampage == 5'd3),
+        .rampage_ok(snap_mmu_rampage < 5'd11),
         .release_req(save_done),
         .insn_start(cpu_insn_start), .halt_n(cpu_halt_n),
         .cpu_reg(cpu_reg), .hw_hdr(hw_header), .hold(save_hold),
@@ -671,7 +658,7 @@ sna_hw_header save_hw_header
     wire ddr_request;
     sna_save_stream stream (
         .clk(clk), .reset(save_abort), .start(captured),
-        .ram128(save_ram128), .bank(mem_bank), .header(save_header),
+        .bank(mem_bank), .header(save_header),
         .plus_mode(PLUS_SAVE), .spr_rd(spr_rd), .spr_addr(spr_addr), .spr_rdata(spr_rdata),
         .asic_word_index(asic_word_index), .asic_word_data(asic_word),
         .clkref(ce_ref), .cart_req(save_cart_req), .cart_bank(save_cart_bank),

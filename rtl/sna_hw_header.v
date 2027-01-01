@@ -10,7 +10,7 @@
 //    0x2F-0x3E  GA palette pens 0-15 (hardware colours)
 //    0x3F       GA border colour (hardware colour)
 //    0x40       GA multi-configuration register (0x80 | {hromen, lromen, mode})
-//    0x41       RAM configuration ({5'b0, RAMmap} with banked RAM, 0 otherwise)
+//    0x41       RAM configuration (page and map, 0 without banked RAM)
 //    0x42       CRTC register select (0-31)
 //    0x43-0x54  CRTC registers R0-R17 (R16, R17 = 0 on discrete CRTCs)
 //    0x55       ROM selection (last byte written)
@@ -20,7 +20,7 @@
 //    0x59       PPI control register (bit 7 forced to 1)
 //    0x5A       PSG register select (low nibble 0-15)
 //    0x5B-0x6A  PSG registers 0-15
-//    0x6B-0x6C  Memory size in KB (little endian: 128 with banked RAM, 64 otherwise)
+//    0x6B-0x6C  Memory size in KB (little endian: 64, 128 or 576)
 //    0x6D       CPC type (0=464, 1=664, 2=6128, 4=6128+, 5=464+, 6=GX4000)
 //    0x6E-0x9B  Unused (set to 0)
 //    0x9C       FDD motor drive state (0=off, 1=on)
@@ -56,7 +56,7 @@ module sna_hw_header
 	input          ga_int_n,
 
 	// MMU observations
-	input  [2:0]   mmu_rammap,
+	input  [5:0]   mmu_ram_config,
 	input  [7:0]   mmu_rom_select_shadow,
 
 	// CRTC observations
@@ -86,7 +86,7 @@ module sna_hw_header
 	input  [7:0]   printer_data,
 	input  [1:0]   model,
 	input  [1:0]   plus_model,
-	input          ram128,
+	input  [1:0]   banked_ram,     // 0 none, 1 64K, 2 512K, 3 1M
 	input  [1:0]   crtc_type,  // classic motherboard encoding, 3 selects Type 4
 	input          fdc_motor,
 	input  [7:0]   fdc_pcn_a,
@@ -121,7 +121,7 @@ module sna_hw_header
 		hdr[(8'h40 - 8'h2E)*8 +: 8] = {1'b1, 2'b00, 1'b0, ga_hromen, ga_lromen, ga_mode};
 
 		// 41: RAM config
-		hdr[(8'h41 - 8'h2E)*8 +: 8] = ram128 ? {5'b00000, mmu_rammap} : 8'h00;
+		hdr[(8'h41 - 8'h2E)*8 +: 8] = |banked_ram ? {2'b00, mmu_ram_config} : 8'h00;
 
 		// 42: CRTC register select
 		hdr[(8'h42 - 8'h2E)*8 +: 8] = {3'b000, crtc_addr};
@@ -154,11 +154,9 @@ module sna_hw_header
 			hdr[(32'h5B + i - 32'h2E)*8 +: 8] = psg_regs[i*8 +: 8];
 		end
 
-		// 6B: Memory size low byte
-		hdr[(8'h6B - 8'h2E)*8 +: 8] = ram128 ? 8'd128 : 8'd64;
-
-		// 6C: Memory size high byte
-		hdr[(8'h6C - 8'h2E)*8 +: 8] = 8'd0;
+		// The flat dump covers at most the first 512K of banked RAM.
+		hdr[(8'h6B - 8'h2E)*8 +: 16] = banked_ram[1] ? 16'd576 :
+		                                 banked_ram[0] ? 16'd128 : 16'd64;
 
 		// 6D: CPC type (0=464, 1=664, 2=6128, 4=6128+, 5=464+, 6=GX4000)
 		case (plus_model)

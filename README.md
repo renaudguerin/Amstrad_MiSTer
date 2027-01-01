@@ -121,7 +121,11 @@ The CPC 6128 and 6128 Plus now start with **128 KB** by default. The official co
 
 All five CRTC types support loading and saving standard **SNA v3** snapshots with no private fields (classic models including CRTC 4 use the classic SNA format; Plus and GX4000 snapshots include the standard `CPC+` chunk). Select and apply the matching classic CRTC type before restoring a classic snapshot for the closest video timing.
 
-**Developer → Save snapshot** captures the machine into DDR3. Stock MiSTer Main cannot write the file to the SD card yet, so either retrieve it over SSH with the included [host script](scripts/hardware-loop/sna_pull.py), or use the optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229) to save directly to `saves/Amstrad/`. See [Snapshot details](docs/README.md#snapshots).
+The core saves **64, 128 or 576 KB** of RAM in one continuous block. It also loads snapshots that split RAM into memory chunks. Older builds of this core restore only the first 128 KB of a 576 KB snapshot. On a 1 MB card, the upper 512 KB is never saved. The core refuses to save while a page in that half is selected.
+
+Saving 576 KB freezes the machine for about a quarter of a second. Avoid saving during disk or tape activity.
+
+**Developer → Save snapshot** captures the machine into DDR3. The optional [test build of MiSTer Main](https://github.com/renaudguerin/Main_MiSTer/releases/tag/amstrad-test-20261229) can save snapshots with 64 or 128 KB of RAM directly to `saves/Amstrad/`. Saving more RAM to SD requires a newer test build than `amstrad-test-20261229`. Use [`sna_pull.py`](scripts/hardware-loop/sna_pull.py) over SSH for larger snapshots on the linked release, or for any snapshot on stock Main. See [Snapshot details](docs/README.md#snapshots).
 
 ## Bug reports, building and credits
 

@@ -1985,11 +1985,10 @@ wire save_admit = !reset && !ioctl_download && !sna_hold &&
 // Abort before a load or reset can change memory being dumped. Plus ASIC
 // reset can precede CPU reset or occur during a ROM/Dandanator download.
 wire save_abort = reset | sna_download | (plus_mode && plus_asic_reset);
-// Standard dumps cover the base 64K and at most the first banked page.
-// The MMU ignores both writes and restored maps without banked RAM.
-wire save_ram128 = |banked_ram;
 wire save_has_fdc = !plus_mode || plus_has_fdc;
-wire save_rampage_ok = snap_mmu_rampage == 5'd3;
+// SNA byte 41 numbers the eight banked pages from physical page 3.
+// It has no bit for the upper 512K of a 1M card, which the dump omits.
+wire save_rampage_ok = snap_mmu_rampage < 5'd11;
 
 wire [8*135-1:0] save_hw_hdr;
 wire [2047:0]    save_header;
@@ -2010,7 +2009,7 @@ sna_hw_header save_hw_header
 	.ga_hcnt(snap_ga_hcnt),
 	.ga_int_n(snap_ga_int_n),
 
-	.mmu_rammap(snap_mmu_rammap),
+	.mmu_ram_config({snap_mmu_rampage[2:0] - 3'd3, snap_mmu_rammap}),
 	.mmu_rom_select_shadow(plus_mode ? snap_plus_romsel : snap_mmu_rom_select_shadow),
 
 	.crtc_addr(snap_crtc_addr),
@@ -2036,7 +2035,7 @@ sna_hw_header save_hw_header
 	.printer_data(snap_printer_data),
 	.model(model),
 	.plus_model(plus_model),
-	.ram128(save_ram128),
+	.banked_ram(banked_ram),
 	.crtc_type(classic_crtc_type),
 	.fdc_motor(save_has_fdc && motor),
 	.fdc_pcn_a(save_has_fdc ? snap_pcn_a : 8'd0),
@@ -2083,13 +2082,12 @@ wire [28:0] save_ddr_addr;
 wire [63:0] save_ddr_din;
 wire  [7:0] save_ddr_be, save_ddr_burstcnt;
 
-// The stream latches the running model's RAM bank and size on start.
+// The stream latches the RAM bank on start and takes the dump size from the captured header.
 sna_save_stream save_stream
 (
 	.clk(clk_sys),
 	.reset(save_abort),
 	.start(save_captured),
-	.ram128(save_ram128),
 	.plus_mode(plus_mode),
 	.spr_rd(save_spr_rd),
 	.spr_addr(save_spr_addr),

@@ -4,22 +4,20 @@
 Pulls a classic or Plus SNA snapshot published by the running core into a DDR3 slot at
 0x3E000000 via SSH and /dev/mem mmap.
 
-It works with any MiSTer Main. A Main with Amstrad snapshot support also writes the
-same image to the SD card when the core asks for it.
+It works with any MiSTer Main. Direct SD saves of more than 128 KiB of RAM
+require a Main with expanded Amstrad snapshot support.
 
 Publication layout in DDR3 (64-bit little-endian words):
     +0x00 (word 0): generation {32'd0, gen} with gen in 1..0xFFFFFFFE.
                     0xFFFFFFFFFFFFFFFF indicates publication in progress / invalid.
-    +0x08 (word 1): {32'd0, file_bytes / 4}. Legal values:
-                    0x8040 (128K snapshot, 0x20100 bytes)
-                    0x4040 (64K snapshot, 0x10100 bytes)
-                    0x8280 / 0x4280 (128K / 64K with a 0x900-byte CPC+ chunk)
+    +0x08 (word 1): {32'd0, file_bytes / 4} for 64, 128 or 576 KiB of RAM,
+                    with an additional 0x900-byte CPC+ chunk on Plus.
     +0x10 onward:   the .sna file bytes in order (256-byte header, then RAM).
 
 File header checks:
     bytes 0-7:      "MV - SNA"
     byte 0x10:      3 (SNA v3)
-    bytes 0x6B-0x6C: memory size in KiB (128 or 64, matching the slot length).
+    bytes 0x6B-0x6C: flat dump size in KiB (64, 128 or 576).
     Plus only: matching model and CRTC type 3, followed by a CPC+ chunk after RAM.
 """
 
@@ -50,12 +48,16 @@ DEFAULT_RETRY_DELAY = 0.1
 DEFAULT_POLL_INTERVAL = 1.0
 
 # Legal length values in word 1 (in 32-bit words)
-LEN_WORDS_128K = 0x8040  # 0x20100 bytes (131328) -> 128 KB RAM + 256 B header
-LEN_WORDS_64K = 0x4040   # 0x10100 bytes (65792)  -> 64 KB RAM + 256 B header
-LEN_WORDS_PLUS_128K = 0x8280  # 128 KiB RAM + 256 B header + 0x900 B CPC+ chunk
-LEN_WORDS_PLUS_64K = 0x4280   # 64 KiB RAM + 256 B header + 0x900 B CPC+ chunk
-PLUS_LEN_WORDS = (LEN_WORDS_PLUS_128K, LEN_WORDS_PLUS_64K)
-LEGAL_LEN_WORDS = (LEN_WORDS_128K, LEN_WORDS_64K, *PLUS_LEN_WORDS)
+HEADER_BYTES = 256
+CPC_PLUS_BYTES = 8 + 0x8F8
+LEN_WORDS_64K = (HEADER_BYTES + 64 * 1024) // 4
+LEN_WORDS_128K = (HEADER_BYTES + 128 * 1024) // 4
+LEN_WORDS_576K = (HEADER_BYTES + 576 * 1024) // 4
+LEN_WORDS_PLUS_64K = LEN_WORDS_64K + CPC_PLUS_BYTES // 4
+LEN_WORDS_PLUS_128K = LEN_WORDS_128K + CPC_PLUS_BYTES // 4
+LEN_WORDS_PLUS_576K = LEN_WORDS_576K + CPC_PLUS_BYTES // 4
+PLUS_LEN_WORDS = (LEN_WORDS_PLUS_64K, LEN_WORDS_PLUS_128K, LEN_WORDS_PLUS_576K)
+LEGAL_LEN_WORDS = (LEN_WORDS_64K, LEN_WORDS_128K, LEN_WORDS_576K, *PLUS_LEN_WORDS)
 
 SNA_SIGNATURE = b"MV - SNA"
 SNA_VERSION = 3
@@ -167,7 +169,7 @@ def parse_slot_header(data: bytes) -> SlotHeader:
 def validate_sna_payload(payload: bytes, len_words: int) -> None:
     """Validate SNA file header contents within the payload.
 
-    Raises NoSnapshotError if the header or CPC+ chunk framing is invalid.
+    Raises NoSnapshotError if the header or chunk framing is invalid.
     """
     expected_len = len_words * 4
     if len(payload) < expected_len:
@@ -180,19 +182,20 @@ def validate_sna_payload(payload: bytes, len_words: int) -> None:
         raise NoSnapshotError(f"no snapshot: byte 0x10 is {payload[0x10]}, expected {SNA_VERSION}")
 
     mem_size_kb = struct.unpack_from("<H", payload, 0x6B)[0]
-    expected_kb = 128 if len_words in (LEN_WORDS_128K, LEN_WORDS_PLUS_128K) else 64
+    plus = len_words in PLUS_LEN_WORDS
+    dump_end = expected_len - (CPC_PLUS_BYTES if plus else 0)
+    expected_kb = (dump_end - HEADER_BYTES) // 1024
     if mem_size_kb != expected_kb:
         raise NoSnapshotError(
             f"no snapshot: memory size {mem_size_kb} KB at 0x6B does not match length 0x{len_words:04X} ({expected_kb} KB)"
         )
 
-    if len_words in PLUS_LEN_WORDS:
+    if plus:
         # A 464 Plus can have a RAM card. The GX4000 is always 64 KB.
-        models = (4, 5) if expected_kb == 128 else (5, 6)
+        models = (4, 5) if expected_kb > 64 else (5, 6)
         if payload[0x6D] not in models or payload[0xA4] != 3:
             raise NoSnapshotError("no snapshot: invalid Plus model or CRTC type")
-        chunk = 0x100 + expected_kb * 1024
-        if payload[chunk:chunk + 8] != struct.pack("<4sI", b"CPC+", 0x8F8):
+        if payload[dump_end:dump_end + 8] != struct.pack("<4sI", b"CPC+", CPC_PLUS_BYTES - 8):
             raise NoSnapshotError("no snapshot: invalid CPC+ chunk header")
 
 

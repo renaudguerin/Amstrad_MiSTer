@@ -25,11 +25,11 @@ def main():
     with TemporaryDirectory() as tmp:
         slot = Path(tmp) / "ddr.bin"
         snapshot = Path(tmp) / "guest.sna"
-        for model in ("1", "2", "3"):
-            subprocess.run([bench, "save", model, slot], check=True)
+        for model, *card in (("1",), ("2",), ("3",), ("3", "512k")):
+            subprocess.run([bench, "save", model, slot, *card], check=True)
             _, payload = pull_snapshot(DdrSlot(slot.read_bytes()), max_retries=1)
             snapshot.write_bytes(payload)
-            subprocess.run([bench, "reload", model, snapshot], check=True)
+            subprocess.run([bench, "reload", model, snapshot, *card], check=True)
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ struct Program {
     void emit(std::initializer_list<uint8_t> b) {bytes.insert(bytes.end(),b);}
     void out(unsigned port,unsigned value) {emit({0x01,uint8_t(port),uint8_t(port>>8),0x3e,uint8_t(value),0xed,0x79});}
     void word(unsigned at,unsigned value) {header[at]=value;header[at+1]=value>>8;}
-    Program(unsigned model,unsigned type,bool banked) {
+    Program(unsigned model,unsigned type,bool banked,bool large) {
         std::copy_n("MV - SNA",8,header.begin());header[0x10]=3;
         emit({0xf3,0x31,0xf0,0xbf}); // DI; SP in base RAM bank 2
         out(0x7f00,0x9e); // mode 2, both ROMs disabled, clear GA interrupt count
@@ -53,7 +53,7 @@ struct Program {
         for(unsigned p=0;p<16;++p) {unsigned c=(p*7+3)&31;out(0x7f00,p);out(0x7f00,0x40|c);header[0x2f+p]=c;}
         out(0x7f00,16);out(0x7f00,0x5b);header[0x3f]=27;
         out(0x7f00,7);header[0x2e]=7;
-        out(0x7f00,0xc4);header[0x41]=banked?4:0; // page 12 at 4000 with banked RAM
+        out(0x7f00,large?0xfc:0xc4);header[0x41]=large?0x3c:banked?4:0; // C4, page 7 or 0
         out(0xdf00,0x2d);header[0x55]=0x2d;
         out(0xef00,0x96);header[0xa1]=0x96; // printer output (unrestored)
         out(0xf700,0x82);header[0x59]=0x82; // A/C outputs, B input
@@ -90,7 +90,7 @@ struct Program {
         header[0x19]=0xd4;header[0x1a]=0x6d;header[0x1b]=header[0x1c]=model==2?0:1;
         word(0x1d,0x468a);word(0x1f,0x579b);word(0x21,0xbff0);word(0x23,capture_pc);header[0x25]=2;
         header[0x26]=0xa5;header[0x27]=0x5a;word(0x28,0x1234);word(0x2a,0x5678);word(0x2c,0x9abc);
-        header[0x40]=0x8e;header[0x6b]=banked?128:64;header[0x6d]=2-model;header[0xa4]=type;
+        header[0x40]=0x8e;word(0x6b,large?576:banked?128:64);header[0x6d]=2-model;header[0xa4]=type;
         header[0xb2]=2; // reset hcnt encoded 00 -> two lines until VSYNC
         if(type==0) {header[0xab]=1;header[0xb0]=0x80;}
         // Type 1's initial VSYNC was drained by the R0=1 preamble,
@@ -103,7 +103,7 @@ struct Bench {
     Vb18_snapshot_top d;
     Bench() { d.fast = 0; d.pause=0;d.filter_request=0; }
     std::vector<uint8_t> memory=std::vector<uint8_t>(4*0x800000,0xff);
-    std::vector<uint8_t> slot=std::vector<uint8_t>(16+0x20100,0xa7);
+    std::vector<uint8_t> slot;
     uint64_t ticks=0,stalls=0,writes=0;
     bool cart_seen=false,stalled=false;
     uint64_t last_data=0;unsigned last_addr=0;
@@ -133,22 +133,25 @@ struct Bench {
 static void bytecheck(unsigned at,unsigned got,unsigned expected,const std::string& stage) {
     require(got==expected,stage+" byte "+hx(at)+" expected="+hx(expected)+" got="+hx(got));
 }
-static void run_case(unsigned model,unsigned type,bool expansion=false) {
+static void run_case(unsigned model,unsigned type,unsigned expansion=0) {
     const bool banked=model==0 || expansion;
-    Bench b;Program p(model,type,banked);auto& d=b.d;
-    d.expansion64=expansion;
-    const unsigned ram_size=banked?0x20000:0x10000;
+    const bool large=expansion==2;
+    Bench b;Program p(model,type,banked,large);auto& d=b.d;
+    d.expansion=expansion;
+    const unsigned ram_size=large?0x90000:banked?0x20000:0x10000;
+    const unsigned file_size=256+ram_size;
+    b.slot.resize(16+file_size,0xa7);
     std::vector<uint8_t> expected(ram_size);
-    for(unsigned bank=0;bank<3;++bank)for(unsigned a=0;a<0x20000;++a)b.memory[b.idx(bank,0x20000+a)]=pattern(bank,a);
+    for(unsigned bank=0;bank<3;++bank)for(unsigned a=0;a<ram_size;++a)b.memory[b.idx(bank,0x20000+a)]=pattern(bank,a);
     for(unsigned a=0;a<ram_size;++a)expected[a]=pattern(model,a);
     for(unsigned a=0;a<p.bytes.size();++a) {b.memory[b.idx(model,a)]=p.bytes[a];b.memory[b.idx(model,0x20000+a)]=p.bytes[a];expected[a]=p.bytes[a];}
-    expected[banked?0x10000:0x4000]=0xa9;expected[0xa100]=0x6c;
+    expected[large?0x80000:banked?0x10000:0x4000]=0xa9;expected[0xa100]=0x6c;
     expected[0xbfee]=0x53;expected[0xbfef]=0xa6; // second PUSH HL overwrites first
     d.model=model;d.crtc_type=type;d.reset_btn=1;b.run(1024);d.reset_btn=0;
     b.until([&]{return d.cpu_insn_start&&d.cpu_addr==p.request_pc;},1000000,"program never reached capture request");
     // The request occurs while INSN_START is high; the controller must wait
     // for the following instruction edge. That next instruction is the NOP.
-    b.putword(0,77);b.putword(8,(ram_size+256)/4);
+    b.putword(0,77);b.putword(8,file_size/4);
     auto before=b.slot;
     d.save_req=1;b.tick();d.save_req=0;
     b.until([&]{return d.captured;},10000,"save not captured");
@@ -158,21 +161,21 @@ static void run_case(unsigned model,unsigned type,bool expansion=false) {
     require(b.word(0)==UINT64_MAX,"host must see invalid generation during stream");
     // Capture a host read begun under the old header and copying mid-publication.
     auto torn=b.slot;std::copy_n(before.begin(),16,torn.begin());
-    b.until([&]{return d.save_done;},5000000,"save did not finish");
+    b.until([&]{return d.save_done;},ram_size*32,"save did not finish");
     require(b.stalls>100,"DDR stall stimulus did not exercise writer");
-    require(b.word(0)==1 && b.word(8)==(ram_size+256)/4,"final publication words");
+    require(b.word(0)==1 && b.word(8)==file_size/4,"final publication words");
     require(!std::equal(before.begin(),before.begin()+16,b.slot.begin()),"overlapping host read was not invalidated");
     for(unsigned i=0;i<256;++i) bytecheck(i,b.slot[16+i],p.header[i],"published header");
-    for(unsigned i=0;i<ram_size;++i)bytecheck(i,b.slot[272+i],expected[i],"published RAM");
+    for(unsigned i=0;i<ram_size;++i)bytecheck(i,b.slot.at(16+256+i),expected[i],"published RAM");
     // Preserve real RTL publication samples for the production Python host reader.
-    const std::string stem="obj_dir/b18_snapshot/model"+std::to_string(model)+"-type"+std::to_string(type)+(expansion?"-expanded":"");
+    const std::string stem="obj_dir/b18_snapshot/model"+std::to_string(model)+"-type"+std::to_string(type)+(large?"-576k":expansion?"-expanded":"");
     auto dump=[&](const std::string& suffix,const std::vector<uint8_t>& v) {std::ofstream f(stem+suffix,std::ios::binary);f.write(reinterpret_cast<const char*>(v.data()),v.size());require(bool(f),"write host samples");};
     dump("-before.bin",before);dump("-torn.bin",torn);dump("-final.bin",b.slot);
     // Destroy every RAM byte first: a no-op reload must fail the comparison.
     for(unsigned a=0;a<ram_size;++a)b.memory[b.idx(model,0x20000+a)]=uint8_t(expected[a]^0xff);
     d.model=(model+1)%3; // header selection must override the initial menu bank
     d.sna_download=1;b.run(4);
-    for(unsigned i=0;i<ram_size+256;++i) {d.load_wr=1;d.load_addr=i;d.load_data=b.slot[16+i];b.tick();d.load_wr=0;b.tick();}
+    for(unsigned i=0;i<file_size;++i) {d.load_wr=1;d.load_addr=i;d.load_data=b.slot[16+i];b.tick();d.load_wr=0;b.tick();}
     d.sna_download=0;
     b.until([&]{return d.sna_load;},256,"no apply pulse");
     require(!d.owner_reset&&d.sna_hold,"production apply must release reset and hold execution");b.tick();
@@ -246,8 +249,9 @@ int main(int argc,char** argv) {
     try {
         first_fetch_after_cold_restore();
         for(unsigned model=0;model<3;++model)for(unsigned type=0;type<2;++type)run_case(model,type);
-        run_case(2,1,true); // 464 with an external 64K card
+        run_case(2,1,2); // 464 with C4 mapping page 7 of a 512K card
+        run_case(2,1,1); // 464 with an external 64K card
     }
     catch(const std::exception& e) {std::cerr<<"FAIL B18: "<<e.what()<<"\n";return 1;}
-    std::cout<<"B18 snapshot: PASS cold first fetch and 7 classic capture/restore cases\n";return 0;
+    std::cout<<"B18 snapshot: PASS cold first fetch and 8 classic capture/restore cases\n";return 0;
 }

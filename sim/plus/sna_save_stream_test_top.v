@@ -15,7 +15,7 @@ module sna_save_stream_test_top
 
 	// Stream control
 	input                 start,
-	input                 ram128,
+	input                 plus_mode,
 	input          [1:0]  bank,
 	input       [2047:0]  header,
 	output                done,
@@ -208,11 +208,10 @@ module sna_save_stream_test_top
 		.clk(clk),
 		.reset(effective_stream_reset),
 		.start(start),
-		.ram128(ram128),
 		.bank(bank),
 		.header(header),
-		.plus_mode(1'b0), .spr_rd(), .spr_addr(), .spr_rdata(8'd0),
-		.asic_word_index(), .asic_word_data(64'd0),
+		.plus_mode(plus_mode), .spr_rd(), .spr_addr(), .spr_rdata(8'h5A),
+		.asic_word_index(), .asic_word_data({8{8'h69}}),
 		.clkref(clkref),
 		.cart_req(cart_req),
 		.cart_bank(cart_bank),
