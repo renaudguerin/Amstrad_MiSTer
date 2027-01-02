@@ -379,6 +379,9 @@ function [15:0] TRANSFER_SIZE;
 	end
 endfunction
 
+// READ TRACK takes the field length from the command, even across an
+// on-disk CRC, the following gap or another ID.
+reg [7:0] i_n;
 wire [1:0] hfe_loaded;
 for (genvar i=0; i<2; i++) begin : hfe_drive
 	assign hfe_loaded[i] = image_hfe[i] && image_ready[i] && !image_trackinfo_dirty[i];
@@ -398,7 +401,8 @@ u765_hfe track (
 );
 
 u765_mfm fields (
-	.clk_sys, .reset(restart), .ce, .cell_valid, .cell_bit, .take_data(state == COMMAND_HFE_MARK || state == COMMAND_HFE_DATA),
+	.clk_sys, .reset(restart), .ce, .cell_valid, .cell_bit,
+	.payload_size(FIELD_SIZE(i_n)), .take_data(state == COMMAND_HFE_MARK || state == COMMAND_HFE_DATA),
 	.id_valid(hfe_id), .id_c(hfe_c), .id_h(hfe_h), .id_r(hfe_r), .id_n(hfe_n),
 	.id_crc_bad(hfe_id_bad), .dam_valid(hfe_dam), .deleted(hfe_deleted),
 	.data_valid(hfe_byte), .data_byte(hfe_data), .data_end(hfe_end), .data_crc_bad(hfe_data_bad)
@@ -486,7 +490,6 @@ always @(posedge clk_sys) begin : fdc
 	reg [7:0] i_c;
 	reg [7:0] i_h;
 	reg [7:0] i_r;
-	reg [7:0] i_n;
 	reg [7:0] i_eot;
 	reg [7:0] i_gpl; //FORMAT: GAP3 length, sectors per track and filler byte
 	reg [7:0] i_sc;
@@ -682,7 +685,7 @@ always @(posedge clk_sys) begin : fdc
 					buff_addr <= buff_addr + 1'd1;
 					buff_wait <= 1;
 				end
-			end else begin
+			end else if (sd_busy_mount) begin
 				sd_rd_mount <= 0;
 			end
 			3: begin
@@ -883,7 +886,9 @@ always @(posedge clk_sys) begin : fdc
 					tinfo_wait <= 1;
 					seek_state[i_current_drive] <= 6;
 				end
-			end else begin
+			end else if (sd_busy_tinfo) begin
+				// A sector request on the other drive may win the bus on the
+				// clock that raises this request. Wait for our own grant.
 				sd_rd_tinfo <= 0;
 			end
 
@@ -1448,7 +1453,7 @@ always @(posedge clk_sys) begin : fdc
 				status[1][4] <= 1;
 				state <= COMMAND_READ_RESULTS;
 			end else if (hfe_end || !i_timeout) begin
-				if (!hfe_end || hfe_data_bad || i_bytes_to_read || id_n != i_n) begin
+				if (!hfe_end || hfe_data_bad) begin
 					status[1][5] <= 1;
 					status[2][5] <= 1;
 				end

@@ -1,4 +1,4 @@
-// Black-box integration tests for native read-only HFE v1 support in u765.
+// Black-box integration tests for native read-only HFE support in u765.
 // Uses only the CPU, drive, and SD ports modelled by u765_machine.h.
 //
 // Format and controller contracts:
@@ -21,9 +21,9 @@
 // - Native HFE v1 is read-only regardless of img_wp=0 or HFE header
 //   write_allowed=0xFF: ST3 WP stays set after disk_changed clears, write and
 //   format commands return ST1 NW (0x02), and no image bytes change.
-// - Unsupported HFE v3 ("HXCHFEV3"), non-zero formatrevision, and images
+// - Invalid signatures, non-zero formatrevision, and images
 //   truncated before the header/LUT end are rejected at mount (drive stays
-//   not ready). Mid-track truncation past the LUT is not asserted here.
+//   not ready). The file must hold all the declared blocks.
 // - Tests make no assertion on rotational phase or which sector READ ID hits
 //   first.
 #include "u765_machine.h"
@@ -208,6 +208,11 @@ struct HfeCylinder {
 };
 
 struct HfeDisk : Disk {
+    void replace_side_zero(const Bytes& bytes) {
+        for (unsigned i = 0; i < kSideMfmBytes; ++i)
+            image[1024 + (i / 256) * 512 + i % 256] = bytes.at(i);
+    }
+
     explicit HfeDisk(const std::vector<HfeCylinder>& cyls, unsigned sides,
                      const char* sig = "HXCPICFE", std::uint8_t revision = 0)
         : Disk(1, sides, 9, static_cast<unsigned>(cyls.size()), 2) {
@@ -267,7 +272,7 @@ std::string hex_status(const std::vector<unsigned>& values) {
 
 void expect_status(const Result& r, const std::vector<unsigned>& expected, const std::string& what) {
     if (!r.finished || r.status != expected)
-        fail(what + ": got " + Machine::text(r) + "; expected" + hex_status(expected).substr(16));
+        fail(what + ": got " + Machine::text(r) + "; expected status in " + hex_status(expected));
 }
 
 unsigned sense_drive_status(Machine& m, unsigned drive, unsigned head = 0) {
@@ -548,13 +553,17 @@ void write_safety_read_only() {
     if (m.media[0] == dsk_a.image) fail("DSK A write did not update media");
 }
 
-// 5. Reject unsupported HFE v3, non-zero revision, and truncated HFE images.
+// 5. Reject unsupported signatures, non-zero revision, and truncated HFE images.
 // Starts from a working HFE v1 on the same drive so rejection cannot pass
 // vacuously and must also clear prior ready state.
 void reject_unsupported_and_truncated_hfe() {
     const std::vector<HfeCylinder> one_cyl{{make_track_sectors(7, 0, 0, 0xc1, 4), {}}};
     const HfeDisk valid(one_cyl, 1);
-    const HfeDisk hfe_v3(one_cyl, 1, "HXCHFEV3", 0);
+    const HfeDisk bad_sig(one_cyl, 1, "HXCHFEV2", 0);
+    HfeDisk short_track = valid;
+    short_track.image.resize(short_track.image.size() - 512);
+    HfeDisk bad_rate = valid;
+    put_u16_le(bad_rate.image, 12, 500);
     const HfeDisk bad_rev(one_cyl, 1, "HXCPICFE", 1);
 
     HfeDisk trunc_no_lut = valid;
@@ -567,8 +576,10 @@ void reject_unsupported_and_truncated_hfe() {
         const char* name;
         const Disk* disk;
     };
-    const std::array<RejectCase, 4> invalid{{
-        {"HFE v3 (HXCHFEV3)", &hfe_v3},
+    const std::array<RejectCase, 6> invalid{{
+        {"bad signature", &bad_sig},
+        {"truncated cylinder", &short_track},
+        {"HD rate", &bad_rate},
         {"HFE revision 1", &bad_rev},
         {"truncated before LUT (512 bytes)", &trunc_no_lut},
         {"truncated header (256 bytes)", &trunc_header},
@@ -663,6 +674,78 @@ void replace_hfe_with_normal_dsk() {
     expect_bytes(r_back.data, make_payload(8, 0, 0, 0xc4), "HFE read after DSK");
 }
 
+// FatMag 1 writes the last of three A1s with a normal clock in ID fields,
+// the last two in data fields. Place the index inside the payload. Reading
+// even one padding byte from the last block would change both data and CRC.
+void across_index() {
+    auto sectors = make_track_sectors(10, 0, 0, 0x41, 1);
+    HfeDisk disk({{sectors, {}}}, 1);
+    auto raw = build_mfm_side(sectors);
+    // The fixture has three extra cells after byte 146. For each selected
+    // sync word change 4489 into 44A9 by setting its eleventh cell.
+    auto set_clock = [&](unsigned byte) {
+        unsigned pos = 16 * byte + 3 + 10;
+        raw[pos / 8] |= 1 << (pos % 8);
+    };
+    const unsigned id = 80+12+4+50+1+12;
+    set_clock(id+2);
+    const unsigned dam = id+10+22+12;
+    set_clock(dam+1);
+    set_clock(dam+2);
+    std::rotate(raw.begin(), raw.begin() + 2 * (dam+4+100), raw.end());
+    disk.replace_side_zero(raw);
+
+    Machine m;
+    m.mount(0, &disk);
+    m.settle("wrap");
+    m.d.motor = 1;
+    auto data = rw_cmd(m, 0x46, 0, 0, 0, 0, 0x41, 2, 0x41);
+    expect_status(data, {0x40,0x80,0,0,0,0x41,2}, "index within payload");
+    expect_bytes(data.data, sectors[0].payload, "index within payload");
+}
+
+// Loading A takes many SD requests. With these service times, B's sector
+// request can win the bus just as A asks for the next block. Check the
+// resulting field, including its CRC, so a block left from cylinder 0 shows.
+void concurrent_seek() {
+    const HfeDisk a({{make_track_sectors(1,0,0,0xc1,9),{}},
+                     {make_track_sectors(1,1,0,0xc1,9),{}}}, 1);
+    const Disk b(5,1,9,2,2);
+    Machine m;
+    m.latency = 200;
+    m.mount(0, &a);
+    m.settle("HFE");
+    m.mount(1, &b);
+    m.settle("DSK");
+    m.d.motor = 3;
+    for (unsigned v : {0x0fu,0u,1u,0x08u}) m.out(v,"seek A then sense");
+    expect_status(m.finish(100000), {0x20,1}, "seek A");
+    const auto copy = rw_cmd(m,0x46,1,0,0,0,1,2,9,4);
+    expect_status(copy, {0x41,0x80,0,0,0,9,2}, "read B while A seeks");
+    const auto after = rw_cmd(m,0x46,0,0,1,0,0xc6,2,0xc6);
+    expect_status(after, {0x40,0x80,0,1,0,0xc6,2}, "read A after B");
+    expect_bytes(after.data, make_payload(1,1,0,0xc6), "reloaded C6");
+}
+
+// A copier can use a larger N to read the bytes after a sector. A lone
+// 512-byte field is followed by its CRC and 4E fill up to the next index.
+void read_track_through_gap() {
+    auto track = make_track_sectors(1,0,0,1,1);
+    const HfeDisk disk({{track,{}}},1);
+    Machine m;
+    m.mount(0,&disk);
+    m.settle("HFE");
+    m.d.motor = 1;
+    auto result = rw_cmd(m,0x42,0,0,0,0,1,3,1);
+    auto expected = track[0].payload;
+    const auto crc = crc16_mfm_field(0xfb, expected);
+    expected.push_back(crc >> 8);
+    expected.push_back(crc & 255);
+    expected.resize(1024, 0x4e);
+    expect_bytes(result.data, expected, "READ TRACK with N=3");
+    expect_status(result, {0x40,0xa4,0x20,0,0,1,3}, "READ TRACK CRC at command length");
+}
+
 }  // namespace
 
 int main() {
@@ -672,6 +755,9 @@ int main() {
         {"deleted_mark_and_bad_data_crc", deleted_mark_and_bad_data_crc},
         {"write_safety_read_only", write_safety_read_only},
         {"reject_unsupported_and_truncated_hfe", reject_unsupported_and_truncated_hfe},
+        {"across_index", across_index},
+        {"concurrent_seek", concurrent_seek},
+        {"read_track_through_gap", read_track_through_gap},
         {"replace_hfe_with_normal_dsk", replace_hfe_with_normal_dsk},
     });
 }

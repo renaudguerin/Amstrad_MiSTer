@@ -16,6 +16,7 @@ module u765_mfm
 	input  logic       ce,         // 8 MHz
 	input  logic       cell_valid, // with ce: cell_bit is the next cell, one every 16 ce
 	input  logic       cell_bit,
+	input  logic [15:0] payload_size,
 	input  logic       take_data,  // controller is waiting for or reading a data field
 
 	// The pulses last from one ce to the next.
@@ -55,9 +56,6 @@ logic [15:0] field_crc;
 wire  [15:0] field_crc_next = crc_step(field_crc, cell_bit);
 
 logic [15:0] payload_left;  // bytes to come including the CRC
-// As FIELD_SIZE in u765.sv: N above 7 counts as 8.
-wire  [15:0] payload_size = (|id_n[7:3]) ? 16'h8000 : 16'h0080 << id_n[2:0];
-
 always_ff @(posedge clk_sys) begin
 	if (reset) begin
 		past_cells   <= '0;
