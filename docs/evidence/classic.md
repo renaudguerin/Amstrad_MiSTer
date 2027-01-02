@@ -2535,7 +2535,7 @@ to distinguish the two release times.
 - **SCAN, inferred:** Without a hit, EOT ends the command with EN and SN, as in the
   other commands without TC. The data sheet only gives SN. STP values other than 1
   and 2 count as 1. After an overrun, SH and SN describe the unfinished sector.
-- **Overrun:** In every command the CPU has 500 us for each byte. The data sheet
+- **Overrun:** For DSK commands the CPU has 500 us for each byte. For HFE data the next byte sets the deadline (see [FDC-HFE](#fdc-hfe)). The data sheet
   gives 13 us in MFM, so a program that is a little late gets no error in the core.
 - **Inferred:** When the motor stops during a command, the drive is no longer ready
   and the command ends with ST0 = 48, as it does when its disk is removed. The
@@ -2611,6 +2611,40 @@ to distinguish the two release times.
   covers only FORMAT. It does not establish how long a program can
   delay READ ID and still see the first ID, or the source of C in the
   FORMAT result.
+
+### FDC-HFE
+
+- **Model limit, 2 January 2027.** HFE v1 and v3 revision 0, IBM MFM, nominal
+  250 kbit/s, one or two sides, up to 128 cylinders. One table entry covers
+  both heads. The offset counts 512-byte blocks. The length counts bytes
+  before padding, split equally between heads. A cylinder must fit 32 KiB.
+  The controller refuses writes and formats even on writable media.
+- **Basis.** HxC's `hfe_format.h` and `hfe_writer.c` at `82e636a` describe
+  the container. Greaseweazle `image/hfe.py` at `26690f899` gives an
+  independent reader. Each block holds 256 bytes per head, earliest cell
+  first in bit 0. At nominal speed, 16 cells make a 32 µs byte. The CPU
+  can take it until the next byte arrives. This models the data stream,
+  leaving the exact overrun threshold on a CPC open.
+- **Inference.** A cylinder load starts at index. Beyond the last cylinder
+  the head sees no fields and an index every 200 ms. A data mark must
+  follow the ID CRC within 43 nominal byte times. READ TRACK counts bytes
+  from command N, including any CRC and gap inside that span. The first A1
+  must have a missing clock. The second and third may have ordinary clocks.
+  FatMag 1 uses 4489 4489 44A9 for IDs and 4489 44A9 44A9 for data.
+  Its track 1 has three overlapping 2 KiB fields with identical IDs. The
+  last crosses index. A strict triple of 4489 finds no IDs on this image.
+- **Replays.** Run `make -C rtl/u765 test`. The generated tracks in
+  `u765_hfe_test.cpp` check sector data, both heads and drives, interleaved
+  seeks, CRC, deleted marks, a field crossing index, oversized READ TRACK,
+  a weak region, rotation time, invalid spans, write protection and DSK
+  replacement. A separate READ ID probe mounted `phX.hfe` (SHA-256
+  `ed172645571a6e296d1a0941be45cd0c51116a8a00866fc1b9b62b353c704622`),
+  settled drive A with motor on, waited 1,200,000 system clocks, then
+  sent 4A 00. It returned 00 00 00 00 00 C6 02 in the v1 simulation.
+  The first sector depends on phase.
+- **Open.** Measure the accepted A1 patterns, mark window, overrun boundary
+  and phase after seek on an original CPC with known tracks. A successful
+  image replay establishes file compatibility only.
 
 ### FDC-SEEK
 

@@ -33,7 +33,7 @@ This rewrite is the result of roughly five months and ~400 hours of work (over 1
 
 1. Download the latest `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases) and copy it to `/media/fat/_Computer/` on your MiSTer SD card.
 2. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. This supplies English, French, Spanish and Danish firmware for classic CPC models, plus the Multiface 2 ROM (also used on the 464+ and 6128+). An older 160 KiB `boot.rom` still works for English only.
-3. Put disk images (`.DSK`), tapes (`.CDT`), cartridges (`.CPR`, `.CRO`) and classic ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`.
+3. Put disk images (`.DSK`, `.HFE`), tapes (`.CDT`), cartridges (`.CPR`, `.CRO`) and classic ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`.
 4. **Classic CPC:** Set **Hardware → Plus model** to **Off**, choose your **Model** and **Firmware language**, and select **Reset & apply changes**.
 5. **Plus and GX4000:** These machines have no built-in ROM and always boot from a cartridge. To run a game cartridge, select your **Plus model** (optional; loading a cartridge from a classic CPC defaults to 6128+) and pick a `.CPR` or `.CRO` under **Load cart/ROM set**. To run disks on a 6128+ or tapes on a 464+, you must supply and load a **Plus System cartridge** (`.CPR`) first, then use the machine just like a regular CPC.
 6. **Optional CTM-644 video presets:** Download `Amstrad_CTM644.zip` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases) and extract it to your SD card root (merging `Filters`, `Gamma`, `Shadow_Masks` and `Presets`). Built from real photographs of our own Amstrad CTM-644 monitor, these HDMI presets recreate its phosphor slot pattern and beam shape, and can be used on their own or paired with **Audio & Video → Video sync → CTM-644 (exp.)**.
@@ -49,6 +49,18 @@ Copy [GX4000.mgl](docs/GX4000.mgl) (also attached to each release) into `/media/
 Recent versions of MiSTer Main automatically select the GX4000 model when launching this shortcut. On older Main builds, open the shortcut once, set **Hardware → Plus model → GX4000**, select **Reset & apply changes**, and save settings from the MiSTer menu.
 
 If you keep another Amstrad core in `_Computer/`, note that MiSTer resolves `<rbf>_Computer/Amstrad</rbf>` to the alphabetically last file starting with `Amstrad_` or `Amstrad.`. A renamed backup like `Amstrad_official.rbf` will sort after dated builds (`Amstrad_20261230.rbf`) and be launched instead. Either rename backups so they do not start with `Amstrad_` or `Amstrad.`, or point the `.mgl` file directly at the build you want.
+
+### HFE disks and IPF conversion
+
+Choose **Mount A** or **Mount B** to read an `.HFE` image. Both drives accept CPC double-density IBM MFM tracks (250 kbit/s, one or two sides). The core reads HFE v1 and v3 track data directly. It reports **write protected** even if the image allows writing. Use a writable DSK for saves or formatting.
+
+For an IPF image, install Greaseweazle and a compatible CAPSImage library on your computer. Convert to **HFE v3** before mounting. The core does not open `.IPF` files directly.
+
+```sh
+gw convert disk.ipf 'disk.hfe::version=3:interface=cpc_dd:encoding=isoibm_mfm'
+```
+
+Keep the original IPF. HFE v3 can carry weak regions, changes of bit rate and partial bytes. Conversion can round timings or omit trailing unformatted cylinders. We tested this route with generated IPFs. Compatibility with preserved CPC titles remains unverified.
 
 ### Blank disks
 

@@ -236,7 +236,7 @@ wire [1:0] media_change = img_mounted & ~old_mounted;
 
 reg [15:0] mount_lba;
 reg [5:0] hfe_block;
-reg [1:0] image_hfe;
+reg [1:0] image_hfe, image_v3;
 reg [15:0] hfe_length[2];
 reg image_ready[2], image_sides[2], image_trackinfo_dirty[2];
 
@@ -392,7 +392,7 @@ wire hfe_id, hfe_id_bad, hfe_dam, hfe_deleted, hfe_byte, hfe_end, hfe_data_bad;
 wire [7:0] hfe_c, hfe_h, hfe_r, hfe_n, hfe_data;
 
 u765_hfe track (
-	.clk_sys, .reset, .ce, .loaded(hfe_loaded), .motor,
+	.clk_sys, .reset, .ce, .loaded(hfe_loaded), .motor, .v3(image_v3),
 	.drive(ds0), .side(hds & image_sides[ds0]),
 	.length_a(hfe_length[0]), .length_b(hfe_length[1]),
 	.wr(sd_busy_tinfo && image_hfe[tinfo_ds0] && sd_buff_wr && sd_ack && sd_accept_buff),
@@ -693,17 +693,20 @@ always @(posedge clk_sys) begin : fdc
 					image_scan_state[i_current_drive] <= 2;
 				end
 			4: begin
-				// HXCPICFE revision 0, IBM MFM at 250 kbit/s. Reject alternate
+				// HXCPICFE or HXCHFEV3, revision 0, IBM MFM at 250 kbit/s. Reject alternate
 				// encodings on track zero. A single LUT block holds 128 cylinders.
 				invalid_header = 0;
 				case (buff_addr)
 					1: invalid_header = buff_data_in != "X";
 					2: invalid_header = buff_data_in != "C";
-					3: invalid_header = buff_data_in != "P";
-					4: invalid_header = buff_data_in != "I";
-					5: invalid_header = buff_data_in != "C";
-					6: invalid_header = buff_data_in != "F";
-					7: invalid_header = buff_data_in != "E";
+					3: begin
+						image_v3[i_current_drive] <= buff_data_in == "H";
+						invalid_header = buff_data_in != "H" && buff_data_in != "P";
+					end
+					4: invalid_header = buff_data_in != (image_v3[i_current_drive] ? "F" : "I");
+					5: invalid_header = buff_data_in != (image_v3[i_current_drive] ? "E" : "C");
+					6: invalid_header = buff_data_in != (image_v3[i_current_drive] ? "V" : "F");
+					7: invalid_header = buff_data_in != (image_v3[i_current_drive] ? "3" : "E");
 					8,11,13: invalid_header = buff_data_in != 0;
 					9: begin
 						image_tracks[i_current_drive] <= buff_data_in;

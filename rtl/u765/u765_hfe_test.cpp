@@ -272,7 +272,7 @@ std::string hex_status(const std::vector<unsigned>& values) {
 
 void expect_status(const Result& r, const std::vector<unsigned>& expected, const std::string& what) {
     if (!r.finished || r.status != expected)
-        fail(what + ": got " + Machine::text(r) + "; expected status in " + hex_status(expected));
+        fail(what + ": got " + Machine::text(r) + "; expected" + hex_status(expected));
 }
 
 unsigned sense_drive_status(Machine& m, unsigned drive, unsigned head = 0) {
@@ -674,6 +674,52 @@ void replace_hfe_with_normal_dsk() {
     expect_bytes(r_back.data, make_payload(8, 0, 0, 0xc4), "HFE read after DSK");
 }
 
+// A single address mark and payload at a known angle. Unlike the nominal
+// 200 ms cylinder, use 70 ticks of the 36 MHz HFE clock per cell. Skipping
+// three cells in the sync string must not shift the bytes that follow it.
+void timed_weak_track() {
+    auto sectors = make_track_sectors(12, 0, 0, 0xc1, 1);
+    HfeDisk disk({{sectors, {}}}, 1, "HXCHFEV3");
+    auto bytes = build_mfm_side(sectors);
+    // Gap 4a + IAM + gap 1 + alignment byte + three cells + two syncs,
+    // ID field, 22-byte gap and data mark. Align to the next stored byte.
+    constexpr unsigned payload = 2 * (80+12+4+50+1+12+10+22+12+4) + 1;
+    // Mark the middle of the payload as weak, keeping both neighbours.
+    std::fill_n(bytes.begin() + payload + 256, 128, 0x2f); // RAND
+    // All opcodes and operands on disk are bit-reversed. Rebuild one
+    // original byte at the ID sync as 5 + 3 cells using two SKIPBITS.
+    const unsigned split = 2 * (80+12+4+50+1+12) + 1;
+    const auto b = bytes[split];
+    bytes.erase(bytes.begin() + split);
+    bytes.insert(bytes.begin() + split, {0xcf, 0xc0, std::uint8_t(b << 3),
+                                        0xcf, 0xa0, std::uint8_t(b & 0xe0)});
+    bytes.insert(bytes.begin(), {0x8f, 0x4f, 0x62, 0x0f}); // INDEX, RATE 70, NOP
+    // Drop the last nine padding bytes to keep the same span in the LUT.
+    disk.replace_side_zero(bytes);
+
+    Machine m;
+    m.mount(0, &disk);
+    m.settle("v3");
+    m.d.motor = 1;
+    auto read = [&] {
+        auto result = rw_cmd(m, 0x46, 0, 0, 0, 0, 0xc1, 2, 0xc1);
+        expect_status(result, {0x40,0x20,0x20,0,0,0xc1,2}, "weak CRC");
+        if (result.data.size() != 512) fail("incomplete weak sector");
+        for (unsigned i = 0; i < 512; ++i)
+            if ((i < 128 || i > 192) && result.data[i] != sectors[0].payload[i])
+                fail("weak cells escaped their range");
+        return result.data;
+    };
+    auto first = read();
+    auto start = m.now;
+    if (read() == first) fail("weak field repeated unchanged");
+    // The v3 stream spends nine bytes on commands and operands.
+    const auto expected = (kSideMfmBytes - 9) * 8ull * 70 * 64 / 36;
+    const auto elapsed = m.now - start;
+    if (elapsed + 128 < expected || elapsed > expected + 128)
+        fail("v3 rotation took " + std::to_string(elapsed) + " clocks, expected " + std::to_string(expected));
+}
+
 // FatMag 1 writes the last of three A1s with a normal clock in ID fields,
 // the last two in data fields. Place the index inside the payload. Reading
 // even one padding byte from the last block would change both data and CRC.
@@ -758,6 +804,7 @@ int main() {
         {"across_index", across_index},
         {"concurrent_seek", concurrent_seek},
         {"read_track_through_gap", read_track_through_gap},
+        {"timed_weak_track", timed_weak_track},
         {"replace_hfe_with_normal_dsk", replace_hfe_with_normal_dsk},
     });
 }
