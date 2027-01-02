@@ -2597,17 +2597,20 @@ to distinguish the two release times.
   the first ID of the new track in all six FDCRES v2 layouts.
 - **Original machine:** The CPC 6128 photograph in [FDC-FORMAT-H](#fdc-format-h)
   shows READ ID returning 00 00 00 14 00 C1 N after each FORMAT, with
-  N = 2, 1, 3, 4, 0, 2. The program starts with nine sectors and writes
-  9, 4, 2, 1, 5 and 9 in order, starting each list at C1.
+  N = 2, 1, 3, 4, 0, 2. The photo does not show the previous layout.
 - **Replay:** Run FDCRES as above. The `first_id_after_format` case in
-  `u765_command_test.cpp` replays the SEEK and the six FORMAT and READ ID
-  pairs through the CPU ports. Before the fix both this sequence and
-  MiSTer build 949 returned C9 on the first pair and C5 on the last.
-  Reloading the sector list after index restored the old last position.
-- **Model limit:** Rotation now advances one position per head even when
-  a reload intervenes before the next ID lookup. We do not know how long
-  a program can delay READ ID and still see the first ID. This test does
-  not determine the source of C in the FORMAT result.
+  `u765_command_test.cpp` starts with nine sectors and replays the SEEK
+  and six FORMAT and READ ID pairs through the CPU ports. It writes
+  9, 4, 2, 1, 5 and 9 sectors in turn, starting each list at C1.
+  Before the fix both this sequence and MiSTer build 949 returned C9
+  on the first pair and C5 on the last. Reloading the sector list
+  after index restored the old last position.
+- **Model limit:** We infer that a reload after a seek or an address
+  mark change should also preserve a sector advance that has already
+  happened. This can change which ID the CPU sees next. The photograph
+  covers only FORMAT. It does not establish how long a program can
+  delay READ ID and still see the first ID, or the source of C in the
+  FORMAT result.
 
 ### FDC-SEEK
 
