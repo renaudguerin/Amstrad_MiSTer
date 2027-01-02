@@ -14,7 +14,7 @@ module u765_mfm
 	input  logic       clk_sys,
 	input  logic       reset,      // synchronous, acts without ce
 	input  logic       ce,         // 8 MHz
-	input  logic       cell_valid, // with ce: cell_bit is the next cell, one every 16 ce
+	input  logic       cell_valid, // with ce: cell_bit is the next cell, nominally one every 16 ce
 	input  logic       cell_bit,
 	input  logic [15:0] payload_size,
 	input  logic       take_data,  // controller is waiting for or reading a data field

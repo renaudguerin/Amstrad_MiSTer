@@ -2638,6 +2638,16 @@ to distinguish the two release times.
   FatMag 1 uses 4489 4489 44A9 for IDs and 4489 44A9 44A9 for data.
   Its track 1 has three overlapping 2 KiB fields with identical IDs. The
   last crosses index. A strict triple of 4489 finds no IDs on this image.
+- **Gap after data.** The [NEC µPD765A data sheet, GPL](https://hxc2001.com/download/datasheet/floppy/thirdparty/FDC/NEC/upd765A.pdf#page=10)
+  specifies the time with VCO sync low after the two CRC bytes. For
+  successive HFE fields we require the entire next sync to arrive after
+  GPL × 16 cells. This lets the disk rotate through index during the gap.
+  On a generated 6,250-byte track with ID syncs at byte offsets 50,
+  2,123 and 4,202 each field spans 2,098 bytes including both CRCs.
+  Reading the first field hides the second ID. The third field ends at
+  the first ID on the next turn. READ TRACK takes fields 1, 3, 1 at
+  GPL 0 and 1, 3, 2 at GPL 16. Measure the exact lock boundary on a CPC.
+  DSK still uses the gap positions inferred from sector metadata.
 - **Replays.** Run `make -C rtl/u765 test`. The generated tracks in
   `u765_hfe_test.cpp` check sector data, both heads and drives, interleaved
   seeks, CRC, deleted marks, a field crossing index, oversized READ TRACK,

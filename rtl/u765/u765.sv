@@ -120,6 +120,7 @@ typedef enum
  COMMAND_RW_FOUND,
  COMMAND_HFE_MARK,
  COMMAND_HFE_DATA,
+ COMMAND_HFE_GAP,
  COMMAND_RW_WEAK,
  COMMAND_RW_LOAD,
  COMMAND_RW_TRANSFER,
@@ -399,7 +400,7 @@ u765_hfe track (
 );
 
 u765_mfm fields (
-	.clk_sys, .reset(restart), .ce, .cell_valid, .cell_bit,
+	.clk_sys, .reset(restart || state == COMMAND_HFE_GAP), .ce, .cell_valid, .cell_bit,
 	.payload_size(FIELD_SIZE(i_n)), .take_data(state == COMMAND_HFE_MARK || state == COMMAND_HFE_DATA),
 	.id_valid(hfe_id), .id_c(hfe_c), .id_h(hfe_h), .id_r(hfe_r), .id_n(hfe_n),
 	.id_crc_bad(hfe_id_bad), .dam_valid(hfe_dam), .deleted(hfe_deleted),
@@ -489,7 +490,7 @@ always @(posedge clk_sys) begin : fdc
 	reg [7:0] i_h;
 	reg [7:0] i_r;
 	reg [7:0] i_eot;
-	reg [7:0] i_gpl; //FORMAT: GAP3 length, sectors per track and filler byte
+	reg [7:0] i_gpl; //GAP3 length in bytes
 	reg [7:0] i_sc;
 	reg [7:0] i_d;
 
@@ -1437,8 +1438,10 @@ always @(posedge clk_sys) begin : fdc
 			if (hfe_dam) begin
 				if (hfe_deleted ^ i_rw_deleted) status[2][6] <= 1;
 				if (i_scan[2]) status[2][3:2] <= hfe_deleted && i_sk ? 2'b01 : 2'b10;
-				if ((hfe_deleted ^ i_rw_deleted) && i_sk) state <= COMMAND_RW_NEXT;
-				else begin
+				if ((hfe_deleted ^ i_rw_deleted) && i_sk) begin
+					i_timeout <= 0; // no data CRC on a skipped field
+					state <= COMMAND_RW_NEXT;
+				end else begin
 					m_status[UPD765_MAIN_EXM] <= 1;
 					i_timeout <= 1024;
 					state <= COMMAND_HFE_DATA;
@@ -1463,6 +1466,7 @@ always @(posedge clk_sys) begin : fdc
 					status[1][5] <= 1;
 					status[2][5] <= 1;
 				end
+				i_timeout <= {8'd0, i_gpl, 4'd0};
 				state <= COMMAND_RW_NEXT;
 			end else if (hfe_byte) begin
 				i_timeout <= 1024;
@@ -1480,6 +1484,14 @@ always @(posedge clk_sys) begin : fdc
 						if (!i_scan[1] || (i_scan[0] ? m_data < din : m_data > din)) status[2][2] <= 1;
 					end
 				end
+			end
+
+			// MODEL LIMIT [FDC-HFE]: after the data CRC, the next ID
+			// must start beyond GPL bytes, even across the index.
+			COMMAND_HFE_GAP:
+			if (cell_valid) begin
+				i_timeout <= i_timeout - 1'b1;
+				if (i_timeout == 1) state <= COMMAND_RW_SEARCH;
 			end
 
 			COMMAND_RW_WEAK:
@@ -1641,7 +1653,7 @@ always @(posedge clk_sys) begin : fdc
 `ifdef U765_DEBUG
 				dbg_chksum <= chksum;
 `endif
-				state <= COMMAND_RW_SEARCH;
+				state <= image_hfe[ds0] && i_timeout != 0 ? COMMAND_HFE_GAP : COMMAND_RW_SEARCH;
 				if (~i_rtrack & status[2][5]) begin
 					//data CRC error
 					status[0] <= 8'h40;
@@ -1769,7 +1781,7 @@ always @(posedge clk_sys) begin : fdc
 							i_substate <= 6;
 						end
 					6:	begin
-							//i_gpl <= din;
+							i_gpl <= din;
 							i_substate <= 7;
 						end
 					7: begin
