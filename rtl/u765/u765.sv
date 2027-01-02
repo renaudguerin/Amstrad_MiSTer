@@ -388,8 +388,8 @@ always @(posedge clk_sys) begin : fdc
 	reg       i_byte_clk_en;
 
 	reg [7:0] i_current_track_sectors[2][2]; // sectors/track
-	reg [7:0] i_current_sector_pos[2][2]; //sector where the head currently positioned
-	reg [7:0] i_next_sector_pos[2][2];    //next sector where the head will positioned
+	// Rotation selects a sector. Its ID and offset are usable once i_secinfo_valid is set.
+	reg [7:0] i_current_sector_pos[2][2];
 	reg       i_secinfo_valid[2][2];
 	reg  [7:0] block_pages[2][2];   // the block of the current cylinder
 	reg [15:0] block_offset[2][2];
@@ -760,12 +760,11 @@ always @(posedge clk_sys) begin : fdc
 			if (!tinfo_wait) begin
 				i_current_track_sectors[i_current_drive][tinfo_hds] <= tinfo_data;
 
-				//assume the head position is at the start of a track after a seek
+				// Keep the rotational position if the new layout has that sector.
 				if (i_current_sector_pos[i_current_drive][tinfo_hds] >= tinfo_data) begin
-					i_next_sector_pos[i_current_drive][tinfo_hds] <= 0;
+					i_current_sector_pos[i_current_drive][tinfo_hds] <= 0;
 					i_rpm_timer[i_current_drive][tinfo_hds] <= 0;
-				end else
-					i_next_sector_pos[i_current_drive][tinfo_hds] <= i_current_sector_pos[i_current_drive][tinfo_hds];
+				end
 
 				tinfo_done = 1;
 			end
@@ -855,7 +854,7 @@ always @(posedge clk_sys) begin : fdc
 
 			//found the sector?
 			3:
-			if (i_current_sector == i_next_sector_pos[sector_search_ds0][sector_search_hds] &&
+			if (i_current_sector == i_current_sector_pos[sector_search_ds0][sector_search_hds] &&
 			    i_current_track_sectors[sector_search_ds0][sector_search_hds] != 0) begin
 			/*
 				$display("found sector no. %d (C=%d H=%d R=%d N=%d ST1=%d ST2=%d length=%d)", 
@@ -869,7 +868,6 @@ always @(posedge clk_sys) begin : fdc
 					sector_length[sector_search_ds0][sector_search_hds]);
 			*/
 				i_secinfo_valid[sector_search_ds0][sector_search_hds] <= 1;
-				i_current_sector_pos[sector_search_ds0][sector_search_hds] <= i_next_sector_pos[sector_search_ds0][sector_search_hds];
 				sector_in_gap[sector_search_ds0][sector_search_hds] <= lookup_size +
 					(SECTOR_EXTRA_DATA_LEN - 1 + (gap3[sector_search_ds0][sector_search_hds]>>2));
 				sector_gap_end[sector_search_ds0][sector_search_hds] <= lookup_size +
@@ -878,7 +876,6 @@ always @(posedge clk_sys) begin : fdc
 			end else if (i_current_sector + 1 >= i_current_track_sectors[sector_search_ds0][sector_search_hds]) begin
 				//an unformatted track turns without IDs
 				i_secinfo_valid[sector_search_ds0][sector_search_hds] <= 1;
-				i_current_sector_pos[sector_search_ds0][sector_search_hds] <= i_next_sector_pos[sector_search_ds0][sector_search_hds];
 				sector_gap_end[sector_search_ds0][sector_search_hds] <= 0;
 				sector_search_state <= 0;
 			end else begin
@@ -905,14 +902,15 @@ always @(posedge clk_sys) begin : fdc
 				if (i_secinfo_valid[i_current_drive][i] & i_byte_clk_en)
 					sector_byte_pos[i_current_drive][i] <= sector_byte_pos[i_current_drive][i] + 1'd1;
 
+				// HARDWARE VERIFIED [FDC-FORMAT-ID]: READ ID immediately after FORMAT sees the first ID.
 				if (track_ends[i]) begin
-					i_next_sector_pos[i_current_drive][i] <= 0;
+					i_current_sector_pos[i_current_drive][i] <= 0;
 					sector_byte_pos[i_current_drive][i] <= 0;
 					i_secinfo_valid[i_current_drive][i] <= 0;
 					i_rpm_timer[i_current_drive][i] <= 0;
 				end else if (sector_ends[i] &&
 				             i_current_sector_pos[i_current_drive][i] + 1 < i_current_track_sectors[i_current_drive][i]) begin
-					i_next_sector_pos[i_current_drive][i] <= i_current_sector_pos[i_current_drive][i] + 1'd1;
+					i_current_sector_pos[i_current_drive][i] <= i_current_sector_pos[i_current_drive][i] + 1'd1;
 					sector_byte_pos[i_current_drive][i] <= 0;
 					i_secinfo_valid[i_current_drive][i] <= 0;
 				end

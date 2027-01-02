@@ -827,6 +827,30 @@ void send_format(Machine& m, const Format& f) {
     for (unsigned v : {0x4du, 1u | f.side << 2, f.n, f.count, f.gap, f.filler}) m.out(v, "FORMAT");
 }
 
+// FDCRES v2 [FDC-FORMAT-ID]. READ ID follows each FORMAT on the same
+// cylinder, including a change from five sectors back to nine.
+void first_id_after_format() {
+    const Disk disk(1, 1, 9, 40, 2);
+    Machine m;
+    m.mount(0, &disk);
+    m.settle("mount");
+    m.d.motor = 1;
+    for (unsigned v : {0x0fu, 0u, 0x14u}) m.out(v, "SEEK");
+    expect_sense(seek_end(m), {0x20, 0x14});
+    for (const auto& f : std::vector<Format>{{0, 2, 9}, {0, 1, 4}, {0, 3, 2},
+                                             {0, 4, 1}, {0, 0, 5}, {0, 2, 9}}) {
+        Bytes ids;
+        for (unsigned i = 0; i < f.count; ++i)
+            ids.insert(ids.end(), {0x14, 0, std::uint8_t(0xc1 + i), std::uint8_t(f.n)});
+        for (unsigned v : {0x4du, 0u, f.n, f.count, 0x20u, 0xe5u}) m.out(v, "FORMAT");
+        const Result r = m.finish(6 * Machine::revolution, ~0u, ids);
+        if (!r.finished || r.sent != ids.size() || r.status.size() != 7 || r.status[0])
+            fail("FORMAT failed: " + Machine::text(r));
+        for (unsigned v : {0x4au, 0u}) m.out(v, "READ ID");
+        expect_status(m.finish(3 * Machine::revolution), {0, 0, 0, 0x14, 0, 0xc1, f.n});
+    }
+}
+
 // A standard image has one sector size per track and leaves the length bytes at 0.
 Bytes formatted(Bytes image, unsigned at, const Format& f, bool standard = false) {
     const Bytes ids = new_ids(f);
@@ -1055,6 +1079,7 @@ int main() {
     tests.push_back({"track_slow_host", [] { slow_host(0x42); }});
     const Track nine = ids(0, 0, 1, 9), back = ids(0, 1, 1, 9);
     const auto add = [&](const char* name, std::function<void()> run) { tests.push_back({name, run}); };
+    add("first_id_after_format", first_id_after_format);
     // Complete the FDCRES size range alongside the N=0, 2 and 3 cases below.
     add("format_256_bytes", [=] { format({nine}, {0, 1, 4, 0x20}); });
     add("format_2048_bytes", [=] { format({nine}, {0, 4, 1, 0x20}); });
