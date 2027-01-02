@@ -32,6 +32,7 @@ module plus_cartridge_loader
 	output            load_abort,
 	output            load_refused,
 	output            load_refused_classic,
+	output            load_refused_groups,
 	output            load_valid,
 	output     [8:0]  load_page,
 	output     [13:0] load_offset,
@@ -99,7 +100,8 @@ cro_loader cro (
 	.load_begin(cro_begin), .load_group_count(load_group_count),
 	.load_group_numbers(load_group_numbers), .load_group_masks(load_group_masks),
 	.load_commit(cro_commit), .load_abort(cro_abort), .load_refused(cro_refused),
-	.load_refused_classic(load_refused_classic), .load_valid(cro_valid),
+	.load_refused_classic(load_refused_classic),
+	.load_refused_groups(load_refused_groups), .load_valid(cro_valid),
 	.load_page(cro_page), .load_offset(cro_offset), .load_data(cro_data),
 	.load_ready(load_ready), .ignored_roms(ignored_roms), .load_skipped(load_skipped)
 );

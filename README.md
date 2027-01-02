@@ -83,7 +83,7 @@ MiSTer cannot enlarge an existing `.DSK` file, so formatting from the CPC only w
 - A `.CRO` file automatically loads as either a Plus cartridge or a classic CPC ROM set based on its header and contents (see [ROM setup and CRO rules](roms/README.md#load-a-rom-set-cro) for the exact routing rules).
 - Loading a cartridge immediately boots it on the **Plus model** selected in the Hardware menu (even before you hit Reset). If **Plus model** is **Off**, a running Plus machine keeps its current model, and a classic CPC switches to **6128+**.
 - Resetting into a Plus model with no cartridge loaded shows **Plus needs a cartridge** and leaves the current machine running.
-- Multi-group `.CRO` cartridges support up to sixteen 512 KiB groups (8 MiB total on a 32 MiB SDRAM module) with runtime group switching. Files with extra unsupported ROMs or groups load with **Cartridge loaded (ROMs skipped)**; invalid files show **Cartridge refused** and keep the previous cartridge intact.
+- Multi-group `.CRO` cartridges support up to sixteen 512 KiB groups (8 MiB total on a 32 MiB SDRAM module) with runtime group switching. The core refuses cartridges with more than 16 groups and keeps the previous cartridge. Unsupported optional ROMs still trigger **Cartridge loaded (ROMs skipped)**.
 
 ## Using the core
 

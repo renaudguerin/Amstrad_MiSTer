@@ -327,6 +327,27 @@ module hps_loader_test;
         deselect();
     endtask
 
+    // A zero-byte BANKABLE ROM establishes Plus routing without a
+    // payload stall. The seventeenth GRRO exceeds the group table.
+    task automatic oversized_cro;
+        word_in('h55); word_in('h48); deselect();
+        word_in('h53); word_in('hff); deselect();
+        word_in('h54);
+        four("RIFF"); length_le(4 + 17*8 + 28); four("CRO ");
+        four("GRRO"); length_le(28);
+        four("ROM "); length_le(20);
+        four("RPHY"); length_le(4); length_le(0);
+        four("RDT "); length_le(0);
+        repeat (16) begin
+            four("GRRO"); length_le(0);
+        end
+        deselect();
+        word_in('h53); word_in(0); deselect();
+        repeat (16) @(negedge clk);
+        notice(11);
+        notice(0);
+    endtask
+
     // Follow Main through hps_io, including a status echo after the bytes
     // but before stop. The picker crosses a 16-bit status word boundary.
     localparam bit [63:0] PLUS = 64'd2 << 33;
@@ -511,6 +532,7 @@ module hps_loader_test;
             transfer(slot[15:0], 'h4000000, 0);
             transfer(slot[15:0], 0, 1);
         end
+        oversized_cro();
         buffered_set(2);
         buffered_set('h48);
         held_user_cart(8);

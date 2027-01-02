@@ -34,6 +34,7 @@ module cro_loader (
 	output            load_abort,
 	output            load_refused,
 	output            load_refused_classic,
+	output            load_refused_groups,
 	output            load_valid,
 	output      [4:0] load_page,
 	output reg [13:0] load_offset,
@@ -166,11 +167,14 @@ end
 
 assign set_commit = finish && complete && !use_cart && (session == LEGACY || classic_mode);
 assign set_skipped = set_commit && (groups_skipped || |set_ignored);
-assign load_commit = finish && use_cart && complete && bankable && !cart_error && !duplicate_group;
-assign load_skipped = load_commit && (groups_skipped || |ignored_roms);
+wire cart_valid = finish && use_cart && complete && bankable && !cart_error && !duplicate_group;
+assign load_commit = cart_valid && !groups_skipped;
+assign load_skipped = load_commit && |ignored_roms;
 assign load_abort = finish && live && !load_commit;
 assign load_refused = load_abort && !set_commit;
 // A truncated stream cannot establish that this is a classic set.
 assign load_refused_classic = load_refused && complete && !use_cart && !classic_mode;
+// Only the cartridge path walks past the first group up to the 16-group limit.
+assign load_refused_groups = cart_valid && groups_skipped;
 
 endmodule

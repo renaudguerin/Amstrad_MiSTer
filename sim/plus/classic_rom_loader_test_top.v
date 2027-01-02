@@ -65,7 +65,7 @@ cro_loader cro (
     .set_skipped(set_skipped), .load_data(set_data), .load_offset(set_offset),
     .load_ready(1'b0), .load_begin(), .load_commit(), .load_abort(),
     .load_group_count(), .load_group_numbers(), .load_group_masks(),
-    .load_refused(), .load_refused_classic(), .load_valid(), .load_page(),
+    .load_refused(), .load_refused_classic(), .load_refused_groups(), .load_valid(), .load_page(),
     .ignored_roms(), .load_skipped()
 );
 

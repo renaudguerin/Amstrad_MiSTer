@@ -713,9 +713,9 @@ void test_cro_group_switch() {
         require(read(0x25c4) == status, "GROUPQUERY returned the wrong status");
     };
     const auto select = [&](unsigned id) { command(0x10); return read(id); };
-    const auto make_image = [](unsigned tag, bool empty_group = false) {
+    const auto make_image = [](unsigned tag, bool empty_group = false, unsigned count = 16) {
         std::vector<Chunk> groups;
-        for (unsigned i = 0; i < 16; ++i) {
+        for (unsigned i = 0; i < count; ++i) {
             std::vector<Chunk> chunks;
             if (i != 6 || !empty_group) {
                 chunks.push_back(cro_rom(2, 0, std::vector<uint8_t>(0x100, tag + i)));
@@ -804,6 +804,13 @@ void test_cro_group_switch() {
         query(id, 0);
         if (i != 7) require(read(0x4000) == 0, "unpopulated page was not zero-filled");
     }
+
+    // The selected group is still 15 after visiting all sixteen.
+    const auto refused_before = h.refusals;
+    h.download(make_image(0x90, false, 17), 0x48);
+    require(h.refusals == refused_before + 1 && h.publications == 2 &&
+            read(0) == 0x5f && select(1) == 0x51,
+            "oversized CRO replaced or damaged the previous cartridge");
 
     h.download(make_image(0x60, true), 0x48);
     query(0x29, 0);

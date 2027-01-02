@@ -158,7 +158,7 @@ plus_cartridge_loader loader
 	.load_commit(load_commit),
 	.load_abort(load_abort),
 	.load_refused(cartridge_refused),
-	.load_refused_classic(cartridge_refused_classic),
+	.load_refused_classic(cartridge_refused_classic), .load_refused_groups(),
 	.load_valid(load_valid),
 	.load_page(load_page),
 	.load_offset(load_offset),

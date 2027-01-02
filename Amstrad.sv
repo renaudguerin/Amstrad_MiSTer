@@ -133,7 +133,7 @@ localparam CONF_STR = {
 	"-;",
 	"R0,Reset;",
 	"J,Fire 1,Fire 2,Fire 3;",
-	"I,Snapshot captured in DDR3,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge,Plus ROM refused,MiSTer Main cannot create disks;",
+	"I,Snapshot captured in DDR3,Snapshot refused,Snapshot cancelled,Cartridge refused,Cartridge loaded (ROMs skipped),ROM set loaded (ROMs skipped),ROM set needs classic CPC,Plus needs a cartridge,Plus ROM refused,MiSTer Main cannot create disks,Refused (over 8MB/16 groups);",
 	"V,v",`BUILD_DATE
 };
 
@@ -1515,6 +1515,7 @@ wire        cart_load_commit;
 wire        cart_load_abort;
 wire        cart_load_refused;
 wire        cart_load_refused_classic;
+wire        cart_load_refused_groups;
 wire        cart_load_valid;
 wire [8:0]  cart_load_page;
 wire        cart_extended_block;
@@ -1550,6 +1551,7 @@ plus_cartridge_loader cartridge_loader
 	.load_abort(cart_load_abort),
 	.load_refused(cart_load_refused),
 	.load_refused_classic(cart_load_refused_classic),
+	.load_refused_groups(cart_load_refused_groups),
 	.load_valid(cart_load_valid),
 	.load_page(cart_load_page),
 	.load_offset(cart_load_offset),
@@ -2184,6 +2186,7 @@ sna_ddr_mux save_ddr_mux
 // cartridge, a refused CPR leaves none), cartridge loaded with ROMs it
 // cannot hold, or a classic ROM set loaded with ROMs it did not place;
 // a CRO routed to the classic path on a Plus machine names that reason;
+// a valid cartridge CRO exceeding 16 groups (8 MB) names the capacity limit;
 // a Plus model released from reset without a cartridge says so;
 // a new disk was requested (a Main that creates it drops this message).
 // CONF_STR text must not contain ';' or ','. hps_io latches `info` on the
@@ -2205,7 +2208,8 @@ always @(posedge clk_sys) begin
 		save_info_req <= 1'b1;
 	end
 	else if (cart_load_refused) begin
-		save_info     <= cart_load_refused_classic ? 8'd7 : 8'd4;
+		save_info     <= cart_load_refused_classic ? 8'd7  :
+		                 cart_load_refused_groups  ? 8'd11 : 8'd4;
 		save_info_req <= 1'b1;
 	end
 	else if (cart_load_commit && cart_load_skipped) begin

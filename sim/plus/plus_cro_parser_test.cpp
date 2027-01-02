@@ -23,6 +23,9 @@ struct Load {
     unsigned begins = 0;
     unsigned commits = 0;
     unsigned aborts = 0;
+    unsigned refused = 0;
+    unsigned refused_classic = 0;
+    unsigned refused_groups = 0;
     unsigned skipped = 0; // load_skipped pulses, which accompany a commit
     unsigned ignored = 0;
 };
@@ -111,6 +114,16 @@ private:
         result.begins += dut.load_begin;
         result.commits += dut.load_commit;
         result.aborts += dut.load_abort;
+        result.refused += dut.load_refused;
+        result.refused_classic += dut.load_refused_classic;
+        result.refused_groups += dut.load_refused_groups;
+        require(!dut.load_refused || dut.load_abort, "load_refused pulsed without load_abort");
+        require(!dut.load_refused_classic || dut.load_refused,
+                "load_refused_classic pulsed without load_refused");
+        require(!dut.load_refused_groups || dut.load_refused,
+                "load_refused_groups pulsed without load_refused");
+        require(!(dut.load_refused_classic && dut.load_refused_groups),
+                "load_refused_classic and load_refused_groups pulsed together");
         require(!dut.load_skipped || dut.load_commit, "load_skipped pulsed without load_commit");
         result.skipped += dut.load_skipped;
         tick();
@@ -195,16 +208,42 @@ void test_later_group_rules(Harness &h) {
 void test_group_limit(Harness &h) {
     const auto rom = cro_rom(2, 0, {0x69});
     std::vector<Chunk> groups(16, cro_group({rom}));
-    groups.push_back(cro_group({cro_rom(0, 32, {0x55})}));
+    const auto max_groups = h.send(build_riff_image(groups, "CRO "));
+    require(max_groups.commits == 1 && max_groups.writes.size() == 16 &&
+                max_groups.skipped == 0 && max_groups.refused == 0 &&
+                max_groups.refused_groups == 0,
+            "sixteen-group CRO was not committed cleanly");
+
+    groups.push_back(cro_group({rom}));
     const auto too_many = h.send(build_riff_image(groups, "CRO "));
-    require(too_many.commits == 1 && too_many.writes.size() == 16 && too_many.skipped == 1,
-            "seventeenth group did not get skipped and reported");
+    require(too_many.writes.size() == 16, "expected writes only for the first sixteen groups");
+    require(too_many.aborts == 1 && too_many.commits == 0 && too_many.skipped == 0 &&
+                too_many.refused == 1 && too_many.refused_classic == 0 &&
+                too_many.refused_groups == 1,
+            "seventeenth group was not refused cleanly without commit or skip");
+
+    // Earlier cartridge defects and truncated streams still take generic refusal.
+    auto bad_too_many = groups;
+    bad_too_many[1] = cro_group({cro_rom(0, 32, {0x55})});
+    const auto invalid_17 = h.send(build_riff_image(bad_too_many, "CRO "));
+    require(invalid_17.aborts == 1 && invalid_17.refused == 1 &&
+                invalid_17.refused_groups == 0 && invalid_17.refused_classic == 0,
+            "malformed 17-group CRO reported group capacity limit instead of generic refusal");
+
+    auto truncated_17 = build_riff_image(groups, "CRO ");
+    truncated_17.pop_back();
+    const auto truncated = h.send(truncated_17);
+    require(truncated.aborts == 1 && truncated.refused == 1 &&
+                truncated.refused_groups == 0 && truncated.refused_classic == 0,
+            "truncated 17-group CRO reported group capacity limit instead of generic refusal");
 }
 
 void test_refusals(Harness &h) {
     const Chunk bankable = cro_rom(2, 3, {0x12});
     auto refused = [&h](const std::string &label, const std::vector<uint8_t> &image) {
-        require(h.send(image).aborts == 1, label + " was accepted");
+        const auto result = h.send(image);
+        require(result.aborts == 1 && result.refused == 1 && result.refused_groups == 0,
+                label + " was accepted or reported group capacity limit");
     };
 
     refused("duplicate LOW/BANKABLE page", cartridge({bankable, cro_rom(0, 3, {0x34})}));
@@ -212,10 +251,16 @@ void test_refusals(Harness &h) {
     refused("oversized RDT in a skipped HIGH", cartridge({bankable, cro_rom(1, 32, std::vector<uint8_t>(16385))}));
     refused("LOW page 32", cartridge({bankable, cro_rom(0, 32, {0x34})}));
     refused("BANKABLE RPHY with nonzero upper bytes", cartridge({bankable, cro_rom(2, 0x01000003, {0x34})}));
-    refused("no BANKABLE in the first group",
+    const auto classic_multi = h.send(
             build_riff_image({cro_group({cro_rom(0, 0, {0x34})}), cro_group({bankable})}, "CRO "));
-    refused("empty first group",
+    require(classic_multi.aborts == 1 && classic_multi.refused == 1 &&
+                classic_multi.refused_classic == 1 && classic_multi.refused_groups == 0,
+            "no BANKABLE in the first group did not report classic refusal without group limit");
+    const auto empty_first = h.send(
             build_riff_image({cro_group({}), cro_group({bankable})}, "CRO "));
+    require(empty_first.aborts == 1 && empty_first.refused == 1 &&
+                empty_first.refused_classic == 1 && empty_first.refused_groups == 0,
+            "empty first group did not report classic refusal without group limit");
     refused("unknown RTYP", cartridge({bankable, cro_rom(4, 0, {0x34})}));
     refused("first-group ROM without RDT", cartridge({bankable, {"ROM ", pack_chunks({
         number("RTYP", 2), number("RPHY", 5)})}}));
