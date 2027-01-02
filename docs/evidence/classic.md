@@ -2615,7 +2615,12 @@ to distinguish the two release times.
 ### FDC-HFE
 
 - **Model limit, 2 January 2027.** HFE v1 and v3 revision 0, IBM MFM, nominal
-  250 kbit/s, one or two sides, up to 128 cylinders. One table entry covers
+  250 kbit/s, one or two sides, up to 128 cylinders. V1 requires 250
+  in the header. V3 accepts 200–300 as the double-density range because
+  Greaseweazle derives this estimate from the first track. RATE opcodes
+  set actual cell durations in 1/36 µs units. The stream starts at index.
+  Each head has its own memory bank and skips trailing NOP padding.
+  Weak cells use a free-running pseudo-random sequence. One table entry covers
   both heads. The offset counts 512-byte blocks. The length counts bytes
   before padding, split equally between heads. A cylinder must fit 32 KiB.
   The controller refuses writes and formats even on writable media.
@@ -2627,7 +2632,7 @@ to distinguish the two release times.
   leaving the exact overrun threshold on a CPC open.
 - **Inference.** A cylinder load starts at index. Beyond the last cylinder
   the head sees no fields and an index every 200 ms. A data mark must
-  follow the ID CRC within 43 nominal byte times. READ TRACK counts bytes
+  follow the ID CRC within 43 encoded bytes (688 cells). READ TRACK counts bytes
   from command N, including any CRC and gap inside that span. The first A1
   must have a missing clock. The second and third may have ordinary clocks.
   FatMag 1 uses 4489 4489 44A9 for IDs and 4489 44A9 44A9 for data.

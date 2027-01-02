@@ -414,7 +414,7 @@ always @(posedge clk_sys) begin : fdc
 	reg[31:0] image_size[2];
 	reg [23:0] lut_entry; // low three bytes of the HFE entry being assembled
 	reg [7:0] image_tracks[2];
-	reg [7:0] alt_encoding;
+	reg [7:0] header_byte;
 	reg [1:0] image_wp;
 	reg       image_edsk[2]; //DSK - 0, EDSK - 1
 	reg [2:0] image_scan_state[2];
@@ -705,7 +705,7 @@ always @(posedge clk_sys) begin : fdc
 					5: invalid_header = buff_data_in != (image_v3[i_current_drive] ? "E" : "C");
 					6: invalid_header = buff_data_in != (image_v3[i_current_drive] ? "V" : "F");
 					7: invalid_header = buff_data_in != (image_v3[i_current_drive] ? "3" : "E");
-					8,11,13: invalid_header = buff_data_in != 0;
+					8,11: invalid_header = buff_data_in != 0;
 					9: begin
 						image_tracks[i_current_drive] <= buff_data_in;
 						invalid_header = !buff_data_in || buff_data_in > 128;
@@ -714,11 +714,15 @@ always @(posedge clk_sys) begin : fdc
 						image_sides[i_current_drive] <= buff_data_in[1];
 						invalid_header = buff_data_in != 1 && buff_data_in != 2;
 					end
-					12: invalid_header = buff_data_in != 250;
+					// V3 writers estimate the header rate from the first
+					// track length. Its RATE opcodes supply the actual timing.
+					12,22,24: header_byte <= buff_data_in;
+					13: invalid_header = image_v3[i_current_drive] ?
+					    {buff_data_in,header_byte} < 200 || {buff_data_in,header_byte} > 300 :
+					    {buff_data_in,header_byte} != 250;
 					18: mount_lba[7:0] <= buff_data_in;
 					19: mount_lba[15:8] <= buff_data_in;
-					22,24: alt_encoding <= buff_data_in;
-					23,25: invalid_header = !alt_encoding && buff_data_in != 0 &&
+					23,25: invalid_header = !header_byte && buff_data_in != 0 &&
 					                         (buff_addr == 23 || image_sides[i_current_drive]);
 					default: ;
 				endcase
@@ -1410,8 +1414,9 @@ always @(posedge clk_sys) begin : fdc
 					status[0] <= 8'h40;
 					state <= COMMAND_READ_RESULTS;
 				end else if (image_hfe[ds0]) begin
-					// Bound the wait for the data mark following this ID.
-					i_timeout <= 43 * 256;
+					// Count cells so a change in density moves the
+					// deadline with the field.
+					i_timeout <= 43 * 16;
 					state <= COMMAND_HFE_MARK;
 				end else begin
 					if (wrong_mark) status[2][6] <= 1;
@@ -1443,7 +1448,7 @@ always @(posedge clk_sys) begin : fdc
 				status[1][0] <= 1;
 				status[2][0] <= 1;
 				state <= COMMAND_READ_RESULTS;
-			end else i_timeout <= i_timeout - 1'b1;
+			end else if (cell_valid) i_timeout <= i_timeout - 1'b1;
 
 			// At 250 kbit/s a new byte arrives every 256 enables. Hold the
 			// offered byte until the CPU takes it. CRC follows the entire field

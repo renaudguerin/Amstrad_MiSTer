@@ -674,12 +674,13 @@ void replace_hfe_with_normal_dsk() {
     expect_bytes(r_back.data, make_payload(8, 0, 0, 0xc4), "HFE read after DSK");
 }
 
-// A single address mark and payload at a known angle. Unlike the nominal
-// 200 ms cylinder, use 70 ticks of the 36 MHz HFE clock per cell. Skipping
-// three cells in the sync string must not shift the bytes that follow it.
-void timed_weak_track() {
+// V3 rate operands count ticks at 36 MHz. Greaseweazle estimates the
+// nominal header rate from the length of the first track. It pads a shorter
+// head stream with NOPs. Neither should change the timing of the cells.
+void timed_weak_track(unsigned rate, unsigned nominal, unsigned padding) {
     auto sectors = make_track_sectors(12, 0, 0, 0xc1, 1);
-    HfeDisk disk({{sectors, {}}}, 1, "HXCHFEV3");
+    HfeDisk disk({{sectors, sectors}}, 2, "HXCHFEV3");
+    put_u16_le(disk.image, 12, nominal);
     auto bytes = build_mfm_side(sectors);
     // Gap 4a + IAM + gap 1 + alignment byte + three cells + two syncs,
     // ID field, 22-byte gap and data mark. Align to the next stored byte.
@@ -693,8 +694,10 @@ void timed_weak_track() {
     bytes.erase(bytes.begin() + split);
     bytes.insert(bytes.begin() + split, {0xcf, 0xc0, std::uint8_t(b << 3),
                                         0xcf, 0xa0, std::uint8_t(b & 0xe0)});
-    bytes.insert(bytes.begin(), {0x8f, 0x4f, 0x62, 0x0f}); // INDEX, RATE 70, NOP
-    // Drop the last nine padding bytes to keep the same span in the LUT.
+    const std::uint8_t operand = rate == 70 ? 0x62 : 0x4a; // reversed 70 or 82
+    bytes.insert(bytes.begin(), {0x8f, 0x4f, operand, 0x0f}); // INDEX, RATE, NOP
+    bytes.resize(kSideMfmBytes);
+    std::fill_n(bytes.end() - padding, padding, 0x0f);
     disk.replace_side_zero(bytes);
 
     Machine m;
@@ -714,7 +717,7 @@ void timed_weak_track() {
     auto start = m.now;
     if (read() == first) fail("weak field repeated unchanged");
     // The v3 stream spends nine bytes on commands and operands.
-    const auto expected = (kSideMfmBytes - 9) * 8ull * 70 * 64 / 36;
+    const auto expected = (kSideMfmBytes - 9 - padding) * 8ull * rate * 64 / 36;
     const auto elapsed = m.now - start;
     if (elapsed + 128 < expected || elapsed > expected + 128)
         fail("v3 rotation took " + std::to_string(elapsed) + " clocks, expected " + std::to_string(expected));
@@ -804,7 +807,9 @@ int main() {
         {"across_index", across_index},
         {"concurrent_seek", concurrent_seek},
         {"read_track_through_gap", read_track_through_gap},
-        {"timed_weak_track", timed_weak_track},
+        {"timed_weak_track", [] { timed_weak_track(70, 256, 0); }},
+        {"slow_data_mark", [] { timed_weak_track(82, 250, 0); }},
+        {"asymmetric_padding", [] { timed_weak_track(70, 250, 178); }},
         {"replace_hfe_with_normal_dsk", replace_hfe_with_normal_dsk},
     });
 }
