@@ -807,7 +807,10 @@ void scan_overrun() {
 
 // FORMAT TRACK. Everything a track needs is in its block of the image, so the new
 // layout must fit there. The expected bytes follow the EDSK specification. The
-// result comes from format1 and format_nr: H is 4 and R counts the sectors.
+// result R counts sectors (format1, format_nr). FDCRES v2 [FDC-FORMAT-H]
+// gives H for N=0..4. Larger sizes and refused commands follow the model.
+constexpr std::array<unsigned, 9> format_h{1, 2, 4, 8, 16, 32, 64, 128, 0};
+
 struct Format {
     unsigned side, n, count;
     unsigned gap = 0x4a, filler = 0xe5;
@@ -847,7 +850,8 @@ Bytes formatted(Bytes image, unsigned at, const Format& f, bool standard = false
 void use_sectors(Machine& m, const Format& f, Bytes expected, unsigned at) {
     const Bytes ids = new_ids(f);
     const unsigned size = 128 << f.n, moved = f.n ? size : 80, unit = 1 | f.side << 2;
-    for (unsigned s : {0u, f.count - 1}) {
+    for (unsigned s = 0; s < f.count; ++s) {
+        if (s != 0 && s + 1 != f.count) continue;  // first and last, once each
         const unsigned c = ids[4 * s], h = ids[4 * s + 1], r = ids[4 * s + 2];
         const auto send = [&](unsigned opcode) {
             for (unsigned v : {opcode, unit, c, h, r, f.n, r, 0x2au, 0xffu}) m.out(v, "command");
@@ -886,7 +890,7 @@ void format(std::vector<Track> tracks, const Format& f, bool standard = false, u
     send_format(m, f);
     const Result r = m.finish(6 * Machine::revolution, ~0u, new_ids(f));
     m.settle("format");
-    expect_status(r, {1 | f.side << 2, 0, 0, 0, 4, f.count, f.n});
+    expect_status(r, {1 | f.side << 2, 0, 0, 0, format_h.at(f.n), f.count, f.n});
     if (r.sent != 4 * f.count) fail("took " + std::to_string(r.sent) + " ID bytes");
     const Bytes expected = formatted(disk.image, at, f, standard);
     differs(m.media[1], expected);
@@ -903,7 +907,7 @@ void format_refused(std::vector<Track> tracks, const Format& f, bool protect = f
     send_format(m, f);
     const Result r = m.finish(3 * Machine::revolution, ~0u, new_ids(f));
     m.settle("format");
-    expect_status(r, {0x41 | f.side << 2, 2, 0, 0, 4, 0, f.n});
+    expect_status(r, {0x41 | f.side << 2, 2, 0, 0, format_h.at(f.n), 0, f.n});
     if (r.sent) fail("took ID bytes");
     differs(m.media[1], disk.image);
 }
@@ -989,10 +993,10 @@ void format_whole_disk() {
         send_format(m, f);
         const Result r = m.finish(6 * Machine::revolution, ~0u, new_ids(f));
         if (c < 4) {
-            expect_status(r, {1, 0, 0, 0, 4, f.count, f.n});
+            expect_status(r, {1, 0, 0, 0, format_h.at(f.n), f.count, f.n});
             expected = formatted(expected, starts[c], f);
         } else
-            expect_status(r, {0x41, 2, 0, 0, 4, 0, f.n});
+            expect_status(r, {0x41, 2, 0, 0, format_h.at(f.n), 0, f.n});
     }
     m.settle("format");
     differs(m.media[1], expected);
@@ -1051,6 +1055,9 @@ int main() {
     tests.push_back({"track_slow_host", [] { slow_host(0x42); }});
     const Track nine = ids(0, 0, 1, 9), back = ids(0, 1, 1, 9);
     const auto add = [&](const char* name, std::function<void()> run) { tests.push_back({name, run}); };
+    // Complete the FDCRES size range alongside the N=0, 2 and 3 cases below.
+    add("format_256_bytes", [=] { format({nine}, {0, 1, 4, 0x20}); });
+    add("format_2048_bytes", [=] { format({nine}, {0, 4, 1, 0x20}); });
     add("format_side_0", [=] { format({nine, back}, {0, 2, 9}); });
     add("format_side_1", [=] { format({nine, back}, {1, 2, 9}); });
     add("format_standard_image", [=] { format({nine, back}, {1, 2, 9}, true); });

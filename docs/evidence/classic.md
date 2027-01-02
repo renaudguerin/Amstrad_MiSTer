@@ -2552,11 +2552,11 @@ to distinguish the two release times.
 
 - **Rule:** FORMAT TRACK starts at an index pulse, takes four ID bytes per sector
   and ends at a later index pulse. It replaces the track's sector list and
-  fills every sector with D. The result has the C of the last command, H = 4, the
-  number of sectors in R, and N.
+  fills every sector with D. The model retains C from the previous command,
+  returns the sector size in H (FDC-FORMAT-H), counts sectors in R and returns N.
 - **Basis:** The uPD765A data sheet for the sequence. It gives the ID bytes of the
-  result no meaning, so their values come from the exerciser (`format1`,
-  `format_nr`) that FDC-SECTORS describes.
+  result no meaning. The exerciser (`format1`, `format_nr`) that FDC-SECTORS
+  describes uses N=2. FDCRES v2 varies the sector size.
 - **Choice, not hardware:** MiSTer cannot enlarge a mounted image. A layout that
   does not fit in the track's block, or has more than the 29 sectors of its list,
   is refused with NW, as on a write-protected disk. An overrun during the IDs
@@ -2569,6 +2569,28 @@ to distinguish the two release times.
   build the expected image from the EDSK specification.
 - **Open:** The controller asks for the IDs without waiting for each sector to come
   round. We know of no program that depends on that time.
+
+### FDC-FORMAT-H
+
+- **Rule:** On successful FORMAT TRACK with N=0 through 4 the fifth result
+  byte (H) is the sector size in 128-byte units. The head in each written
+  ID is the one supplied by the CPU.
+- **Original machine:** CPC 6128, CRTC 1, drive A.
+  [FDCRES v2 photograph](https://github.com/rgiot/bemu/blob/24899e5d2fe3a33a52f6c2c45104465c199898b6/tests/fixtures/claudestrad/photos/FDCRES/crtc1_resultat_fdcres_v2_crtc1_reel.avif)
+  from the CLAUDESTRAD collection. FORMAT on cylinder 20 used N=2,1,3,4,0,2
+  with 9,4,2,1,5,9 sectors. H was 04,02,08,10,01,04 hex. Each subsequent
+  READ ID returned head 00.
+- **Replay:** Run FDCRES from MESURES.DSK on a disposable copy. It erases
+  track 20. The `u765_command_test` format cases check the result, image
+  and sector access for all five measured sizes with independent layouts.
+  The N=0 and N=3 cases use 29 and 4 sectors respectively.
+- **Model limit:** Use the same eight-bit size field for other N and
+  errors. The exerciser's `format_nr` also gives 04 when N=2 and the
+  drive is not ready. On the first FORMAT the core returned C=01 on
+  build 944. The photograph shows 14 hex after seeking to 14 and
+  supplying IDs with C=14. Vary those two values independently of
+  the previous command to identify its source. The first ID after
+  formatting also depends on when the controller finishes the command.
 
 ### FDC-SEEK
 

@@ -1492,9 +1492,8 @@ always @(posedge clk_sys) begin : fdc
 							status[0] <= 0;
 							status[1] <= 0;
 							status[2] <= 0;
-							// The result has the C of the last command, H = 4, the number of
-							// sectors in R, and N.
-							i_h <= 8'd4;
+							// HARDWARE VERIFIED [FDC-FORMAT-H]: for N=0..4, H reports the size in 128-byte units.
+							i_h <= 8'd1 << i_n;
 							i_r <= 0;
 							if (!drive_ready[ds0]) begin
 								status[0] <= 8'h48;
