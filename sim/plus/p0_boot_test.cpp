@@ -668,8 +668,12 @@ void test_cro_group_switch() {
         std::vector<Chunk> groups;
         for (unsigned i = 0; i < 8; ++i) {
             std::vector<Chunk> chunks;
-            if (i != 6 || !empty_group)
+            if (i != 6 || !empty_group) {
                 chunks.push_back(cro_rom(2, 0, std::vector<uint8_t>(0x100, tag + i)));
+                // Keep each populated group 32 pages wide for the physical
+                // reservation checks below, with a hole at page 1.
+                chunks.push_back(cro_rom(2, 31, {0xb5}));
+            }
             // GNUM/GMSK arrive after RDT. Group 7 mirrors the low 256 bytes.
             if (i == 0) chunks.push_back(cartridge_test::number("GNUM", 0x29));
             if (i == 7) chunks.push_back(cartridge_test::number("GMSK", 0xff));
@@ -759,10 +763,40 @@ void test_cro_group_switch() {
     h.download(make_image(0x60, true), 0x48);
     query(0x29, 0);
     for (unsigned i = 0; i < 8; ++i) {
-        const unsigned expected = i == 6 ? 0 : 0x60 + i;
+        const unsigned expected = i == 6 ? 0x67 : 0x60 + i;
         require(select(i == 0 ? 0x29 : i) == expected,
-                "other slot set lost a group or failed to clear an empty group");
+                "empty group should take no space before the following group");
     }
+
+    // CRO integration guide §§5.1–5.2. Its sparse example uses bases
+    // 0, 7 and 12. Visit the highest page first, and include an empty
+    // RDT above it. Neither file order nor the empty payload sets the span.
+    h.download(build_riff_image({
+        cro_group({cro_rom(2, 6, {0xa6}), cro_rom(2, 0, {0xa0}), cro_rom(2, 1, {0xa1}),
+                   cro_rom(2, 4, {0xa4}), cro_rom(2, 31, {})}),
+        cro_group({cro_rom(2, 0, {0xb0}), cro_rom(2, 2, {0xb2}), cro_rom(2, 4, {0xb4})}),
+        cro_group({number("GNUM", 5), number("GMSK", 0x7fff),
+                   cro_rom(2, 0, {0xc0}), cro_rom(2, 1, {0xc1})})
+    }, "CRO "), 0x48);
+    require(read(0x8000) == 0 && read(1) == 0, "hole or short ROM tail leaked old data");
+    require(read(0x1c000) == 0xb0 && read(0x30000) == 0xc0, "short window did not expose later groups");
+    require(read(0x7c000) == 0, "window beyond the packed image exposed a previous ROM");
+    select(1);
+    require(read(0x8000) == 0xb2 && read(0x14000) == 0xc0, "incorrect sparse second group base");
+    select(5);
+    require(read(0x8000) == 0xc0 && read(0xc000) == 0xc1, "mask must apply before adding the base");
+
+    // §5.1 recommends starting with group number zero, even if it is
+    // declared last. Its first read and query must use the same mapping.
+    h.download(build_riff_image({
+        cro_group({number("GNUM", 4), cro_rom(2, 30, {0x4e}), cro_rom(2, 0, {0x40})}),
+        cro_group({cro_rom(2, 0, {0xf3}), cro_rom(2, 1, {0xe1}),
+                   number("GMSK", 0x7fff), number("GNUM", 0)})
+    }, "CRO "), 0x48);
+    require(read(0) == 0xf3 && read(0xc000) == 0xe1, "boot did not map GNUM 0 across a region boundary");
+    query(0, 0);
+    select(4);
+    require(read(0x7c000) == 0xf3, "Electric Dreams layout: page 31 should be the next group's page 0");
 
     // GROUPQUERY reports the boot GNUM's low byte. Selection compares the
     // full number, so a later 0x10001 must not shadow 1 in this shorter CRO.

@@ -2,7 +2,7 @@
 //
 // The primary 512 KiB slot starts at bank 3, 0x080000. The alternate starts
 // at bank 0, 0x280000, above classic CRO staging and below the upper ROMs.
-// Each has seven associated extension slots for CRO (see group_location).
+// Each has seven associated extension slots for CRO (see region_location).
 // load_preserve at begin identifies a CRO. Its parser supplies the live
 // group count (including the most recently opened group), and the final
 // GNUM/GMSK tables at commit. A held payload belongs to count - 1.
@@ -83,31 +83,50 @@ reg [63:0] image_group_ids;
 reg [18:0] image_group_mask [0:7];
 integer group_index;
 
-// Physical bank and 512 KiB region number. Group 0 shares the legacy CPR
+// Physical bank and 512 KiB region number. Region 0 shares the legacy CPR
 // slot. Bank 3 follows tape; alternate slots follow the RAM address space.
-function [5:0] group_location;
+function [5:0] region_location;
 	input alternate;
-	input [2:0] group;
+	input [2:0] region;
 	begin
-		if (group == 0)
-			group_location = alternate ? {2'd0, 4'h5} : {2'd3, PRIMARY_REGION};
+		if (region == 0)
+			region_location = alternate ? {2'd0, 4'h5} : {2'd3, PRIMARY_REGION};
 		else if (!alternate)
-			group_location = {2'd3, 1'b1, group}; // 0x480000 through 0x7FFFFF
-		else if (group < 3'd4)
-			group_location = {2'd1, 4'd3 + {1'b0, group}};
-		else if (group == 3'd4)
-			group_location = {2'd0, 4'h6}; // bank 1 at 0x3FC000 holds MF2
+			region_location = {2'd3, 1'b1, region}; // 0x480000 through 0x7FFFFF
+		else if (region < 3'd4)
+			region_location = {2'd1, 4'd3 + {1'b0, region}};
+		else if (region == 3'd4)
+			region_location = {2'd0, 4'h6}; // bank 1 at 0x3FC000 holds MF2
 		else
-			group_location = {2'd2, {1'b0, group} - 4'd1};
+			region_location = {2'd2, {1'b0, region} - 4'd1};
 	end
 endfunction
 
 wire [3:0] groups_to_clear = (load_cro && load_group_count != 0) ?
                             load_group_count : 4'd1;
 reg  [3:0] groups_cleared;
-wire [5:0] clear_location = group_location(load_slot, groups_cleared[2:0]);
-wire [5:0] write_location = group_location(load_slot, load_cro ?
-                                           load_group_count[2:0] - 3'd1 : 3'd0);
+wire [5:0] clear_location = region_location(load_slot, groups_cleared[2:0]);
+// CRO integration guide §§5.1–5.2: pack groups in file order. Only
+// actual payload writes extend the image. Each opened group reserves a
+// further 32 cleared pages, so its entire window fits even if it has holes
+// or no payload. A base is at most 7*32 pages, and a page at most 255.
+reg [7:0] load_base [0:7];
+reg [7:0] image_base [0:7];
+reg [8:0] next_base;
+wire [7:0] write_page = load_base[groups_cleared[2:0] - 3'd1] + {3'd0, load_page};
+wire [5:0] write_location = region_location(load_slot, write_page[7:5]);
+
+// §5.1: prefer the full GNUM zero, otherwise boot the first group.
+// This affects the initial window only, not first-group family routing.
+reg [2:0] boot_group;
+integer boot;
+always @(*) begin
+	boot_group = 3'd0;
+	for (boot = 1; boot < 8; boot = boot + 1)
+		if (load_cro && boot < load_group_count && load_group_numbers[32*boot +: 32] == 0)
+			boot_group = boot[2:0];
+end
+
 reg [18:0] clear_index;
 reg        commit_pending;
 
@@ -134,14 +153,14 @@ localparam [2:0] CRO_STATUS = 3'd5;
 reg  [2:0] cro_state;
 reg        cro_unknown_id;
 reg  [7:0] active_id;
-reg  [5:0] active_location;
+reg  [7:0] active_base;
 reg [18:0] active_mask;
 reg [18:0] request_cpu_addr;
 wire [18:0] cpu_addr = {cpu_page, cpu_offset};
 
 reg        select_prepared;
 reg        select_found;
-reg  [5:0] select_location;
+reg  [7:0] select_base;
 reg [18:0] select_mask;
 reg        group_found;
 reg  [2:0] group_match;
@@ -157,8 +176,10 @@ always @(*) begin
 		end
 end
 
-wire [5:0] read_location = select_prepared ? select_location : active_location;
+wire [7:0] read_base = select_prepared ? select_base : active_base;
 wire [18:0] read_mask = select_prepared ? select_mask : active_mask;
+wire [7:0] read_page = read_base + {3'd0, cpu_page & read_mask[18:14]};
+wire [5:0] read_location = region_location(image_slot, read_page[7:5]);
 
 wire detach_event = detach && !detach_consumed;
 wire abort_event  = load_abort && !abort_consumed && !detach;
@@ -208,12 +229,12 @@ initial begin
 	cro_state           = CRO_IDLE;
 	cro_unknown_id      = 1'b0;
 	active_id           = 8'd0;
-	active_location     = {2'd3, PRIMARY_REGION};
+	active_base         = 8'd0;
 	active_mask         = 19'h7FFFF;
 	request_cpu_addr    = 19'd0;
 	select_prepared     = 1'b0;
 	select_found        = 1'b0;
-	select_location     = 6'd0;
+	select_base         = 8'd0;
 	select_mask         = 19'd0;
 end
 
@@ -279,6 +300,7 @@ always @(posedge clk) begin
 				load_slot      <= image_slot ^ (load_preserve && image_valid);
 				load_cro       <= load_preserve;
 				groups_cleared <= 4'd0;
+				next_base      <= 9'd0;
 				if (!load_preserve) image_valid <= 1'b0;
 			end
 		end
@@ -343,7 +365,7 @@ always @(posedge clk) begin
 										select_prepared <= 1'b0;
 										if (select_found) begin
 											active_id       <= request_cpu_addr[7:0];
-											active_location <= select_location;
+											active_base     <= select_base;
 											active_mask     <= select_mask;
 										end
 									end
@@ -366,6 +388,8 @@ always @(posedge clk) begin
 		end
 		else if (load_active) begin
 			if (groups_cleared < groups_to_clear) begin
+				// Clearing precedes the first accepted byte of each group.
+				load_base[groups_cleared[2:0]] <= next_base[7:0];
 				request_kind <= REQUEST_CLEAR;
 				mem_req      <= 1'b1;
 				mem_write    <= 1'b1;
@@ -374,12 +398,14 @@ always @(posedge clk) begin
 				mem_wdata    <= 8'h00;
 			end
 			else if (load_valid && !load_consumed) begin
+				if ({1'b0, write_page} >= next_base)
+					next_base <= {1'b0, write_page} + 9'd1;
 				load_consumed <= 1'b1;
 				request_kind  <= REQUEST_LOAD;
 				mem_req       <= 1'b1;
 				mem_write     <= 1'b1;
 				mem_bank      <= write_location[5:4];
-				mem_addr      <= {write_location[3:0], load_page, load_offset};
+				mem_addr      <= {write_location[3:0], write_page[4:0], load_offset};
 				mem_wdata     <= load_data;
 			end
 			else if (commit_pending) begin
@@ -393,13 +419,14 @@ always @(posedge clk) begin
 					image_selectable[group_index] <= group_index < load_group_count &&
 						load_group_numbers[32*group_index + 8 +: 24] == 24'd0;
 					image_group_ids[8*group_index +: 8] <= load_group_numbers[32*group_index +: 8];
+					image_base[group_index] <= load_base[group_index];
 					image_group_mask[group_index] <= load_group_masks[19*group_index +: 19];
 				end
 				cro_state           <= CRO_IDLE;
 				cro_unknown_id      <= 1'b0;
-				active_id           <= load_group_numbers[7:0];
-				active_location     <= group_location(load_slot, 3'd0);
-				active_mask         <= load_cro ? load_group_masks[18:0] : 19'h7FFFF;
+				active_id           <= load_group_numbers[32*boot_group +: 8];
+				active_base         <= load_base[boot_group];
+				active_mask         <= load_cro ? load_group_masks[19*boot_group +: 19] : 19'h7FFFF;
 				load_published <= 1'b1;
 				load_active    <= 1'b0;
 				commit_pending <= 1'b0;
@@ -423,7 +450,7 @@ always @(posedge clk) begin
 				// mapping changes only if that logical read completes.
 				select_prepared <= 1'b1;
 				select_found    <= group_found;
-				select_location <= group_found ? group_location(image_slot, group_match) : active_location;
+				select_base     <= group_found ? image_base[group_match] : active_base;
 				select_mask     <= group_found ? image_group_mask[group_match] : active_mask;
 			end
 			else begin
@@ -433,7 +460,7 @@ always @(posedge clk) begin
 				mem_req         <= 1'b1;
 				mem_write       <= 1'b0;
 				mem_bank        <= read_location[5:4];
-				mem_addr        <= {read_location[3:0], cpu_addr & read_mask};
+				mem_addr        <= {read_location[3:0], read_page[4:0], cpu_offset & read_mask[13:0]};
 				mem_wdata       <= 8'h00;
 			end
 		end
