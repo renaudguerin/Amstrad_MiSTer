@@ -787,12 +787,12 @@ void concurrent_seek() {
 // From ID sync to the end of the data CRC is 48 + 2048 + 2 = 2098 bytes.
 // Field 1 covers ID 2. Field 3 ends exactly at ID 1 on the next turn.
 // NEC uPD765A, GPL: the next search cannot sync during the programmed gap.
-void read_track_gap_length() {
+void check_track_gap(unsigned third_id, unsigned gap, std::uint8_t last_marker) {
     auto sectors = make_track_sectors(1,0,0,0,1,4);
     HfeDisk disk({{sectors,{}}},1);
     MfmBitWriter t;
     unsigned marker = 0;
-    for (unsigned pos : {50u, 2123u, 4202u}) {
+    for (unsigned pos : {50u, 2123u, third_id}) {
         t.push_repeat(0x4e, pos - 12 - t.bit_pos / 16);
         push_header(t, sectors.front());
         t.push_byte(++marker);
@@ -800,18 +800,24 @@ void read_track_gap_length() {
     t.push_repeat(0x4e, 6250 - t.bit_pos / 16);
     disk.replace_track(t.bytes);
 
-    for (unsigned gap : {0u, 16u}) {
-        Machine m;
-        m.mount(0,&disk);
-        m.settle("HFE gap");
-        m.d.motor = 1;
-        for (unsigned v : {0x42u,0u,0u,0u,1u,4u,3u,gap,0xffu}) m.out(v, "READ TRACK");
-        auto r = m.finish(4 * Machine::revolution);
-        if (!r.finished || r.data.size() != 6144) fail("incomplete overlapping fields");
-        expect_bytes({r.data[0],r.data[2048],r.data[4096]},
-                     {1,3,static_cast<std::uint8_t>(gap ? 2 : 1)},
-                     "READ TRACK field order, GPL=" + std::to_string(gap));
-    }
+    Machine m;
+    m.mount(0,&disk);
+    m.settle("HFE gap");
+    m.d.motor = 1;
+    for (unsigned v : {0x42u,0u,0u,0u,1u,4u,3u,gap,0xffu}) m.out(v, "READ TRACK");
+    auto r = m.finish(4 * Machine::revolution);
+    if (!r.finished || r.data.size() != 6144) fail("incomplete overlapping fields");
+    expect_bytes({r.data[0],r.data[2048],r.data[4096]},
+                 {1,3,last_marker},
+                 "READ TRACK field order, GPL=" + std::to_string(gap));
+}
+
+void read_track_gap_length() {
+    check_track_gap(4202, 0, 1);
+    check_track_gap(4202, 16, 2);
+    // Move the last field 16 bytes earlier to check the unit of GPL.
+    check_track_gap(4186, 12, 1);
+    check_track_gap(4186, 20, 2);
 }
 
 // A copier can use a larger N to read the bytes after a sector. A lone

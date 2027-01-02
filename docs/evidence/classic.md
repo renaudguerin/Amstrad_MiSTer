@@ -2646,7 +2646,13 @@ to distinguish the two release times.
   2,123 and 4,202 each field spans 2,098 bytes including both CRCs.
   Reading the first field hides the second ID. The third field ends at
   the first ID on the next turn. READ TRACK takes fields 1, 3, 1 at
-  GPL 0 and 1, 3, 2 at GPL 16. Measure the exact lock boundary on a CPC.
+  GPL 0 and 1, 3, 2 at GPL 16. Moving the third ID 16 bytes earlier
+  reproduces those two orders with GPL 12 and 20 respectively.
+  CPCSyntaxError 0.30.0, instrumented at 66e8743, traced FatMag 1
+  sending `42 00 01 00 00 04 03 10 05` via FB7E. In that peer, ignoring
+  GPL repeats field 1 and stalls the loader. The RTL replay of that
+  command matches all 6,144 bytes from the image in order 1, 3, 2.
+  Measure the exact lock boundary on a CPC.
   DSK still uses the gap positions inferred from sector metadata.
 - **Replays.** Run `make -C rtl/u765 test`. The generated tracks in
   `u765_hfe_test.cpp` check sector data, both heads and drives, interleaved
