@@ -32,7 +32,9 @@ localparam [7:0] RATE_250K = 8'd72; // 2 us
 
 typedef enum logic [1:0] {STREAM, RATE, SKIP} expect_t;
 
-logic [7:0] cylinder[65536];
+// Only the unloaded drive is written, so the simultaneous read value
+// at its write address is never consumed.
+(* ramstyle = "M10K, no_rw_check" *) logic [7:0] cylinder[65536];
 logic [7:0] sample;
 logic [1:0] slot, sample_slot; // {drive, head}
 logic [13:0] place[4];         // byte of its own track that each head reads
@@ -57,7 +59,9 @@ end
 // that finishes first waits, so a side change there still gives one index.
 wire [1:0] turned = {finished[{1'b1,side}], finished[{1'b0,side}]};
 
-for (genvar i=0; i<4; i++) begin : heads
+genvar i;
+generate
+for (i=0; i<4; i=i+1) begin : heads
 	localparam D = i / 2;
 	// MODEL LIMIT [FDC-HFE]: start at index on cylinder load. Outside the
 	// recorded cylinders a blank track still gives an index every 200 ms.
@@ -107,6 +111,7 @@ for (genvar i=0; i<4; i++) begin : heads
 		end
 	end
 end
+endgenerate
 
 // Weak cells. A turn is no multiple of the 65535 ce period, so each pass reads
 // other values.

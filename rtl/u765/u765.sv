@@ -382,10 +382,8 @@ endfunction
 // READ TRACK takes the field length from the command, even across an
 // on-disk CRC, the following gap or another ID.
 reg [7:0] i_n;
-wire [1:0] hfe_loaded;
-for (genvar i=0; i<2; i++) begin : hfe_drive
-	assign hfe_loaded[i] = image_hfe[i] && image_ready[i] && !image_trackinfo_dirty[i];
-end
+wire [1:0] hfe_loaded = image_hfe & {image_ready[1],image_ready[0]} &
+                        ~{image_trackinfo_dirty[1],image_trackinfo_dirty[0]};
 
 wire hfe_index, cell_valid, cell_bit, restart;
 wire hfe_id, hfe_id_bad, hfe_dam, hfe_deleted, hfe_byte, hfe_end, hfe_data_bad;

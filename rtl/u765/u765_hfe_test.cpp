@@ -272,7 +272,7 @@ std::string hex_status(const std::vector<unsigned>& values) {
 
 void expect_status(const Result& r, const std::vector<unsigned>& expected, const std::string& what) {
     if (!r.finished || r.status != expected)
-        fail(what + ": got " + Machine::text(r) + "; expected" + hex_status(expected));
+        fail(what + ": got " + Machine::text(r) + "; expected status in " + hex_status(expected));
 }
 
 unsigned sense_drive_status(Machine& m, unsigned drive, unsigned head = 0) {
