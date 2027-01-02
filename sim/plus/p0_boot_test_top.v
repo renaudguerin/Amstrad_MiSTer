@@ -63,7 +63,11 @@ module p0_boot_test_top
 wire        load_begin, load_preserve, load_commit, load_abort;
 wire        load_valid, load_ready;
 wire        cart_wait;
-wire        cro_use_cart, cro_use_rom_set, cro_needs_classic;
+wire        set_active, set_write, set_commit, set_skipped;
+wire  [4:0] set_slot;
+wire [17:0] set_mask;
+wire classic_mode = plus_model == 2'd0;
+wire boot_done;
 wire  [4:0] load_page;
 wire [13:0] load_offset;
 wire  [7:0] load_data;
@@ -140,9 +144,10 @@ plus_cartridge_loader loader
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
 	.ioctl_wait(cart_wait),
-	.cro_use_cart(cro_use_cart),
-	.cro_use_rom_set(cro_use_rom_set),
-	.cro_needs_classic(cro_needs_classic),
+	.classic_mode(classic_mode), .set_active(set_active),
+	.set_write(set_write), .set_done(boot_done), .set_slot(set_slot),
+	.set_commit(set_commit), .set_mask(set_mask),
+	.set_ignored(), .set_skipped(set_skipped),
 
 	.load_begin(load_begin),
 	.load_preserve(load_preserve),
@@ -174,7 +179,6 @@ plus_load_model model_select (
 	.status_in(requested_status), .status_set(model_request)
 );
 
-wire classic_mode = plus_model == 2'd0;
 wire rom_download, rom_valid;
 wire [1:0] rom_bank;
 wire [8:0] rom_page;
@@ -184,7 +188,7 @@ reg boot_wr;
 reg [22:0] boot_addr;
 reg [1:0] boot_bank;
 reg [7:0] boot_data;
-wire boot_done = clkref && boot_wr && boot_wait;
+assign boot_done = clkref && boot_wr && boot_wait;
 initial begin
 	boot_wait = 1'b0;
 	boot_wr = 1'b0;
@@ -194,11 +198,11 @@ assign ioctl_wait = cart_wait | boot_wait;
 // Main-port executor at the production clkref cadence. The controller's
 // cartridge port independently holds requests until the SDRAM ack.
 always @(posedge clk) begin
-	if (rom_download && ioctl_wr && rom_valid) begin
+	if (rom_valid) begin
 		boot_wait <= 1'b1;
 		boot_addr <= {rom_page, rom_offset};
 		boot_bank <= rom_bank;
-		boot_data <= ioctl_dout;
+		boot_data <= set_active ? load_data : ioctl_dout;
 	end
 	if (clkref) begin
 		boot_wr <= boot_wait && !boot_wr;
@@ -209,17 +213,17 @@ end
 classic_rom_loader classic_loader (
 	.clk(clk), .ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
 	.ioctl_file_ext("RO"), .ioctl_addr(ioctl_addr), .ioctl_wr(ioctl_wr),
-	.ioctl_dout(ioctl_dout), .cold_boot_hold(1'b0),
+	.set_active(set_active), .set_write(set_write), .set_slot(set_slot),
+	.set_offset(load_offset), .set_commit(set_commit),
+	.set_mask(set_mask), .set_skipped(set_skipped), .cold_boot_hold(1'b0),
 	.menu_model(2'd0), .menu_slot(5'd0),
 	.write_done(boot_done), .write_last_byte(&boot_addr[13:0]),
 	.write_commit(boot_done), .write_bank(boot_bank), .write_page(boot_addr[22:14]),
 	.reset_apply(reset), .language_request(2'd0), .firmware_language(),
 	.read_enable(classic_mode), .read_bank(2'd0), .read_page(classic_read_page),
 	.read_page_mapped(classic_mapped_page), .read_bank_mapped(),
-	.classic_mode(classic_mode), .rom_set_upper(), .rom_set_ignored(),
+	.classic_mode(classic_mode), .rom_set_upper(),
 	.rom_set_skipped(rom_set_skipped),
-	.cro_use_cart(cro_use_cart), .cro_use_rom_set(cro_use_rom_set),
-	.cro_needs_classic(cro_needs_classic),
 	.rom_download(rom_download), .addr_valid(rom_valid),
 	.initial_bank(rom_bank), .dest_a_hi(rom_page), .dest_a_lo(rom_offset), .promote()
 );

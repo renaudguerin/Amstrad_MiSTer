@@ -37,8 +37,8 @@ public:
         dut.ioctl_wr = 0;
         dut.ioctl_addr = 0;
         dut.ioctl_dout = 0;
-        dut.cro_use_cart = 1;
-        dut.cro_use_rom_set = 0;
+        dut.classic_mode = 0;
+        dut.set_done = 0;
         dut.load_ready = 0;
         tick();
         dut.reset = 0;
@@ -58,7 +58,15 @@ public:
             dut.ioctl_wr = 1;
             sample(result);
             dut.ioctl_wr = 0;
-            if (dut.load_valid) {
+            unsigned guard = 0;
+            while (dut.ioctl_wait) {
+                require(++guard < 100000, "CRO writer stalled");
+                if (!dut.load_valid) {
+                    bool issue = dut.set_write;
+                    sample(result);
+                    dut.set_done = issue;
+                    continue;
+                }
                 const auto write = pending_write();
                 for (unsigned delay = 0; delay < 3; ++delay) {
                     require(dut.ioctl_wait && dut.load_valid && pending_write() == write,
@@ -69,7 +77,7 @@ public:
                 dut.load_ready = 1;
                 sample(result);
                 dut.load_ready = 0;
-                require(!dut.load_valid && !dut.ioctl_wait, "write acknowledgement did not release the stream");
+                require(!dut.load_valid, "write acknowledgement did not release the byte");
             }
         }
         // Main's live index is no longer a reliable selector for the result.
@@ -99,6 +107,7 @@ private:
 
     // Sample controls as the memory service sees them on the rising edge.
     void sample(Load &result) {
+        dut.eval();
         result.begins += dut.load_begin;
         result.commits += dut.load_commit;
         result.aborts += dut.load_abort;
@@ -207,11 +216,6 @@ void test_refusals(Harness &h) {
             build_riff_image({cro_group({cro_rom(0, 0, {0x34})}), cro_group({bankable})}, "CRO "));
     refused("empty first group",
             build_riff_image({cro_group({}), cro_group({bankable})}, "CRO "));
-    refused("RDT before RPHY", cartridge({bankable, {"ROM ", pack_chunks({
-        number("RTYP", 1), {"RDT ", {1}}, number("RPHY", 2)})}}));
-    refused("RDT before RTYP", cartridge({bankable, {"ROM ", pack_chunks({
-        number("RPHY", 2), {"RDT ", {1}}, number("RTYP", 1)})}}));
-
     refused("unknown RTYP", cartridge({bankable, cro_rom(4, 0, {0x34})}));
     refused("first-group ROM without RDT", cartridge({bankable, {"ROM ", pack_chunks({
         number("RTYP", 2), number("RPHY", 5)})}}));
@@ -290,8 +294,15 @@ void test_optional_fields(Harness &h) {
         {"RTYP", {0, 0}}, number("RTYP", 2), number("RTYP", 2), number("RPHY", 0), {"RDT ", {1}}})}}));
     refused("defaulted BANKABLE at page 40", cartridge({cro_rom(2, 0, {1}),
         {"ROM ", pack_chunks({number("RPHY", 40), {"RDT ", {1}}})}}));
-    refused("RPHY after an MF2 RDT", cartridge({cro_rom(2, 0, {1}),
-        {"ROM ", pack_chunks({number("RTYP", 3), {"RDT ", {1}}, number("RPHY", 1)})}}));
+    // CRO integration guide §2.2 rule 6. A ROM ends at its last
+    // field, which may be a type or address rather than the payload.
+    const auto late = h.send(cartridge({
+        {"ROM ", pack_chunks({{"RDT ", {0xa2, 0xb2, 0xc2}}, number("RPHY", 2)})},
+        {"ROM ", pack_chunks({number("RTYP", 3), {"RDT ", {1}}, number("RPHY", 1)})},
+        {"ROM ", pack_chunks({number("RPHY", 7), {"RDT ", {0xa7}}, number("RTYP", 1)})}}));
+    require(late.commits == 1 && late.ignored == 1 &&
+                late.writes == std::vector<ByteWrite>({{2, 0, 0xa2}, {2, 1, 0xb2}, {2, 2, 0xc2}, {7, 0, 0xa7}}),
+            "late metadata changed the placed bytes or the MF2 skip count");
 }
 
 } // namespace

@@ -47,7 +47,7 @@ ROM_PRESENCE_TEST_BIN := $(ROM_PRESENCE_OBJ_DIR)/rom_presence_tests
 
 CLASSIC_ROM_TOP      := classic_rom_loader_test_top
 CLASSIC_ROM_RTL      := $(abspath classic_rom_loader_test_top.v ../../rtl/classic_rom_loader.v \
-	../../rtl/classic_cro_parser.v ../../rtl/rom_loader_route.v ../../rtl/rom_presence_map.v ../../rtl/Amstrad_MMU.v)
+	../../rtl/cro_walker.v ../../rtl/cro_loader.v ../../rtl/rom_loader_route.v ../../rtl/rom_presence_map.v ../../rtl/Amstrad_MMU.v)
 CLASSIC_ROM_OBJ_DIR  := $(OBJ_DIR)/classic_rom_loader
 CLASSIC_ROM_TEST_SRC := $(abspath classic_rom_loader_test.cpp)
 CLASSIC_ROM_TEST_BIN := $(CLASSIC_ROM_OBJ_DIR)/classic_rom_loader_tests
@@ -92,7 +92,7 @@ PARSER_TEST_SRC := $(abspath plus_cpr_parser_test.cpp)
 PARSER_TEST_BIN := $(PARSER_OBJ_DIR)/plus_cpr_parser_tests
 
 CRO_PARSER_TOP      := plus_cartridge_loader
-CRO_PARSER_RTL      := $(PARSER_RTL) $(abspath ../../rtl/plus/plus_cartridge_loader.v ../../rtl/classic_cro_parser.v)
+CRO_PARSER_RTL      := $(PARSER_RTL) $(abspath ../../rtl/plus/plus_cartridge_loader.v ../../rtl/cro_walker.v ../../rtl/cro_loader.v)
 CRO_PARSER_OBJ_DIR  := obj_dir/plus_cro_parser
 CRO_PARSER_TEST_SRC := $(abspath plus_cro_parser_test.cpp)
 CRO_PARSER_TEST_BIN := $(CRO_PARSER_OBJ_DIR)/plus_cro_parser_tests
@@ -959,7 +959,7 @@ lint: motherboard-lint motherboard-response-lint
 		--top-module $(ROM_ROUTE_TOP) -Wall $(ROM_ROUTE_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module classic_rom_loader -Wall $(abspath ../../rtl/classic_rom_loader.v \
-		../../rtl/classic_cro_parser.v ../../rtl/rom_loader_route.v)
+		../../rtl/rom_loader_route.v)
 	$(VERILATOR) --lint-only --language 1364-2001 \
 		--top-module $(LEGACY_CART_TOP) -Wall $(LEGACY_CART_RTL)
 	$(VERILATOR) --lint-only --language 1364-2001 \

@@ -28,6 +28,8 @@ module classic_rom_loader_test_top (
     input         romen_n,
     input   [1:0] read_bank,
     input         mf2_read,       // Multiface 2 ROM read: Amstrad.sv forces page 0x0ff
+    output        ioctl_wait,
+    output  [7:0] write_data,
     output        rom_download,
     output        addr_valid,
     output  [1:0] initial_bank,
@@ -45,11 +47,35 @@ wire   [7:0] rom_slot;
 wire  [15:0] rom_set_upper;
 wire  [22:0] mem_addr;
 
+wire set_active, set_write, set_commit, set_skipped;
+wire [4:0] set_slot;
+wire [17:0] set_mask;
+wire [13:0] set_offset;
+wire [7:0] set_data;
+assign write_data = set_active ? set_data : ioctl_dout;
+
+// Index 2 loads under reset even when a Plus model was selected.
+cro_loader cro (
+    .clk(clk), .cart_reset(1'b1), .classic_mode(!plus_mode),
+    .ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
+    .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
+    .ioctl_wait(ioctl_wait), .active(set_active), .cart_download(),
+    .set_write(set_write), .set_done(write_done), .set_slot(set_slot),
+    .set_commit(set_commit), .set_mask(set_mask), .set_ignored(rom_set_ignored),
+    .set_skipped(set_skipped), .load_data(set_data), .load_offset(set_offset),
+    .load_ready(1'b0), .load_begin(), .load_commit(), .load_abort(),
+    .load_group_count(), .load_group_numbers(), .load_group_masks(),
+    .load_refused(), .load_refused_classic(), .load_valid(), .load_page(),
+    .ignored_roms(), .load_skipped()
+);
+
 classic_rom_loader loader (
     .clk(clk),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
     .ioctl_file_ext(ioctl_file_ext), .ioctl_addr(ioctl_addr),
-    .ioctl_wr(ioctl_wr), .ioctl_dout(ioctl_dout), .cold_boot_hold(cold_boot_hold),
+    .ioctl_wr(ioctl_wr), .cold_boot_hold(cold_boot_hold),
+    .set_active(set_active), .set_write(set_write), .set_slot(set_slot),
+    .set_offset(set_offset), .set_commit(set_commit), .set_mask(set_mask), .set_skipped(set_skipped),
     .menu_model(menu_model), .menu_slot(menu_slot),
     .write_done(write_done), .write_last_byte(write_last_byte),
     .write_commit(write_commit), .write_bank(write_bank), .write_page(write_page),
@@ -58,8 +84,8 @@ classic_rom_loader loader (
     .read_enable(!plus_mode && !dan_ena), .read_bank(read_bank),
     .read_page(mf2_read ? 9'h0ff : mem_addr[22:14]),
     .read_page_mapped(read_page_mapped), .read_bank_mapped(read_bank_mapped),
-    .classic_mode(!plus_mode), .rom_set_upper(rom_set_upper), .rom_set_ignored(rom_set_ignored),
-    .rom_set_skipped(rom_set_skipped), .cro_use_cart(), .cro_use_rom_set(),
+    .classic_mode(!plus_mode), .rom_set_upper(rom_set_upper),
+    .rom_set_skipped(rom_set_skipped),
     .rom_download(rom_download), .addr_valid(addr_valid),
     .initial_bank(initial_bank), .dest_a_hi(dest_a_hi), .dest_a_lo(dest_a_lo),
     .promote(promote)

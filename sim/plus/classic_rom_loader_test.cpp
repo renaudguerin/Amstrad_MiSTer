@@ -57,9 +57,9 @@ void commit(unsigned bank, unsigned page, uint32_t offset, bool done) {
 }
 
 // Main's ioctl transfer, written as Amstrad.sv's executor does it: sample
-// the route on the byte's ioctl_wr cycle, write the SDRAM, copy a promoted
+// the route on each write pulse, write SDRAM, copy a promoted
 // bank-0 write into bank 1, then report the completed write.
-void download(uint8_t index, const char* ext, const std::vector<uint8_t>& file,
+unsigned download(uint8_t index, const char* ext, const std::vector<uint8_t>& file,
               unsigned model = 0, unsigned slot = 0) {
     dut.ioctl_index = index;
     dut.ioctl_file_ext = (static_cast<uint8_t>(ext[0]) << 8) | static_cast<uint8_t>(ext[1]);
@@ -67,30 +67,39 @@ void download(uint8_t index, const char* ext, const std::vector<uint8_t>& file,
     dut.menu_slot = slot;
     dut.ioctl_download = 1;
     tick();
+    unsigned accepted = 0;
     for (uint32_t addr = 0; addr < file.size(); ++addr) {
         dut.ioctl_addr = addr;
         dut.ioctl_dout = file[addr];
         dut.ioctl_wr = 1;
-        dut.eval();
-        const bool write = dut.rom_download && dut.addr_valid;
-        const unsigned bank = dut.initial_bank;
-        const unsigned page = dut.dest_a_hi;
-        const uint32_t offset = dut.dest_a_lo;
-        const bool promote = dut.rom_download && dut.promote && bank == 0;
-        tick();
-        dut.ioctl_wr = 0;
-        if (!write) continue;
-        sdram_write(bank, page, offset, file[addr]);
-        if (promote) {
-            commit(0, page, offset, false);
-            sdram_write(1, page, offset, file[addr]);
-            commit(1, page, offset, true);
-        } else {
-            commit(bank, page, offset, true);
-        }
+        unsigned guard = 0;
+        do {
+            if (++guard > 100000) throw std::runtime_error("stalled classic upload");
+            dut.eval();
+            const bool write = dut.addr_valid;
+            const unsigned bank = dut.initial_bank;
+            const unsigned page = dut.dest_a_hi;
+            const uint32_t offset = dut.dest_a_lo;
+            const uint8_t data = dut.write_data;
+            const bool promote = dut.promote && bank == 0;
+            tick();
+            dut.ioctl_wr = 0;
+            if (write) {
+                ++accepted;
+                sdram_write(bank, page, offset, data);
+                if (promote) {
+                    commit(0, page, offset, false);
+                    sdram_write(1, page, offset, data);
+                    commit(1, page, offset, true);
+                } else {
+                    commit(bank, page, offset, true);
+                }
+            }
+        } while (dut.ioctl_wait);
     }
     dut.ioctl_download = 0;
     tick();
+    return accepted;
 }
 
 void apply_reset(int language) {
@@ -438,16 +447,17 @@ void test_rom_set_rejected() {
         expect(std::string(b.name) + ": AMSDOS intact", cpu_rom_read(k6128, 0xc000, 7), 3);
     }
 
-    // RTYP after RDT cannot be placed by a streaming reader: counted, not loaded.
+    // CRO integration guide §2.2 rule 6 permits RTYP and RLOG after RDT.
     std::vector<uint8_t> late = cro({group(0, "G", {
         chunk("ROM ", cat({chunk("RDT ", std::vector<uint8_t>(kPage, 0xe0)), chunk("RTYP", u32(LOW))})),
-        rom("B", HIGH, 2, 0xe2)})});
+        chunk("ROM ", cat({chunk("RDT ", std::vector<uint8_t>(kPage, 0xe2)),
+                           chunk("RTYP", u32(HIGH)), chunk("RLOG", u32(2))}))})});
     sdram.clear();
     download(0, "OM", tagged_bundle(28));
     load_set(late, k6128);
-    expect("late RTYP not loaded", cpu_rom_read(k6128, 0x0000), 1);
-    expect("following ROM still loaded", cpu_rom_read(k6128, 0xc000, 2), 0xe2);
-    expect("late RTYP counted", dut.rom_set_ignored, 1);
+    expect("late RTYP selects the OS", cpu_rom_read(k6128, 0x3fff), 0xe0);
+    expect("late RLOG selects upper 2", cpu_rom_read(k6128, 0xc000, 2), 0xe2);
+    expect("late fields are valid", dut.rom_set_ignored, 0);
 
     // An empty first group is still the first group: the second is skipped.
     sdram.clear();
@@ -481,40 +491,6 @@ void test_rom_set_sizes() {
     expect("missing RLOG and odd size counted", dut.rom_set_ignored, 2);
 }
 
-// Bytes the classic loader accepted from an index-2 download. Production
-// writes those bytes; counting them catches a Plus-mode download that stages
-// without committing.
-unsigned feed_rom_set(const std::vector<uint8_t>& file, bool plus_at_start,
-                      bool drop_plus_after_start) {
-    dut.plus_mode = plus_at_start;
-    dut.ioctl_index = 2;
-    dut.ioctl_file_ext = (static_cast<uint8_t>('R') << 8) | static_cast<uint8_t>('O');
-    dut.menu_model = k464;
-    dut.ioctl_download = 1;
-    tick();
-    if (drop_plus_after_start) dut.plus_mode = 0;
-    unsigned accepted = 0;
-    for (uint32_t addr = 0; addr < file.size(); ++addr) {
-        dut.ioctl_addr = addr;
-        dut.ioctl_dout = file[addr];
-        dut.ioctl_wr = 1;
-        dut.eval();
-        const bool write = dut.rom_download && dut.addr_valid;
-        const unsigned bank = dut.initial_bank;
-        const unsigned page = dut.dest_a_hi;
-        const uint32_t offset = dut.dest_a_lo;
-        tick();
-        dut.ioctl_wr = 0;
-        if (!write) continue;
-        ++accepted;
-        sdram_write(bank, page, offset, file[addr]);
-        commit(bank, page, offset, true);
-    }
-    dut.ioctl_download = 0;
-    tick();
-    return accepted;
-}
-
 // Index 2 is always a classic ROM set; Plus cartridges arrive on 0x48. A set
 // loaded while Plus mode runs is staged and bound to the selected classic
 // model, ready for the next switch to a classic machine.
@@ -525,7 +501,8 @@ void test_rom_set_in_plus_mode() {
     apply_reset(kEnglish);
     const auto replacement = cro({group(0, "REPL", {rom("OS", LOW, 0, 0xee),
                                                      rom("B", HIGH, 7, 0xef)})});
-    const unsigned accepted = feed_rom_set(replacement, true, false);
+    dut.plus_mode = 1;
+    const unsigned accepted = download(2, "RO", replacement, k464);
     expect("Plus-mode index 2 staged the classic set", accepted > 0, 1);
     dut.plus_mode = 0;
     tick();
