@@ -42,7 +42,7 @@
 // the image, as CPCSyntaxError does. An MF2 ROM or a HIGH ROM above page 31
 // is skipped and counted. Both modes share the RIFF envelope rules: bytes
 // after the declared RIFF end are ignored, and a pad byte is consumed only
-// when its container has room for it (guide §2.3). Plus retains up to eight
+// when its container has room for it (guide §2.3). Plus retains up to sixteen
 // groups. The first must contain a BANKABLE ROM. Later groups beyond the
 // supported limit are skipped at the RIFF level.
 
@@ -65,9 +65,9 @@ module classic_cro_parser #(
 	output reg [17:0] placed_mask,
 	output reg  [7:0] ignored_roms,
 	output reg        groups_skipped,
-	output reg  [3:0] group_count,
-	output     [255:0] group_numbers,
-	output     [151:0] group_masks,
+	output reg  [4:0] group_count,
+	output     [511:0] group_numbers,
+	output     [303:0] group_masks,
 	output reg  [1:0] first_group_families, // {Plus, classic} from GTGT
 	output            first_group_bankable
 );
@@ -103,8 +103,8 @@ reg [13:0] offset;
 reg  [1:0] level;          // 0 RIFF body, 1 GRRO body, 2 ROM body
 reg [24:0] end0, end1, end2; // declared ends, excluding the container's pad
 reg        pad1, pad2;     // a pad byte follows the GRRO / ROM body
-reg [31:0] group_number [0:7]; // GNUM and GMSK of each opened group
-reg [18:0] group_mask [0:7];
+reg [31:0] group_number [0:15]; // GNUM and GMSK of each opened group
+reg [18:0] group_mask [0:15];
 reg        group_done;
 reg        earlier_duplicate;
 reg        closed_bankable;
@@ -143,7 +143,7 @@ initial begin
 	pad1 = 0;
 	pad2 = 0;
 	group_count = 0;
-	for (group = 0; group < 8; group = group + 1) begin
+	for (group = 0; group < 16; group = group + 1) begin
 		group_number[group] = 0;
 		group_mask[group] = 0;
 	end
@@ -169,7 +169,7 @@ end
 
 genvar entry;
 generate
-	for (entry = 0; entry < 8; entry = entry + 1) begin : group_table
+	for (entry = 0; entry < 16; entry = entry + 1) begin : group_table
 		assign group_numbers[32*entry +: 32] = group_number[entry];
 		assign group_masks[19*entry +: 19] = group_mask[entry];
 	end
@@ -183,7 +183,7 @@ assign ok = group_done && mode == M_DONE &&
             (!PLUS_CARTRIDGE || (bankable_seen && !duplicate_group));
 
 // Count includes the group currently being parsed.
-wire [2:0] group_slot = group_count[2:0] - 3'd1;
+wire [3:0] group_slot = group_count[3:0] - 4'd1;
 
 // Only the newest group can still change its number. Compare it with
 // each older group and remember the result when the next GRRO opens.
@@ -194,8 +194,8 @@ reg duplicate_group;
 integer earlier;
 always @(*) begin
 	duplicate_group = earlier_duplicate;
-	for (earlier = 0; earlier < 7; earlier = earlier + 1)
-		if (earlier[3:0] + 4'd1 < group_count &&
+	for (earlier = 0; earlier < 15; earlier = earlier + 1)
+		if (earlier[4:0] + 5'd1 < group_count &&
 		    group_numbers[32*earlier +: 32] == latest_number)
 			duplicate_group = 1'b1;
 end
@@ -351,18 +351,18 @@ always @(posedge clk) begin
 					remaining <= full_len[24:0] + {24'd0, chunk_pad};
 					offset <= 14'd0;
 					if (level == 2'd0 && hdr_id == ID_GRRO) begin
-						if (group_count == (PLUS_CARTRIDGE ? 4'd8 : 4'd1)) begin
+						if (group_count == (PLUS_CARTRIDGE ? 5'd16 : 5'd1)) begin
 							groups_skipped <= 1'b1;
 							if (skip_empty) finish_chunk(1'b0);
 							else mode <= M_SKIP;
 						end
 						else begin
-							group_count <= group_count + 4'd1;
+							group_count <= group_count + 5'd1;
 							if (PLUS_CARTRIDGE) begin
 								earlier_duplicate <= duplicate_group;
 								pages_seen <= 32'd0;
-								group_number[group_count[2:0]] <= {28'd0, group_count};
-								group_mask[group_count[2:0]] <= 19'h7FFFF;
+								group_number[group_count[3:0]] <= {27'd0, group_count};
+								group_mask[group_count[3:0]] <= 19'h7FFFF;
 							end
 							if (skip_empty) begin
 								group_done <= 1'b1;
@@ -427,7 +427,7 @@ always @(posedge clk) begin
 						else begin
 							if (slot_ok) begin
 								pages_seen[slot] <= 1'b1;
-								if (group_count == 4'd1 && rom_type == 2'd2) bankable_seen <= 1'b1;
+								if (group_count == 5'd1 && rom_type == 2'd2) bankable_seen <= 1'b1;
 								data_slot <= slot;
 								data_pad <= chunk_pad;
 							end

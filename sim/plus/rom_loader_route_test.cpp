@@ -122,6 +122,13 @@ bool check_exhaustive_equivalence(Vrom_loader_route& dut) {
             for (uint16_t page : pages) {
                 RouteResult expected = legacy_route(index, chunk, page);
                 const unsigned addr = expected.dest_a_hi << 14;
+                // Page 1FF denotes a combined .eZ0 file. Its first
+                // chunk is the OS and the next 32 are upper ROMs.
+                if (expected.rom_active && index && page == 0x1ff && !chunk)
+                    expected.dest_a_hi = 0;
+                if (expected.rom_active && index && (page & 0x100) &&
+                    (page == 0x1ff ? chunk > 32 : (page & 255) + chunk >= 32))
+                    expected.addr_valid = false;
                 if (expected.rom_active && addr >= 0x180000 && addr < 0x380000)
                     expected.addr_valid = false;
                 dut.ioctl_index = index;
@@ -208,7 +215,9 @@ const RouteExpectation kNumberedSlotCases[] = {
     {9, 0x00000, 0x1ee, true, true, 2, 0x10f, false, "464 upper slot 15", 2, 16},
     {9, 0x04000, 0x1ff, true, false, 0, 0x107, false, "oversize cannot write the next slot", 0, 8},
     {0x49, 0x00000, 0x105, true, true, 1, 0x105, false, ".e05 into the selected 664 bank", 1, 0},
-    {0x49, 0x04000, 0x000, true, true, 2, 0x001, false, ".eZ0 second chunk continues past the lower ROM", 2, 0},
+    {0x49, 0x04000, 0x1ff, true, true, 2, 0x100, false, ".eZ0 second chunk is BASIC", 2, 0},
+    {0x49, 0x04000, 0x11f, true, false, 2, 0x120, false, ".e1F cannot spill into cartridge storage", 2, 0},
+    {0x49, 0x00000, 0x120, true, false, 0, 0x120, false, ".e20 cannot overwrite cartridge storage", 0, 0},
     {0x49, 0x1fc000, 0x000, true, false, 1, 0x07f, false, "664 lower file cannot reach Plus slot 31", 1, 0},
     {0x49, 0x00000, 0x105, true, false, 3, 0x105, false, ".E?? rejected with no classic model selected", 3, 0},
     {0x49, 0x04000, 0x105, true, true, 0, 0x106, false, ".E?? ignores selected_full left by a .ROM load", 0, 1, true},

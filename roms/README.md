@@ -38,7 +38,7 @@ python3 roms/build_bundle.py multi boot-en.rom boot-fr.rom boot-es.rom boot-da.r
 Select and apply the classic model you want under **Hardware → Model**, then use **ROMs → Load into slot**. The ROM loads into that model's bank, resets the machine, and stays loaded until you reload the FPGA core (it overrides **Firmware language** for Lower OS or Upper 0).
 
 - **`.rom` file** (headerless 16 KiB): loads into whichever slot you picked under **ROMs → ROM slot** (**Lower OS** or **Upper 0–15**).
-- **`.eNN` file**: sets the upper slot in hexadecimal (`myrom.e0A` loads into slot 10; this also reaches slots above 15). Slot 0 is normally BASIC and slot 7 is normally AMSDOS.
+- **`.e00`–`.e1F` files** select upper slots 0–31 in hexadecimal. For example, `myrom.e0A` loads into slot 10. Each classic model keeps its own 32 slots. The core ignores `.e20`–`.eFF` and any pages beyond slot 31 in a multi-page file. Selecting a higher slot falls back to slot 0 (normally BASIC). Slot 7 is normally AMSDOS.
 - **`.eZZ` file**: loads into the Lower OS ROM.
 - **`.eZ0` file**: combined image containing Lower OS followed by upper slots starting at 0 (for example, `cpc464nd.eZ0` for the CPC 464).
 
@@ -75,7 +75,7 @@ On a classic CPC, a classic `.CRO` ROM set installs its Lower OS, Upper 0–15 (
 
 ### Load a Plus cartridge (.cro)
 
-A `.CRO` cartridge immediately boots on the **Plus model** chosen in the Hardware menu (or keeps the running Plus model / defaults to 6128+ if **Plus model** is **Off**). Up to **eight 512 KiB groups** are supported, with runtime group switching via the cartridge-read protocol from §5.3 of the CRO emulator integration guide.
+A `.CRO` cartridge immediately boots on the **Plus model** chosen in the Hardware menu (or keeps the running Plus model / defaults to 6128+ if **Plus model** is **Off**). Up to **sixteen 512 KiB groups (8 MiB)** are supported, with runtime group switching via the cartridge-read protocol from §5.3 of the CRO emulator integration guide.
 
 ### CRO routing and validation reference
 
@@ -83,9 +83,11 @@ This section is for tool authors and advanced users building `.CRO` files:
 
 - **Automatic routing:** The core inspects the first group at the end of the download. If its `GTGT` target hint names one machine family, that family is selected; if it names both, the running machine decides. Without a target hint, a `BANKABLE` ROM (or a ROM without `RTYP`) selects the Plus cartridge path; otherwise it loads as a classic ROM set.
 - **Classic ROM sets:** Reads `LOW`, `HIGH` (logical slot 0–15) and `MF2` from the first group only. Extra ROMs, unsupported sizes, duplicate slots or additional groups are skipped with **ROM set loaded (ROMs skipped)**. `RTYP` and logical slot must precede `RDT` so the file can stream. Malformed or truncated files show **Cartridge refused** and preserve the previous set.
-- **Plus cartridges:** Uses `RPHY` (pages 0–31) for `LOW`, `BANKABLE` and `HIGH` ROMs within each group (up to 8 groups; `GNUM` defaults to group index, `GMSK` defaults to `0x7FFFF`). `RTYP` and `RPHY` must precede `RDT`. The cartridge starts on group number zero if present, otherwise the first group. Extra groups, `HIGH` pages above 31, or `MF2` ROMs trigger **Cartridge loaded (ROMs skipped)**. Duplicate group numbers, duplicate pages, payloads over 16 KiB, unknown ROM types, missing data, or truncated RIFF structures trigger **Cartridge refused** and keep the previous cartridge intact.
+- **Plus cartridges:** Uses `RPHY` (pages 0–31) for `LOW`, `BANKABLE` and `HIGH` ROMs within each group (up to 16 groups, `GNUM` defaults to group index, `GMSK` defaults to `0x7FFFF`). `RTYP` and `RPHY` must precede `RDT`. The cartridge starts on group number zero if present, otherwise the first group. Extra groups, `HIGH` pages above 31, or `MF2` ROMs trigger **Cartridge loaded (ROMs skipped)**. Duplicate group numbers, duplicate pages, payloads over 16 KiB, unknown ROM types, missing data, or truncated RIFF structures trigger **Cartridge refused** and keep the previous cartridge intact.
 
-The core packs groups in file order, as described in §§5.1–5.2 of the [CRO guide](https://github.com/Logon-System/CRO-Format). Each group ends after its highest page with data. A read applies the group's mask before adding its base, so a short group's 512 KiB window can reach into the next group. Holes, unused bytes in a page and space past the image read as zero.
+A 32 MiB SDRAM module holds both the running cartridge and the incoming 8 MiB image. A larger module does not increase the limit. For example, the 16 MiB diagnostic loads only its first 16 groups.
+
+The core packs groups in file order, as described in §§5.1–5.2 of the [CRO guide](https://github.com/Logon-System/CRO-Format/blob/e2207323001949a027d44cd3b4b1e97cfecdf539/doc/CRO_Integration_Guide_for_Emulators.md). Each group ends after its highest page with data. A read applies the group's mask before adding its base, so a short group's 512 KiB window can reach into the next group. Holes, unused bytes in a page and space past the image read as zero.
 
 ### Note for older MGL launchers
 

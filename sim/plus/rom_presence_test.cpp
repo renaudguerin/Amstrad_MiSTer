@@ -17,7 +17,7 @@ int main() {
         dut.mark = 1;
         tick();
         dut.mark = 0;
-        loaded[bank][slot] = bank != 3;
+        loaded[bank][slot] = bank != 3 && slot < 32;
     };
 
     unsigned failures = 0;
@@ -109,8 +109,8 @@ int main() {
                 std::cerr << "mark changed held selection at " << bank << "/" << slot << '\n';
                 ++failures;
             }
-            expect_page("reselect after mark", bank, slot, bank == 3 ? 0 : slot, true);
-            if (dut.present != (bank != 3)) {
+            expect_page("reselect after mark", bank, slot, loaded[bank][slot] ? slot : 0, true);
+            if (dut.present != loaded[bank][slot]) {
                 std::cerr << "wrong presence at " << bank << "/" << slot << '\n';
                 ++failures;
             }

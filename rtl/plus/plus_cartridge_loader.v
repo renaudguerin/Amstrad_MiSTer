@@ -25,9 +25,9 @@ module plus_cartridge_loader
 
 	output            load_begin,
 	output            load_preserve,
-	output      [3:0] load_group_count,
-	output    [255:0] load_group_numbers,
-	output    [151:0] load_group_masks,
+	output      [4:0] load_group_count,
+	output    [511:0] load_group_numbers,
+	output    [303:0] load_group_masks,
 	output            load_commit,
 	output            load_abort,
 	output            load_refused,

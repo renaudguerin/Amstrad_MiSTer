@@ -2,7 +2,7 @@
 //
 // The primary 512 KiB slot starts at bank 3, 0x080000. The alternate starts
 // at bank 0, 0x280000, above classic CRO staging and below the upper ROMs.
-// Each has seven associated extension slots for CRO (see region_location).
+// Each has fifteen associated extension slots for CRO (see region_location).
 // load_preserve at begin identifies a CRO. Its parser supplies the live
 // group count (including the most recently opened group), and the final
 // GNUM/GMSK tables at commit. A held payload belongs to count - 1.
@@ -32,9 +32,9 @@ module plus_cartridge_memory #(
 
 	input             load_begin,
 	input             load_preserve,
-	input       [3:0] load_group_count,
-	input     [255:0] load_group_numbers,
-	input     [151:0] load_group_masks, // sampled with load_commit
+	input       [4:0] load_group_count,
+	input     [511:0] load_group_numbers,
+	input     [303:0] load_group_masks, // sampled with load_commit
 	input             load_commit,
 	input             load_abort,
 	input             load_valid,
@@ -78,53 +78,49 @@ reg        image_slot;
 reg        load_slot;
 reg        load_cro;
 reg        image_cro;
-reg  [7:0] image_selectable;
-reg [63:0] image_group_ids;
-reg [18:0] image_group_mask [0:7];
+reg  [15:0] image_selectable;
+reg [127:0] image_group_ids;
+reg [18:0] image_group_mask [0:15];
 integer group_index;
 
-// Physical bank and 512 KiB region number. Region 0 shares the legacy CPR
-// slot. Bank 3 follows tape; alternate slots follow the RAM address space.
+// Each 8 MiB image spans two banks (primary 3/2, alternate 0/1).
+// In each bank the upper seven regions follow the tape or classic ROMs.
+// The first region fits below the tape in bank 3, and above the classic
+// staging area in the other banks. See the memory map in sdram.v.
 function [5:0] region_location;
 	input alternate;
-	input [2:0] region;
+	input [3:0] region;
+	reg [1:0] bank;
 	begin
-		if (region == 0)
-			region_location = alternate ? {2'd0, 4'h5} : {2'd3, PRIMARY_REGION};
-		else if (!alternate)
-			region_location = {2'd3, 1'b1, region}; // 0x480000 through 0x7FFFFF
-		else if (region < 3'd4)
-			region_location = {2'd1, 4'd3 + {1'b0, region}};
-		else if (region == 3'd4)
-			region_location = {2'd0, 4'h6}; // bank 1 at 0x3FC000 holds MF2
-		else
-			region_location = {2'd2, {1'b0, region} - 4'd1};
+		bank = {~alternate, ~alternate ^ region[3]};
+		region_location = {bank, region[2:0] != 0 ? {1'b1, region[2:0]} :
+		                         bank == 2'd3 ? PRIMARY_REGION : 4'h5};
 	end
 endfunction
 
-wire [3:0] groups_to_clear = (load_cro && load_group_count != 0) ?
-                            load_group_count : 4'd1;
-reg  [3:0] groups_cleared;
-wire [5:0] clear_location = region_location(load_slot, groups_cleared[2:0]);
+wire [4:0] groups_to_clear = (load_cro && load_group_count != 0) ?
+                            load_group_count : 5'd1;
+reg  [4:0] groups_cleared;
+wire [5:0] clear_location = region_location(load_slot, groups_cleared[3:0]);
 // CRO integration guide §§5.1–5.2: pack groups in file order. Only
 // actual payload writes extend the image. Each opened group reserves a
 // further 32 cleared pages, so its entire window fits even if it has holes
-// or no payload. A base is at most 7*32 pages, and a page at most 255.
-reg [7:0] load_base [0:7];
-reg [7:0] image_base [0:7];
-reg [8:0] next_base;
-wire [7:0] write_page = load_base[groups_cleared[2:0] - 3'd1] + {3'd0, load_page};
-wire [5:0] write_location = region_location(load_slot, write_page[7:5]);
+// or no payload. A base is at most 15*32 pages, and a page at most 511.
+reg [8:0] load_base [0:15];
+reg [8:0] image_base [0:15];
+reg [9:0] next_base;
+wire [8:0] write_page = load_base[groups_cleared[3:0] - 4'd1] + {4'd0, load_page};
+wire [5:0] write_location = region_location(load_slot, write_page[8:5]);
 
 // §5.1: prefer the full GNUM zero, otherwise boot the first group.
 // This affects the initial window only, not first-group family routing.
-reg [2:0] boot_group;
+reg [3:0] boot_group;
 integer boot;
 always @(*) begin
-	boot_group = 3'd0;
-	for (boot = 1; boot < 8; boot = boot + 1)
+	boot_group = 4'd0;
+	for (boot = 1; boot < 16; boot = boot + 1)
 		if (load_cro && boot < load_group_count && load_group_numbers[32*boot +: 32] == 0)
-			boot_group = boot[2:0];
+			boot_group = boot[3:0];
 end
 
 reg [18:0] clear_index;
@@ -153,33 +149,33 @@ localparam [2:0] CRO_STATUS = 3'd5;
 reg  [2:0] cro_state;
 reg        cro_unknown_id;
 reg  [7:0] active_id;
-reg  [7:0] active_base;
+reg  [8:0] active_base;
 reg [18:0] active_mask;
 reg [18:0] request_cpu_addr;
 wire [18:0] cpu_addr = {cpu_page, cpu_offset};
 
 reg        select_prepared;
 reg        select_found;
-reg  [7:0] select_base;
+reg  [8:0] select_base;
 reg [18:0] select_mask;
 reg        group_found;
-reg  [2:0] group_match;
+reg  [3:0] group_match;
 integer entry;
 always @(*) begin
 	group_found = 1'b0;
-	group_match = 3'd0;
-	for (entry = 0; entry < 8; entry = entry + 1)
+	group_match = 4'd0;
+	for (entry = 0; entry < 16; entry = entry + 1)
 		if (image_selectable[entry] &&
 		    image_group_ids[8*entry +: 8] == cpu_offset[7:0]) begin
 			group_found = 1'b1;
-			group_match = entry[2:0];
+			group_match = entry[3:0];
 		end
 end
 
-wire [7:0] read_base = select_prepared ? select_base : active_base;
+wire [8:0] read_base = select_prepared ? select_base : active_base;
 wire [18:0] read_mask = select_prepared ? select_mask : active_mask;
-wire [7:0] read_page = read_base + {3'd0, cpu_page & read_mask[18:14]};
-wire [5:0] read_location = region_location(image_slot, read_page[7:5]);
+wire [8:0] read_page = read_base + {4'd0, cpu_page & read_mask[18:14]};
+wire [5:0] read_location = region_location(image_slot, read_page[8:5]);
 
 wire detach_event = detach && !detach_consumed;
 wire abort_event  = load_abort && !abort_consumed && !detach;
@@ -209,7 +205,7 @@ initial begin
 	load_active     = 1'b0;
 	image_slot      = 1'b0;
 	load_slot       = 1'b0;
-	groups_cleared  = 4'd0;
+	groups_cleared  = 5'd0;
 	clear_index     = 19'd0;
 	commit_pending  = 1'b0;
 	request_kind    = REQUEST_CLEAR;
@@ -222,19 +218,19 @@ initial begin
 	detach_consumed = 1'b0;
 	load_cro            = 1'b0;
 	image_cro           = 1'b0;
-	image_selectable    = 8'd0;
-	image_group_ids     = 64'd0;
-	for (group_index = 0; group_index < 8; group_index = group_index + 1)
+	image_selectable    = 16'd0;
+	image_group_ids     = 128'd0;
+	for (group_index = 0; group_index < 16; group_index = group_index + 1)
 		image_group_mask[group_index] = 19'd0;
 	cro_state           = CRO_IDLE;
 	cro_unknown_id      = 1'b0;
 	active_id           = 8'd0;
-	active_base         = 8'd0;
+	active_base         = 9'd0;
 	active_mask         = 19'h7FFFF;
 	request_cpu_addr    = 19'd0;
 	select_prepared     = 1'b0;
 	select_found        = 1'b0;
-	select_base         = 8'd0;
+	select_base         = 9'd0;
 	select_mask         = 19'd0;
 end
 
@@ -299,8 +295,8 @@ always @(posedge clk) begin
 			if (begin_event) begin
 				load_slot      <= image_slot ^ (load_preserve && image_valid);
 				load_cro       <= load_preserve;
-				groups_cleared <= 4'd0;
-				next_base      <= 9'd0;
+				groups_cleared <= 5'd0;
+				next_base      <= 10'd0;
 				if (!load_preserve) image_valid <= 1'b0;
 			end
 		end
@@ -322,7 +318,7 @@ always @(posedge clk) begin
 					case (request_kind)
 						REQUEST_CLEAR: begin
 							if (clear_index == CLEAR_LAST_EXT[18:0]) begin
-								groups_cleared <= groups_cleared + 4'd1;
+								groups_cleared <= groups_cleared + 5'd1;
 								clear_index <= 19'd0;
 							end
 							else begin
@@ -389,7 +385,7 @@ always @(posedge clk) begin
 		else if (load_active) begin
 			if (groups_cleared < groups_to_clear) begin
 				// Clearing precedes the first accepted byte of each group.
-				load_base[groups_cleared[2:0]] <= next_base[7:0];
+				load_base[groups_cleared[3:0]] <= next_base[8:0];
 				request_kind <= REQUEST_CLEAR;
 				mem_req      <= 1'b1;
 				mem_write    <= 1'b1;
@@ -399,7 +395,7 @@ always @(posedge clk) begin
 			end
 			else if (load_valid && !load_consumed) begin
 				if ({1'b0, write_page} >= next_base)
-					next_base <= {1'b0, write_page} + 9'd1;
+					next_base <= {1'b0, write_page} + 10'd1;
 				load_consumed <= 1'b1;
 				request_kind  <= REQUEST_LOAD;
 				mem_req       <= 1'b1;
@@ -415,7 +411,7 @@ always @(posedge clk) begin
 				// The parser validates full GNUMs. Only byte-sized IDs
 				// are selectable, but GROUPQUERY still returns the low
 				// byte of a larger boot GNUM.
-				for (group_index = 0; group_index < 8; group_index = group_index + 1) begin
+				for (group_index = 0; group_index < 16; group_index = group_index + 1) begin
 					image_selectable[group_index] <= group_index < load_group_count &&
 						load_group_numbers[32*group_index + 8 +: 24] == 24'd0;
 					image_group_ids[8*group_index +: 8] <= load_group_numbers[32*group_index +: 8];

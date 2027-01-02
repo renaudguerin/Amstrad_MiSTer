@@ -185,11 +185,11 @@ void test_later_group_rules(Harness &h) {
 
 void test_group_limit(Harness &h) {
     const auto rom = cro_rom(2, 0, {0x69});
-    std::vector<Chunk> groups(8, cro_group({rom}));
+    std::vector<Chunk> groups(16, cro_group({rom}));
     groups.push_back(cro_group({cro_rom(0, 32, {0x55})}));
     const auto too_many = h.send(build_riff_image(groups, "CRO "));
-    require(too_many.commits == 1 && too_many.writes.size() == 8 && too_many.skipped == 1,
-            "ninth group did not get skipped and reported");
+    require(too_many.commits == 1 && too_many.writes.size() == 16 && too_many.skipped == 1,
+            "seventeenth group did not get skipped and reported");
 }
 
 void test_refusals(Harness &h) {

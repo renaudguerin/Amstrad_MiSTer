@@ -3,7 +3,7 @@
 // Classic firmware download front end.
 //
 // Owns the download-time state of ROM-like ioctl transfers (the .eXX page
-// parsed from the file extension, the .eZ0 combined-image flag and the
+// parsed from the file extension, including .eZ0, and the
 // model and slot latched for "Load into slot", which accepts .ROM
 // and .E?? files) and decodes each streamed byte into an SDRAM destination
 // through rom_loader_route.
@@ -92,10 +92,8 @@ localparam [7:0] ROM_SET_INDEX = 8'd2; // legacy MGL
 localparam [7:0] CRO_INDEX = 8'h48;    // F8,CPRCRO
 
 
-// B10-3: page/combo have a single sequential driver (the always block
-// below); rom_loader_route reads page combinationally and never writes it.
+// File base for legacy and extension loads. 1FF denotes the combined .eZ0 format.
 reg   [8:0] page;
-reg         combo;
 reg   [1:0] selected_bank;
 reg   [4:0] selected_slot;
 reg         selected_full;
@@ -136,9 +134,9 @@ wire  [4:0] rom_set_slot;
 wire [13:0] rom_set_offset;
 wire        rom_set_ok;
 wire        rom_set_groups_skipped;
-wire  [3:0] unused_group_count;
-wire [255:0] unused_group_numbers;
-wire [151:0] unused_group_masks;
+wire  [4:0] unused_group_count;
+wire [511:0] unused_group_numbers;
+wire [303:0] unused_group_masks;
 wire  [1:0] first_group_families;
 wire        first_group_bankable;
 wire [17:0] rom_set_placed;
@@ -201,7 +199,6 @@ reg         rom_set_follow;
 initial begin
 	firmware_language = 0;
 	page = 0;
-	combo = 0;
 	selected_bank = 0;
 	selected_slot = 0;
 	selected_full = 0;
@@ -295,14 +292,8 @@ assign read_page_mapped = rom_set_hit ? {active_set_region, read_slot[4:0]} :
                           read_page;
 
 always @(posedge clk) begin
-	if (write_done) begin
-		if (rom_download && ioctl_index == 8'd9 && write_last_byte)
-			selected_full <= 1; // never accept a wrapped address
-		if (combo && write_last_byte) begin
-			combo <= 0;
-			page  <= 9'h1FF;
-		end
-	end
+	if (write_done && rom_download && ioctl_index == 8'd9 && write_last_byte)
+		selected_full <= 1; // never accept a wrapped address
 
 	old_download <= ioctl_download;
 	if (~old_download & ioctl_download & rom_download & ~rom_set_download) begin
@@ -311,17 +302,19 @@ always @(posedge clk) begin
 			selected_bank <= menu_model;
 			selected_slot <= menu_slot;
 			selected_full <= 0;
-			combo <= 0;
 		end
 		if (ioctl_index != 8'd0 && ioctl_index != 8'd9) begin
-			page <= 9'h1EE; // some unused page for malformed file extension
-			combo <= 0;
-			if (ioctl_file_ext[15:8] >= "0" && ioctl_file_ext[15:8] <= "9") page[7:4] <= ioctl_file_ext[11:8];
-			if (ioctl_file_ext[15:8] >= "A" && ioctl_file_ext[15:8] <= "F") page[7:4] <= ioctl_file_ext[11:8] + 4'd9;
-			if (ioctl_file_ext[7:0]  >= "0" && ioctl_file_ext[7:0]  <= "9") page[3:0] <= ioctl_file_ext[3:0];
-			if (ioctl_file_ext[7:0]  >= "A" && ioctl_file_ext[7:0]  <= "F") page[3:0] <= ioctl_file_ext[3:0] + 4'd9;
-			if (ioctl_file_ext[15:0] == "ZZ") page <= 0;
-			if (ioctl_file_ext[15:0] == "Z0") begin page <= 0; combo <= 1; end
+			// Only .e00 through .e1F name upper ROMs. An invalid
+			// extension stays out of range even on a multi-page file.
+			page <= 9'h120;
+			if (ioctl_file_ext == "ZZ") page <= 0;
+			else if (ioctl_file_ext == "Z0") page <= 9'h1FF;
+			else if (ioctl_file_ext[15:8] == "0" || ioctl_file_ext[15:8] == "1") begin
+				if (ioctl_file_ext[7:0] >= "0" && ioctl_file_ext[7:0] <= "9")
+					page <= {4'b1000, ioctl_file_ext[8], ioctl_file_ext[3:0]};
+				if (ioctl_file_ext[7:0] >= "A" && ioctl_file_ext[7:0] <= "F")
+					page <= {4'b1000, ioctl_file_ext[8], ioctl_file_ext[3:0] + 4'd9};
+			end
 		end
 	end
 end

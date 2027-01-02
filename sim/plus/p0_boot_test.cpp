@@ -1,3 +1,4 @@
+#include <array>
 #include "Vp0_boot_test_top.h"
 #include "cartridge_test_image.h"
 #include "verilated.h"
@@ -666,7 +667,7 @@ void test_cro_group_switch() {
     const auto select = [&](unsigned id) { command(0x10); return read(id); };
     const auto make_image = [](unsigned tag, bool empty_group = false) {
         std::vector<Chunk> groups;
-        for (unsigned i = 0; i < 8; ++i) {
+        for (unsigned i = 0; i < 16; ++i) {
             std::vector<Chunk> chunks;
             if (i != 6 || !empty_group) {
                 chunks.push_back(cro_rom(2, 0, std::vector<uint8_t>(0x100, tag + i)));
@@ -684,17 +685,21 @@ void test_cro_group_switch() {
     h.download(make_image(0x40), 0x48);
     h.download(make_image(0x50), 0x48);
     require(h.publications == 2 && read(0) == 0x50, "second multi-group CRO did not boot first group");
+    require(select(15) == 0x5f && read(0x7c000) == 0xb5, "last page of 8 MiB cartridge missing");
+    select(0x29);
     query(0x29, 0);
 
     // A shared addressing error in loader and reader could still read back
     // successfully. Observe the actual DQ destinations in each slot set.
-    const uint32_t primary[] = {0x080000, 0x480000, 0x500000, 0x580000,
-                                0x600000, 0x680000, 0x700000, 0x780000};
-    const uint32_t alternate[] = {0x280000, 0xa00000, 0xa80000, 0xb00000,
-                                  0x300000, 0x1200000, 0x1280000, 0x1300000};
-    for (unsigned i = 0; i < 8; ++i) {
-        require(h.memory.at((3u << 23) | primary[i]) == 0x40 + i, "primary group in wrong SDRAM slot");
-        require(h.memory.at(alternate[i]) == 0x50 + i, "alternate group in wrong SDRAM slot");
+    // The first half of each image lives in banks 3 and 0 respectively.
+    // The remaining halves occupy banks 2 and 1. In every bank avoid the
+    // tape or classic ROMs, plus the RAM, staging and Multiface areas.
+    for (unsigned bank = 0; bank < 4; ++bank) {
+        const unsigned tag = std::array<unsigned, 4>{0x50, 0x58, 0x48, 0x40}[bank];
+        for (unsigned i = 0; i < 8; ++i) {
+            const unsigned offset = i ? 0x400000 + i * 0x80000 : (bank == 3 ? 0x80000 : 0x280000);
+            require(h.memory.at((bank << 23) | offset) == tag + i, "wrong cartridge region");
+        }
     }
 
     // An opcode read at &0038 between contact reads must break contact
@@ -752,7 +757,7 @@ void test_cro_group_switch() {
     require(h.publications == 2 && read(0) == 0x57,
             "refusal replaced the active group or kept a pending query reply");
     query(7, 0);
-    for (unsigned i = 0; i < 8; ++i) {
+    for (unsigned i = 0; i < 16; ++i) {
         const unsigned id = i == 0 ? 0x29 : i;
         require(select(id) == 0x50 + i && read(0) == 0x50 + i,
                 "refusal corrupted group " + std::to_string(id));
@@ -762,7 +767,7 @@ void test_cro_group_switch() {
 
     h.download(make_image(0x60, true), 0x48);
     query(0x29, 0);
-    for (unsigned i = 0; i < 8; ++i) {
+    for (unsigned i = 0; i < 16; ++i) {
         const unsigned expected = i == 6 ? 0x67 : 0x60 + i;
         require(select(i == 0 ? 0x29 : i) == expected,
                 "empty group should take no space before the following group");

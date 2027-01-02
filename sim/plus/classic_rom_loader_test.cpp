@@ -237,6 +237,17 @@ void test_extension_slot() {
     download(0x49, "0F", filled(1, 0x5f), k464);
     expect("464 .e0F -> upper 15", cpu_rom_read(k464, 0xc000, 15), 0x5f);
 
+    download(0x49, "1F", filled(2, 0x6f), k464);
+    expect("464 last upper slot", cpu_rom_read(k464, 0xc000, 31), 0x6f);
+    download(0x49, "20", filled(1, 0x20), k464);
+    download(0x40, "FF", filled(2, 0xff), k6128);
+    for (unsigned model : {k6128, k664, k464}) {
+        int basic = bundle_chunk(kEnglish, model, true) + 1;
+        expect("high extension cannot overwrite BASIC", cpu_rom_read(model, 0xc000, 0), basic);
+        expect("slot 32 falls back to BASIC", cpu_rom_read(model, 0xc000, 32), basic);
+        expect("slot 255 falls back to BASIC", cpu_rom_read(model, 0xc000, 255), basic);
+    }
+
     download(0x49, "ZZ", filled(1, 0x77), k464);
     expect("464 .eZZ -> lower OS", cpu_rom_read(k464, 0x0000), 0x77);
     expect(".eZZ leaves 664 lower OS", cpu_rom_read(k664, 0x0000),

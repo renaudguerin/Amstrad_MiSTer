@@ -50,15 +50,20 @@ module rom_loader_route
 			valid = !selected_full && ioctl_addr == 0 && selected_bank < 2'd3 && selected_slot <= 5'd16;
 			bank = selected_bank;
 			a_hi = selected_slot == 0 ? 9'd0 : {1'b1, 3'd0, upper_slot};
-		end else if (extension_slot) begin
-			// Same page arithmetic as the legacy .eXX routes below.
-			valid = selected_bank < 2'd3;
-			bank  = selected_bank;
-			a_hi  = {page[8], page[7:0] + ioctl_addr[21:14]};
 		end else if (ioctl_index != 8'd0) begin
-			valid = 1'b1;
-			bank  = {1'b0, &ioctl_index[7:6]};
-			a_hi  = {page[8], page[7:0] + ioctl_addr[21:14]};
+			// .eZ0 starts with the lower OS. Adding the file page
+			// to FF then maps chunks 1..32 to upper slots 0..31.
+			bank = extension_slot ? selected_bank : {1'b0, &ioctl_index[7:6]};
+			a_hi = {page[8], page[7:0] + ioctl_addr[21:14]};
+			valid = !extension_slot || selected_bank < 2'd3;
+			if (rom_active && page[8]) begin
+				if (page == 9'h1FF) begin
+					if (ioctl_addr == 0) a_hi = 9'd0;
+					valid = valid && ioctl_addr <= 11'd32;
+				end else begin
+					valid = valid && page < 9'h120 && ioctl_addr < 11'd32 && a_hi < 9'h120;
+				end
+			end
 		end else if (ioctl_addr < 11'd10) begin
 			// The boot bundle has four chunks each for the 6128 and 664,
 			// followed by the OS and BASIC chunks for the 464.
@@ -87,7 +92,7 @@ module rom_loader_route
 
 	// Legacy lower-ROM routes can advance the destination past its first
 	// page on a large upload. Protect CRO slots from both initial and
-	// promoted writes; regular upper-ROM routes keep page bit 8 set.
+	// promoted writes. Upper files are bounded to 32 slots above.
 	// The same pages are reserved in every model bank (bank 1 060-07F is the
 	// Plus ROM board), so a promoted copy needs no separate check.
 	wire reserved_region = a_hi >= 9'h060 && a_hi < 9'h0E0;

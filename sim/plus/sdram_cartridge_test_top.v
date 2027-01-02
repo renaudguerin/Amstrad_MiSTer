@@ -226,7 +226,7 @@ plus_cartridge_memory #(.CLEAR_BYTES(20'd4)) service
 	.cold_reset(service_cold_reset),
 	.detach(service_detach),
 	.load_preserve(1'b0),
-	.load_group_count(4'd0), .load_group_numbers(256'd0), .load_group_masks(152'd0),
+	.load_group_count(5'd0), .load_group_numbers(512'd0), .load_group_masks(304'd0),
 	.load_begin(service_load_begin),
 	.load_commit(service_load_commit),
 	.load_abort(service_load_abort),

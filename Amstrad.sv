@@ -516,9 +516,9 @@ wire        plus_sna_busy;
 wire sdram_ready;
 assign ioctl_wait = !sdram_ready | romdl_wait | (sna_download && (sna_rle_pending || plus_sna_ioctl_wait)) | cart_ioctl_wait | tape_queue_wait;
 
-// A 8MB bank is split to 2 halves
-// Fist 4 MB is OS ROM + RAM pages + MF2 ROM
-// Second 4 MB is max. 256 pages of HI rom
+// Each classic bank has 32 upper ROMs at 0x400000-0x47FFFF.
+// Cartridge storage starts at 0x480000 in the upper half of every bank.
+// See rtl/sdram.v for the complete map, including lower cartridge regions.
 
 reg         boot_wr = 0;
 reg  [22:0] boot_a;
@@ -1522,9 +1522,9 @@ wire [13:0] cart_load_offset;
 wire [7:0]  cart_load_data;
 wire        cart_load_ready;
 wire        cart_load_skipped;
-wire [3:0]   cart_load_group_count;
-wire [255:0] cart_load_group_numbers;
-wire [151:0] cart_load_group_masks;
+wire [4:0]   cart_load_group_count;
+wire [511:0] cart_load_group_numbers;
+wire [303:0] cart_load_group_masks;
 
 plus_cartridge_loader cartridge_loader
 (
