@@ -2647,6 +2647,17 @@ to distinguish the two release times.
   settled drive A with motor on, waited 1,200,000 system clocks, then
   sent 4A 00. It returned 00 00 00 00 00 C6 02 in the v1 simulation.
   The first sector depends on phase.
+- **IPF conversion.** The README command with Greaseweazle 26690f899
+  and CAPSImage 5.1 produced HFE v3 with SHA-256
+  `61b80bd65bb23387ba777be73fa71a79895a3122a3607d55a079aa9bb7b274c1`.
+  Four generated tracks retained 100000, 100000, 102406 and 100000
+  cells. Seven fixed payloads matched their checksums. Only bytes
+  256–319 varied between reads of the weak sector. Greaseweazle omitted
+  a final unformatted cylinder and reported up to 7.26 µs of timing error.
+  No preserved title was used.
+- **Status.** While READ ID searches, RQM stays low. The DSK model sets
+  EXM and DIO at a simulated sync. HFE leaves them clear until results.
+  The CPC timing of those bits remains unmeasured.
 - **Open.** Measure the accepted A1 patterns, mark window, overrun boundary
   and phase after seek on an original CPC with known tracks. A successful
   image replay establishes file compatibility only.

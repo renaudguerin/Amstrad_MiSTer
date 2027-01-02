@@ -57,8 +57,10 @@ Choose **Mount A** or **Mount B** to read an `.HFE` image. Both drives accept CP
 For an IPF image, install Greaseweazle and a compatible CAPSImage library on your computer. Convert to **HFE v3** before mounting. The core does not open `.IPF` files directly.
 
 ```sh
-gw convert disk.ipf 'disk.hfe::version=3:interface=cpc_dd:encoding=isoibm_mfm'
+gw convert disk.ipf 'disk.hfe::version=3:bitrate=250:interface=cpc_dd:encoding=isoibm_mfm'
 ```
+
+When creating any HFE with Greaseweazle, specify `encoding=isoibm_mfm`. Images marked with an unknown encoding are rejected.
 
 Keep the original IPF. HFE v3 can carry weak regions, changes of bit rate and partial bytes. Conversion can round timings or omit trailing unformatted cylinders. We tested this route with generated IPFs. Compatibility with preserved CPC titles remains unverified.
 

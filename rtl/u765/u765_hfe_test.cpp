@@ -2,11 +2,13 @@
 // Uses only the CPU, drive, and SD ports modelled by u765_machine.h.
 //
 // Format and controller contracts:
-// - HFE v1 (HxC): 512-byte header ("HXCPICFE", formatrevision 0, encoding 0
+// - HFE v1 and v3 (HxC): 512-byte header ("HXCPICFE", formatrevision 0, encoding 0
 //   ISOIBM_MFM_ENCODING, bitRate 250 kbps, track_list_offset 1 -> LUT at byte
 //   512), 4-byte LE {offset_blocks, track_len} LUT entries where track_len is
 //   both sides combined, and 512-byte interleaved track blocks (bytes 0..255
 //   side 0, bytes 256..511 side 1) carrying LSB-first MFM bitstreams.
+// - V3 adds bit-reversed opcodes for index, cell duration, skipped bits,
+//   weak cells and padding. Test with different nominal and physical rates.
 // - IBM System 34 MFM: MSB-first data/clock channel bits, missing-clock A1
 //   sync word 0x4489 (at arbitrary non-byte-aligned bit phases), IAM sync
 //   0x5224 + 0xFC, IDAM 0xFE, normal DAM 0xFB, deleted DAM 0xF8, and
@@ -208,9 +210,9 @@ struct HfeCylinder {
 };
 
 struct HfeDisk : Disk {
-    void replace_side_zero(const Bytes& bytes) {
+    void replace_track(const Bytes& bytes, unsigned head = 0) {
         for (unsigned i = 0; i < kSideMfmBytes; ++i)
-            image[1024 + (i / 256) * 512 + i % 256] = bytes.at(i);
+            image[1024 + (i / 256) * 512 + 256 * head + i % 256] = bytes.at(i);
     }
 
     explicit HfeDisk(const std::vector<HfeCylinder>& cyls, unsigned sides,
@@ -677,8 +679,8 @@ void replace_hfe_with_normal_dsk() {
 // V3 rate operands count ticks at 36 MHz. Greaseweazle estimates the
 // nominal header rate from the length of the first track. It pads a shorter
 // head stream with NOPs. Neither should change the timing of the cells.
-void timed_weak_track(unsigned rate, unsigned nominal, unsigned padding) {
-    auto sectors = make_track_sectors(12, 0, 0, 0xc1, 1);
+void timed_weak_track(unsigned rate, unsigned nominal, unsigned padding, unsigned drive = 0, unsigned head = 0) {
+    auto sectors = make_track_sectors(12, 0, head, 0xc1, 1);
     HfeDisk disk({{sectors, sectors}}, 2, "HXCHFEV3");
     put_u16_le(disk.image, 12, nominal);
     auto bytes = build_mfm_side(sectors);
@@ -698,15 +700,15 @@ void timed_weak_track(unsigned rate, unsigned nominal, unsigned padding) {
     bytes.insert(bytes.begin(), {0x8f, 0x4f, operand, 0x0f}); // INDEX, RATE, NOP
     bytes.resize(kSideMfmBytes);
     std::fill_n(bytes.end() - padding, padding, 0x0f);
-    disk.replace_side_zero(bytes);
+    disk.replace_track(bytes, head);
 
     Machine m;
-    m.mount(0, &disk);
+    m.mount(drive, &disk);
     m.settle("v3");
-    m.d.motor = 1;
+    m.d.motor = 1 << drive;
     auto read = [&] {
-        auto result = rw_cmd(m, 0x46, 0, 0, 0, 0, 0xc1, 2, 0xc1);
-        expect_status(result, {0x40,0x20,0x20,0,0,0xc1,2}, "weak CRC");
+        auto result = rw_cmd(m, 0x46, drive, head, 0, head, 0xc1, 2, 0xc1);
+        expect_status(result, {0x40u | drive | (head << 2),0x20,0x20,0,head,0xc1,2}, "weak CRC");
         if (result.data.size() != 512) fail("incomplete weak sector");
         for (unsigned i = 0; i < 512; ++i)
             if ((i < 128 || i > 192) && result.data[i] != sectors[0].payload[i])
@@ -742,7 +744,7 @@ void across_index() {
     set_clock(dam+1);
     set_clock(dam+2);
     std::rotate(raw.begin(), raw.begin() + 2 * (dam+4+100), raw.end());
-    disk.replace_side_zero(raw);
+    disk.replace_track(raw);
 
     Machine m;
     m.mount(0, &disk);
@@ -808,7 +810,7 @@ int main() {
         {"concurrent_seek", concurrent_seek},
         {"read_track_through_gap", read_track_through_gap},
         {"timed_weak_track", [] { timed_weak_track(70, 256, 0); }},
-        {"slow_data_mark", [] { timed_weak_track(82, 250, 0); }},
+        {"slow_data_mark", [] { timed_weak_track(82, 250, 0, 1, 1); }},
         {"asymmetric_padding", [] { timed_weak_track(70, 250, 178); }},
         {"replace_hfe_with_normal_dsk", replace_hfe_with_normal_dsk},
     });
