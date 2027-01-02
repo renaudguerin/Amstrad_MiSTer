@@ -236,6 +236,41 @@ void cart_timing() {
     std::cout << "PASS cartridge NOP 1 us, LD HL,nn 3 us, operands latched" << std::endl;
 }
 
+// RASM extended CPR. Each store exists only in the destination block.
+// Its value proves which block supplied the preceding selector read.
+void extended_cart_selector() {
+    std::vector<uint8_t> page0{0xf3, 0x3a, 0xfe, 0x3f}; // DI, LD A,(&3FFE)
+    std::vector<uint8_t> page32{
+        0, 0, 0, 0,
+        0x32, 0, 0x40,            // LD (&4000),A
+        0x01, 0x80, 0xdf, 0xed, 0x49, // LD BC,&DF80, OUT (C),C maps page 0 high
+        0x3a, 0xff, 0xff          // LD A,(&FFFF) selects block 0
+    };
+    page0.resize(page32.size(), 0x76); // HALT if the first switch is late
+    page0.insert(page0.end(), {0x32, 1, 0x40}); // LD (&4001),A
+    page0.resize(16384, 0x76);
+    page32.resize(16384, 0x76);
+    page0[0x3ffe] = 0x5a;
+    page32[0x3fff] = 0xa5;
+
+    Harness h;
+    h.dut.d5_key = 0; h.dut.d5_tape_in = 0;
+    h.dut.production_clocking = 1;
+    h.dut.plus_model_i = 2;
+    h.initialize();
+    h.preload(0, 0x24000, 0);
+    h.preload(0, 0x24001, 0);
+    h.download(build_cpr_image({{"cb00", page0}, {"cb32", page32}}));
+    wait_for_cpr_apply(h);
+
+    for (unsigned n = 0; n < 200000 && h.memory.at(0x24001) == 0; ++n) h.tick();
+    require(h.memory.at(0x24000) == 0x5a,
+            "extended CPR must return the cb00 byte and execute the store from cb32");
+    require(h.memory.at(0x24001) == 0xa5,
+            "upper ROM &80 must return the cb32 byte and execute the store from cb00");
+    std::cout << "PASS extended CPR switch on next opcode fetch" << std::endl;
+}
+
 // PA6b/PA6d: asic-reference §2 [ARNOLD §2.6] forbids internal RAM
 // write-through under the ASIC page; §12 model table gives tape on 464+
 // only (GX4000/6128+ have none). PPI PortB bit7 is tape input, PortC
@@ -633,7 +668,7 @@ int main(int argc,char **argv) {
   if(argc == 2 && std::string(argv[1]) == "--ga-readback") { audit_ga_readback(); return 0; }
   if(argc == 2 && std::string(argv[1]) == "--page-readback") { audit_page_readback(); return 0; }
   if(argc == 2 && std::string(argv[1]) == "--controls") { model_controls(); return 0; }
-  if(argc == 2 && std::string(argv[1]) == "--cart-timing") { cart_timing(); fast_io(); return 0; }
+  if(argc == 2 && std::string(argv[1]) == "--cart-timing") { cart_timing(); fast_io(); extended_cart_selector(); return 0; }
   require(argc >= 2, "usage: d5_boot image.cpr [--classic-rom] [--464]");
   bool no_menu = false, model464 = false;
   for (int i = 2; i < argc; ++i) {

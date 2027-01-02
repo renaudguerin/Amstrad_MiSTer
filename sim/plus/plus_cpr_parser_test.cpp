@@ -535,7 +535,7 @@ void test_bad_headers() {
 
 void test_bad_chunk_ids() {
     const std::vector<std::string> bad_ids = {
-        "cb32", "cb99", "cb0A", "cb!0", "cba0", "cb1 ", "cb0\0"
+        "cb96", "cb99", "cb0A", "cb!0", "cba0", "cb1 ", "cb0\0"
     };
 
     for (const auto& bad_id : bad_ids) {
@@ -949,6 +949,68 @@ void test_bounded_outer_size_tolerance() {
     }
 }
 
+// RASM, "Extended Cartridge XPR and CPR". Chunk sizes are little
+// endian in both forms, but CX page numbers and NBBK are big endian.
+void test_extended_cartridges() {
+    const Chunk block_size{"NBBK", {0, 32}};
+    const Chunk page0{std::string("CX\0\0", 4), {0x10}};
+    const Chunk page256{std::string("CX\1\0", 4), {0x20}};
+    const Chunk page511{std::string("CX\1\xff", 4), {0x30, 0x31}};
+    const Chunk page512{std::string("CX\2\0", 4), {0x40}};
+
+    TestBench tb;
+    auto send = [&](const std::vector<Chunk>& chunks, const char* form = "CXME",
+                    bool overstate = false) {
+        tb.hard_reset();
+        tb.start_download();
+        tb.feed_bytes(build_cpr_image(chunks, overstate, 1024, form), 3);
+        tb.end_download();
+    };
+    send({{"cb32", {1}}, page0, {"CB95", {2}}}, "AMS!");
+    require(tb.commit_pulses() == 1 && tb.writes().size() == 2 &&
+            tb.writes()[0].page == 32 && tb.writes()[1].page == 95,
+            "extended AMS! must accept cb32 and CB95 and ignore CX pages");
+
+    send({page511, {"REMU", {1, 2, 3}}, block_size, page0, {"cb00", {1}}, page256});
+    const auto& writes = tb.writes();
+    require(tb.commit_pulses() == 1 && tb.abort_pulses() == 0 && writes.size() == 4,
+            "XPR with odd metadata, late NBBK and foreign cb00 did not publish");
+    require(writes[0].page == 511 && writes[1].offset == 1 && writes[1].data == 0x31 &&
+            writes[2].page == 0 && writes[3].page == 256 && writes[3].data == 0x20,
+            "wrong XPR page number or byte after backpressure");
+
+    // RASM 3.4 BUILDCPR with SYMBOLS ends the RIFF at the final REMU
+    // byte, even when its text length is odd. Interior chunks stay aligned.
+    for (const char* form : {"AMS!", "CXME"}) {
+        auto image = build_cpr_image({block_size, page0, {"cb00", {1}}, {"REMU", {1, 2, 3}}},
+                                     false, 0, form);
+        image.pop_back();
+        --image[4]; // small fixture, no carry
+        tb.hard_reset();
+        tb.start_download();
+        tb.feed_bytes(image);
+        tb.end_download();
+        require(tb.commit_pulses() == 1 && tb.writes().size() == 1,
+                "RASM symbol chunk ending at the RIFF limit was rejected");
+    }
+
+    auto refused = [&](const char* reason) {
+        require(tb.abort_pulses() == 1 && tb.commit_pulses() == 0, reason);
+    };
+    send({page0});
+    refused("missing NBBK");
+    for (const auto& data : std::vector<std::vector<uint8_t>>{{}, {32}, {0, 32, 0}, {32, 0}, {0, 8}}) {
+        send({block_size, page0, {"NBBK", data}});
+        refused("invalid NBBK length or value after a valid page");
+    }
+    send({block_size, page0, page512});
+    refused("CX page 512 must not wrap to zero");
+    send({block_size, page0, {page256.id, std::vector<uint8_t>(16385)}});
+    refused("oversized CX page");
+    send({block_size, page0}, "CXME", true);
+    refused("truncated XPR at a chunk boundary");
+}
+
 void run_test(const char* name, void (*test)()) {
     test();
     std::cout << "PASS: " << name << '\n';
@@ -972,6 +1034,7 @@ int main(int argc, char** argv) {
         run_test("extra data and non-sequential ioctl addresses fail closed", test_extra_and_nonsequential_bytes);
         run_test("backpressure stability and single-cycle pulse widths", test_backpressure_stability_and_pulse_widths);
         run_test("simultaneous download and byte-zero write asserts wait and retries cleanly", test_simultaneous_download_and_byte_zero_write);
+        run_test("extended CPR and XPR page and block limits", test_extended_cartridges);
         run_test("bounded CPR outer-size tolerance and clean-seam commit", test_bounded_outer_size_tolerance);
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

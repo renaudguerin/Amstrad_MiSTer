@@ -44,6 +44,7 @@ public:
         dut_.detach = 0;
         dut_.load_begin = 0;
         dut_.load_preserve = 0;
+        dut_.load_is_cro = 0;
         dut_.load_commit = 0;
         dut_.load_abort = 0;
         dut_.load_valid = 0;

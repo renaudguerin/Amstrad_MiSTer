@@ -38,9 +38,6 @@ module hps_loader_test;
         repeat (3) @(negedge clk);
     endtask
 
-    // Both cartridge formats start with RIFF. Check the first byte while
-    // the transfer is active, before EOF rejects the incomplete header.
-    wire cpr_error = dut.cartridge_loader.cpr.state == dut.cartridge_loader.cpr.STATE_ERROR;
     // Observe publication rather than a partial parser state. Complete
     // the leading 'R' with a legal empty classic group on the shared path.
     int sets, refused;
@@ -72,7 +69,10 @@ module hps_loader_test;
         if (bytes_seen != before_bytes + 1 || last_addr != offset || bus[37])
             $fatal(1, "host failed to deliver %h or stalled", offset);
         case (slot)
-            8: if (cpr_error != !accept) $fatal(1, "CPR start at %h", offset);
+            // A valid first byte must survive until EOF. A bad start
+            // address is refused immediately, before the header is complete.
+            8, 'h88: if (!dut.cart_download || refused != before_refused + int'(!accept))
+                $fatal(1, "cartridge %h start at %h", slot, offset);
             'h48: begin
                 word_in('h54); word_in("I"); word_in("F"); word_in("F");
                 length_le(12); four("CRO "); four("GRRO"); length_le(0);
@@ -504,8 +504,8 @@ module hps_loader_test;
         status(0);
         tape_relock();
         if (failures != 0) $fatal(1, "%d startup failures", failures);
-        for (int slot = 0; slot <= 'h48; slot++) begin
-            if (!(slot inside {0, 4, 5, 8, 9, 'h48})) continue;
+        for (int slot = 0; slot <= 'h88; slot++) begin
+            if (!(slot inside {0, 4, 5, 8, 9, 'h48, 'h88})) continue;
             transfer(slot[15:0], 0, 1);
             transfer(slot[15:0], 'h2000000, 0);
             transfer(slot[15:0], 'h4000000, 0);
@@ -515,10 +515,11 @@ module hps_loader_test;
         buffered_set('h48);
         held_user_cart(8);
         held_user_cart('h48);
+        held_user_cart('h88);
         board_uploads();
         status_upper_preserved();
         snapshot_requests();
-        $display("PASS snapshot upload requests, Plus board uploads and clear, tape relock and firmware, tape, Dandanator, slot ROM, CPR and CRO host address boundaries");
+        $display("PASS snapshot upload requests, Plus board uploads and clear, tape relock and firmware, tape, Dandanator, slot ROM, CPR, CRO and XPR host address boundaries");
         $finish;
     end
 endmodule

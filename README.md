@@ -22,7 +22,7 @@ This rewrite is the result of roughly five months and ~400 hours of work (over 1
 
 - **Full Amstrad family in one core:** Classic CPC 464, 664 and 6128; 464 Plus, 6128 Plus and GX4000.
 - **Rewritten classic video & timing:** Separate cycle-accurate CRTC 0 (HD6845S) and CRTC 1 (UM6845R) engines, timing-corrected 40010 Gate Array (retaining upstream's decap-derived circuit; see [40010 notes](docs/ga40010.md)), plus experimental CRTC 2 (MC6845), CRTC 4 (40226) and early 40007 Gate Array profiles.
-- **Complete Plus & GX4000 ASIC:** 4096-colour palette, 16 hardware sprites, split screen and smooth scrolling, programmable raster interrupts, 3-channel audio DMA, and `.CPR`/`.CRO` cartridge support.
+- **Complete Plus & GX4000 ASIC:** 4096-colour palette, 16 hardware sprites, split screen and smooth scrolling, programmable raster interrupts, 3-channel audio DMA, and `.CPR`/`.CRO`/`.XPR` cartridge support.
 - **Rewritten uPD765A floppy controller:** Accurate sector reads/writes, multi-track reads, `FORMAT TRACK` writes, `SCAN` commands, and reliable dual-drive handling.
 - **Flexible video output:** Clean **Full** sync filtering, **Border** cropping (**Full**, **Narrow**, **None**), shared **Screen color** modes (Color, GT-65 Green, MM-12 White, Amber, Cyan), **Raw CRT** for 15 kHz monitors, **Raw pixels** for comparison, and an experimental **CTM-644** CRT sync-response simulation paired with optional HDMI video filter presets based on real photographs of our own CTM-644 monitor.
 - **Built-in firmware languages & ROM management:** English, French, Spanish and Danish classic firmware built into `boot.rom`, single-slot ROM loading (`.ROM`/`.eNN`), `.CRO` ROM sets, and a 32-slot upper ROM board for the 464 Plus and 6128 Plus.
@@ -33,9 +33,9 @@ This rewrite is the result of roughly five months and ~400 hours of work (over 1
 
 1. Download the latest `.rbf` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases) and copy it to `/media/fat/_Computer/` on your MiSTer SD card.
 2. Copy [`boot.rom`](roms/boot.rom) to `/media/fat/Games/Amstrad/boot.rom`. This supplies English, French, Spanish and Danish firmware for classic CPC models, plus the Multiface 2 ROM (also used on the 464+ and 6128+). An older 160 KiB `boot.rom` still works for English only.
-3. Put disk images (`.DSK`, `.HFE`), tapes (`.CDT`), cartridges (`.CPR`, `.CRO`) and classic ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`.
+3. Put disk images (`.DSK`, `.HFE`), tapes (`.CDT`), cartridges (`.CPR`, `.CRO`, `.XPR`) and classic ROM sets (`.CRO`) in `/media/fat/Games/Amstrad/`.
 4. **Classic CPC:** Set **Hardware → Plus model** to **Off**, choose your **Model** and **Firmware language**, and select **Reset & apply changes**.
-5. **Plus and GX4000:** These machines have no built-in ROM and always boot from a cartridge. To run a game cartridge, select your **Plus model** (optional; loading a cartridge from a classic CPC defaults to 6128+) and pick a `.CPR` or `.CRO` under **Load cart/ROM set**. To run disks on a 6128+ or tapes on a 464+, you must supply and load a **Plus System cartridge** (`.CPR`) first, then use the machine just like a regular CPC.
+5. **Plus and GX4000:** These machines have no built-in ROM and always boot from a cartridge. To run a game cartridge, select your **Plus model** (optional; loading a cartridge from a classic CPC defaults to 6128+) and pick a `.CPR`, `.CRO` or `.XPR` under **Cart/ROM set**. To run disks on a 6128+ or tapes on a 464+, you must supply and load a **Plus System cartridge** (`.CPR`) first, then use the machine just like a regular CPC.
 6. **Optional CTM-644 video presets:** Download `Amstrad_CTM644.zip` from [Releases](https://github.com/renaudguerin/Amstrad_MiSTer/releases) and extract it to your SD card root (merging `Filters`, `Gamma`, `Shadow_Masks` and `Presets`). Built from real photographs of our own Amstrad CTM-644 monitor, these HDMI presets recreate its phosphor slot pattern and beam shape, and can be used on their own or paired with **Audio & Video → Video sync → CTM-644 (exp.)**.
 
 From BASIC on disk models, `CAT` lists files on the disk, `RUN"program` starts a BASIC or binary program, and some games boot with `|CPM`. Use `|A` and `|B` to switch drives. For tapes (`.CDT` up to 3.5 MiB), type `|TAPE` and `RUN"`. Tape seek and rewind are not supported. **Audio & Video → Tape sound** plays the cassette signal through the audio output (off by default).
@@ -44,7 +44,7 @@ See [ROM setup and expansion slots](roms/README.md) for firmware overrides, load
 
 ### GX4000 shortcut
 
-Copy [GX4000.mgl](docs/GX4000.mgl) (also attached to each release) into `/media/fat/_Console/`. It launches the same Amstrad core from `_Computer`, shares `/media/fat/Games/Amstrad/`, and keeps its own saved settings. Open the shortcut and use **Load cart/ROM set** to pick a `.CPR` or `.CRO` cartridge.
+Copy [GX4000.mgl](docs/GX4000.mgl) (also attached to each release) into `/media/fat/_Console/`. It launches the same Amstrad core from `_Computer`, shares `/media/fat/Games/Amstrad/`, and keeps its own saved settings. Open the shortcut and use **Cart/ROM set** to pick a `.CPR`, `.CRO` or `.XPR` cartridge.
 
 Recent versions of MiSTer Main automatically select the GX4000 model when launching this shortcut. On older Main builds, open the shortcut once, set **Hardware → Plus model → GX4000**, select **Reset & apply changes**, and save settings from the MiSTer menu.
 
@@ -77,9 +77,9 @@ MiSTer cannot enlarge an existing `.DSK` file, so formatting from the CPC only w
 
 ### Cartridges and `.CRO` files
 
-**Load cart/ROM set** works on every machine:
+**Cart/ROM set** works on every machine:
 
-- A `.CPR` file always loads as a Plus/GX4000 cartridge.
+- `.CPR` and `.XPR` files load as Plus/GX4000 cartridges. [Extended cartridges](roms/README.md#extended-cartridges) support up to 1.5 MiB for CPR and 8 MiB for XPR with 32 pages per block.
 - A `.CRO` file automatically loads as either a Plus cartridge or a classic CPC ROM set based on its header and contents (see [ROM setup and CRO rules](roms/README.md#load-a-rom-set-cro) for the exact routing rules).
 - Loading a cartridge immediately boots it on the **Plus model** selected in the Hardware menu (even before you hit Reset). If **Plus model** is **Off**, a running Plus machine keeps its current model, and a classic CPC switches to **6128+**.
 - Resetting into a Plus model with no cartridge loaded shows **Plus needs a cartridge** and leaves the current machine running.
@@ -89,7 +89,7 @@ MiSTer cannot enlarge an existing `.DSK` file, so formatting from the CPC only w
 
 ### Menu overview
 
-The main menu shows **Load cart/ROM set** and **Load snapshot** on every model. Disk drives and tape loading appear only on machines that have them (drives on classic CPC and 6128+, tape on classic CPC and 464+, neither on GX4000).
+The main menu shows **Cart/ROM set** and **Load snapshot** on every model. Disk drives and tape loading appear only on machines that have them (drives on classic CPC and 6128+, tape on classic CPC and 464+, neither on GX4000).
 
 - **Hardware:** Plus model, Model, Firmware language, CRTC, Gate Array, Distributor, FDC speed and CPU timings. Changes to the hardware configuration take effect when you choose **Reset & apply changes** (or **Reset** on the main menu).
 - **Expansions:** [RAM expansion](docs/README.md#ram-expansion), PlayCity, Multiface 2 (enabled by default on CPC and Plus computers, hidden on GX4000), Mice (Kempston/Symbiface II/Multiplay and AMX Mouse), and Dandanator (classic models only).
@@ -141,7 +141,7 @@ The CPC 6128 and 6128 Plus now start with **128 KB** by default. The official co
 
 All five CRTC types support loading and saving standard **SNA v3** snapshots with no private fields (classic models including CRTC 4 use the classic SNA format; Plus and GX4000 snapshots include the standard `CPC+` chunk). Select and apply the matching classic CRTC type before restoring a classic snapshot for the closest video timing.
 
-The core saves **64, 128 or 576 KB** of RAM in one continuous block. It also loads snapshots that split RAM into memory chunks. Older builds of this core restore only the first 128 KB of a 576 KB snapshot. On a 1 MB card, the upper 512 KB is never saved. The core refuses to save while a page in that half is selected.
+The core saves **64, 128 or 576 KB** of RAM in one continuous block. It also loads snapshots that split RAM into memory chunks. Older builds of this core restore only the first 128 KB of a 576 KB snapshot. On a 1 MB card, the upper 512 KB is never saved. The core refuses to save while a page in that half is selected. Extended CPR and XPR cartridges must be in block 0 when saving because SNA v3 cannot record the block number.
 
 Saving 576 KB freezes the machine for about a quarter of a second. Avoid saving during disk or tape activity.
 

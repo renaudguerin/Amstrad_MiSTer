@@ -341,6 +341,21 @@ AmSpirit is an emulator, so its results are never counted as hardware evidence.
 
 ## Registers and bus
 
+### CART-XPR
+
+[RASM](https://github.com/EdouardBERGE/rasm#extended-cartridge-xpr-and-cpr-as-true-existing-hardware-usage)
+selects a 512 KiB block by reading page 0 at `&3FFF` minus the block
+number. The [ACE-DL comparison](https://github.com/rgiot/bemu/blob/master/validation/hardware_tests/bigcart/README.md)
+shows that an unavailable block leaves the mapping alone and that upper ROM
+`&80` works too. The core returns the old block's byte and switches on
+completion. The selector byte and reset to block zero are inferred.
+
+**Tested by** `make -C sim/plus run/p0_boot_tests d5-cart-timing`.
+To check this on a Plus with a physical extended cartridge, put different
+bytes at the selector offset in each block. From RAM, save the selector
+read and the next page-zero byte, try an absent block, then reset and
+identify the boot block. No original hardware measurement is available yet.
+
 ### ASIC-OPEN-BUS
 
 - **Rule:** a read in the ASIC page that no register answers returns the last

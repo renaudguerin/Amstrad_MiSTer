@@ -14,7 +14,7 @@ Copy `boot.rom` to your MiSTer SD card at:
 
 It provides built-in **English, French, Spanish and Danish** firmware for the classic CPC 6128, 664 and 464, along with AMSDOS and the Multiface 2 ROM (also used when you trigger Multiface 2 on the 464+ and 6128+).
 
-- **Plus and GX4000:** These machines have no built-in firmware and always boot from a cartridge (`.CPR` or `.CRO`). To use disks on a 6128+ or tapes on a 464+, you must supply and load a Plus System cartridge first.
+- **Plus and GX4000:** These machines have no built-in firmware and always boot from a cartridge (`.CPR`, `.CRO` or `.XPR`). To use disks on a 6128+ or tapes on a 464+, you must supply and load a Plus System cartridge first.
 - **Firmware language:** Choose English, French, Spanish or Danish under **Hardware → Firmware language** and apply with **Reset & apply changes**. The selected firmware also supplies that country's CPC keyboard layout (such as AZERTY for French) and character set. Older 160 KiB `boot.rom` files still work for English only.
 
 ### Rebuilding `boot.rom`
@@ -65,9 +65,17 @@ A loaded ROM takes priority over the cartridge at that slot number. **Be careful
 
 The Plus ROM board persists across resets, cartridge swaps, snapshot loads and model changes until you clear it or reload the core. Snapshots do not store ROM contents, so load the same ROMs before restoring a snapshot.
 
+## Extended cartridges
+
+Choose **Cart/ROM set** for ordinary CPR, [extended CPR or XPR](https://github.com/EdouardBERGE/rasm#extended-cartridge-xpr-and-cpr-as-true-existing-hardware-usage). Each block holds 32 pages of 16 KiB. Extended CPR accepts `cb00` through `cb95` (three blocks). XPR accepts pages 0–511 (sixteen blocks) and requires `NBBK` set to 32. Both fit on a 32 MiB SDRAM module.
+
+Reset selects block 0. Software selects a block by reading page 0 at offset `&3FFF` minus the block number. The read returns the old block's byte and the next read uses the new block. A selector beyond the last block leaves the mapping unchanged. Missing pages and unused bytes read as zero.
+
+A refused `.XPR` leaves the previous cartridge loaded. A refused `.CPR` leaves the machine without a cartridge. The core refuses snapshot saves outside block 0 because SNA v3 cannot store the selected block.
+
 ## CRO cartridges and ROM sets
 
-[CRO](https://github.com/Logon-System/CRO-Format) is a container format that bundles multiple ROMs with their slot assignments. Load any `.CPR` or `.CRO` file from **Load cart/ROM set** on the main menu.
+[CRO](https://github.com/Logon-System/CRO-Format) is a container format that bundles multiple ROMs with their slot assignments. Load a `.CRO` file from **Cart/ROM set** on the main menu.
 
 ### Load a ROM set (.cro)
 
@@ -91,7 +99,7 @@ The core packs groups in file order, as described in §§5.1–5.2 of the [CRO g
 
 ### Note for older MGL launchers
 
-This core unified the old separate ROM menu items into **Load cart/ROM set** (`F8`), classic **Load into slot** (`F9`), and Plus **Load upper ROM** (`F7`). If you have custom `.mgl` launchers referencing older file slots (`F0`–`F3`, or `F7` for a CPC 464), update them to use `F8` (cartridge/ROM set), `F9` (classic slot, including `.eZ0` for the 464), or `F7` (Plus upper ROM), and use a recent build of MiSTer Main.
+This core unified the old separate ROM menu items into **Cart/ROM set** (`F8`), classic **Load into slot** (`F9`), and Plus **Load upper ROM** (`F7`). If you have custom `.mgl` launchers referencing older file slots (`F0`–`F3`, or `F7` for a CPC 464), update them to use `F8` (cartridge/ROM set), `F9` (classic slot, including `.eZ0` for the 464), or `F7` (Plus upper ROM), and use a recent build of MiSTer Main.
 
 ---
 

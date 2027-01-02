@@ -59,7 +59,7 @@ localparam CONF_STR = {
 	"h4S0,DSKHFE,Mount A:;",
 	"h4S1,DSKHFE,Mount B:;",
 	"h5F4,CDT,Load tape;",
-	"F8,CPRCRO,Load cart/ROM set;",
+	"F8,CPRCROXPR,Cart/ROM set;",
 	"F6,SNA,Load snapshot;",
 	"-;",
 
@@ -1507,7 +1507,7 @@ wire       plus_aspage_sel;
 wire [7:0] plus_asic_dout;
 wire       plus_asic_rd;
 
-// The cartridge loader routes CPR and CRO into the same SDRAM service.
+// The cartridge loader routes CPR, XPR and CRO into the same SDRAM service.
 // ioctl_wait paces the stream while a cartridge write is outstanding.
 wire        cart_load_begin;
 wire        cart_load_preserve;
@@ -1516,7 +1516,8 @@ wire        cart_load_abort;
 wire        cart_load_refused;
 wire        cart_load_refused_classic;
 wire        cart_load_valid;
-wire [4:0]  cart_load_page;
+wire [8:0]  cart_load_page;
+wire        cart_extended_block;
 wire        cart_load_ready;
 wire        cart_load_skipped;
 wire [4:0]   cart_load_group_count;
@@ -1566,6 +1567,7 @@ plus_cartridge_memory cartridge_memory
 	// the Dandanator only. The Plus cartridge persists through that reset.
 	.detach(1'b0),
 
+	.load_is_cro(set_active),
 	.load_begin(cart_load_begin),
 	.load_preserve(cart_load_preserve),
 	.load_group_count(cart_load_group_count),
@@ -1588,6 +1590,7 @@ plus_cartridge_memory cartridge_memory
 
 	.load_published(cart_load_published),
 	.image_valid(cart_image_valid),
+	.extended_block(cart_extended_block),
 	.busy(cart_service_busy),
 
 	.mem_req(cart_mem_req),
@@ -1986,7 +1989,9 @@ wire save_abort = reset | sna_download | (plus_mode && plus_asic_reset);
 wire save_has_fdc = !plus_mode || plus_has_fdc;
 // SNA byte 41 numbers the eight banked pages from physical page 3.
 // It has no bit for the upper 512K of a 1M card, which the dump omits.
-wire save_rampage_ok = snap_mmu_rampage < 5'd11;
+// The CPC+ chunk also lacks an extended cartridge block number.
+// Check both mappings again at the instruction boundary.
+wire save_rampage_ok = snap_mmu_rampage < 5'd11 && (!plus_mode || !cart_extended_block);
 
 wire [8*135-1:0] save_hw_hdr;
 wire [2047:0]    save_header;
@@ -2175,7 +2180,7 @@ sna_ddr_mux save_ddr_mux
 
 // OSD feedback, 1-based into the CONF_STR "I," entry: snapshot captured
 // (a Main that writes the file reads this one and shows the file name instead),
-// refused, cancelled; cartridge refused (a refused CRO keeps the previous
+// refused, cancelled; cartridge refused (a refused CRO or XPR keeps the previous
 // cartridge, a refused CPR leaves none), cartridge loaded with ROMs it
 // cannot hold, or a classic ROM set loaded with ROMs it did not place;
 // a CRO routed to the classic path on a Plus machine names that reason;

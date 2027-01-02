@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 
-// P0 boot integration: the production CPR/CRO loader feeds the production
+// P0 boot integration: the production CPR/CRO/XPR loader feeds the production
 // cartridge memory service on a real SDRAM controller. The C++ model
 // observes physical SDRAM commands and supplies CAS-latency read data,
 // exactly like sdram_cartridge_test_top.
@@ -43,6 +43,7 @@ module p0_boot_test_top
 	output      [7:0] mmu_cart_dout,
 
 	output            image_valid,
+	output            extended_block,
 	output            load_published,
 	output            service_busy,
 
@@ -68,7 +69,7 @@ wire  [4:0] set_slot;
 wire [17:0] set_mask;
 wire classic_mode = plus_model == 2'd0;
 wire boot_done;
-wire  [4:0] load_page;
+wire  [8:0] load_page;
 wire [13:0] load_offset;
 wire  [7:0] load_data;
 
@@ -233,6 +234,7 @@ plus_cartridge_memory service
 	.clk(clk),
 	.cold_reset(reset),
 	.detach(1'b0),
+	.load_is_cro(set_active),
 
 	.load_begin(load_begin),
 	.load_preserve(load_preserve),
@@ -256,6 +258,7 @@ plus_cartridge_memory service
 
 	.load_published(load_published),
 	.image_valid(image_valid),
+	.extended_block(extended_block),
 	.busy(service_busy),
 
 	.mem_req(mem_req),

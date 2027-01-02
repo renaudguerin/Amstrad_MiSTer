@@ -9,6 +9,7 @@ module b18_save_admission_test;
     reg sna_hold = 1'b0;
     reg plus_mode = 1'b0;
     reg mf2_en = 1'b0;
+    reg cart_extended_block = 1'b0;
     reg cart_mem_req = 1'b0;
     reg cart_service_busy = 1'b0;
     reg snapshot_ready = 1'b1;
@@ -198,6 +199,20 @@ module b18_save_admission_test;
         request_save();
         instruction_boundary();
         check(captured && save_hold, "Plus cartridge execution must allow capture");
+        release_save();
+
+        // SNA v3 has no field for an extended cartridge block. Check
+        // both a request in that block and a switch before the CPU stops.
+        cart_extended_block = 1'b1;
+        request_save();
+        check(refused && !busy, "nonzero cartridge block must refuse saving");
+        cart_extended_block = 1'b0;
+        step();
+        request_save();
+        cart_extended_block = 1'b1;
+        instruction_boundary();
+        check(refused && !captured, "block switched while armed must refuse saving");
+        cart_extended_block = 1'b0;
         release_save();
 
         snapshot_ready = 1'b0;

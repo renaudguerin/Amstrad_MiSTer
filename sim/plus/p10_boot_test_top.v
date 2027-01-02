@@ -273,7 +273,7 @@ module p10_boot_test_top #(
 	// CPR parser & Cartridge Memory Service
 	wire        cart_load_begin, cart_load_commit, cart_load_abort;
 	wire        cart_load_valid, cart_load_ready;
-	wire  [4:0] cart_load_page;
+	wire  [8:0] cart_load_page;
 	wire [13:0] cart_load_offset;
 	wire  [7:0] cart_load_data;
 	wire        cpr_ioctl_wait;
@@ -318,7 +318,7 @@ module p10_boot_test_top #(
 		.clk(clk),
 		.cold_reset(reset_base),
 		.detach(1'b0),
-		.load_preserve(1'b0),
+		.load_preserve(1'b0), .load_is_cro(1'b0), .extended_block(),
 		.load_group_count(5'd0), .load_group_numbers(512'd0), .load_group_masks(304'd0),
 		.load_begin(cart_load_begin),
 		.load_commit(cart_load_commit),

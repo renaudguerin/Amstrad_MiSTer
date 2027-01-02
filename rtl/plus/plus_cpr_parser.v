@@ -1,9 +1,7 @@
-// Amstrad Plus CPR (RIFF) cartridge image parser.
-//
-// Parses the ioctl stream of a .cpr image, checks the RIFF container and its
-// block chunks ("cb00".."cb31"), forwards page data to plus_cartridge_memory,
-// and pulses load_begin, load_commit and load_abort. A cbNN chunk that
-// declares more than one 16 KiB page is malformed and aborts the load.
+// Amstrad Plus RIFF cartridge loader. RASM's "Extended Cartridge XPR
+// and CPR" describes decimal cb00..cb95 and binary CX page numbers.
+// Both forms stream absolute pages. We support XPR's 32-page blocks
+// through page 511, the end of an 8 MiB SDRAM image.
 
 module plus_cpr_parser
 (
@@ -20,7 +18,7 @@ module plus_cpr_parser
 	output reg        load_commit,
 	output reg        load_abort,
 	output reg        load_valid,
-	output reg [4:0]  load_page,
+	output reg [8:0]  load_page,
 	output reg [13:0] load_offset,
 	output reg [7:0]  load_data,
 	input             load_ready
@@ -37,403 +35,196 @@ localparam [3:0] STATE_CHUNK_PAD        = 4'd7;
 localparam [3:0] STATE_DONE             = 4'd8;
 localparam [3:0] STATE_ERROR            = 4'd9;
 
+localparam [1:0] CHUNK_SKIP             = 2'd0;
+localparam [1:0] CHUNK_BLOCK            = 2'd1;
+localparam [1:0] CHUNK_NBBK             = 2'd2;
+
 reg [3:0]  state;
 reg        cpr_download_d;
 
 reg [24:0] file_pos;         // address of the next byte
-reg [23:0] riff_len;
-reg [24:0] riff_limit;
+reg [24:0] riff_limit;       // declared RIFF end offset (8 + riff_len)
 
-reg [1:0]  sub_idx;
-reg [23:0] chunk_id_prev;
-reg [23:0] chunk_len_prev;
-reg [31:0] chunk_len;
-reg [31:0] chunk_bytes_read;
-reg [4:0]  current_page;
-reg        is_block;
+reg [1:0]  sub_idx;          // byte index within a 4-byte RIFF/chunk field
+reg [23:0] hdr_prev;         // first three bytes of the current 4-byte field
+reg [24:0] chunk_len;
+reg [24:0] chunk_bytes_read;
+reg [1:0]  chunk_kind;
+reg        is_xpr;
 reg        has_block;
-reg        chunk_pad;
+reg        has_nbbk;
 
-wire [24:0] next_pos = file_pos + 25'd1;
+wire [24:0] next_pos         = file_pos + 25'd1;
+wire [24:0] next_chunk_bytes = chunk_bytes_read + 25'd1;
 
 assign ioctl_wait = load_valid || (cpr_download && !cpr_download_d);
 
-// Chunk ID evaluation helpers
-wire [7:0] id0 = chunk_id_prev[7:0];
-wire [7:0] id1 = chunk_id_prev[15:8];
-wire [7:0] id2 = chunk_id_prev[23:16];
-wire [7:0] id3 = ioctl_dout;
+// Current 4-byte field when sub_idx == 3 (b0..b3 in stream order).
+wire [7:0]  b0      = hdr_prev[7:0];
+wire [7:0]  b1      = hdr_prev[15:8];
+wire [7:0]  b2      = hdr_prev[23:16];
+wire [7:0]  b3      = ioctl_dout;
+wire [31:0] word_be = {b0, b1, b2, b3};
+wire [31:0] word_le = {ioctl_dout, hdr_prev};
 
-wire is_cb_prefix = ((id0 == 8'h63) || (id0 == 8'h43)) && ((id1 == 8'h62) || (id1 == 8'h42)); // "cb" or "CB"
+// Form type checks ("AMS!" allows legacy case variants; "CXME" is exact).
+wire is_form_ams = (word_be | 32'h20202000) == "ams!";
+wire is_form_xpr = (word_be == "CXME");
 
-wire id2_is_0 = (id2 == 8'h30);
-wire id2_is_1 = (id2 == 8'h31);
-wire id2_is_2 = (id2 == 8'h32);
-wire id2_is_3 = (id2 == 8'h33);
+// AMS! decimal block IDs ("cb00".."cb95", case-tolerant "cb" prefix).
+wire       is_cb_prefix = ({b0,b1} | 16'h2020) == "cb";
+wire       b2_is_digit  = (b2 >= 8'h30) && (b2 <= 8'h39);
+wire       b3_is_digit  = (b3 >= 8'h30) && (b3 <= 8'h39);
+wire [6:0] cb_page      = 7'd10 * b2[3:0] + {3'd0, b3[3:0]};
+wire       cb_valid     = b2_is_digit && b3_is_digit && (cb_page <= 7'd95);
 
-wire id3_is_digit = (id3 >= 8'h30) && (id3 <= 8'h39);
-wire id3_is_0_or_1 = (id3 == 8'h30) || (id3 == 8'h31);
+// CXME chunk IDs ("NBBK" and "CX" + big-endian binary page 0..511).
+wire is_nbbk_id   = (word_be == "NBBK");
+wire is_cx_prefix = ({b0,b1} == "CX");
+wire cx_valid     = (b2[7:1] == 7'd0);
 
-wire cb_valid_0_9   = id2_is_0 && id3_is_digit;
-wire cb_valid_10_19 = id2_is_1 && id3_is_digit;
-wire cb_valid_20_29 = id2_is_2 && id3_is_digit;
-wire cb_valid_30_31 = id2_is_3 && id3_is_0_or_1;
-
-wire cb_valid = cb_valid_0_9 || cb_valid_10_19 || cb_valid_20_29 || cb_valid_30_31;
-
-wire [4:0] decoded_page =
-	cb_valid_0_9   ? {1'b0, id3[3:0]} :
-	cb_valid_10_19 ? (5'd10 + {1'b0, id3[3:0]}) :
-	cb_valid_20_29 ? (5'd20 + {1'b0, id3[3:0]}) :
-	cb_valid_30_31 ? (5'd30 + {4'd0, id3[0]}) : 5'd0;
-
-// Chunk length & extent calculations
-wire [31:0] full_chunk_len = {ioctl_dout, chunk_len_prev};
-wire        full_chunk_pad = full_chunk_len[0];
-wire [32:0] chunk_total_span = {1'b0, full_chunk_len} + {32'd0, full_chunk_pad};
-wire [32:0] file_pos_after_chunk = {8'd0, next_pos} + chunk_total_span;
-wire [32:0] riff_limit_ext = {8'd0, riff_limit};
-
-wire chunk_extent_exceeds_riff = (file_pos_after_chunk > riff_limit_ext);
-
-// RIFF length evaluation
-wire [31:0] full_riff_len = {ioctl_dout, riff_len};
-wire        riff_len_valid = (full_riff_len >= 32'd4) && (full_riff_len <= 32'h01FFFFF7);
+// RIFF and chunk length checks.
+wire        riff_len_valid            = (word_le >= 32'd4) && (word_le <= 32'h01FFFFF7);
+wire [32:0] file_pos_after_chunk      = {8'd0, next_pos} + {1'b0, word_le};
+wire [32:0] riff_limit_ext            = {8'd0, riff_limit};
+wire        chunk_extent_exceeds_riff = (file_pos_after_chunk > riff_limit_ext);
 
 // State after the byte that completes the form type, a chunk or its padding.
 // Another chunk needs room for its eight-byte header.
-wire [3:0]  boundary_state = next_pos == riff_limit ? STATE_DONE :
-                             {8'd0, next_pos} + 33'd8 > riff_limit_ext ?
+wire [3:0]  boundary_state = (next_pos == riff_limit) ? STATE_DONE :
+                             ({8'd0, next_pos} + 33'd8 > riff_limit_ext) ?
                              STATE_ERROR : STATE_CHUNK_ID;
 
+// Commit when the stream ends cleanly with at least one block delivered and
+// no pending write. AMS! tolerates EOF between chunks when the outer RIFF
+// length is overstated; CXME requires the exact declared RIFF end and NBBK.
+wire stream_at_clean_end = (state == STATE_DONE) ||
+                           (!is_xpr && (state == STATE_CHUNK_ID) && (sub_idx == 2'd0));
+wire commit_ok           = stream_at_clean_end && has_block && (!is_xpr || has_nbbk) && !load_valid;
+
+// All header fields use the same four-byte collector. Chunk payloads
+// and RIFF padding bypass it.
+wire header_field = state == STATE_HEADER_RIFF || state == STATE_HEADER_RIFF_LEN ||
+                    state == STATE_HEADER_FORM_TYPE || state == STATE_CHUNK_ID ||
+                    state == STATE_CHUNK_LEN;
+wire page_id = is_xpr ? is_cx_prefix : is_cb_prefix;
+wire page_valid = is_xpr ? cx_valid : cb_valid;
+wire invalid_length = chunk_extent_exceeds_riff ||
+                      (chunk_kind == CHUNK_BLOCK && word_le > 32'd16384) ||
+                      (chunk_kind == CHUNK_NBBK && word_le != 32'd2);
+
+// Report an error once, then drain the download until EOF.
+task advance;
+	input [3:0] target;
+	begin
+		state <= target;
+		load_abort <= target == STATE_ERROR;
+		// A bad boundary can coincide with a page's last byte. Abort
+		// cancels that write, so the service will never acknowledge it.
+		if (target == STATE_ERROR) load_valid <= 1'b0;
+	end
+endtask
+
 initial begin
-	state            = STATE_IDLE;
-	cpr_download_d   = 1'b0;
-	file_pos         = 25'd0;
-	riff_len         = 24'd0;
-	riff_limit       = 25'd0;
-	sub_idx          = 2'd0;
-	chunk_id_prev    = 24'd0;
-	chunk_len_prev   = 24'd0;
-	chunk_len        = 32'd0;
-	chunk_bytes_read = 32'd0;
-	current_page     = 5'd0;
-	is_block         = 1'b0;
-	has_block        = 1'b0;
-	chunk_pad        = 1'b0;
-	load_begin       = 1'b0;
-	load_commit      = 1'b0;
-	load_abort       = 1'b0;
-	load_valid       = 1'b0;
-	load_page        = 5'd0;
-	load_offset      = 14'd0;
-	load_data        = 8'h00;
+	state          = STATE_IDLE;
+	cpr_download_d = 1'b0;
+	load_begin     = 1'b0;
+	load_commit    = 1'b0;
+	load_abort     = 1'b0;
+	load_valid     = 1'b0;
 end
 
 always @(posedge clk) begin
+	cpr_download_d <= cpr_download && !reset;
+	load_begin     <= 1'b0;
+	load_commit    <= 1'b0;
+	load_abort     <= 1'b0;
+
 	if (reset) begin
-		state            <= STATE_IDLE;
-		cpr_download_d   <= 1'b0;
-		file_pos         <= 25'd0;
-		riff_len         <= 24'd0;
-		riff_limit       <= 25'd0;
-		sub_idx          <= 2'd0;
-		chunk_id_prev    <= 24'd0;
-		chunk_len_prev   <= 24'd0;
-		chunk_len        <= 32'd0;
-		chunk_bytes_read <= 32'd0;
-		current_page     <= 5'd0;
-		is_block         <= 1'b0;
-		has_block        <= 1'b0;
-		chunk_pad        <= 1'b0;
-		load_begin       <= 1'b0;
-		load_commit      <= 1'b0;
-		load_abort       <= 1'b0;
-		load_valid       <= 1'b0;
-		load_page        <= 5'd0;
-		load_offset      <= 14'd0;
-		load_data        <= 8'h00;
+		state      <= STATE_IDLE;
+		load_valid <= 1'b0;
 	end
-	else begin
-		cpr_download_d <= cpr_download;
-		load_begin     <= 1'b0;
-		load_commit    <= 1'b0;
-		load_abort     <= 1'b0;
-
-		if (load_ready) begin
-			load_valid <= 1'b0;
+	else if (!cpr_download_d && cpr_download) begin
+		load_begin <= 1'b1;
+		load_valid <= 1'b0;
+		state      <= STATE_HEADER_RIFF;
+		file_pos   <= 25'd0;
+		sub_idx    <= 2'd0;
+		has_block  <= 1'b0;
+		has_nbbk   <= 1'b0;
+	end
+	else if (cpr_download_d && !cpr_download) begin
+		load_valid  <= 1'b0;
+		load_commit <= commit_ok;
+		load_abort  <= !commit_ok && state != STATE_ERROR;
+		state       <= STATE_IDLE;
+	end
+	else if (load_valid) begin
+		if (load_ready) load_valid <= 1'b0;
+	end
+	else if (cpr_download && ioctl_wr && state != STATE_ERROR) begin
+		file_pos <= next_pos;
+		if (ioctl_addr != {2'b0, file_pos})
+			advance(STATE_ERROR);
+		else if (header_field && sub_idx != 2'd3) begin
+			hdr_prev <= {ioctl_dout, hdr_prev[23:8]};
+			sub_idx  <= sub_idx + 2'd1;
 		end
+		else begin
+			sub_idx <= 2'd0;
+			case (state)
+				STATE_HEADER_RIFF:
+					advance(word_be == "RIFF" ? STATE_HEADER_RIFF_LEN : STATE_ERROR);
 
-		if (!cpr_download_d && cpr_download) begin
-			state            <= STATE_HEADER_RIFF;
-			file_pos         <= 25'd0;
-			riff_len         <= 24'd0;
-			riff_limit       <= 25'd0;
-			sub_idx          <= 2'd0;
-			chunk_id_prev    <= 24'd0;
-			chunk_len_prev   <= 24'd0;
-			chunk_len        <= 32'd0;
-			chunk_bytes_read <= 32'd0;
-			current_page     <= 5'd0;
-			is_block         <= 1'b0;
-			has_block        <= 1'b0;
-			chunk_pad        <= 1'b0;
-			load_begin       <= 1'b1;
-			load_valid       <= 1'b0;
-		end
-		else if (cpr_download_d && !cpr_download) begin
-			load_valid <= 1'b0;
-			// Commit when the stream ends cleanly, either at the exact RIFF
-			// boundary (STATE_DONE) or between complete chunks (STATE_CHUNK_ID
-			// with sub_idx == 0). At least one block must have been delivered,
-			// with no pending write.
-			if ((state == STATE_DONE || (state == STATE_CHUNK_ID && sub_idx == 2'd0)) && has_block && !load_valid) begin
-				load_commit <= 1'b1;
-			end
-			else if (state != STATE_ERROR) begin
-				load_abort <= 1'b1;
-			end
-			state <= STATE_IDLE;
-		end
-		else if (cpr_download) begin
-			if (load_valid) begin
-				// Hold stable outputs while waiting for load_ready
-			end
-			else if (ioctl_wr) begin
-				if (state == STATE_ERROR) begin
-					// Ignore stream bytes until cpr_download falls
+				STATE_HEADER_RIFF_LEN: begin
+					riff_limit <= word_le[24:0] + 25'd8;
+					advance(riff_len_valid ? STATE_HEADER_FORM_TYPE : STATE_ERROR);
 				end
-				else if (ioctl_addr != {2'b0, file_pos}) begin
-					load_abort <= 1'b1;
-					state      <= STATE_ERROR;
+
+				STATE_HEADER_FORM_TYPE: begin
+					is_xpr <= is_form_xpr;
+					advance(is_form_ams || is_form_xpr ? boundary_state : STATE_ERROR);
 				end
-				else begin
-					file_pos <= next_pos;
 
-					case (state)
-						STATE_HEADER_RIFF: begin
-							case (sub_idx)
-								2'd0: begin
-									if (ioctl_dout != 8'h52) begin // 'R'
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else sub_idx <= 2'd1;
-								end
-								2'd1: begin
-									if (ioctl_dout != 8'h49) begin // 'I'
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else sub_idx <= 2'd2;
-								end
-								2'd2: begin
-									if (ioctl_dout != 8'h46) begin // 'F'
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else sub_idx <= 2'd3;
-								end
-								2'd3: begin
-									if (ioctl_dout != 8'h46) begin // 'F'
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else begin
-										sub_idx <= 2'd0;
-										state   <= STATE_HEADER_RIFF_LEN;
-									end
-								end
-							endcase
-						end
-
-						STATE_HEADER_RIFF_LEN: begin
-							case (sub_idx)
-								2'd0: begin
-									riff_len[7:0] <= ioctl_dout;
-									sub_idx       <= 2'd1;
-								end
-								2'd1: begin
-									riff_len[15:8] <= ioctl_dout;
-									sub_idx        <= 2'd2;
-								end
-								2'd2: begin
-									riff_len[23:16] <= ioctl_dout;
-									sub_idx         <= 2'd3;
-								end
-								2'd3: begin
-									if (!riff_len_valid) begin
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else begin
-										riff_limit  <= full_riff_len[24:0] + 25'd8;
-										sub_idx     <= 2'd0;
-										state       <= STATE_HEADER_FORM_TYPE;
-									end
-								end
-							endcase
-						end
-
-						STATE_HEADER_FORM_TYPE: begin
-							case (sub_idx)
-								2'd0: begin
-									if (ioctl_dout != 8'h41 && ioctl_dout != 8'h61) begin // 'A' or 'a'
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else sub_idx <= 2'd1;
-								end
-								2'd1: begin
-									if (ioctl_dout != 8'h4D && ioctl_dout != 8'h6D) begin // 'M' or 'm'
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else sub_idx <= 2'd2;
-								end
-								2'd2: begin
-									if (ioctl_dout != 8'h53 && ioctl_dout != 8'h73) begin // 'S' or 's'
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else sub_idx <= 2'd3;
-								end
-								2'd3: begin
-									if (ioctl_dout != 8'h21) begin // '!'
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else begin
-										sub_idx <= 2'd0;
-										state      <= boundary_state;
-										load_abort <= boundary_state == STATE_ERROR;
-									end
-								end
-							endcase
-						end
-
-						STATE_CHUNK_ID: begin
-							case (sub_idx)
-								2'd0: begin
-									chunk_id_prev[7:0] <= ioctl_dout;
-									sub_idx            <= 2'd1;
-								end
-								2'd1: begin
-									chunk_id_prev[15:8] <= ioctl_dout;
-									sub_idx             <= 2'd2;
-								end
-								2'd2: begin
-									chunk_id_prev[23:16] <= ioctl_dout;
-									sub_idx              <= 2'd3;
-								end
-								2'd3: begin
-									sub_idx <= 2'd0;
-									if (is_cb_prefix) begin
-										if (!cb_valid) begin
-											load_abort <= 1'b1;
-											state      <= STATE_ERROR;
-										end
-										else begin
-											current_page <= decoded_page;
-											is_block     <= 1'b1;
-											state        <= STATE_CHUNK_LEN;
-										end
-									end
-									else begin
-										is_block <= 1'b0;
-										state    <= STATE_CHUNK_LEN;
-									end
-								end
-							endcase
-						end
-
-						STATE_CHUNK_LEN: begin
-							case (sub_idx)
-								2'd0: begin
-									chunk_len_prev[7:0] <= ioctl_dout;
-									sub_idx             <= 2'd1;
-								end
-								2'd1: begin
-									chunk_len_prev[15:8] <= ioctl_dout;
-									sub_idx              <= 2'd2;
-								end
-								2'd2: begin
-									chunk_len_prev[23:16] <= ioctl_dout;
-									sub_idx               <= 2'd3;
-								end
-								2'd3: begin
-									sub_idx <= 2'd0;
-									if (chunk_extent_exceeds_riff) begin
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else if (is_block && (full_chunk_len > 32'd16384)) begin
-										// A cbNN page is exactly 16 KiB, so a
-										// longer block is not valid cartridge
-										// data. Abort rather than drop the
-										// excess silently.
-										load_abort <= 1'b1;
-										state      <= STATE_ERROR;
-									end
-									else begin
-										chunk_len        <= full_chunk_len;
-										chunk_pad        <= full_chunk_pad;
-										chunk_bytes_read <= 32'd0;
-										if (full_chunk_len == 32'd0) begin
-											state      <= boundary_state;
-											load_abort <= boundary_state == STATE_ERROR;
-										end
-										else begin
-											state <= STATE_CHUNK_DATA;
-										end
-									end
-								end
-							endcase
-						end
-
-						STATE_CHUNK_DATA: begin
-							if (is_block) begin
-								load_valid  <= 1'b1;
-								load_page   <= current_page;
-								load_offset <= chunk_bytes_read[13:0];
-								load_data   <= ioctl_dout;
-								has_block   <= 1'b1;
-							end
-
-							chunk_bytes_read <= chunk_bytes_read + 32'd1;
-
-							if (chunk_bytes_read + 32'd1 == chunk_len) begin
-								if (chunk_pad) begin
-									state <= STATE_CHUNK_PAD;
-								end
-								else begin
-									state      <= boundary_state;
-									load_abort <= boundary_state == STATE_ERROR;
-								end
-							end
-						end
-
-						STATE_CHUNK_PAD: begin
-							state      <= boundary_state;
-							load_abort <= boundary_state == STATE_ERROR;
-						end
-
-						STATE_DONE: begin
-							load_abort <= 1'b1;
-							state      <= STATE_ERROR;
-						end
-
-						STATE_ERROR: begin
-							// Ignore stream bytes until cpr_download falls
-						end
-
-						default: begin
-							load_abort <= 1'b1;
-							state      <= STATE_ERROR;
-						end
-					endcase
+				STATE_CHUNK_ID: begin
+					chunk_kind <= page_id ? CHUNK_BLOCK :
+					              is_xpr && is_nbbk_id ? CHUNK_NBBK : CHUNK_SKIP;
+					load_page <= is_xpr ? {b2[0], b3} : {2'd0, cb_page};
+					advance(page_id && !page_valid ? STATE_ERROR : STATE_CHUNK_LEN);
 				end
-			end
+
+				STATE_CHUNK_LEN: begin
+					chunk_len        <= word_le[24:0];
+					chunk_bytes_read <= 25'd0;
+					advance(invalid_length ? STATE_ERROR :
+					        word_le == 0 ? boundary_state : STATE_CHUNK_DATA);
+				end
+
+				STATE_CHUNK_DATA: begin
+					chunk_bytes_read <= next_chunk_bytes;
+					if (chunk_kind == CHUNK_BLOCK) begin
+						load_valid  <= 1'b1;
+						load_offset <= chunk_bytes_read[13:0];
+						load_data   <= ioctl_dout;
+						has_block   <= 1'b1;
+					end
+
+					// NBBK must contain exactly 00 20, in that order.
+					if (chunk_kind == CHUNK_NBBK &&
+					    ioctl_dout != (chunk_bytes_read[0] ? 8'h20 : 8'h00))
+						advance(STATE_ERROR);
+					else if (next_chunk_bytes == chunk_len) begin
+						if (chunk_kind == CHUNK_NBBK) has_nbbk <= 1'b1;
+						// RASM omits padding when the last symbol byte
+						// ends the RIFF. Only align if more bytes follow.
+						advance(chunk_len[0] && next_pos != riff_limit ?
+						        STATE_CHUNK_PAD : boundary_state);
+					end
+				end
+
+				STATE_CHUNK_PAD: advance(boundary_state);
+				default: advance(STATE_ERROR); // includes bytes after STATE_DONE
+			endcase
 		end
 	end
 end

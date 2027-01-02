@@ -684,6 +684,21 @@ void test_cro_boot() {
             "retry lost the first or last byte after early stop");
 }
 
+void cancel_mmu_read(Harness& h, uint16_t addr) {
+    h.dut.mmu_A = addr;
+    h.dut.use_mmu = 1;
+    h.dut.mmu_mem_rd = 1;
+    const auto reads_before_cancel = h.physical_cart_reads;
+    const auto deadline = h.cycles + 64;
+    while ((h.physical_cart_reads == reads_before_cancel || h.dut.debug_q != 7) &&
+           h.cycles < deadline)
+        h.tick();
+    require(h.cycles < deadline, "cancelled read never reached the SDRAM acknowledge phase");
+    h.dut.mmu_mem_rd = 0;
+    for (unsigned i = 0; i < 32; ++i) h.tick();
+    h.dut.use_mmu = 0;
+}
+
 // CRO integration guide §5.3. Use the unmasked cartridge address for
 // contact, command and parameter decode, even when one group mirrors ROM.
 void test_cro_group_switch() {
@@ -719,6 +734,8 @@ void test_cro_group_switch() {
     h.download(make_image(0x50), 0x48);
     require(h.publications == 2 && read(0) == 0x50, "second multi-group CRO did not boot first group");
     require(select(15) == 0x5f && read(0x7c000) == 0xb5, "last page of 8 MiB cartridge missing");
+    read(0x3ffe);
+    require(read(0) == 0x5f && !h.dut.extended_block, "flat selector affected CRO");
     select(0x29);
     query(0x29, 0);
 
@@ -751,17 +768,7 @@ void test_cro_group_switch() {
     // Drop RD just before the service samples the SDRAM acknowledge.
     // The MMU's cancellation must beat completion on that same edge.
     read(0x133c);
-    h.dut.use_mmu = 1;
-    h.dut.mmu_mem_rd = 1;
-    const auto reads_before_cancel = h.physical_cart_reads;
-    const auto deadline = h.cycles + 64;
-    while ((h.physical_cart_reads == reads_before_cancel || h.dut.debug_q != 7) &&
-           h.cycles < deadline)
-        h.tick();
-    require(h.cycles < deadline, "cancelled read never reached the SDRAM acknowledge phase");
-    h.dut.mmu_mem_rd = 0;
-    for (unsigned i = 0; i < 32; ++i) h.tick();
-    h.dut.use_mmu = 0;
+    cancel_mmu_read(h, 0x0038);
     read(0x25c4); read(0x10);
     require(read(7) == 0x57, "cancelled MMU read interrupted contact");
     require(select(0x29) == 0x50, "could not select the nonzero first GNUM");
@@ -889,11 +896,63 @@ void test_ams_and_ams_case_boot() {
     }
 }
 
+// RASM extended cartridge selectors. ACE-DL ignores absent blocks and
+// selectors outside logical page zero (bemu validation/hardware_tests/bigcart).
+void test_extended_cartridges() {
+    Harness h;
+    h.initialize();
+    h.machine_reset();
+    const auto page = [](unsigned p, uint8_t tag) {
+        return Chunk{{'C', 'X', char(p >> 8), char(p)}, std::vector<uint8_t>(16384, tag)};
+    };
+    const auto read = [&](unsigned off = 0) { return h.cpu_read(0, off); };
+
+    // Descending absolute pages. The middle block is entirely absent.
+    h.download(build_riff_image({{"NBBK", {0, 32}}, page(95, 0x95), page(64, 0x64),
+                                 page(1, 0x11), page(0, 0x10)}, "CXME"), 0x88);
+    require(h.publications == 1 && h.refusals == 0 && read() == 0x10,
+            "native XPR did not boot block zero");
+    cancel_mmu_read(h, 0x3ffd);
+    require(read() == 0x10, "cancelled selector switched blocks");
+    require(h.cpu_read(1, 0x3ffe) == 0x11 && read() == 0x10, "page 1 switched blocks");
+    require(read(0x3ffd) == 0x10 && read() == 0x64 && h.dut.extended_block,
+            "selector must return the old byte before mapping block two");
+    require(h.cpu_read(31, 0) == 0x95 && h.cpu_read(1, 0) == 0, "sparse block mismatch");
+    require(read(0x3ffb) == 0x64 && read() == 0x64, "invalid selector changed blocks");
+    require(read(0x3ffe) == 0x64 && read() == 0 && h.cpu_read(31, 0x3fff) == 0,
+            "missing block was not cleared");
+    h.machine_reset();
+    require(!h.dut.extended_block && read() == 0x10, "reset did not restore block zero");
+
+    // Bad metadata after a staged write must preserve the published image.
+    read(0x3ffd);
+    h.download(build_riff_image({page(0, 0xee), {"NBBK", {0, 8}}}, "CXME"), 0x88);
+    require(h.publications == 1 && h.refusals == 1 && read() == 0x10 &&
+            read(0x3ffd) == 0x10 && read() == 0x64, "failed XPR damaged the old cartridge");
+
+    // The last byte completes its page but leaves too little room for
+    // another header. An abort cancels the write and must release Main.
+    auto bad_size = build_riff_image({{"NBBK", {0, 32}}, page(0, 0xee)}, "CXME");
+    bad_size[4] += 2;
+    h.download(bad_size, 0x88);
+    require(h.refusals == 2 && h.publications == 1 && read() == 0x10,
+            "invalid RIFF tail replaced the published XPR");
+
+    h.download(build_riff_image({{"cb95", {0x37}}, {"cb32", {0x27}}, {"cb00", {0x17}}}));
+    require(read(0x3ffe) == 0 && read() == 0x27, "extended CPR block one missing");
+    read(0x3ffd);
+    require(h.cpu_read(31, 0) == 0x37 && h.cpu_read(31, 1) == 0, "cb95 or its tail is wrong");
+    read(0x3fff);
+    require(read() == 0x17 && !h.dut.extended_block, "CPR block zero missing");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     try {
+        test_extended_cartridges();
+        std::cout << "PASS: sparse XPR and extended CPR block selection, reset and rollback\n";
         test_pending_cartridge_model();
         test_cro_entry_routing();
         test_cro_boot();

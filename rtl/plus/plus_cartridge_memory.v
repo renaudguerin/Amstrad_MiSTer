@@ -2,13 +2,12 @@
 //
 // The primary 512 KiB slot starts at bank 3, 0x080000. The alternate starts
 // at bank 0, 0x280000, above classic CRO staging and below the upper ROMs.
-// Each has fifteen associated extension slots for CRO (see region_location).
-// load_preserve at begin identifies a CRO. Its parser supplies the live
-// group count (including the most recently opened group), and the final
-// GNUM/GMSK tables at commit. A held payload belongs to count - 1.
-// A preserving load writes the inactive slot while an image is published.
-// Commit switches the published slot; abort and reset discard staged data.
-// A legacy CPR load invalidates and replaces the current slot in place.
+// Each image has fifteen extension regions (see region_location).
+// At begin, load_is_cro selects packed groups or absolute CPR/XPR pages.
+// A CRO payload belongs to group count - 1. Its parser supplies the live
+// group count and the final GNUM/GMSK tables at commit.
+// CRO and XPR assert load_preserve to stage writes in the inactive slot.
+// Only commit publishes that slot. CPR replaces the current slot in place.
 // CLEAR_BYTES shortens the clear sequence in deterministic simulations.
 //
 // cold_reset is deliberately a machine reset, not a power-on reset: it cancels
@@ -32,13 +31,14 @@ module plus_cartridge_memory #(
 
 	input             load_begin,
 	input             load_preserve,
+	input             load_is_cro,
 	input       [4:0] load_group_count,
 	input     [511:0] load_group_numbers,
 	input     [303:0] load_group_masks, // sampled with load_commit
 	input             load_commit,
 	input             load_abort,
 	input             load_valid,
-	input      [4:0]  load_page,
+	input      [8:0]  load_page,
 	input      [13:0] load_offset,
 	input      [7:0]  load_data,
 	output reg        load_ready,
@@ -54,6 +54,7 @@ module plus_cartridge_memory #(
 	output reg        cpu_granted,
 
 	output reg        image_valid,
+	output            extended_block,
 	output            busy,
 
 	output reg        mem_req,
@@ -98,18 +99,22 @@ function [5:0] region_location;
 	end
 endfunction
 
-wire [4:0] groups_to_clear = (load_cro && load_group_count != 0) ?
-                            load_group_count : 5'd1;
+wire [4:0] groups_to_clear = load_cro ?
+                            ((load_group_count != 5'd0) ? load_group_count : 5'd1) :
+                            (load_valid ? ({1'b0, load_page[8:5]} + 5'd1) : 5'd1);
 reg  [4:0] groups_cleared;
 wire [5:0] clear_location = region_location(load_slot, groups_cleared[3:0]);
 // CRO integration guide §§5.1–5.2: pack groups in file order. Only
 // actual payload writes extend the image. Each opened group reserves a
 // further 32 cleared pages, so its entire window fits even if it has holes
 // or no payload. A base is at most 15*32 pages, and a page at most 511.
+// Flat CPR/XPR ignores packed load_base and addresses load_page directly.
 reg [8:0] load_base [0:15];
 reg [8:0] image_base [0:15];
 reg [9:0] next_base;
-wire [8:0] write_page = load_base[groups_cleared[3:0] - 4'd1] + {4'd0, load_page};
+wire [8:0] write_page = load_cro ?
+                        (load_base[groups_cleared[3:0] - 4'd1] + {4'd0, load_page[4:0]}) :
+                        load_page;
 wire [5:0] write_location = region_location(load_slot, write_page[8:5]);
 
 // §5.1: prefer the full GNUM zero, otherwise boot the first group.
@@ -187,6 +192,7 @@ wire commit_event = load_commit && !commit_consumed && !load_begin &&
 wire cancel = detach_event || abort_event || cold_reset || begin_event;
 
 assign busy = load_active;
+assign extended_block = image_valid && !image_cro && (active_base != 9'd0);
 
 // Quartus maps these synthesizable initial values to FPGA power-up state.
 // cold_reset intentionally does not restore image_valid to this value.
@@ -284,17 +290,16 @@ always @(posedge clk) begin
 			if (!load_active || load_slot == image_slot) image_valid <= 1'b0;
 		end
 		else begin
-			// Reset clears the protocol state but keeps the selected CRO
-			// mapping, as CPCSyntaxError does. A download holds the machine in
-			// reset without raising cold_reset (see reset_base in Amstrad.sv),
-			// so it clears the protocol here as well. A refused load then
-			// cannot leave a pending reply or an old status for the first boot
-			// fetches.
+			// A download holds the CPU in reset without cold_reset. On
+			// either reset, start flat cartridges in block 0. Keep a CRO's
+			// mapping as CPCSyntaxError does, but discard any pending reply.
 			cro_state      <= CRO_IDLE;
 			cro_unknown_id <= 1'b0;
+			if (!image_cro)
+				active_base <= 9'd0;
 			if (begin_event) begin
 				load_slot      <= image_slot ^ (load_preserve && image_valid);
-				load_cro       <= load_preserve;
+				load_cro       <= load_is_cro;
 				groups_cleared <= 5'd0;
 				next_base      <= 10'd0;
 				if (!load_preserve) image_valid <= 1'b0;
@@ -338,7 +343,8 @@ always @(posedge clk) begin
 						REQUEST_CPU: begin
 							cpu_ready <= 1'b1;
 							cpu_data  <= mem_rdata;
-							// Only completed logical reads advance the protocol.
+							// Only completed logical reads advance the protocol
+							// or switch extended flat blocks.
 							if (image_cro) begin
 								case (cro_state)
 									CRO_IDLE, CRO_ARMED: begin
@@ -367,6 +373,13 @@ always @(posedge clk) begin
 									end
 									default: ;
 								endcase
+							end
+							else if ((request_cpu_addr[18:4] == 15'h03FF) &&
+							         image_selectable[~request_cpu_addr[3:0]]) begin
+								// MODEL LIMIT [CART-XPR]: page 0 reads at &3FFF
+								// minus a fitted block number switch blocks
+								// after returning the old byte.
+								active_base <= {~request_cpu_addr[3:0], 5'd0};
 							end
 						end
 
@@ -408,12 +421,13 @@ always @(posedge clk) begin
 				image_valid    <= 1'b1;
 				image_slot     <= load_slot;
 				image_cro           <= load_cro;
-				// The parser validates full GNUMs. Only byte-sized IDs
-				// are selectable, but GROUPQUERY still returns the low
-				// byte of a larger boot GNUM.
+				// CRO selects byte-sized GNUMs but reports even a larger
+				// boot GNUM's low byte. Flat images select cleared blocks.
 				for (group_index = 0; group_index < 16; group_index = group_index + 1) begin
-					image_selectable[group_index] <= group_index < load_group_count &&
-						load_group_numbers[32*group_index + 8 +: 24] == 24'd0;
+					image_selectable[group_index] <= load_cro ?
+						(group_index < load_group_count &&
+						 load_group_numbers[32*group_index + 8 +: 24] == 24'd0) :
+						(group_index < groups_cleared);
 					image_group_ids[8*group_index +: 8] <= load_group_numbers[32*group_index +: 8];
 					image_base[group_index] <= load_base[group_index];
 					image_group_mask[group_index] <= load_group_masks[19*group_index +: 19];
@@ -421,7 +435,7 @@ always @(posedge clk) begin
 				cro_state           <= CRO_IDLE;
 				cro_unknown_id      <= 1'b0;
 				active_id           <= load_group_numbers[32*boot_group +: 8];
-				active_base         <= load_base[boot_group];
+				active_base         <= load_cro ? load_base[boot_group] : 9'd0;
 				active_mask         <= load_cro ? load_group_masks[19*boot_group +: 19] : 19'h7FFFF;
 				load_published <= 1'b1;
 				load_active    <= 1'b0;
