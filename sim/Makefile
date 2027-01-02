@@ -613,15 +613,18 @@ $(CRT_VERTICAL_BIN): ../rtl/crt_response_vertical.sv crt_vertical_test.cpp Makef
 		--Mdir $(@D) -CFLAGS "$(CXXFLAGS)" $< $(abspath crt_vertical_test.cpp)
 
 CRT_RESPONSE_BIN := $(OBJ_DIR)/crt_response/crt_response_tests
-.PHONY: crt-response-test
-crt-response-test: $(CRT_RESPONSE_BIN)
-	$<
-# All 204 measured SHAKER D3 pages, caller replay over three fields (slow).
-.PHONY: crt-response-d3-sweep
-crt-response-d3-sweep: $(CRT_RESPONSE_BIN)
-	$< --d3-sweep
-$(CRT_RESPONSE_BIN): ../rtl/crt_response.sv ../rtl/plus/asic_sprites.v crt_response_test_top.sv crt_response_test.cpp crt_response_d3.h crt_response_d8.h crt_response_pulse.h crt_response_pair.h crt_response_hold.h Makefile
+CRT_DECEMBER_BIN := $(OBJ_DIR)/crt_response_december/crt_response_tests
+$(CRT_DECEMBER_BIN): CTM_FLAGS := -DCTM_DECEMBER
+.PHONY: crt-response-test crt-response-d3-sweep
+crt-response-test: $(CRT_RESPONSE_BIN) $(CRT_DECEMBER_BIN)
+	$(CRT_RESPONSE_BIN)
+	$(CRT_DECEMBER_BIN)
+# Three fields for every D3 page on both calibrations.
+crt-response-d3-sweep: $(CRT_RESPONSE_BIN) $(CRT_DECEMBER_BIN)
+	$(CRT_RESPONSE_BIN) --d3-sweep
+	$(CRT_DECEMBER_BIN) --d3-sweep
+$(CRT_RESPONSE_BIN) $(CRT_DECEMBER_BIN): ../rtl/crt_response.sv ../rtl/plus/asic_sprites.v crt_response_test_top.sv crt_response_test.cpp crt_response_d3.h crt_response_photos.h crt_response_d8.h crt_response_pulse.h crt_response_pair.h crt_response_hold.h Makefile
 	mkdir -p $(@D)
 	$(VERILATOR) --cc --exe --build -j 1 --top-module crt_response_test_top --prefix Vcrt_response \
-		--Mdir $(OBJ_DIR)/crt_response -Wno-fatal -CFLAGS "$(CXXFLAGS)" \
+		--Mdir $(@D) -Wno-fatal $(CTM_FLAGS) -CFLAGS "$(CXXFLAGS) $(CTM_FLAGS)" \
 		-o crt_response_tests ../rtl/crt_response.sv ../rtl/plus/asic_sprites.v crt_response_test_top.sv $(abspath crt_response_test.cpp)

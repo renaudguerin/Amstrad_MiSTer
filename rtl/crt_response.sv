@@ -21,7 +21,10 @@
 //  - the RENDERER transports the timing tuple through 512 clocks and reads
 //    RGB history at an age set by the displacement of the sample's line.
 //    Both histories are reset-free synchronous RAMs.
-module crt_response (
+module crt_response #(
+    // Select the original reference at elaboration. The core uses the paired fit.
+    parameter bit DECEMBER_CTM = 1'b0
+) (
     input logic clk, ce_16, reset, context_clear, owner,
     input logic ga_hs, ga_vs, source_missing,
     input logic [11:0] rgb12,
@@ -307,16 +310,19 @@ module crt_response (
     // MODEL LIMIT [VID-CTM-TRACK] Alternation by 48 dots or more (D7 A4, A5) settles 6 to 8 dots too far left.
     // HARDWARE VERIFIED [VID-CTM-TRACK] An equal narrow pair drifts like missing sync, its extra alone faster.
     // MODEL LIMIT [VID-CTM-TRACK] Pulls add, so the pair's primary and extra cancel.
-    // HARDWARE VERIFIED [VID-CTM-GAP] The D8 ruler drifts 0.9 to 1.0 dot left per missing line.
+    // HARDWARE VERIFIED [VID-CTM-GAP] The December D8 ruler drifts 0.9 to 1.0 dot left per missing line.
     // MODEL LIMIT [VID-CTM-TRACK] The slopes, limits, antiphase point and filter constants are fitted.
-    // MODEL LIMIT [VID-CTM-TRACK] The picture fails to settle between bands with two extras per line (PAIR 06).
+    // MODEL LIMIT [VID-CTM-TRACK] The December fit fails to settle between bands with two extras per line (PAIR 06).
     // MODEL LIMIT [VID-CTM-TRACK] Antiphase follows half the learned period on other line lengths.
     // Units: x, phase and pulls are Q8 dots, positive rightward (1 clock = 64),
     // and v is Q12 dots per line. Phase is that of the tip's midpoint.
-    localparam int REST = 274;       // half clocks: a 256-clock tip + 9 clocks
-    localparam int ANTIPHASE = 84*64; // the unstable zero, before half a line
+    // MODEL LIMIT [VID-CTM-TRACK] The default fits the midpoint of the two D3 photo sets.
+    // REST compensates the free-running bias at ordinary lock. One half
+    // clock changes the unsaturated pull by 32 * 3/8 = 12 Q8 units.
+    localparam int REST = DECEMBER_CTM ? 274 : 268; // half clocks
+    localparam int ANTIPHASE = (DECEMBER_CTM ? 84 : 97)*64;
     localparam int WIDTH_MIN = 18;   // clocks; a narrower tip pulls nothing
-    localparam int BIAS = 234;       // free run; x rests 0.2 dot left of 0
+    localparam int BIAS = DECEMBER_CTM ? 234 : 156;
     localparam logic signed [19:0] PULL_MAX = 20'sd1888, PULL_MIN = -20'sd1888;
     // +/-255 dots, beyond the renderer's reach.
     localparam logic signed [18:0] X_MAX = 19'sd65280, X_MIN = -19'sd65280;

@@ -2820,23 +2820,46 @@ from 21 December](#machine-identification).
 
 ### VID-CTM-TRACK
 
-- **Calibration decision, 1 January 2027.** The experimental receiver
-  follows the December CTM644. On [SHAKER D3 A5, CRTC 1](https://shaker.logonsystem.eu/tests?crtc=1&test=D3&cpc_CPC=1)
-  (R2=2E/0B, R3=06), the published CPC picture settles about 19 Mode 2
-  dots left. The December picture keeps moving and reaches about 72 dots
-  left after 64 lines. On A6 both settle about 10 dots left.
-  The monitor and adjustment used for the published pictures are unknown.
-  See [VID-CTM-GAP](#vid-ctm-gap) for a separate difference without HS.
-- **Why retain the December fit.** We matched 44 D3 photo pairs by both
-  register values and tried fitting halfway between the measured positions
-  on each line, including 40 lines of recovery. The resulting coefficients
-  reduced the mean absolute error against that midpoint during the band
-  from 8.8 to 3.8 dots. On the other 72 December ramps, mean absolute peak
-  error rose from 3.4 to 20.6 dots. HOLD 15 RMS error rose from 0.73 to
-  30.43 dots. The amount of rightward return across COAST 01–04 increased
-  with burst length where the photographs show a decrease. We retained
-  the measured calibration and the original test limits. The midpoint
-  describes a hypothetical display.
+- **MODEL LIMIT, 2 January 2027.** The experimental receiver now gives
+  equal weight to two sets of CPC photographs. The earlier calibration
+  targeted the December CTM644 alone. No measurement establishes which
+  setup is more typical, the position of either horizontal hold control,
+  or whether the published pages all used one monitor.
+- **Two physical references.** Match the 44 [Shakerland CRTC 1 D3 pages](https://shaker.logonsystem.eu/tests?crtc=1&test=D3&cpc_CPC=1)
+  (0314–033F) to the corresponding unmodified SHAKER 2.6 pages by R2 and
+  R3. On A5 (R2=2E/0B, R3=06) the published picture settles about 19
+  Mode 2 dots left. The December picture keeps moving and reaches about
+  72 dots left after 64 lines. The new fit reaches 44 left, the old one
+  79. On C6 both settle to the left. The new fit reproduces that lock.
+- **How we chose the constants.** Measure displacement from the static
+  paper edge, positive rightwards, scaling the paper to 640 dots.
+  Use the right edge in columns 1–7 and the left in 8–11 to avoid blanking.
+  Remove screen curvature using undisturbed rows. For D1–D6 the return
+  can still be moving, so use curvature from locked pages in the same set
+  and register at the top. Locate the blank rasters between the printed
+  digit rows in each photo. A quadratic fit to these lines corrects a
+  relative offset of about six lines that scaling by paper height alone
+  introduced. Camera tilt can still shift the edge one to three lines
+  relative to the digits. Allow several dots of optical uncertainty.
+  Fit by squared error to the mean of each pair on each of 64 band
+  lines and 40 return lines, with equal weight per page. Vary free-running
+  bias and antiphase together and recenter ordinary lock with REST.
+  The two best phase settings differ by less than 0.01 dot RMS. We
+  chose 97 clocks for the closer A5 endpoint and slightly lower pooled
+  absolute error. The receiver never detects a page or program.
+- **Results and trade-offs.** Over those 44 trajectories, RMS error to
+  the midpoint fell from 12.35 to 5.08 dots. Mean absolute error fell
+  from 12.81 to 6.58 against Shakerland and rose from 3.60 to 6.38 against
+  December. On the other 72 December ramps, mean absolute peak error rose
+  from 3.37 to 20.62 dots. D4 A is a separate miss where the photographs
+  agree. The plateau is +16 dots against +12.15 and +12.30, and the dip
+  is −6 against about −8. The bench reports and bounds this miss. See
+  [missing HS](#vid-ctm-gap) and [weak pulses](#vid-ctm-weak) below.
+- **Reproducing the reference.** The default REST / BIAS / ANTIPHASE
+  values are 268 half clocks, 156 Q8 dots and 97 clocks. Set the
+  `crt_response` parameter `DECEMBER_CTM=1` at elaboration to restore
+  274 / 234 / 84. Both test targets build both versions. There is no
+  runtime switch. The December measurement tables and limits are unchanged.
 
 - **Measured on 21 December 2026.** SHAKER 2.6 D3 sweeps the positions of
   two pulses of equal width over 204 pages (IMG_4610–4813). The picture
@@ -2931,33 +2954,40 @@ from 21 December](#machine-identification).
   matters: 70 clocks instead of 69 move the settled picture of page 06 by
   about 50 dots RMS.
 - **Fitted rule.** Each tip pulls the line. The phase detector has a stable
-  zero at lock, where the pull is back toward it, and an unstable one 84
-  clocks before half a line, where the pull is away from it. The pull is
+  zero at lock, where the pull is back toward it, and an unstable one 97
+  clocks before half a line (84 for December), where the pull is away from it. The pull is
   linear in the distance from that zero, up to a limit proportional to the
   tip's width above 18 clocks. Pulls add, and a constant bias gives the
   free-run drift. The line follows the mean of the last two windows. This
   cancels the alternating component of the pull and starts the return
-  gently, as on D8 and HOLD. The first step of the D8 return
+  gently, as on D8 and HOLD. For the December fit the first step of the D8 return
   is 0.3 dots off, against 2.6 without the mean. In this rule the pair of page
   02 drifts freely because its two pulls cancel. The photographs show the
   equal rates, not the cancellation.
 - **Tested by** `crt-response-test` and `crt-response-d3-sweep`.
+  For the default, `ctm644_d3_photos` compares 13 eight-line means per
+  page in `crt_response_photos.h` to reduce sensitivity to registration
+  of the bends. The binned midpoint RMS is 4.86 dots (limit 6), with mean
+  absolute errors of 6.46 and 6.22 dots (limit 7.5 each). The sweep checks
+  all 204 December lock/drift classes on fields one and three.
   `ctm644_alternating_sync` drives pulse patterns from the core's D6
   and D7 replay. It checks registration and recovery and allows one dot
   between adjacent settled lines. D6 covers equal and split R2 with R3
   alternating between 5 and 4. Neither train identifies the photographed
   phase. For D7 the bench averages the displayed RGB ramp displacement
-  over 60 settled lines relative to the undisturbed ramp. This sits
+  over 60 settled lines relative to the undisturbed ramp. For the December fit this sits
   one dot left of the rendered MiSTer edge on all five A pages. The
   regression ceiling against each A checker is **3 dots**, allowing the
   two dots of optical uncertainty and that observed one-dot difference.
   No offset is applied. B and the white exit corroborate the placement.
   The published specimen retains its separate 8-dot limits against the
   original +7 and −8 targets for A4 and A5.
+  The paired fit bounds the known errors on PAIR 02–05 and
+  keeps the amplitude checks on 06–07. For the December calibration,
   `ctm644_pairs` replays `crt_response_pair.h` within 6 dots RMS, except page
   06. `ctm644_pair06_settled` scores page 06 at field 32, once its picture
-  repeats, and records a known miss. The sweep checks first and third fields
-  against `crt_response_d3.h`: 203 of 204 regimes are right, and the mean
+  repeats, and records a known miss. The December sweep checks fields one
+  and three against `crt_response_d3.h`. It matches 203 of 204 regimes. Mean
   absolute peak errors at R3=6, 5, 4 and 3 are 4.6, 3.9, 1.0 and 6.2 dots. A
   fixed 256-clock primary checks stability only.
 - **MiSTer check, 24 December 2026.** With the previous fit, on 2840a68d with
@@ -2979,8 +3009,9 @@ from 21 December](#machine-identification).
     at R2=30 and the wide pairs in both orders. Capture C-SYNC and an RGB
     edge together to identify electrical phase. A burst across D6 scroll
     phases would test whether the strokes stay together throughout.
-  - Page 06 does not come to rest between bands. With both pictures placed on
-    their own upper ruler, the model is 13.3 dots RMS away over paper lines
+  - On PAIR 06 the paired fit restores the steady upper ruler but still
+    scores 8.22 dots RMS. The December fit does not come to rest between
+    bands. Relative to each picture’s own upper ruler, that fit is 13.3 dots RMS away over paper lines
     22–214 at field 32, but its upper ruler moves 46 dots where the
     photograph's stays within 0.3. The score is sensitive: a tip-width offset
     of 19 clocks instead of 18 gives 57 dots. The test fails above 15 dots and
@@ -2988,9 +3019,9 @@ from 21 December](#machine-identification).
     captured MiSTer frame matched it on all 216 lines. The second extra may
     pull less on the CTM644. A sweep of one extra's position without a primary
     would show whether position or order weakens it.
-  - The ramp ends too sharply near antiphase: R2=0B and 0C at R3=3 are 11
+  - In the December fit the ramp ends too sharply near antiphase. R2=0B and 0C at R3=3 are 11
     and 29 dots off, and 0C at R3=4 ramps where the monitor locks.
-  - R3=5 and 4 return up to six lines early, and the D4 exit undershoot of
+  - In that fit R3=5 and 4 return up to six lines early, and the D4 exit undershoot of
     one dot stays below half a dot.
   - Antiphase follows half the learned period on other line lengths. No
     measurement covers one. The two-window collector accepts periods of
@@ -3009,7 +3040,15 @@ from 21 December](#machine-identification).
   dots per missing line over 8 lines and 1.0 over 64, then returns.
 - **Tested by** `ctm644_missing_hsync` using `crt_response_d8.h` and
   `ctm644_vs_hold`. A window masked by VS cannot establish missing HS.
-- **Open.** The gap ends follow the ruler within 2 dots. The faster drift of
+  For gaps of 8, 16, 24, 32, 48 and 64 lines the published right edge
+  moves −2.3, −4.4, −6.7, −8.6, −11.1 and −12.6 dots. The last estimate
+  differs from the central ruler above by about 1.4 dots. Against the
+  midpoint of these edges and the December ruler, the default scores
+  1.68 dots mean absolute error over fields one and three, down from
+  about 12. These gaps did not enter the D3 objective. Both builds must
+  drift monotonically and relock. The December build also checks all 84
+  readable samples of the return per field.
+- **Open.** The December fit follows the ruler at gap end within 2 dots. The faster drift of
   long gaps comes from the loop filter, whose constants are fitted.
 
 ### VID-CTM-WEAK
@@ -3027,6 +3066,14 @@ from 21 December](#machine-identification).
   about −10, −20 and −40 dots. All four settled pages return right by 208.
 - **Tested by** `ctm644_pulse_selection`, `ctm644_hold` and `ctm644_coast`
   with the sampled curves in `crt_response_pulse.h` and `crt_response_hold.h`.
+  Only the December setup has these measurements. Its calibration retains
+  all original limits. On PULSE 05/07, HOLD 15 and COAST the default checks
+  movement and recovery. HOLD 15 reverses early and RMS error rises from
+  0.73 to 30.43 dots. COAST still moves right on every page. Shorter bursts
+  now reach centre earlier, changing the ordering of the distance travelled
+  between lines 144 and 208. On COAST 04 the return is +59 dots against
+  +31 to +36. The default allows at most 28 dots outside the measured
+  interval on any page.
 - **Open.** The separator time constant and the peak's attack and release are
   fitted. PULSE 07 and
   settled COAST 01 give the same pulses but different absolute positions at

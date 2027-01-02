@@ -35,7 +35,11 @@ module crt_response_test_top (
     );
     assign fixture_sprite=owner && spr_en;
     assign fixture_rgb=fixture_sprite ? spr_rgb : rgb12;
-    crt_response receiver (
+    crt_response
+`ifdef CTM_DECEMBER
+        #(.DECEMBER_CTM(1'b1))
+`endif
+    receiver (
         .clk(clk),.ce_16(ce_16),.reset(reset),.context_clear(context_clear),.owner(owner),
         .ga_hs(ga_hs),.ga_vs(ga_vs),.source_missing(source_missing),.rgb12(fixture_rgb),
         .raw_vblank(raw_vblank),.hs(hs),.vs(vs),.hblank(hblank),.vblank(vblank),
