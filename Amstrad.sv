@@ -56,8 +56,8 @@ localparam CONF_STR = {
 	// no row. D<n> greys an entry while bit n is set. Main cuts a label that
 	// does not fit in 28 columns with its value. Hardware options apply only
 	// at reset (hardware_apply_pending).
-	"h4S0,DSK,Mount A:;",
-	"h4S1,DSK,Mount B:;",
+	"h4S0,DSKHFE,Mount A:;",
+	"h4S1,DSKHFE,Mount B:;",
 	"h5F4,CDT,Load tape;",
 	"F8,CPRCRO,Load cart/ROM set;",
 	"F6,SNA,Load snapshot;",

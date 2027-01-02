@@ -118,6 +118,8 @@ typedef enum
  COMMAND_RW_START,
  COMMAND_RW_SEARCH,
  COMMAND_RW_FOUND,
+ COMMAND_HFE_MARK,
+ COMMAND_HFE_DATA,
  COMMAND_RW_WEAK,
  COMMAND_RW_LOAD,
  COMMAND_RW_TRANSFER,
@@ -157,6 +159,7 @@ typedef enum
  COMMAND_INVALID,
  COMMAND_INVALID1
 } state_t;
+state_t state;
 
 // sector/trackinfo buffers
 reg    [7:0] buff_data_in, buff_data_out, tinfo_data;
@@ -206,12 +209,13 @@ u765_dpram #(8, 9) sector_ram
 );
 
 // Where each track's block is in the image and how long it is, both in units of 256
-// bytes. A track without a block has length 0.
+// bytes for DSK. HFE uses the head 0 slot for both heads, with its native
+// 16-bit cylinder byte count and 16-bit starting LBA.
 // single port buffer in RAM
-logic [23:0] image_track_blocks[1024]; // {length, place} by drive, cylinder, side
+logic [31:0] image_track_blocks[1024]; // {length, place} by drive, cylinder, side
 reg    [9:0] image_track_blocks_addr = 0;
 reg          image_track_blocks_wr;
-reg   [23:0] image_track_blocks_out, image_track_blocks_in;
+reg   [31:0] image_track_blocks_out, image_track_blocks_in;
 wire   [7:0] table_pages = image_track_blocks_in[23:16];
 wire  [15:0] table_offset = image_track_blocks_in[15:0];
 
@@ -229,6 +233,12 @@ end
 // A mount, a replacement and an eject (size 0) all arrive as this edge.
 reg  [1:0] old_mounted;
 wire [1:0] media_change = img_mounted & ~old_mounted;
+
+reg [15:0] mount_lba;
+reg [5:0] hfe_block;
+reg [1:0] image_hfe;
+reg [15:0] hfe_length[2];
+reg image_ready[2], image_sides[2], image_trackinfo_dirty[2];
 
 reg  [5:0] ack;
 reg  [1:0] sd_rd_mount;
@@ -311,12 +321,12 @@ always @(posedge clk_sys) begin : sdcontrol
 		// On a media change the FDC drops the drive's pending request this clock.
 		if (sd_arbiter_idle && !media_change) begin
 			if (sd_rd_mount != 2'b00) begin
-				sd_lba <= 0;
+				sd_lba <= mount_lba;
 				sd_rd  <= sd_rd_mount;
 				sd_buff_type <= UPD765_SD_BUFF_SECTOR;
 				sd_busy_mount <= 1;
 			end else if (sd_rd_tinfo != 2'b00) begin
-				sd_lba <= table_offset[15:1];
+				sd_lba <= image_hfe[tinfo_ds0] ? table_offset + hfe_block : table_offset[15:1];
 				sd_rd  <= sd_rd_tinfo;
 				sd_buff_type <= UPD765_SD_BUFF_TRACKINFO;
 				sd_busy_tinfo <= 1;
@@ -369,19 +379,43 @@ function [15:0] TRANSFER_SIZE;
 	end
 endfunction
 
+wire [1:0] hfe_loaded;
+for (genvar i=0; i<2; i++) begin : hfe_drive
+	assign hfe_loaded[i] = image_hfe[i] && image_ready[i] && !image_trackinfo_dirty[i];
+end
+
+wire hfe_index, cell_valid, cell_bit, restart;
+wire hfe_id, hfe_id_bad, hfe_dam, hfe_deleted, hfe_byte, hfe_end, hfe_data_bad;
+wire [7:0] hfe_c, hfe_h, hfe_r, hfe_n, hfe_data;
+
+u765_hfe track (
+	.clk_sys, .reset, .ce, .loaded(hfe_loaded), .motor,
+	.drive(ds0), .side(hds & image_sides[ds0]),
+	.length_a(hfe_length[0]), .length_b(hfe_length[1]),
+	.wr(sd_busy_tinfo && image_hfe[tinfo_ds0] && sd_buff_wr && sd_ack && sd_accept_buff),
+	.wr_addr({tinfo_ds0,hfe_block,sd_buff_addr}), .wr_data(sd_buff_dout),
+	.index_passed(hfe_index), .cell_valid, .cell_bit, .restart
+);
+
+u765_mfm fields (
+	.clk_sys, .reset(restart), .ce, .cell_valid, .cell_bit, .take_data(state == COMMAND_HFE_MARK || state == COMMAND_HFE_DATA),
+	.id_valid(hfe_id), .id_c(hfe_c), .id_h(hfe_h), .id_r(hfe_r), .id_n(hfe_n),
+	.id_crc_bad(hfe_id_bad), .dam_valid(hfe_dam), .deleted(hfe_deleted),
+	.data_valid(hfe_byte), .data_byte(hfe_data), .data_end(hfe_end), .data_crc_bad(hfe_data_bad)
+);
+
 always @(posedge clk_sys) begin : fdc
 
    //prefix internal CE protected registers with i_, so it's easier to write constraints
 
 	//per-drive data
 	reg[31:0] image_size[2];
-	reg       image_ready[2];
+	reg [23:0] lut_entry; // low three bytes of the HFE entry being assembled
 	reg [7:0] image_tracks[2];
-	reg       image_sides[2]; //1 side - 0, 2 sides - 1
+	reg [7:0] alt_encoding;
 	reg [1:0] image_wp;
-	reg       image_trackinfo_dirty[2];
 	reg       image_edsk[2]; //DSK - 0, EDSK - 1
-	reg [1:0] image_scan_state[2];
+	reg [2:0] image_scan_state[2];
 	reg[19:0] i_steptimer[2], i_rpm_timer[2][2];
 	reg [3:0] i_step_state[2]; //counting cycles for steptimer
 	reg [7:0] i_byte_clk_cnt;
@@ -443,7 +477,6 @@ always @(posedge clk_sys) begin : fdc
 	reg i_mark; //WRITE: storing the address mark and not the data
 	reg i_data_bad; //the data CRC of the current sector
 	reg [7:0] status[4]; //st0-3
-	state_t state;
 	reg i_current_drive;
 	reg [3:0] i_srt; //stepping rate
 //	reg [3:0] i_hut; //head unload time
@@ -476,7 +509,11 @@ always @(posedge clk_sys) begin : fdc
 	logic id_crc_bad, id_match, no_data_field, wrong_mark, data_bad;
 	logic [1:0] drive_ready, seeking, sector_ends, track_ends;
 	logic [15:0] field_size, lookup_size;
-	logic [7:0] track_pages;
+	logic [7:0] track_pages, id_c, id_h, id_r, id_n;
+	logic [15:0] lut_length;
+	logic [16:0] lut_end;
+	logic invalid_header;
+
 	logic [15:0] lookup_offset, format_offset;
 	logic [11:0] format_halves;
 	logic [4:0] format_entry;
@@ -484,14 +521,17 @@ always @(posedge clk_sys) begin : fdc
 	logic own_byte; //the controller supplies the next byte to store, not the CPU
 	logic [7:0] format_byte;
 
+	lut_length = {buff_data_in,lut_entry[23:16]};
+	lut_end = {1'b0,lut_entry[15:0]} + lut_length[15:9] + (|lut_length[8:0]);
+
 	// An extended image lists the length of each track, a standard one has one for all.
 	track_pages = image_edsk[i_current_drive] ? buff_data_in : i_track_size;
 
 	metadata_free = image_scan_state[0] < 2 && image_scan_state[1] < 2 &&
 	                seek_state[0] < 3 && seek_state[1] < 3 &&
 	                sector_search_state == 0;
-	track_ready[0] = image_ready[0] && !image_trackinfo_dirty[0];
-	track_ready[1] = image_ready[1] && !image_trackinfo_dirty[1];
+	track_ready[0] = !image_hfe[0] && image_ready[0] && !image_trackinfo_dirty[0];
+	track_ready[1] = !image_hfe[1] && image_ready[1] && !image_trackinfo_dirty[1];
 	grant_scan = metadata_free && image_scan_state[i_current_drive] == 1 &&
 	             sd_arbiter_idle && state == COMMAND_IDLE;
 	grant_reload = metadata_free && !grant_scan && seek_state[i_current_drive] == 0 &&
@@ -527,13 +567,20 @@ always @(posedge clk_sys) begin : fdc
 	id_passed = head_moves && i_mfm && i_current_track_sectors[ds0][side] != 0 &&
 	            sector_byte_pos[ds0][side] == SECTOR_IDAM_POS + SECTOR_IDAM_LENGTH;
 	index_passed = head_moves && track_ends[side];
+	if (image_hfe[ds0]) begin
+		id_passed = hfe_id && i_mfm;
+		index_passed = hfe_index;
+	end
 
 	// An image marks a bad ID CRC with DE alone, a bad data CRC with DE and DD,
 	// and an ID without a data field with MA and MD.
-	id_crc_bad = sector_st1[ds0][side][5] && !sector_st2[ds0][side][5];
-	no_data_field = sector_st1[ds0][side][0] && sector_st2[ds0][side][0];
-	id_match = sector_c[ds0][side] == i_c && sector_h[ds0][side] == i_h &&
-	           sector_r[ds0][side] == i_r && sector_n[ds0][side] == i_n;
+	id_c = image_hfe[ds0] ? hfe_c : sector_c[ds0][side];
+	id_h = image_hfe[ds0] ? hfe_h : sector_h[ds0][side];
+	id_r = image_hfe[ds0] ? hfe_r : sector_r[ds0][side];
+	id_n = image_hfe[ds0] ? hfe_n : sector_n[ds0][side];
+	id_crc_bad = image_hfe[ds0] ? hfe_id_bad : sector_st1[ds0][side][5] && !sector_st2[ds0][side][5];
+	no_data_field = !image_hfe[ds0] && sector_st1[ds0][side][0] && sector_st2[ds0][side][0];
+	id_match = id_c == i_c && id_h == i_h && id_r == i_r && id_n == i_n;
 	wrong_mark = !i_write && (sector_st2[ds0][side][6] ^ i_rw_deleted);
 	// The CRC is also wrong when the command reads another length than the field has.
 	field_size = FIELD_SIZE(sector_n[ds0][side]);
@@ -592,6 +639,8 @@ always @(posedge clk_sys) begin : fdc
 			0: ;//no new image
 			1: //read the first 512 byte
 				if (grant_scan) begin
+					mount_lba <= 0;
+					image_hfe[i_current_drive] <= 0;
 					sd_rd_mount[i_current_drive] <= 1;
 					i_track_offset<= 16'h1; //offset 100h
 					image_track_blocks_addr <= {i_current_drive, 9'd0};
@@ -603,7 +652,11 @@ always @(posedge clk_sys) begin : fdc
 			if (!sd_busy_mount & sd_rd_mount == 2'b00) begin
 				if (!buff_wait) begin
 					if (buff_addr == 0) begin
-						if (buff_data_in == "E")
+						if (buff_data_in == "H") begin
+							image_hfe[i_current_drive] <= 1;
+							image_wp[i_current_drive] <= 1;
+							image_scan_state[i_current_drive] <= 4;
+						end else if (buff_data_in == "E")
 							image_edsk[i_current_drive] <= 1;
 						else if (buff_data_in == "M")
 							image_edsk[i_current_drive] <= 0;
@@ -617,7 +670,7 @@ always @(posedge clk_sys) begin : fdc
 					else if (buff_addr >= 9'h34) begin
 						if (image_track_blocks_addr[8:1] != image_tracks[i_current_drive]) begin
 							image_track_blocks_wr <= 1;
-							image_track_blocks_out <= {track_pages, i_track_offset};
+							image_track_blocks_out <= {8'd0, track_pages, i_track_offset};
 							i_track_offset <= i_track_offset + track_pages;
 							image_scan_state[i_current_drive] <= 3;
 						end else begin
@@ -636,6 +689,73 @@ always @(posedge clk_sys) begin : fdc
 					image_track_blocks_addr <= image_track_blocks_addr + { ~image_sides[i_current_drive], image_sides[i_current_drive] };
 					image_scan_state[i_current_drive] <= 2;
 				end
+			4: begin
+				// HXCPICFE revision 0, IBM MFM at 250 kbit/s. Reject alternate
+				// encodings on track zero. A single LUT block holds 128 cylinders.
+				invalid_header = 0;
+				case (buff_addr)
+					1: invalid_header = buff_data_in != "X";
+					2: invalid_header = buff_data_in != "C";
+					3: invalid_header = buff_data_in != "P";
+					4: invalid_header = buff_data_in != "I";
+					5: invalid_header = buff_data_in != "C";
+					6: invalid_header = buff_data_in != "F";
+					7: invalid_header = buff_data_in != "E";
+					8,11,13: invalid_header = buff_data_in != 0;
+					9: begin
+						image_tracks[i_current_drive] <= buff_data_in;
+						invalid_header = !buff_data_in || buff_data_in > 128;
+					end
+					10: begin
+						image_sides[i_current_drive] <= buff_data_in[1];
+						invalid_header = buff_data_in != 1 && buff_data_in != 2;
+					end
+					12: invalid_header = buff_data_in != 250;
+					18: mount_lba[7:0] <= buff_data_in;
+					19: mount_lba[15:8] <= buff_data_in;
+					22,24: alt_encoding <= buff_data_in;
+					23,25: invalid_header = !alt_encoding && buff_data_in != 0 &&
+					                         (buff_addr == 23 || image_sides[i_current_drive]);
+					default: ;
+				endcase
+				buff_addr <= buff_addr + 1'd1;
+				if (invalid_header) image_scan_state[i_current_drive] <= 0;
+				else if (buff_addr == 25) begin
+					if (!mount_lba || mount_lba >= image_size[i_current_drive][31:9])
+						image_scan_state[i_current_drive] <= 0;
+					else begin
+						sd_rd_mount[i_current_drive] <= 1;
+						buff_addr <= 0;
+						image_scan_state[i_current_drive] <= 5;
+					end
+				end
+			end
+			5: // Validate all spans before exposing the disk to a command.
+			if (sd_busy_mount) sd_rd_mount <= 0;
+			else if (!sd_rd_mount) begin
+				buff_addr <= buff_addr + 1'd1;
+				case (buff_addr[1:0])
+					0: begin
+						image_track_blocks_addr <= {i_current_drive,1'b0,buff_addr[8:2],1'b0};
+						lut_entry[7:0] <= buff_data_in;
+					end
+					1: lut_entry[15:8] <= buff_data_in;
+					2: lut_entry[23:16] <= buff_data_in;
+					3: if (!lut_length || lut_length[0] || lut_length > 32768 ||
+					       lut_entry[15:0] <= mount_lba || lut_end > image_size[i_current_drive][31:9])
+						image_scan_state[i_current_drive] <= 0;
+					else begin
+						image_track_blocks_out <= {buff_data_in,lut_entry};
+						image_track_blocks_wr <= 1;
+						if (image_track_blocks_addr[8:1] + 1 == image_tracks[i_current_drive]) begin
+							image_ready[i_current_drive] <= 1;
+							image_trackinfo_dirty[i_current_drive] <= 1;
+							image_scan_state[i_current_drive] <= 0;
+						end
+					end
+				endcase
+			end
+			default: image_scan_state[i_current_drive] <= 0;
 		endcase
 	end
 
@@ -728,7 +848,17 @@ always @(posedge clk_sys) begin : fdc
 			if (sd_arbiter_idle & !tinfo_wait) begin
 				block_pages[i_current_drive][tinfo_hds] <= table_pages;
 				block_offset[i_current_drive][tinfo_hds] <= table_offset;
-				if (image_ready[i_current_drive] && pcn[i_current_drive] < image_tracks[i_current_drive] &&
+				if (image_hfe[i_current_drive]) begin
+					hfe_block <= 0;
+					if (pcn[i_current_drive] < image_tracks[i_current_drive]) begin
+						hfe_length[i_current_drive] <= image_track_blocks_in[31:16];
+						sd_rd_tinfo[i_current_drive] <= 1;
+						seek_state[i_current_drive] <= 5;
+					end else begin
+						hfe_length[i_current_drive] <= 0;
+						tinfo_done = 1;
+					end
+				end else if (image_ready[i_current_drive] && pcn[i_current_drive] < image_tracks[i_current_drive] &&
 				    table_pages != 0) begin
 					sd_rd_tinfo[i_current_drive] <= 1;
 					seek_state[i_current_drive] <= 5;
@@ -741,9 +871,18 @@ always @(posedge clk_sys) begin : fdc
 
 			5:
 			if (sd_arbiter_idle & sd_rd_tinfo == 2'b00) begin
-				tinfo_addr <= {table_offset[0], 8'h16}; //gap3 length
-				tinfo_wait <= 1;
-				seek_state[i_current_drive] <= 6;
+				if (image_hfe[i_current_drive]) begin
+					if ({1'b0,hfe_block,9'd0} + 512 >= hfe_length[i_current_drive])
+						tinfo_done = 1;
+					else begin
+						hfe_block <= hfe_block + 1'b1;
+						sd_rd_tinfo[i_current_drive] <= 1;
+					end
+				end else begin
+					tinfo_addr <= {table_offset[0], 8'h16}; //gap3 length
+					tinfo_wait <= 1;
+					seek_state[i_current_drive] <= 6;
+				end
 			end else begin
 				sd_rd_tinfo <= 0;
 			end
@@ -772,7 +911,7 @@ always @(posedge clk_sys) begin : fdc
 		endcase
 
 		if (tinfo_done) begin
-			if (tinfo_hds == image_sides[i_current_drive]) begin
+			if (image_hfe[i_current_drive] || tinfo_hds == image_sides[i_current_drive]) begin
 				image_trackinfo_dirty[i_current_drive] <= 0;
 				seek_state[i_current_drive] <= 0;
 			end else begin //read TrackInfo from the other head if 2 sided
@@ -1146,10 +1285,10 @@ always @(posedge clk_sys) begin : fdc
 				if (id_passed) begin
 					i_id_seen <= 1;
 					if (!id_crc_bad) begin
-						i_c <= sector_c[ds0][side];
-						i_h <= sector_h[ds0][side];
-						i_r <= sector_r[ds0][side];
-						i_n <= sector_n[ds0][side];
+						i_c <= id_c;
+						i_h <= id_h;
+						i_r <= id_r;
+						i_n <= id_n;
 						state <= COMMAND_READ_RESULTS;
 					end
 				end else if (index_passed) begin
@@ -1223,11 +1362,12 @@ always @(posedge clk_sys) begin : fdc
 			COMMAND_RW_SEARCH:
 			if (id_passed) begin
 				i_id_seen <= 1;
-				if (i_rtrack ? i_current_sector_pos[ds0][side] == i_track_pos : id_match)
+				if (i_rtrack ? (image_hfe[ds0] ? i_index_seen || i_track_pos != 0 :
+				                i_current_sector_pos[ds0][side] == i_track_pos) : id_match)
 					state <= COMMAND_RW_FOUND;
-				else if (!i_rtrack && sector_c[ds0][side] != i_c) begin
+				else if (!i_rtrack && id_c != i_c) begin
 					status[2][4] <= 1; //wrong cylinder
-					if (sector_c[ds0][side] == 8'hff) status[2][1] <= 1; //bad cylinder
+					if (id_c == 8'hff) status[2][1] <= 1; //bad cylinder
 				end
 			end else if (index_passed) begin
 				i_index_seen <= 1;
@@ -1263,6 +1403,10 @@ always @(posedge clk_sys) begin : fdc
 				if (no_data_field || (id_crc_bad && !i_rtrack)) begin
 					status[0] <= 8'h40;
 					state <= COMMAND_READ_RESULTS;
+				end else if (image_hfe[ds0]) begin
+					// Bound the wait for the data mark following this ID.
+					i_timeout <= 43 * 256;
+					state <= COMMAND_HFE_MARK;
 				end else begin
 					if (wrong_mark) status[2][6] <= 1;
 					if (i_scan[2]) status[2][3:2] <= wrong_mark && i_sk ? 2'b01 : 2'b10;
@@ -1274,6 +1418,55 @@ always @(posedge clk_sys) begin : fdc
 						              {sector_st1[ds0][side], sector_st2[ds0][side]} != {9'd0, i_rw_deleted, 6'd0};
 						m_status[UPD765_MAIN_EXM] <= 1;
 						state <= COMMAND_RW_WEAK;
+					end
+				end
+			end
+
+			COMMAND_HFE_MARK:
+			if (hfe_dam) begin
+				if (hfe_deleted ^ i_rw_deleted) status[2][6] <= 1;
+				if (i_scan[2]) status[2][3:2] <= hfe_deleted && i_sk ? 2'b01 : 2'b10;
+				if ((hfe_deleted ^ i_rw_deleted) && i_sk) state <= COMMAND_RW_NEXT;
+				else begin
+					m_status[UPD765_MAIN_EXM] <= 1;
+					i_timeout <= 1024;
+					state <= COMMAND_HFE_DATA;
+				end
+			end else if (hfe_id || !i_timeout) begin
+				status[0] <= 8'h40;
+				status[1][0] <= 1;
+				status[2][0] <= 1;
+				state <= COMMAND_READ_RESULTS;
+			end else i_timeout <= i_timeout - 1'b1;
+
+			// At 250 kbit/s a new byte arrives every 256 enables. Hold the
+			// offered byte until the CPU takes it. CRC follows the entire field
+			// even for N=0, where the CPU takes only 80 bytes.
+			COMMAND_HFE_DATA:
+			if (m_status[UPD765_MAIN_RQM] && (hfe_byte || hfe_end || !i_timeout)) begin
+				status[0] <= 8'h40;
+				status[1][4] <= 1;
+				state <= COMMAND_READ_RESULTS;
+			end else if (hfe_end || !i_timeout) begin
+				if (!hfe_end || hfe_data_bad || i_bytes_to_read || id_n != i_n) begin
+					status[1][5] <= 1;
+					status[2][5] <= 1;
+				end
+				state <= COMMAND_RW_NEXT;
+			end else if (hfe_byte) begin
+				i_timeout <= 1024;
+				if (i_bytes_to_read) begin
+					m_data <= hfe_data;
+					m_status[UPD765_MAIN_RQM] <= 1;
+					i_bytes_to_read <= i_bytes_to_read - 1'b1;
+				end
+			end else begin
+				i_timeout <= i_timeout - 1'b1;
+				if (m_status[UPD765_MAIN_RQM] && a0 && (i_scan[2] ? !old_wr && wr : !old_rd && rd)) begin
+					m_status[UPD765_MAIN_RQM] <= 0;
+					if (i_scan[2] && din != m_data && !(&din) && !(&m_data)) begin
+						status[2][3] <= 0;
+						if (!i_scan[1] || (i_scan[0] ? m_data < din : m_data > din)) status[2][2] <= 1;
 					end
 				end
 			end
@@ -1432,7 +1625,7 @@ always @(posedge clk_sys) begin : fdc
 			//End of reading/writing sector, what's next?
 			COMMAND_RW_NEXT:
 			if (!sd_busy_sector && sd_rd_sector == 2'b00 && sd_wr_sector == 2'b00 &&
-			    sector_byte_pos[ds0][side] >= sector_in_gap[ds0][side])
+			    (image_hfe[ds0] || sector_byte_pos[ds0][side] >= sector_in_gap[ds0][side]))
 			begin
 `ifdef U765_DEBUG
 				dbg_chksum <= chksum;
@@ -1450,7 +1643,7 @@ always @(posedge clk_sys) begin : fdc
 					state <= COMMAND_READ_RESULTS;
 				end else if (i_r != i_eot) begin
 					i_r <= i_r + 1'd1 + i_alternate;
-					i_track_pos <= i_track_pos + 1 >= i_current_track_sectors[ds0][side] ? 8'd0 : i_track_pos + 1'd1;
+					i_track_pos <= !image_hfe[ds0] && i_track_pos + 1 >= i_current_track_sectors[ds0][side] ? 8'd0 : i_track_pos + 1'd1;
 				end else if (i_mt & ~i_h[0]) begin
 					hds <= ~hds;
 					i_h[0] <= 1;
@@ -1651,7 +1844,8 @@ always @(posedge clk_sys) begin : fdc
 		if(media_change[i]) begin
 			image_wp[i] <= img_wp;
 			image_size[i] <= img_size;
-			image_scan_state[i] <= {1'b0, |img_size};
+			image_scan_state[i] <= {2'b0, |img_size};
+			image_hfe[i] <= 0;
 			image_ready[i] <= 0;
 			disk_changed[i] <= 1;
 			if (seek_state[i] >= 3) seek_state[i] <= 0;

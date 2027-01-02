@@ -1609,8 +1609,8 @@ void test_top_level_wiring(TestState &test) {
     // The unmasked F entry supports both extensions on every model and
     // retains index 8 for MGL. A 6128+ has both disk entries and no tape row.
     const std::string entry = "\"F8,CPRCRO,Load cart/ROM set;\"";
-    const auto mount_a = source.find("\"h4S0,DSK,Mount A:;\"");
-    const auto mount_b = source.find("\"h4S1,DSK,Mount B:;\"");
+    const auto mount_a = source.find("\"h4S0,DSKHFE,Mount A:;\"");
+    const auto mount_b = source.find("\"h4S1,DSKHFE,Mount B:;\"");
     const auto tape = source.find("\"h5F4,CDT,Load tape;\"");
     const auto load = source.find(entry);
     const auto snapshot = source.find("\"F6,SNA,Load snapshot;\"");

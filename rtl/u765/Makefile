@@ -3,11 +3,11 @@ VERILATOR ?= verilator
 TOP       := u765_test
 OBJ_DIR   := obj_dir
 TEST_BIN  := $(OBJ_DIR)/u765_tests
-HDL       := u765_test.sv u765.sv
+HDL       := u765_test.sv u765.sv u765_hfe.sv u765_mfm.sv
 TEST_SRC  := u765_tb.cpp
 # The benches that share u765_machine.h. Verilator adds .. to VPATH. Keep their
 # builds beside obj_dir so they cannot link the traced model of u765_tb.cpp.
-MACHINE_BINS := $(OBJ_DIR)_command/bench $(OBJ_DIR)_media/bench
+MACHINE_BINS := $(OBJ_DIR)_command/bench $(OBJ_DIR)_media/bench $(OBJ_DIR)_hfe/bench
 
 VERILATOR_FLAGS := --cc --exe --build --trace --top-module $(TOP) \
 	--Mdir $(OBJ_DIR) -Wno-fatal

@@ -705,9 +705,9 @@ module p10_boot_test_top #(
 		.sd_buff_wr(fdc_sd_buff_wr)
 	);
 
-	assign dbg_fdc_image_ready = fdc.fdc.image_ready[0];
+	assign dbg_fdc_image_ready = fdc.image_ready[0];
 	assign dbg_fdc_dout = u765_dout;
-	assign dbg_fdc_state = fdc.fdc.state[7:0];
+	assign dbg_fdc_state = fdc.state[7:0];
 	assign dbg_fdc_msr = fdc.m_status;
 
 	// T80pa captures external DI in the middle of T3, on the wrapper's

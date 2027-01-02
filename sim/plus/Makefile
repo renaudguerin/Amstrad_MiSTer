@@ -346,6 +346,8 @@ P10BOOT_RTL      := $(MBOARD_CORE_RTL) $(P10BOOT_TV80) \
                     $(abspath ../../rtl/plus/plus_model_select.v) \
                     $(abspath ../../rtl/plus/plus_fdc_decode.v) \
                     $(abspath ../../rtl/u765/u765.sv) \
+                    $(abspath ../../rtl/u765/u765_hfe.sv) \
+                    $(abspath ../../rtl/u765/u765_mfm.sv) \
                     $(abspath ../../rtl/sdram.v) \
                     $(abspath ../../rtl/GA40010/casgen_sync.v) \
                     $(abspath ../../rtl/GA40010/syncgen_sync.v)

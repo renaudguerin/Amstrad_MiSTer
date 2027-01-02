@@ -237,7 +237,7 @@ public:
 
     bool image_ready(unsigned drive) const {
         return dut_->rootp
-            ->u765_test__DOT__u765__DOT__fdc__DOT__image_ready[drive];
+            ->u765_test__DOT__u765__DOT__image_ready[drive];
     }
 
     std::uint8_t pcn(unsigned drive) const {
@@ -247,7 +247,7 @@ public:
 
     bool trackinfo_dirty(unsigned drive) const {
         return dut_->rootp
-            ->u765_test__DOT__u765__DOT__fdc__DOT__image_trackinfo_dirty[drive];
+            ->u765_test__DOT__u765__DOT__image_trackinfo_dirty[drive];
     }
 
     bool mount_busy() const {
