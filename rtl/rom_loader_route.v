@@ -22,7 +22,7 @@ module rom_loader_route
 	// the extension, both in the selected classic model's bank.
 	wire numbered_slot = ioctl_index == 8'd9;
 	wire extension_slot = ioctl_index == 8'h49;
-	// Legacy index 2 is a classic ROM set (.cro), parsed by classic_cro_parser instead.
+	// Legacy index 2 is a classic ROM set (.cro), parsed by cro_loader instead.
 	assign rom_active = ((ioctl_index[4:0] < 5'd4) && ioctl_index != 8'd2) ||
 	                    numbered_slot || extension_slot;
 

@@ -79,11 +79,11 @@ A `.CRO` cartridge immediately boots on the **Plus model** chosen in the Hardwar
 
 ### CRO routing and validation reference
 
-This section is for tool authors and advanced users building `.CRO` files:
+Within each ROM, the payload (`RDT`) and its metadata (`RTYP`, `RLOG`, `RPHY`) can appear in any order. The loader buffers up to 16 KiB and decides where the ROM belongs when the ROM chunk ends.
 
 - **Automatic routing:** The core inspects the first group at the end of the download. If its `GTGT` target hint names one machine family, that family is selected; if it names both, the running machine decides. Without a target hint, a `BANKABLE` ROM (or a ROM without `RTYP`) selects the Plus cartridge path; otherwise it loads as a classic ROM set.
-- **Classic ROM sets:** Reads `LOW`, `HIGH` (logical slot 0–15) and `MF2` from the first group only. Extra ROMs, unsupported sizes, duplicate slots or additional groups are skipped with **ROM set loaded (ROMs skipped)**. `RTYP` and logical slot must precede `RDT` so the file can stream. Malformed or truncated files show **Cartridge refused** and preserve the previous set.
-- **Plus cartridges:** Uses `RPHY` (pages 0–31) for `LOW`, `BANKABLE` and `HIGH` ROMs within each group (up to 16 groups, `GNUM` defaults to group index, `GMSK` defaults to `0x7FFFF`). `RTYP` and `RPHY` must precede `RDT`. The cartridge starts on group number zero if present, otherwise the first group. Extra groups, `HIGH` pages above 31, or `MF2` ROMs trigger **Cartridge loaded (ROMs skipped)**. Duplicate group numbers, duplicate pages, payloads over 16 KiB, unknown ROM types, missing data, or truncated RIFF structures trigger **Cartridge refused** and keep the previous cartridge intact.
+- **Classic ROM sets:** Reads `LOW`, `HIGH` (logical slot 0–15) and `MF2` from the first group only. Extra ROMs, unsupported sizes, duplicate slots or additional groups are skipped with **ROM set loaded (ROMs skipped)**. Malformed or truncated files show **Cartridge refused** and preserve the previous set.
+- **Plus cartridges:** Uses `RPHY` (pages 0–31) for `LOW`, `BANKABLE` and `HIGH` ROMs within each group (up to 16 groups, `GNUM` defaults to group index, `GMSK` defaults to `0x7FFFF`). The cartridge starts on group number zero if present, otherwise the first group. Extra groups, `HIGH` pages above 31, or `MF2` ROMs trigger **Cartridge loaded (ROMs skipped)**. Duplicate group numbers, duplicate pages, payloads over 16 KiB, unknown ROM types, missing data, or truncated RIFF structures trigger **Cartridge refused** and keep the previous cartridge intact.
 
 A 32 MiB SDRAM module holds both the running cartridge and the incoming 8 MiB image. A larger module does not increase the limit. For example, the 16 MiB diagnostic loads only its first 16 groups.
 

@@ -543,9 +543,11 @@ wire  [1:0] cpu_mem_bank;
 // Upper ROMs supplied by the committed ROM set (.cro) to the running model.
 wire [15:0] rom_set_upper;
 wire        rom_set_skipped;
-wire        cro_use_cart;
-wire        cro_use_rom_set;
-wire        cro_needs_classic;
+wire [13:0] cart_load_offset;
+wire [7:0]  cart_load_data;
+wire        set_active, set_write, set_commit, set_skipped;
+wire  [4:0] set_slot;
+wire [17:0] set_mask;
 wire [13:0] rom_route_dest_a_lo;
 wire        rom_route_valid;
 wire  [1:0] rom_route_initial_bank;
@@ -583,7 +585,9 @@ classic_rom_loader classic_rom_loader
 	.ioctl_file_ext(ioctl_file_ext[15:0]),
 	.ioctl_addr(ioctl_addr),
 	.ioctl_wr(ioctl_wr),
-	.ioctl_dout(ioctl_dout),
+	.set_active(set_active), .set_write(set_write), .set_slot(set_slot),
+	.set_offset(cart_load_offset), .set_commit(set_commit),
+	.set_mask(set_mask), .set_skipped(set_skipped),
 	.cold_boot_hold(status[0]),
 	.menu_model(menu_model),
 	.menu_slot(status[55:51]),
@@ -602,11 +606,7 @@ classic_rom_loader classic_rom_loader
 	.read_bank_mapped(cpu_mem_bank),
 	.classic_mode(!plus_mode),
 	.rom_set_upper(rom_set_upper),
-	.rom_set_ignored(),
 	.rom_set_skipped(rom_set_skipped),
-	.cro_use_cart(cro_use_cart),
-	.cro_use_rom_set(cro_use_rom_set),
-	.cro_needs_classic(cro_needs_classic),
 	.rom_download(rom_download),
 	.addr_valid(rom_route_valid),
 	.initial_bank(rom_route_initial_bank),
@@ -663,9 +663,9 @@ always @(posedge clk_sys) begin
 		boot_a <= 23'h020000 + {3'b0, sna_chunk_wr ? sna_chunk_addr : sna_mem_addr[19:0]};
 		boot_dout <= sna_chunk_wr ? sna_chunk_data : ioctl_dout;
 	end
-	else if ((rom_download && ioctl_wr) || board_write || dan_write_accepted) begin
+	else if (rom_route_valid || board_write || dan_write_accepted) begin
 		romdl_wait <= 1;
-		boot_dout <= ioctl_dout;
+		boot_dout <= set_active ? cart_load_data : ioctl_dout;
 		boot_a[13:0] <= ioctl_addr[13:0];
 		if (dan_write_accepted) begin
 			boot_bank <= 2'b11;
@@ -675,12 +675,11 @@ always @(posedge clk_sys) begin
 			boot_bank     <= 2'd1;
 			boot_a[22:14] <= board_write_page;
 		end
-		else if (rom_route_valid) begin
+		else begin
 			boot_bank     <= rom_route_initial_bank;
 			boot_a[22:14] <= rom_route_dest_a_hi;
 			boot_a[13:0]  <= rom_route_dest_a_lo;
 		end
-		else romdl_wait <= 0;
 	end
 
 	if(ce_ref) begin
@@ -1518,8 +1517,6 @@ wire        cart_load_refused;
 wire        cart_load_refused_classic;
 wire        cart_load_valid;
 wire [4:0]  cart_load_page;
-wire [13:0] cart_load_offset;
-wire [7:0]  cart_load_data;
 wire        cart_load_ready;
 wire        cart_load_skipped;
 wire [4:0]   cart_load_group_count;
@@ -1537,9 +1534,10 @@ plus_cartridge_loader cartridge_loader
 	.ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
-	.cro_use_cart(cro_use_cart),
-	.cro_use_rom_set(cro_use_rom_set),
-	.cro_needs_classic(cro_needs_classic),
+	.classic_mode(!plus_mode), .set_active(set_active),
+	.set_write(set_write), .set_done(rom_write_done), .set_slot(set_slot),
+	.set_commit(set_commit), .set_mask(set_mask),
+	.set_ignored(), .set_skipped(set_skipped),
 	.ioctl_wait(cart_ioctl_wait),
 
 	.load_begin(cart_load_begin),

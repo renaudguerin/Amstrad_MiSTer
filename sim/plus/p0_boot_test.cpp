@@ -71,6 +71,10 @@ public:
 
         dut.clk = 0;
         dut.eval();
+        // The OSD samples the verdict at the rising edge. Ending the
+        // session can deassert the combinational refusal on that edge.
+        refusals += dut.cartridge_refused;
+        classic_refusals += dut.cartridge_refused && dut.cartridge_refused_classic;
         dut.clk = 1;
         dut.eval();
 
@@ -99,8 +103,6 @@ public:
         dut.eval();
         ++cycles;
         publications += dut.load_published;
-        refusals += dut.cartridge_refused;
-        classic_refusals += dut.cartridge_refused && dut.cartridge_refused_classic;
         rom_set_notices += dut.rom_set_skipped;
         if (dut.model_request) {
             ++model_requests;
@@ -516,7 +518,7 @@ std::vector<uint8_t> routed_cro(uint8_t low, bool bankable, uint32_t hint = 0,
     if (hint != 0) first.push_back(number("GTGT", hint));
     if (truncated) {
         auto image = build_riff_image({cro_group(first)}, "CRO ");
-        image.resize(image.size() - 2);  // Omit the BANKABLE RDT byte and pad.
+        image.resize(image.size() - 2);  // Cut inside the last ROM payload.
         return image;
     }
     return build_riff_image({cro_group(first), cro_group({number("GTGT", 0x70)})}, "CRO ");
@@ -561,6 +563,8 @@ void test_cro_entry_routing() {
         {"mixed GTGT on Plus", 1, true, 0x14, false, true, false},
         {"classic-only GTGT on Plus", 3, true, 0x02, false, false, true, false, true},
         {"Plus-only GTGT on classic", 0, false, 0x20, false, false, true},
+        {"truncated BANKABLE on Plus", 1, true, 0, false, false, true, true},
+        {"truncated LOW/HIGH on Plus", 1, false, 0, false, false, true, true},
         {"truncated BANKABLE on classic", 0, true, 0, false, false, true, true},
         // The second staging slot keeps the active set, so a broken ROM-set
         // file is refused like a broken cartridge instead of wiping it.
@@ -646,9 +650,38 @@ void test_cro_boot() {
     h.machine_reset();
     require(h.dut.image_valid && h.cpu_read(0, 2) == 0x76,
             "machine reset lost the committed CRO image");
-    h.download(cro_boot_image(0xa5), 0x48);
-    require(h.dut.image_valid && h.publications == 3 && h.cpu_read(0, 0) == 0xa5,
-            "valid CRO could not replace a previous CRO after refusal");
+    // Stop while the last ROM is still being copied. The first attempt
+    // loses its memory service to reset and must release Main without
+    // aborting the old cartridge. Retry the same file without a reset.
+    const auto late = build_riff_image({cro_group({
+        {"ROM ", pack_chunks({{"RDT ", {0xa5, 0x22, 0x4f}}, number("RPHY", 0)})}
+    })}, "CRO ");
+    for (bool cancel : {true, false}) {
+        h.dut.ioctl_index = 0x48;
+        h.dut.ioctl_download = 1;
+        h.tick();
+        for (unsigned i = 0; i < late.size(); ++i) {
+            require(!h.dut.ioctl_wait, "host stalled before the last field");
+            h.dut.ioctl_wr = 1;
+            h.dut.ioctl_addr = i;
+            h.dut.ioctl_dout = late[i];
+            h.tick();
+        }
+        h.dut.ioctl_wr = 0;
+        h.dut.ioctl_download = 0;
+        h.dut.ioctl_index = 8;
+        for (int i = 0; i < 8; ++i) h.tick();
+        require(h.dut.ioctl_wait && h.publications == 2, "published before final write");
+        if (cancel) {
+            h.machine_reset();
+            require(!h.dut.ioctl_wait && h.dut.image_valid && h.cpu_read(0, 0) == 0x3e,
+                    "reset during CRO drain blocked Main or lost the previous image");
+        }
+    }
+    unsigned guard = 0;
+    while (h.dut.service_busy && ++guard < kIoctlWaitLimit) h.tick();
+    require(h.publications == 3 && h.cpu_read(0, 0) == 0xa5 && h.cpu_read(0, 2) == 0x4f,
+            "retry lost the first or last byte after early stop");
 }
 
 // CRO integration guide §5.3. Use the unmasked cartridge address for

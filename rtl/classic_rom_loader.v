@@ -18,13 +18,7 @@
 // complete and no other file has since been written over the page. Plus
 // models never remap.
 //
-// The main-menu CRO download (index 0x48) streams to the classic and Plus
-// parsers concurrently. First-group GTGT selects a family, with a mixed
-// hint following the running machine. Without a usable hint, BANKABLE
-// (including a ROM without RTYP) selects the cartridge path. Plus machines
-// refuse classic sets through the cartridge notice and keep their cartridge.
-// A published cartridge can select 6128+ while Plus model is Off.
-//
+// cro_loader resolves the destination and supplies complete staged writes.
 // Classic ROMs stage in the inactive slot in bank 0 (pages 0x80 or 0x60
 // plus slot 0 lower, 1..16 upper 0..15, 17 Multiface 2). Switching the
 // active slot on commit keeps both the map and ROM data of the old set
@@ -42,7 +36,13 @@ module classic_rom_loader
 	input      [15:0] ioctl_file_ext,  // last two extension characters
 	input      [26:0] ioctl_addr,
 	input             ioctl_wr,
-	input       [7:0] ioctl_dout,
+	input             set_active,
+	input             set_write,
+	input       [4:0] set_slot,
+	input      [13:0] set_offset,
+	input             set_commit,
+	input      [17:0] set_mask,
+	input             set_skipped,
 	input             cold_boot_hold,  // status[0]
 
 	input       [1:0] menu_model,
@@ -71,15 +71,10 @@ module classic_rom_loader
 	output      [8:0] read_page_mapped,
 	output      [1:0] read_bank_mapped,
 	// Upper ROMs 0..15 the ROM set supplies to read_bank (for the MMU's
-	// presence map). The running family also resolves a mixed GTGT hint.
+	// presence map).
 	input             classic_mode,
 	output     [15:0] rom_set_upper,
-	output      [7:0] rom_set_ignored, // ROMs of the last set's first group not placed
-	output reg        rom_set_skipped, // commit that left some ROMs unplaced
-	output            cro_use_cart,
-	output            cro_use_rom_set,
-	output            cro_needs_classic, // routed to the classic path on a Plus machine
-
+	output reg        rom_set_skipped,
 	output            rom_download,
 	output            addr_valid,
 	output      [1:0] initial_bank,
@@ -89,8 +84,6 @@ module classic_rom_loader
 );
 
 localparam [7:0] ROM_SET_INDEX = 8'd2; // legacy MGL
-localparam [7:0] CRO_INDEX = 8'h48;    // F8,CPRCRO
-
 
 // File base for legacy and extension loads. 1FF denotes the combined .eZ0 format.
 reg   [8:0] page;
@@ -120,68 +113,20 @@ rom_loader_route rom_loader_route
 	.promote_bank0_to_bank1(route_promote)
 );
 
-wire        rom_set_download = ioctl_download &&
-                               (ioctl_index == ROM_SET_INDEX || ioctl_index == CRO_INDEX);
-reg         old_rom_set_download;
-reg         legacy_rom_set;
-wire        rom_set_start = !old_rom_set_download && rom_set_download;
-wire        rom_set_finish = old_rom_set_download && !rom_set_download;
 reg         rom_set_primary;
 wire  [3:0] active_set_region = rom_set_primary ? 4'h4 : 4'h3;
 wire  [3:0] staging_set_region = rom_set_primary ? 4'h3 : 4'h4;
-wire        rom_set_data;
-wire  [4:0] rom_set_slot;
-wire [13:0] rom_set_offset;
-wire        rom_set_ok;
-wire        rom_set_groups_skipped;
-wire  [4:0] unused_group_count;
-wire [511:0] unused_group_numbers;
-wire [303:0] unused_group_masks;
-wire  [1:0] first_group_families;
-wire        first_group_bankable;
-wire [17:0] rom_set_placed;
+assign rom_download = (ioctl_download && route_active) || set_active;
+// The write strobe for raw downloads comes directly from HPS. A CRO
+// supplies a separate pulse for each byte leaving the staging RAM.
+assign addr_valid = set_active ? set_write :
+                    ioctl_download && ioctl_wr && route_active && route_valid && ioctl_addr[26:25] == 0;
+assign initial_bank = set_active ? 2'd0 : route_bank;
+assign dest_a_hi = set_active ? {staging_set_region, set_slot} : route_a_hi;
+assign dest_a_lo = set_active ? set_offset : ioctl_addr[13:0];
+assign promote = !set_active && route_promote;
 
-assign cro_use_cart = |first_group_families ?
-                      (first_group_families[1] && (!first_group_families[0] || !classic_mode)) :
-                      first_group_bankable;
-// A content-routed set commits only when it parsed completely. The second
-// staging slot keeps the active set, so a broken file is refused (the
-// cartridge loader raises the notice) and the active set stays in place.
-assign cro_use_rom_set = !cro_use_cart && classic_mode && rom_set_ok;
-assign cro_needs_classic = !cro_use_cart && !classic_mode;
-
-classic_cro_parser classic_cro_parser
-(
-	.clk(clk),
-	.start(rom_set_start),
-	.download(rom_set_download),
-	.ioctl_wr(ioctl_wr),
-	.ioctl_addr(ioctl_addr),
-	.ioctl_dout(ioctl_dout),
-	.data_valid(rom_set_data),
-	.data_slot(rom_set_slot),
-	.data_offset(rom_set_offset),
-	.ok(rom_set_ok),
-	.placed_mask(rom_set_placed),
-	.ignored_roms(rom_set_ignored),
-	.groups_skipped(rom_set_groups_skipped),
-	.group_count(unused_group_count),
-	.group_numbers(unused_group_numbers),
-	.group_masks(unused_group_masks),
-	.first_group_families(first_group_families),
-	.first_group_bankable(first_group_bankable)
-);
-
-assign rom_download = (ioctl_download && route_active) || rom_set_download;
-// The legacy page decoder takes a 25-bit file offset. Reject an
-// out-of-range transfer before it can wrap into the bundle or slot 0.
-assign addr_valid   = (ioctl_addr[26:25] == 0) && (rom_set_download ? rom_set_data : route_valid);
-assign initial_bank = rom_set_download ? 2'd0 : route_bank;
-assign dest_a_hi    = rom_set_download ? {staging_set_region, rom_set_slot} : route_a_hi;
-assign dest_a_lo    = rom_set_download ? rom_set_offset : ioctl_addr[13:0];
-assign promote      = !rom_set_download && route_promote;
-
-wire bundle_download = rom_download && ioctl_index == 8'd0;
+wire bundle_download = rom_download && !set_active && ioctl_index == 8'd0;
 
 // Language L arrived complete once the 464 BASIC page of its block (the last
 // chunk of the block) has been written to its final byte.
@@ -208,8 +153,6 @@ initial begin
 	basic_written = 0;
 	rom_set_mask = 0;
 	rom_set_primary = 0;
-	legacy_rom_set = 0;
-	old_rom_set_download = 0;
 	rom_set_model = 0;
 	rom_set_follow = 0;
 	rom_set_skipped = 0;
@@ -239,7 +182,7 @@ always @(posedge clk) begin
 			    write_page[2:1] != 2'd0 && write_last_byte)
 				language_loaded[write_page[2:1]] <= 1'b1;
 		end
-		else if (rom_download && !rom_set_download) begin
+		else if (rom_download && !set_active) begin
 			if (write_page == 9'h000) lower_written[write_bank] <= 1'b1;
 			if (write_page == 9'h100) basic_written[write_bank] <= 1'b1;
 			// A ROM loaded into a slot afterwards replaces the set's ROM.
@@ -256,19 +199,16 @@ always @(posedge clk) begin
 		rom_set_model <= menu_model;
 		rom_set_follow <= cold_boot_hold;
 	end
-	old_rom_set_download <= rom_set_download;
-	if (rom_set_start) begin
-		legacy_rom_set <= ioctl_index == ROM_SET_INDEX;
-		// Keep the legacy withdrawal rule. An undecided main-menu CRO
-		// leaves the old set visible until the classic path wins.
-		if (ioctl_index == ROM_SET_INDEX) rom_set_mask <= 0;
-	end
-	if (rom_set_finish && (legacy_rom_set || cro_use_rom_set)) begin
-		rom_set_mask <= rom_set_ok ? rom_set_placed : 18'd0;
-		if (rom_set_ok) rom_set_primary <= !rom_set_primary;
+	// A legacy load withdraws the previous set immediately. A shared
+	// load leaves it in place unless the classic destination wins.
+	if (!old_download && ioctl_download && ioctl_index == ROM_SET_INDEX)
+		rom_set_mask <= 0;
+	if (set_commit) begin
+		rom_set_mask <= set_mask;
+		rom_set_primary <= !rom_set_primary;
 		rom_set_model <= menu_model;
 		rom_set_follow <= cold_boot_hold;
-		rom_set_skipped <= rom_set_ok && (rom_set_groups_skipped || rom_set_ignored != 8'd0) && !cold_boot_hold;
+		rom_set_skipped <= set_skipped && !cold_boot_hold;
 	end
 
 	if (~old_download & ioctl_download & bundle_download) begin
@@ -296,7 +236,7 @@ always @(posedge clk) begin
 		selected_full <= 1; // never accept a wrapped address
 
 	old_download <= ioctl_download;
-	if (~old_download & ioctl_download & rom_download & ~rom_set_download) begin
+	if (~old_download & ioctl_download & rom_download & ~set_active) begin
 		if (ioctl_index[5:0] == 6'd9) begin
 			// ROM downloads reset and apply the requested classic model.
 			selected_bank <= menu_model;

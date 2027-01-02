@@ -41,12 +41,26 @@ module hps_loader_test;
     // Both cartridge formats start with RIFF. Check the first byte while
     // the transfer is active, before EOF rejects the incomplete header.
     wire cpr_error = dut.cartridge_loader.cpr.state == dut.cartridge_loader.cpr.STATE_ERROR;
-    wire cro_error = dut.cartridge_loader.cro.mode == dut.cartridge_loader.cro.M_ERROR;
-    wire set_error = dut.classic_rom_loader.classic_cro_parser.mode ==
-                     dut.classic_rom_loader.classic_cro_parser.M_ERROR;
+    // Observe publication rather than a partial parser state. Complete
+    // the leading 'R' with a legal empty classic group on the shared path.
+    int sets, refused;
+    always @(posedge clk) begin
+        if (dut.set_commit) sets++;
+        if (dut.cart_load_refused) refused++;
+    end
+
+    task automatic four(input bit [31:0] chunk);
+        for (int i = 3; i >= 0; i--) word_in({8'd0, chunk[i*8+:8]});
+    endtask
+
+    task automatic length_le(input int size);
+        for (int i = 0; i < 4; i++) word_in({8'd0, size[i*8+:8]});
+    endtask
 
     task automatic transfer(input bit [15:0] slot, input bit [26:0] offset, input bit accept);
-        int before_bytes, before_tape, before_boot;
+        int before_bytes, before_tape, before_boot, before_sets, before_refused;
+        before_refused = refused;
+        before_sets = sets;
         before_bytes = bytes_seen;
         before_tape = tape_writes;
         before_boot = boot_writes;
@@ -59,8 +73,11 @@ module hps_loader_test;
             $fatal(1, "host failed to deliver %h or stalled", offset);
         case (slot)
             8: if (cpr_error != !accept) $fatal(1, "CPR start at %h", offset);
-            'h48: if (cro_error != !accept || set_error != !accept)
-                $fatal(1, "CRO start at %h", offset);
+            'h48: begin
+                word_in('h54); word_in("I"); word_in("F"); word_in("F");
+                length_le(12); four("CRO "); four("GRRO"); length_le(0);
+                deselect();
+            end
             default: if (tape_writes - before_tape != int'(accept && slot == 4) ||
                          boot_writes - before_boot != int'(accept && slot != 4))
                 $fatal(1, "slot %d offset %h tape writes %d boot writes %d",
@@ -68,6 +85,42 @@ module hps_loader_test;
         endcase
         word_in('h53); word_in(0); deselect();
         repeat (16) @(negedge clk);
+        if (slot == 'h48 && (sets != before_sets + int'(accept) ||
+                            refused != before_refused + int'(!accept)))
+            $fatal(1, "CRO publication at start offset %h", offset);
+    endtask
+
+    // A late MF2 type closes the ROM and the file together. Stop before
+    // the first staged byte retires. All 8 KiB must reach the boot writer
+    // under reset before publication, including on the legacy index.
+    task automatic buffered_set(input bit [15:0] slot);
+        int before_sets, count;
+        before_sets = sets;
+        word_in('h55); word_in(slot); deselect();
+        word_in('h53); word_in('hff); deselect();
+        word_in('h54);
+        four("RIFF"); length_le(8192+40); four("CRO ");
+        four("GRRO"); length_le(8192+28);
+        four("ROM "); length_le(8192+20);
+        four("RDT "); length_le(8192);
+        for (int i = 0; i < 8192; i++) word_in(i[15:0]);
+        four("RTYP"); length_le(4); length_le(3);
+        deselect();
+        count = 0;
+        if (!bus[37]) $fatal(1, "missing final CRO drain");
+        word_in('h53); word_in(0); deselect();
+        repeat (200000) begin
+            if (sets != before_sets) break;
+            if (dut.ce_ref && dut.boot_wr && dut.romdl_wait) begin
+                if (!dut.reset || dut.boot_bank != 0 || dut.boot_a[13:0] != count[13:0] ||
+                    dut.boot_dout != count[7:0]) $fatal(1, "CRO %h lost byte %d", slot, count);
+                count++;
+            end
+            @(negedge clk);
+        end
+        if (sets != before_sets + 1 || count != 8192 || bus[37])
+            $fatal(1, "CRO %h published after %d bytes", slot, count);
+        repeat (32) @(negedge clk);
     endtask
 
     // A command already in hps_io can deliver ioctl_wr after wait asserts.
@@ -458,6 +511,8 @@ module hps_loader_test;
             transfer(slot[15:0], 'h4000000, 0);
             transfer(slot[15:0], 0, 1);
         end
+        buffered_set(2);
+        buffered_set('h48);
         held_user_cart(8);
         held_user_cart('h48);
         board_uploads();
